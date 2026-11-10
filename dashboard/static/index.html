@@ -210,7 +210,7 @@ function renderClaude() {
       <div><div class="muted" style="font-size:12px;margin-bottom:6px">Tokens per day, last 14 days (hover for calls)</div>
         ${dayChart(C.days, d => d.tokens, d => `${d.day}: ${d.calls} calls, ${toks(d.tokens)} tokens, ${money(d.cost)} API-equivalent`)}</div>
       <div>${tbl}</div></div>
-      <div class="note">Covered by your Max subscription: these calls use Max limits, not money. API-equivalent is Claude Code's own list-price estimate per call. Counts only Claude calls on Nobby made through _lib/claude_call.py. ${C.since ? `Tracking since ${esc(C.since.slice(0, 16).replace('T', ' '))}.` : ''}</div>`;
+      <div class="note">Covered by your Claude subscription: these calls use its limits, not money. API-equivalent is Claude Code's own list-price estimate per call. Counts only Claude calls on Nobby made through _lib/claude_call.py. ${C.since ? `Tracking since ${esc(C.since.slice(0, 16).replace('T', ' '))}.` : ''}</div>`;
   renderLocal();
 }
 
