@@ -16,7 +16,9 @@ Stdlib only, so any agent venv can import it:
 
 Returns the parsed OpenAI-style response dict. Raises on HTTP or network errors, like
 requests.post(...).json() would; the failure is logged first. Logging never raises.
-Each call is also one span in Honeycomb (otel.py, dataset `agents`); that never raises either.
+A failed call's record also gets `error_type`, a fixed class: timeout, http_<status> or the
+exception's class name. Each call is also one span (otel.py); the span carries `error_type` and
+never the `error` text. That never raises either.
 """
 import datetime, json, os, time, urllib.request
 from . import otel, paths
@@ -31,6 +33,15 @@ def _log(rec):
             f.write(json.dumps(rec) + '\n')
     except OSError:
         pass
+
+def _error_type(e):
+    """A fixed class for telemetry: `timeout`, `http_<status>` or the exception's class name."""
+    if isinstance(e, TimeoutError) or isinstance(getattr(e, 'reason', None), TimeoutError):
+        return 'timeout'
+    code = getattr(e, 'code', None)
+    if isinstance(code, int):
+        return f'http_{code}'
+    return type(e).__name__
 
 def chat(agent, payload, timeout=300, url=URL):
     rec = {'t': datetime.datetime.now().isoformat(timespec='seconds'), 'agent': agent,
@@ -47,11 +58,16 @@ def chat(agent, payload, timeout=300, url=URL):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             j = json.loads(r.read())
     except Exception as e:
-        rec.update({'sec': round(time.time() - t0, 2), 'error': str(e)[:200]}); _done()
+        rec.update({'sec': round(time.time() - t0, 2), 'error': str(e)[:200], 'error_type': _error_type(e)}); _done()
         raise
     u = j.get('usage') or {}
     rec.update({'ok': True, 'input_tokens': u.get('prompt_tokens', 0), 'output_tokens': u.get('completion_tokens', 0),
                 'cached_tokens': (u.get('prompt_tokens_details') or {}).get('cached_tokens', 0),
                 'sec': round(time.time() - t0, 2)})
+    if j.get('model'):
+        rec['response_model'] = j['model']
+    reasons = [c.get('finish_reason') for c in (j.get('choices') or []) if isinstance(c, dict) and c.get('finish_reason')]
+    if reasons:
+        rec['finish_reasons'] = reasons
     _done()
     return j
