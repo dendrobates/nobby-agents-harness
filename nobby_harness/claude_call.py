@@ -20,7 +20,9 @@ Returns the reply text, or None on any failure (non-zero exit, timeout, bad JSON
 On failure the record's `error` holds Claude Code's own message when there is one (the `result`
 text of an is_error reply, such as an expired sign-in), else the reply subtype or the exit code.
 Logging never raises: a full disk or bad state dir must not break the agent.
-Each call is also one span in Honeycomb (otel.py, dataset `agents`); that never raises either.
+The record also gets `error_type`, a fixed class: timeout, bad_output, auth, error_reply,
+exit_<code> or empty_reply. Each call is also one span (otel.py); the span carries `error_type`
+and never the `error` text, which can hold the child's output. That never raises either.
 """
 import datetime, json, os, subprocess, time
 from . import otel, paths
@@ -35,11 +37,23 @@ def _log(rec):
     except OSError:
         pass
 
+def _arg_model(args):
+    """The model the caller asked for (`--model X` or `--model=X`), or None."""
+    for i, a in enumerate(args):
+        if a == '--model' and i + 1 < len(args):
+            return args[i + 1]
+        if isinstance(a, str) and a.startswith('--model='):
+            return a.split('=', 1)[1]
+    return None
+
 def run(agent, args, input=None, timeout=300, cwd=None):
     rec = {'t': datetime.datetime.now().isoformat(timespec='seconds'), 'agent': agent, 'ok': False}
+    asked = _arg_model(args)
+    if asked:
+        rec['request_model'] = asked
     t0 = time.time_ns()
     # Claude Code's own spans (interaction, llm_request, tool) nest under this call's span and
-    # join this run's Honeycomb conversation; see otel.child_env. Only this child gets the flags.
+    # join this run's conversation; see otel.child_env. Only this child gets the flags.
     sid = otel.new_span_id() if otel else None
     env = dict(os.environ, **otel.child_env(agent, sid)) if otel else None
     def _done():
@@ -50,11 +64,12 @@ def run(agent, args, input=None, timeout=300, cwd=None):
         r = subprocess.run(['claude', '-p', '--output-format', 'json', *args], input=input,
                            capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
-        rec['error'] = 'timeout'; _done(); return None
+        rec['error'] = rec['error_type'] = 'timeout'; _done(); return None
     try:
         j = json.loads(r.stdout)
     except ValueError:
         rec['error'] = f'exit {r.returncode}, no JSON: {(r.stderr or r.stdout).strip()[:200]}'
+        rec['error_type'] = 'bad_output'
         _done(); return None
     u = j.get('usage') or {}
     models = list((j.get('modelUsage') or {}).values())
@@ -67,10 +82,18 @@ def run(agent, args, input=None, timeout=300, cwd=None):
         'duration_ms': j.get('duration_ms'), 'turns': j.get('num_turns'),
         'model': models[0].get('canonicalModel') if models else None,
     })
+    if rec['model']:
+        rec['response_model'] = rec['model']
+    if j.get('stop_reason'):
+        rec['finish_reasons'] = [j['stop_reason']]
     if not rec['ok']:
         # On is_error Claude Code puts the message in `result` ("Failed to authenticate: ...");
         # `subtype` is often just "success" and hid an 11-day auth outage in 2026-11.
         msg = (j.get('result') or '').strip() if j.get('is_error') else ''
         rec['error'] = msg[:200] or j.get('subtype') or f'exit {r.returncode}'
+        if j.get('is_error'):
+            rec['error_type'] = 'auth' if 'authenticat' in msg.lower() else 'error_reply'
+        else:
+            rec['error_type'] = f'exit_{r.returncode}' if r.returncode else 'empty_reply'
     _done()
     return j['result'].strip() if rec['ok'] else None
