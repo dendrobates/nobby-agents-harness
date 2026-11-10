@@ -2,11 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # sandbox-probe: prints what a sandboxed agent can see and write, for comparing sandboxes.
-# Run it the way the agent runs:  ~/agents/_lib/run-agent AGENT -- ~/agents/_lib/sandbox-probe
-# Prints one line per path under /home, /srv and the runtime folder (depth 5, skipping .venv,
-# .git and caches): type, r/w access, path. Then the label, credentials and system checks.
+# Run it the way the agent runs:
+#   nobby-run-agent AGENT -- /usr/libexec/nobby-agents-harness/sandbox-probe
+# Prints one line per path under /home, /srv, the runtime folder and the harness state and
+# configuration roots (depth 5, skipping .venv, .git and caches): type, r/w access, path.
+# Then the user, the security label, the private items granted, and whether the system is
+# writable. Two sandboxes give an agent the same view when their probe output is the same.
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-for top in /home /srv "$R"; do
+tops=(/home /srv)
+for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
+  if [ -n "$d" ] && [ -d "$d" ]; then tops+=("$d"); fi
+done
+for top in "${tops[@]}"; do
   find "$top" -maxdepth 5 \( -name .venv -o -name .git -o -name __pycache__ -o -name node_modules \) -prune -o -print 2>/dev/null
 done | sed "s#^$R#RUNTIME#" | sort | while read -r p; do
   q=${p/#RUNTIME/$R}
@@ -14,7 +21,8 @@ done | sed "s#^$R#RUNTIME#" | sort | while read -r p; do
   t=f; [ -d "$q" ] && t=d; [ -L "$q" ] && t=l; [ -S "$q" ] && t=s
   echo "$t $a $p"
 done
-echo "label $(cat /proc/self/attr/current)"
+echo "user $(id -un) groups $(id -Gn)"
+echo "label $(cat /proc/self/attr/current 2>/dev/null)"
 echo "credentials $(ls "${CREDENTIALS_DIRECTORY:-/nonexistent}" 2>/dev/null | tr '\n' ' ')"
 touch /tmp/.probe 2>/dev/null && echo "tmp writable" || echo "tmp not writable"; rm -f /tmp/.probe
 touch /etc/.probe 2>/dev/null && { echo "SYSTEM WRITABLE"; rm -f /etc/.probe; } || echo "system read-only"

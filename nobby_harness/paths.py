@@ -10,7 +10,7 @@ this file is in) when the library runs from one, and at the packaged location ot
   NOBBY_AGENTS_STATE      /var/lib/nobby-agents                state, tokens, work folders
   NOBBY_AGENTS_ETC        /etc/nobby-agents                    what the admin edits
   NOBBY_HARNESS_LIBEXEC   /usr/libexec/nobby-agents-harness    notify.sh, sandbox
-  NOBBY_HARNESS_STATE     <state>/_lib/state                   the two usage logs
+  NOBBY_HARNESS_STATE     /var/lib/nobby-agents/harness        the two usage logs
 
 A path under a root is the same in every layout: state('mail/state') is
 ~/agents/mail/state in the tree and /var/lib/nobby-agents/mail/state when packaged.
@@ -37,4 +37,5 @@ def state(*p): return os.path.join(STATE, *p)
 def etc(*p): return os.path.join(ETC, *p)
 def tool(name): return os.path.join(LIBEXEC, name)
 def harness_state(*p):
-    return os.path.join(os.environ.get('NOBBY_HARNESS_STATE') or state('_lib', 'state'), *p)
+    default = state('_lib', 'state') if _tree else state('harness')
+    return os.path.join(os.environ.get('NOBBY_HARNESS_STATE') or default, *p)

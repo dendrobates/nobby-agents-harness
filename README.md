@@ -22,15 +22,14 @@ uses those means and adds only what is specific to agents.
 ## Status
 
 Early. The code was split out of a working set of agents on 2026-11-10 and still carries
-assumptions from them: the dashboard knows those agents by name, and `bin/run-agent` and
-`libexec/sandbox-probe` expect a development tree. Removing those assumptions and adding the
+assumptions from them: the dashboard knows those agents by name and is not part of the packaged harness. Removing those assumptions and adding the
 Debian packaging is the current work.
 
 ## Layout
 
 - `nobby_harness/` the Python library agents import
 - `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`
-- `bin/` commands for a person: `run-agent`
+- `bin/` commands for a person: `nobby-run-agent`
 - `dashboard/` the web dashboard
 
 ## License

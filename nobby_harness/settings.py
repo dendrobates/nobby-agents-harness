@@ -17,23 +17,23 @@ def _read(name):
     d = os.environ.get('CREDENTIALS_DIRECTORY')
     if not d:
         raise SystemExit(f'settings: no credentials for this run (needed "{name}"). '
-                         'Start it through systemd or ~/agents/_lib/run-agent.')
+                         'Start it through its unit or with nobby-run-agent.')
     try:
         with open(os.path.join(d, name)) as f: return f.read()
     except FileNotFoundError:
         raise SystemExit(f'settings: "{name}" is not granted to this agent. '
-                         f'Add LoadCredential={name}:%h/.config/nobby-agents/{name} to its unit.')
+                         f'Add a LoadCredential={name}:... line to its unit.')
 
 def get(name):
     """One value (the file's text, trimmed)."""
     v = _read(name).strip()
-    if not v: raise SystemExit(f'settings: "{name}" is empty in ~/.config/nobby-agents/.')
+    if not v: raise SystemExit(f'settings: "{name}" is empty.')
     return v
 
 def get_list(name):
     """One value per line, blank lines ignored."""
     v = [l.strip() for l in _read(name).splitlines() if l.strip()]
-    if not v: raise SystemExit(f'settings: "{name}" is empty in ~/.config/nobby-agents/.')
+    if not v: raise SystemExit(f'settings: "{name}" is empty.')
     return v
 
 def get_json(name):
