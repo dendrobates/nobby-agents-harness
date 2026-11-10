@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 """Call a local model through llama-swap and record what it used.
 
 Every agent that calls a local model goes through chat() so the dashboard can show local calls

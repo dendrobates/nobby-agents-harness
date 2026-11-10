@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 """prompt: a system prompt built from a shipped template and a file the owner edits.
 
 The template is code. It holds the task and the rules that must reach every install, with

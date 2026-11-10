@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 """Nobby agent dashboard.
 
 One page to see and control the agents in ~/agents:

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 """Run headless Claude Code (`claude -p`) for an agent and record what it used.
 
 Every agent that calls Claude goes through run() so the dashboard can show calls, tokens and
