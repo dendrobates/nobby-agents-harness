@@ -144,9 +144,14 @@ def child_env(agent, span_id):
     TRACEPARENT nests Claude Code's claude_code.interaction span under our span (honored by
     `claude -p`, ignored by interactive sessions). OTEL_RESOURCE_ATTRIBUTES carries the run id
     and agent name; the collector's transform/claude-code copies them into gen_ai.conversation.id
-    and gen_ai.agent.name so Honeycomb shows one conversation per agent run. The trace flags turn
-    on Claude Code's span export (beta) for this child only; a person's own Claude Code sessions are unchanged.
-    Empty when NOBBY_OTEL=off."""
+    and gen_ai.agent.name so a backend shows one conversation per agent run.
+
+    It also turns on Claude Code's own telemetry for this child (events, metrics and, in beta,
+    spans) and points it at the collector this module sends to, over OTLP/HTTP, so the account
+    that runs the agents needs nothing in its Claude Code settings. A variable already set in
+    the agent's environment is left as it is, and when any OTEL_EXPORTER_OTLP_* variable is set
+    the endpoint and protocol are left to the environment entirely. A person's own Claude Code
+    sessions are unchanged. Empty when NOBBY_OTEL=off."""
     if _off:
         return {}
     res = f'nobby.run_id={_trace_id},nobby.agent={agent}'
@@ -154,10 +159,17 @@ def child_env(agent, span_id):
     env = {
         'TRACEPARENT': f'00-{_trace_id}-{span_id}-01',
         'OTEL_RESOURCE_ATTRIBUTES': f'{prior},{res}' if prior else res,
-        'OTEL_TRACES_EXPORTER': 'otlp',
-        'CLAUDE_CODE_ENHANCED_TELEMETRY_BETA': '1',
-        'OTEL_TRACES_EXPORT_INTERVAL': '1000',
     }
+    defaults = {
+        'CLAUDE_CODE_ENABLE_TELEMETRY': '1',
+        'OTEL_LOGS_EXPORTER': 'otlp', 'OTEL_METRICS_EXPORTER': 'otlp', 'OTEL_TRACES_EXPORTER': 'otlp',
+        'CLAUDE_CODE_ENHANCED_TELEMETRY_BETA': '1',
+        'OTEL_TRACES_EXPORT_INTERVAL': '1000',   # flush before a short run exits
+    }
+    base = ENDPOINT[:-len('/v1/traces')] if ENDPOINT.endswith('/v1/traces') else None
+    if base and not any(k.startswith('OTEL_EXPORTER_OTLP_') for k in os.environ):
+        defaults.update({'OTEL_EXPORTER_OTLP_PROTOCOL': 'http/protobuf', 'OTEL_EXPORTER_OTLP_ENDPOINT': base})
+    env.update({k: v for k, v in defaults.items() if k not in os.environ})
     level, bodies = _content()
     if level == 'full':
         env.update({'OTEL_LOG_USER_PROMPTS': '1', 'OTEL_LOG_TOOL_DETAILS': '1', 'OTEL_LOG_TOOL_CONTENT': '1'})
