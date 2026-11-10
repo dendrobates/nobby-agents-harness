@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nobby agents</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --panel2: #f0f2f5; --line: #dfe3e8; --text: #16191d; --muted: #5d6670;
+  --faint: #8a939c; --accent: #2f6fdb; --ok: #1f8a4c; --warn: #b7791f; --bad: #c53030; --run: #2f6fdb;
+  --idle: #8a939c; --shadow: 0 1px 2px rgba(0,0,0,.05);
+  --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1216; --panel: #171b21; --panel2: #1e232a; --line: #2a3038; --text: #e6e9ed; --muted: #9aa4ae;
+    --faint: #6b7580; --accent: #6b9cff; --ok: #3fb872; --warn: #e0a43a; --bad: #f06363; --run: #6b9cff; --idle: #6b7580;
+    --shadow: none; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 18px 24px 8px; flex-wrap: wrap; }
+h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+.sub { color: var(--muted); font-size: 13px; }
+main { padding: 8px 24px 40px; max-width: 1500px; }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
+.tile .k { color: var(--muted); font-size: 12px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .v small { font-size: 13px; color: var(--muted); font-weight: 400; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 26px 0 10px; font-weight: 600; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+@media (max-width: 520px) { .grid { grid-template-columns: 1fr; } header, main { padding-left: 16px; padding-right: 16px; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card-h { display: flex; align-items: center; gap: 10px; }
+.card-h .name { font-weight: 620; font-size: 15px; }
+.card-h .id { color: var(--faint); font-family: var(--mono); font-size: 12px; }
+.desc { color: var(--muted); font-size: 12.5px; margin-top: -6px; }
+.pill { margin-left: auto; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.scheduled { color: var(--ok); } .pill.running { color: var(--run); } .pill.failed { color: var(--bad); } .pill.stopped { color: var(--idle); }
+.pill.running::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; animation: pulse 1.2s infinite; vertical-align: 1px; }
+@keyframes pulse { 50% { opacity: .25; } }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 520px) { .facts { grid-template-columns: repeat(2, 1fr); } }
+.fact .k { color: var(--muted); font-size: 11.5px; }
+.fact .v { font-variant-numeric: tabular-nums; font-size: 13.5px; }
+.ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); } .muted { color: var(--muted); }
+.bar { height: 5px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+.bar > i.hot { background: var(--warn); }
+.runs { display: flex; align-items: flex-end; gap: 2px; height: 26px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+.runs i { flex: 1 1 0; max-width: 8px; min-width: 2px; border-radius: 1px; background: var(--ok); opacity: .85; }
+.runs i.f { background: var(--bad); opacity: 1; } .runs i.r { background: var(--run); } .runs i.u { background: var(--idle); }
+.runs-l { display: flex; justify-content: space-between; color: var(--faint); font-size: 11px; margin-top: -6px; }
+.sched { font-family: var(--mono); font-size: 12px; color: var(--muted); background: var(--panel2); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; }
+.out { border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; }
+.out table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.out td { padding: 3px 6px 3px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+.out tr:last-child td { border-bottom: 0; }
+.out td.c { white-space: nowrap; width: 1%; }
+.trunc { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: var(--panel2); border: 1px solid var(--line); }
+.chip b { font-weight: 600; }
+.chip.okc b { color: var(--ok); } .chip.badc b { color: var(--bad); } .chip.warnc b { color: var(--warn); }
+.cat { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: var(--panel2); }
+.cat.reply { color: var(--accent); } .cat.attention { color: var(--warn); } .cat.ignore { color: var(--faint); }
+.counts { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.counts span { font-variant-numeric: tabular-nums; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; padding-top: 4px; }
+button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+.lock { font-size: 12px; color: var(--warn); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+.claude { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 900px) { .claude { grid-template-columns: 1fr; } }
+.chart { display: flex; align-items: flex-end; gap: 4px; height: 110px; border-bottom: 1px solid var(--line); }
+.chart .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
+.chart .col i { width: 100%; max-width: 26px; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 0; }
+.chart .col:hover i { opacity: .75; }
+.xlab { display: flex; gap: 4px; font-size: 10.5px; color: var(--faint); margin-top: 3px; }
+.xlab span { flex: 1; text-align: center; }
+.note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 0; width: min(920px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+dialog::backdrop { background: rgba(0,0,0,.45); }
+.dh { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.dh b { font-size: 15px; } .dh .sp { flex: 1; }
+.db { padding: 14px 16px; overflow: auto; max-height: calc(100vh - 170px); }
+pre.log { font-family: var(--mono); font-size: 12px; margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
+textarea { width: 100%; min-height: 130px; font-family: var(--mono); font-size: 13px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 10px; resize: vertical; }
+.err { color: var(--bad); font-size: 13px; white-space: pre-wrap; }
+.help { color: var(--muted); font-size: 12.5px; margin: 8px 0; }
+.help code, .prev code { font-family: var(--mono); font-size: 12px; background: var(--panel2); padding: 1px 4px; border-radius: 4px; }
+.prev { margin-top: 10px; font-size: 13px; }
+.prev ul { margin: 4px 0 10px; padding-left: 18px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+.toast.show { opacity: .95; }
+.toast.e { background: var(--bad); color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Nobby agents</h1>
+  <span class="sub" id="meta">loading…</span>
+</header>
+<main>
+  <div class="strip" id="strip"></div>
+  <h2>Claude usage</h2>
+  <div class="panel" id="claude"></div>
+  <h2>Local model usage</h2>
+  <div class="panel" id="local"></div>
+  <div id="groups"></div>
+</main>
+
+<dialog id="dlg">
+  <div class="dh"><b id="dt"></b><span class="sp"></span><span id="dtools"></span><button onclick="dlg.close()">Close</button></div>
+  <div class="db" id="dbody"></div>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const dlg = $('#dlg');
+let STATE = null, timer = null;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function rel(t) {
+  if (!t) return 'none';
+  const d = t - Date.now() / 1000, a = Math.abs(d);
+  const s = a < 60 ? `${Math.round(a)}s` : a < 3600 ? `${Math.round(a / 60)}m` : a < 86400 ? `${(a / 3600).toFixed(a < 36000 ? 1 : 0)}h` : `${(a / 86400).toFixed(1)}d`;
+  return d >= 0 ? `in ${s}` : `${s} ago`;
+}
+const abs = t => t ? new Date(t * 1000).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
+const mb = b => b == null ? '?' : b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + 'G' : Math.round(b / (1 << 20)) + 'M';
+const dur = s => s == null ? '' : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+const money = x => '$' + (x > 0 && x < 0.1 ? x.toFixed(3) : x < 10 ? x.toFixed(2) : x.toFixed(0));
+const toks = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n);
+
+function toast(msg, err) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' e' : '');
+  clearTimeout(t._h); t._h = setTimeout(() => t.className = 'toast', err ? 6000 : 2500);
+}
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch(path, {method, headers: {'X-Requested-By': 'dashboard', ...(body ? {'Content-Type': 'application/json'} : {})},
+                               body: body ? JSON.stringify(body) : undefined});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = j.detail;
+    throw new Error(d?.errors ? d.errors.join('\n') : typeof d === 'string' ? d : j.error || `HTTP ${r.status}`);
+  }
+  return j;
+}
+
+async function load() {
+  try {
+    STATE = await api('/api/state');
+    render();
+  } catch (e) {
+    $('#meta').innerHTML = `<span class="bad">cannot reach dashboard: ${esc(e.message)}</span>`;
+  }
+}
+
+function render() {
+  const S = STATE, A = S.agents;
+  $('#meta').textContent = `${S.host} · updated ${new Date(S.now * 1000).toLocaleTimeString()} · refreshes every 15s`;
+  const sched = A.filter(a => !a.daemon);
+  const on = sched.filter(a => a.timer_active).length;
+  const fails = A.reduce((n, a) => n + a.failures_7d, 0);
+  const runsN = A.reduce((n, a) => n + a.runs_7d, 0);
+  const c = S.claude.totals;
+  const w = A.find(a => a.id === 'watcher');
+  const bad = w ? Object.entries(w.output?.checks || {}).filter(([k, v]) => !/^(ok|merged|open)$/.test(v) && v !== '') : [];
+  $('#strip').innerHTML = [
+    ['Scheduled agents', `${on}<small> / ${sched.length} on</small>`],
+    ['Runs, last 7 days', `${runsN}<small> · <span class="${fails ? 'bad' : ''}">${fails} failed</span></small>`],
+    ['Claude, 7 days', `${toks(c.week.tokens)}<small> tokens · ${c.week.calls} calls</small>`],
+    ['Local model, 7 days', `${toks(S.local.totals.week.in + S.local.totals.week.out)}<small> tokens · <span class="ok">${money(S.local.totals.week.saved)} saved</span></small>`],
+    ['Watcher alerts', bad.length ? `<span class="warn">${bad.length}</span><small title="${esc(bad.map(b => b[0] + ': ' + b[1]).join('\n'))}"> ${esc(bad.map(b => b[0] + ': ' + (b[1].length > 28 ? b[1].slice(0, 28) + '…' : b[1])).join(', '))}</small>` : `<span class="ok">0</span><small> all clear</small>`],
+  ].map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+  renderClaude();
+
+  const groups = {};
+  A.forEach(a => (groups[a.group] ||= []).push(a));
+  $('#groups').innerHTML = Object.entries(groups).map(([g, list]) =>
+    `<h2>${esc(g)}</h2><div class="grid">${list.map(card).join('')}</div>`).join('');
+}
+
+function dayChart(days, val, tip) {
+  const max = Math.max(1e-9, ...days.map(val));
+  const bars = days.map(d => `<div class="col" title="${esc(tip(d))}"><i style="height:${(val(d) / max * 100).toFixed(1)}%"></i></div>`).join('');
+  const labs = days.map((d, i) => `<span>${i % 2 === 1 || i === days.length - 1 ? d.day.slice(5).replace('-', '/') : ''}</span>`).join('');
+  return `<div class="chart">${bars}</div><div class="xlab">${labs}</div>`;
+}
+const T = (cells, head) => `<tr${head ? ' class="muted"' : ''}>${cells.map((c, i) => `<td${i ? ' align="right"' : ''}>${c}</td>`).join('')}</tr>`;
+const TBL = rows => `<table style="width:100%;border-collapse:collapse;font-size:13px">${rows.join('')}</table>`;
+
+function renderClaude() {
+  const C = STATE.claude;
+  const agents = Object.entries(C.agents);
+  const tbl = agents.length ? TBL([
+      T(['Agent (30 days)', 'Calls', 'Tokens', 'API-equiv.'], true),
+      ...agents.map(([k, v]) => T([esc(k) + (v.errors ? ` <span class="bad">(${v.errors} err)</span>` : ''), v.calls, toks(v.tokens), money(v.cost)])),
+      T(['<b>30-day total</b>', `<b>${C.totals.month.calls}</b>`, `<b>${toks(C.totals.month.tokens)}</b>`, money(C.totals.month.cost)])])
+    : `<div class="muted">No Claude calls recorded yet.</div>`;
+  $('#claude').innerHTML = `<div class="claude">
+      <div><div class="muted" style="font-size:12px;margin-bottom:6px">Tokens per day, last 14 days (hover for calls)</div>
+        ${dayChart(C.days, d => d.tokens, d => `${d.day}: ${d.calls} calls, ${toks(d.tokens)} tokens, ${money(d.cost)} API-equivalent`)}</div>
+      <div>${tbl}</div></div>
+      <div class="note">Covered by your Max subscription: these calls use Max limits, not money. API-equivalent is Claude Code's own list-price estimate per call. Counts only Claude calls on Nobby made through _lib/claude_call.py. ${C.since ? `Tracking since ${esc(C.since.slice(0, 16).replace('T', ' '))}.` : ''}</div>`;
+  renderLocal();
+}
+
+function renderLocal() {
+  const L = STATE.local, p = L.price;
+  const tbl = L.agents.length ? TBL([
+      T(['Agent · model (30 days)', 'Calls', 'Tokens in / out', 'Avg time', 'Saved'], true),
+      ...L.agents.map(a => T([`${esc(a.agent)} · <span class="muted">${esc(a.model)}</span>${a.errors ? ` <span class="bad">(${a.errors} err)</span>` : ''}`,
+                              a.calls, `${toks(a.in)} / ${toks(a.out)}`, `${(a.sec / Math.max(1, a.calls)).toFixed(1)}s`, `<span class="ok">${money(a.saved)}</span>`])),
+      T(['<b>30-day total</b>', `<b>${L.totals.month.calls}</b>`, `<b>${toks(L.totals.month.in)} / ${toks(L.totals.month.out)}</b>`, '', `<b class="ok">${money(L.totals.month.saved)}</b>`])])
+    : `<div class="muted">No local-model calls recorded yet. Tracking starts with the next Gmail triage run.</div>`;
+  $('#local').innerHTML = `<div class="claude">
+      <div><div class="muted" style="font-size:12px;margin-bottom:6px">Tokens per day, last 14 days (hover for calls and savings)</div>
+        ${dayChart(L.days, d => d.in + d.out, d => `${d.day}: ${d.calls} calls, ${toks(d.in)} in / ${toks(d.out)} out, ${money(d.saved)} saved`)}</div>
+      <div>${tbl}</div></div>
+      <div class="note">Saved = the same tokens priced at ${esc(p.label)} API rates ($${p.in} per million in, $${p.out} per million out). Approximate: Qwen and Claude count tokens differently. The larger saving: this work uses none of your Max limits, and the mail never leaves Nobby. ${L.since ? `Tracking since ${esc(L.since.slice(0, 16).replace('T', ' '))}.` : ''}</div>`;
+}
+
+function runStrip(a) {
+  const h = a.history;
+  if (!h.length) return '';
+  const maxd = Math.max(1, ...h.map(r => r.d || 0));
+  const ticks = h.map(r => {
+    const cls = r.r === 'success' ? '' : r.r === 'running' ? 'r' : r.r === 'unknown' ? 'u' : 'f';
+    const ht = r.d == null ? 100 : 18 + 82 * Math.sqrt((r.d || 0) / maxd);
+    return `<i class="${cls}" style="height:${ht.toFixed(0)}%" title="${abs(r.s)} · ${r.r}${r.d != null ? ' · ' + dur(r.d) : ''}"></i>`;
+  }).join('');
+  return `<div class="runs">${ticks}</div><div class="runs-l"><span>${abs(h[0].s)}</span><span>last ${h.length} ${a.daemon ? 'starts' : 'runs'} · height = duration</span></div>`;
+}
+
+function card(a) {
+  const lr = a.last_run;
+  const lastTxt = a.daemon
+    ? (a.status === 'running' ? `up ${rel(a.since).replace(' ago', '')}` : 'not running')
+    : lr ? `<span title="${abs(lr.start)}">${rel(lr.start)}</span> · <span class="${lr.result === 'success' ? 'ok' : 'bad'}">${lr.result === 'success' ? 'ok' : esc(lr.result)}</span>` : 'never';
+  const memPct = a.mem_max && a.mem_peak ? Math.min(100, a.mem_peak / a.mem_max * 100) : 0;
+  const memNow = a.daemon ? a.mem_current : a.mem_peak;
+  const memPct2 = a.mem_max && memNow ? Math.min(100, memNow / a.mem_max * 100) : memPct;
+  const facts = [
+    [a.daemon ? 'State' : 'Last run', lastTxt],
+    [a.daemon ? 'Restarts, 7d' : 'Next run', a.daemon ? String(Math.max(0, a.history.filter(r => r.s > STATE.now - 7 * 86400).length - 1))
+      : a.next_run ? `<span title="${abs(a.next_run)}">${rel(a.next_run)}</span>` : '<span class="muted">not scheduled</span>'],
+    [a.daemon ? 'Since' : 'Runs 7d', a.daemon ? `<span title="${abs(a.since)}">${a.since ? abs(a.since) : 'n/a'}</span>`
+      : `${a.runs_7d}${a.failures_7d ? ` · <span class="bad">${a.failures_7d} failed</span>` : ''}${lr ? ` · ${dur(lr.duration)}` : ''}`],
+    [a.daemon ? 'Memory now / cap' : 'Mem peak / cap', `${mb(memNow)} / ${mb(a.mem_max)}<div class="bar"><i class="${memPct2 > 80 ? 'hot' : ''}" style="width:${memPct2.toFixed(1)}%"></i></div>`],
+  ].map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+  const running = a.status === 'running';
+  let btns = '';
+  if (a.daemon) {
+    btns = `<button onclick="act('${a.id}','restart','Restart ${esc(a.name)}? Agents using it will wait for it to come back.')">Restart</button>`;
+  } else {
+    btns = running
+      ? `<button class="danger" onclick="act('${a.id}','cancel','Stop the current run of ${esc(a.name)}?')">Stop run</button>`
+      : `<button class="primary" ${a.locked ? 'disabled' : ''} onclick="act('${a.id}','run')">Run now</button>`;
+    btns += a.timer_active
+      ? `<button onclick="act('${a.id}','stop','Stop ${esc(a.name)}? Its timer is disabled and it will not run again until you start it.')">Stop schedule</button>`
+      : `<button ${a.locked ? 'disabled' : ''} onclick="act('${a.id}','start')">Start schedule</button>`;
+    btns += `<button onclick="editSchedule('${a.id}')">Schedule…</button>`;
+  }
+  btns += `<button onclick="logs('${a.id}')">Logs</button>`;
+
+  return `<div class="card">
+    <div class="card-h"><span class="name">${esc(a.name)}</span><span class="id">${esc(a.id)}</span><span class="pill ${a.status}">${a.status}</span></div>
+    <div class="desc">${esc(a.description)}</div>
+    <div class="facts">${facts}</div>
+    ${runStrip(a)}
+    ${a.schedule.length ? `<div class="sched">${esc(a.schedule.join('\n'))}</div>` : ''}
+    ${output(a)}
+    ${a.locked ? `<div class="lock">${esc(a.locked)}</div>` : ''}
+    <div class="actions">${btns}</div>
+  </div>`;
+}
+
+function output(a) {
+  const o = a.output;
+  if (!o) return '';
+  if (o.kind === 'error') return `<div class="out bad">stats error: ${esc(o.error)}</div>`;
+  if (o.kind === 'gmail') {
+    const cnt = (x) => `<span><span class="cat reply">reply</span> ${x.reply || 0}</span><span><span class="cat attention">attention</span> ${x.attention || 0}</span><span><span class="cat ignore">ignore</span> ${x.ignore || 0}</span>`;
+    const capPct = o.draft_cap ? Math.min(100, o.drafts_today / o.draft_cap * 100) : 0;
+    return `<div class="out">
+      <div class="counts"><span class="muted">Today</span>${cnt(o.today)}</div>
+      <div class="counts"><span class="muted">7 days</span>${cnt(o.week)}</div>
+      <div style="margin-bottom:8px"><span class="muted">Claude drafts today</span> ${o.drafts_today} / ${o.draft_cap ?? '?'}
+        <div class="bar" style="max-width:220px"><i class="${capPct > 80 ? 'hot' : ''}" style="width:${capPct}%"></i></div></div>
+      <table>${o.recent.map(r => `<tr><td class="c muted" title="${esc(r.t)}">${esc((r.t || '').slice(5, 16).replace('T', ' '))}</td>
+        <td class="c"><span class="cat ${r.category}">${r.category}</span>${r.drafted ? ' <span class="chip" title="Claude draft saved in Gmail">draft</span>' : ''}</td>
+        <td class="trunc" title="${esc(r.from)}: ${esc(r.subject)}">${r.priority ? '<b class="warn">★</b> ' : ''}<b>${esc(r.from)}</b> <span class="muted">${esc(r.subject)}</span></td></tr>`).join('')}</table></div>`;
+  }
+  if (o.kind === 'digest') return `<div class="out"><span class="muted">Last digest sent</span> ${esc((o.last_digest || 'never').replace('T', ' '))}</div>`;
+  if (o.kind === 'calsync') {
+    const fmt = s => new Date(s).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+    return `<div class="out">
+      <div class="counts"><span><span class="muted">Blocks tracked</span> ${o.tracked}</span><span><span class="muted">7d created</span> ${o.week_created}</span><span><span class="muted">7d deleted</span> ${o.week_deleted}</span></div>
+      ${o.last_plan ? `<div class="muted" style="font-family:var(--mono);font-size:12px;margin-bottom:6px">last plan: ${esc(o.last_plan.line)}</div>` : ''}
+      ${o.upcoming.length ? `<table>${o.upcoming.map(b => `<tr><td class="c">${fmt(b.start)}</td><td class="trunc" title="${esc(b.title)}">${esc(b.title)}${b.pending ? ' <span class="warn">(pending)</span>' : ''}</td></tr>`).join('')}</table>` : '<div class="muted">No upcoming blocks.</div>'}
+    </div>`;
+  }
+  if (o.kind === 'watcher') {
+    return `<div class="out"><div class="chips">${Object.entries(o.checks).map(([k, v]) => {
+      const cls = /^(ok|merged)$/.test(v) ? 'okc' : /^open$/.test(v) ? '' : v ? 'warnc' : '';
+      return `<span class="chip ${cls}" title="${esc(v)}">${esc(k)} <b>${esc(v.length > 40 ? v.slice(0, 40) + '…' : v || 'n/a')}</b></span>`;
+    }).join('')}</div></div>`;
+  }
+  if (o.kind === 'edge') {
+    return `<div class="out"><div class="counts"><span><span class="muted">Remote control :9333</span> ${o.cdp ? '<span class="ok">reachable</span>' : '<span class="bad">down</span>'}</span>${o.browser ? `<span class="muted">${esc(o.browser)}</span>` : ''}</div>
+      ${o.tabs ? `<div class="muted" style="font-size:12px">tabs: ${esc(o.tabs.join(', '))}</div>` : ''}
+      ${o.signin && Object.keys(o.signin).length ? `<div class="muted" style="font-size:12px">last sign-in request: ${esc(JSON.stringify(o.signin))}</div>` : ''}</div>`;
+  }
+  if (o.kind === 'ustmail') {
+    const t = o.today;
+    const last = o.ustmac_last_run ? new Date(o.ustmac_last_run) : null;
+    const hrs = last ? (Date.now() - last) / 3.6e6 : null;
+    return `<div class="out">
+      <div class="counts"><span class="muted">Today</span><span><span class="cat reply">reply</span> ${t.reply || 0}</span><span><span class="cat attention">attention</span> ${t.attention || 0}</span><span><span class="cat ignore">ignore</span> ${t.ignore || 0}</span><span class="muted">calendar ${t.calendar || 0}</span></div>
+      <div style="margin-bottom:8px"><span class="muted">ustmac last export</span> ${last ? `${esc(last.toLocaleString())}${hrs > 2 ? ' <span class="warn">(away or asleep)</span>' : ''}` : 'never'}${o.ustmac_status && o.ustmac_status !== 'ok' ? ` <span class="bad">${esc(o.ustmac_status)}</span>` : ''}</div>
+      ${o.drafts.length ? `<div class="muted" style="font-size:12px;margin-bottom:6px">drafts: ${o.drafts.map(d => `${esc(d.subject.slice(0, 40))} <b>${esc(d.status)}</b>`).join(' · ')}</div>` : ''}
+      <table>${o.recent.map(r => `<tr><td class="c muted">${esc((r.t || '').slice(5, 16).replace('T', ' '))}</td><td class="c"><span class="cat ${r.category}">${r.category}</span></td>
+        <td class="trunc" title="${esc(r.from)}: ${esc(r.subject)}"><b>${esc(r.from)}</b> <span class="muted">${esc(r.subject)}</span></td></tr>`).join('')}</table></div>`;
+  }
+  return '';
+}
+
+// ---- actions -------------------------------------------------------------------------------
+function confirmBox(title, text) {
+  return new Promise(res => {
+    $('#dt').textContent = title; $('#dtools').innerHTML = '';
+    $('#dbody').innerHTML = `<p style="margin-top:0">${esc(text)}</p><div class="actions"><button class="primary" id="cy">Yes</button><button id="cn">Cancel</button></div>`;
+    const done = v => { dlg.removeEventListener('close', onclose); dlg.close(); res(v); };
+    const onclose = () => res(false);
+    dlg.addEventListener('close', onclose, {once: true});
+    $('#cy').onclick = () => done(true); $('#cn').onclick = () => done(false);
+    dlg.showModal();
+  });
+}
+
+async function act(id, what, ask) {
+  if (ask && !(await confirmBox('Confirm', ask))) return;
+  try {
+    await api(`/api/agent/${id}/${what}`, 'POST');
+    toast({run: 'Started', start: 'Schedule on', stop: 'Schedule off', cancel: 'Stopping run', restart: 'Restarting'}[what] || 'Done');
+    setTimeout(load, 700); setTimeout(load, 3000);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function logs(id) {
+  const a = STATE.agents.find(x => x.id === id);
+  $('#dt').textContent = `${a.name} · logs`;
+  $('#dtools').innerHTML = `<select id="ln"><option>100</option><option selected>200</option><option>500</option><option>2000</option></select> <button id="lr">Refresh</button>`;
+  $('#dbody').innerHTML = '<pre class="log">loading…</pre>';
+  const fetchLogs = async () => {
+    try {
+      const j = await api(`/api/agent/${id}/logs?n=${$('#ln').value}`);
+      const pre = $('#dbody pre');
+      pre.textContent = j.lines.join('\n') || '(no journal entries)';
+      $('#dbody').scrollTop = $('#dbody').scrollHeight;
+    } catch (e) { $('#dbody').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  };
+  $('#ln').onchange = fetchLogs; $('#lr').onclick = fetchLogs;
+  dlg.showModal(); fetchLogs();
+}
+
+function editSchedule(id) {
+  const a = STATE.agents.find(x => x.id === id);
+  $('#dt').textContent = `${a.name} · schedule`; $('#dtools').innerHTML = '';
+  $('#dbody').innerHTML = `
+    <div class="help">One setting per line, as in the unit's <code>[Timer]</code> section. Allowed:
+      <code>OnCalendar=</code> (repeatable), <code>OnBootSec=</code>, <code>OnUnitActiveSec=</code>, <code>OnUnitInactiveSec=</code>,
+      <code>Persistent=</code>, <code>RandomizedDelaySec=</code>, <code>AccuracySec=</code>.
+      Examples: <code>OnCalendar=Mon..Fri *-*-* 07..18:00,30:00</code> · <code>OnCalendar=*-*-* 07..21:05:00</code> · <code>OnUnitActiveSec=15min</code>.
+      Saving backs up the old file, reloads systemd, and re-arms the timer. To pause an agent, use Stop schedule instead.</div>
+    <textarea id="st" spellcheck="false">${esc(a.schedule.join('\n'))}</textarea>
+    <div class="actions"><button id="sp">Preview</button><button class="primary" id="ss">Save</button><button onclick="dlg.close()">Cancel</button></div>
+    <div id="sout"></div>`;
+  const show = (p) => $('#sout').innerHTML = `<div class="prev">${p.map(x => `<div><code>${esc(x.line)}</code>${x.normalized && !x.line.endsWith(x.normalized) ? ` <span class="muted">→ ${esc(x.normalized)}</span>` : ''}</div>
+      ${x.next.length ? `<ul>${x.next.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}`).join('')}</div>`;
+  const err = (e) => $('#sout').innerHTML = `<div class="err" style="margin-top:10px">${esc(e.message)}</div>`;
+  $('#sp').onclick = async () => { try { show((await api(`/api/agent/${id}/schedule/preview`, 'POST', {text: $('#st').value})).preview); } catch (e) { err(e); } };
+  $('#ss').onclick = async () => {
+    try {
+      const j = await api(`/api/agent/${id}/schedule`, 'PUT', {text: $('#st').value});
+      show(j.preview);
+      toast(j.unchanged ? 'No change' : 'Schedule saved');
+      if (!j.unchanged) { $('#sout').insertAdjacentHTML('afterbegin', `<div class="ok" style="margin-top:10px">Saved. Backup: <code>${esc(j.backup.replace(/^.*\/agents\//, '~/agents/'))}</code></div>`); load(); }
+    } catch (e) { err(e); }
+  };
+  dlg.showModal();
+}
+
+load();
+timer = setInterval(() => { if (!dlg.open) load(); }, 15000);
+</script>
+</body>
+</html>
