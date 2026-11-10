@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# run-agent AGENT -- COMMAND [ARGS...]
+#
+# Runs a command the way agent-AGENT.service runs: same working directory, private items
+# (LoadCredential lines), sandbox and limits, through a transient systemd unit. Use it for
+# manual test runs, for example:
+#   ~/agents/_lib/run-agent gmail -- .venv/bin/python triage.py --dry-run
+#   ~/agents/_lib/run-agent mail -- ~/agents/mail/.venv/bin/python triage.py --dry-run
+set -euo pipefail
+[ $# -ge 3 ] && [ "$2" = "--" ] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+unit="$HOME/agents/systemd/agent-$1.service"; shift 2
+[ -f "$unit" ] || { echo "run-agent: no unit $unit" >&2; exit 2; }
+# Always talk to this user's systemd, even from a shell with a stale or missing session bus.
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+props=(); sandbox=()
+while IFS= read -r line; do
+  line="${line//%h/$HOME}"; line="${line//%t/$XDG_RUNTIME_DIR}"
+  # The sandbox: the _lib/sandbox options from ExecStart (everything before " -- ").
+  case "$line" in ExecStart=*/_lib/sandbox\ *) read -ra w <<<"${line#ExecStart=}"
+    for x in "${w[@]}"; do sandbox+=("$x"); [ "$x" = "--" ] && break; done;; esac
+  # Everything else in [Service] except how it starts and stops: credentials, working directory,
+  # limits. So a manual run sees exactly what the scheduled run sees.
+  case "$line" in ''|'#'*|'['*|Exec*|Type=*|Restart*|Timeout*) ;; *) props+=(-p "$line");; esac
+done < <(sed -n '/^\[Service\]/,/^\[/p' "$unit" | sed -e ':a' -e '/\\$/N; s/\\\n *//; ta')
+# sh -c lets relative commands (".venv/bin/python") resolve inside the working directory.
+exec systemd-run --user --wait --pipe --collect --quiet "${props[@]}" -- /bin/sh -c 'exec "$@"' sh "${sandbox[@]}" "$@"

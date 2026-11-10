@@ -1,0 +1,39 @@
+#!/bin/bash
+# sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
+#
+#   sandbox [--ro PATH]... [--rw PATH]... [--hide PATH]... [--systemd] -- COMMAND [ARGS...]
+#
+# The agent sees the system read-only, a private /tmp and /var/tmp, and empty read-only /home,
+# /srv and runtime folder, with only the listed paths added back:
+#   --ro PATH    visible, read-only
+#   --rw PATH    visible, writable
+#   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
+#   --systemd    the user systemd sockets (bus and private), for agents that list or control units
+# Its private items ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
+# Options apply in order, so list a parent before what it adds back or hides.
+#
+# Why bwrap and not systemd's sandbox options: a user unit's sandbox needs a user namespace, and
+# Ubuntu allows that only to programs with an AppArmor profile. Giving systemd's launcher one made
+# every system service inherit its label, and snaps then refused to talk to them (2026-10-16).
+# Ubuntu ships a profile for bwrap (bwrap-userns-restrict), which confines only what bwrap runs.
+# Units call it in ExecStart; _lib/run-agent applies the same options to manual runs.
+set -euo pipefail
+R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp
+   --tmpfs /home --tmpfs /srv --tmpfs "$R" --die-with-parent --new-session)
+[ -n "${CREDENTIALS_DIRECTORY:-}" ] && a+=(--ro-bind "$CREDENTIALS_DIRECTORY" "$CREDENTIALS_DIRECTORY")
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ro) a+=(--ro-bind "$2" "$2"); shift 2;;
+    --rw) a+=(--bind "$2" "$2"); shift 2;;
+    --hide) # an empty, unreadable folder or file (mode 000) over the original
+      if [ -d "$2" ]; then a+=(--perms 0000 --tmpfs "$2" --remount-ro "$2")
+      else exec {fd}</dev/null; a+=(--perms 0000 --ro-bind-data "$fd" "$2"); fi; shift 2;;
+    --systemd) a+=(--ro-bind "$R/bus" "$R/bus" --ro-bind "$R/systemd/private" "$R/systemd/private"); shift;;
+    --) shift; break;;
+    *) echo "sandbox: unknown option $1" >&2; exit 2;;
+  esac
+done
+[ $# -gt 0 ] || { echo "sandbox: no command" >&2; exit 2; }
+a+=(--remount-ro /home --remount-ro /srv --remount-ro "$R")
+exec /usr/bin/bwrap "${a[@]}" -- "$@"
