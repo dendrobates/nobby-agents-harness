@@ -6,7 +6,7 @@ Every agent that calls Claude goes through run() so the dashboard can show calls
 cost per agent. It adds `--output-format json`, returns the reply text, and appends one line to
 ~/agents/_lib/state/claude_usage.jsonl:
 
-  {"t": "2026-09-29T12:30:05", "agent": "gmail", "ok": true, "cost_usd": 0.03, "input_tokens": 2,
+  {"t": "2026-09-29T12:30:05", "agent": "mail", "ok": true, "cost_usd": 0.03, "input_tokens": 2,
    "output_tokens": 180, "cache_read_tokens": 531, "cache_create_tokens": 2983, "duration_ms": 3240,
    "model": "claude-opus-5", "turns": 1}
 
@@ -14,7 +14,7 @@ cost_usd is Claude Code's list-price figure (total_cost_usd), not a bill.
 Stdlib only, so any agent venv can import it:
 
   from nobby_harness import claude_call
-  text = claude_call.run('gmail', ['--tools', '', 'Draft the reply.'], input=email, timeout=300, cwd=work)
+  text = claude_call.run('mail', ['--tools', '', 'Draft the reply.'], input=email, timeout=300, cwd=work)
 
 Returns the reply text, or None on any failure (non-zero exit, timeout, bad JSON, is_error).
 On failure the record's `error` holds Claude Code's own message when there is one (the `result`

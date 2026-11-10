@@ -13,7 +13,7 @@ this file is in) when the library runs from one, and at the packaged location ot
   NOBBY_HARNESS_STATE     /var/lib/nobby-agents/harness        the two usage logs
 
 A path under a root is the same in every layout: state('mail/state') is
-~/agents/mail/state in the tree and /var/lib/nobby-agents/mail/state when packaged.
+<tree>/mail/state in the tree and /var/lib/nobby-agents/mail/state when packaged.
 """
 import os
 

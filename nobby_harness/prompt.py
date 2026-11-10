@@ -7,7 +7,7 @@ The template is code. It holds the task and the rules that must reach every inst
 package updates. Its format:
 
     # a comment
-    Name: Rick              a one-line value; these come before the first block
+    Name: Alex              a one-line value; these come before the first block
 
     Voice:                  a block: one capitalized word and a colon, alone on a line;
     - Direct, concise.      it runs to the next block or the end of the file
