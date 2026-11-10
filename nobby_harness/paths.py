@@ -12,8 +12,8 @@ this file is in) when the library runs from one, and at the packaged location ot
   NOBBY_HARNESS_LIBEXEC   /usr/libexec/nobby-agents-harness    notify.sh, sandbox
   NOBBY_HARNESS_STATE     /var/lib/nobby-agents/harness        the two usage logs
 
-A path under a root is the same in every layout: state('ust/mail/state') is
-~/agents/ust/mail/state in the tree and /var/lib/nobby-agents/ust/mail/state when packaged.
+A path under a root is the same in every layout: state('mail/state') is
+<tree>/mail/state in the tree and /var/lib/nobby-agents/mail/state when packaged.
 """
 import os
 

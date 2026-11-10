@@ -42,7 +42,7 @@ GENAI_PROVIDER = {'claude': 'anthropic'}
 # for every agent is structure only: no prompt text, no tool arguments, no tool output. An agent
 # listed here at 'full' also exports the prompt, tool arguments and tool output to Honeycomb and
 # writes every raw API request and response body to the directory given (`body_ref` on the event
-# points at the file; the bodies stay on Nobby). Only agents whose inputs hold nothing private
+# points at the file; the bodies stay on this machine). Only agents whose inputs hold nothing private
 # belong here. The mail agents never do.
 CONTENT = {'drift-test': ('full', 'drift/state/api-bodies')}     # under the state root
 
@@ -111,7 +111,7 @@ def child_env(agent, span_id):
     `claude -p`, ignored by interactive sessions). OTEL_RESOURCE_ATTRIBUTES carries the run id
     and agent name; the collector's transform/claude-code copies them into gen_ai.conversation.id
     and gen_ai.agent.name so Honeycomb shows one conversation per agent run. The trace flags turn
-    on Claude Code's span export (beta) for this child only; Rick's own sessions are unchanged.
+    on Claude Code's span export (beta) for this child only; a person's own Claude Code sessions are unchanged.
     Empty when NOBBY_OTEL=off."""
     if _off:
         return {}

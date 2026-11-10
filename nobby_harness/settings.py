@@ -2,14 +2,14 @@
 # Copyright 2026 Rick Clark
 """Private settings for an agent: only the items its unit grants, nothing else.
 
-Values live in ~/.config/nobby-agents/ (one file per item, owner-only, never in git). An agent
-does not read that folder. Its unit file grants items by name, for example
-    LoadCredential=ust-account:%h/.config/nobby-agents/ust-account
+Values live in /etc/nobby-agents/private/ (one file per item, readable by root only, never in
+git). An agent cannot read that folder. Its unit file grants items by name, for example
+    LoadCredential=mail-account:/etc/nobby-agents/private/mail-account
 and systemd copies just those into a private directory for that run ($CREDENTIALS_DIRECTORY).
 This module reads only from there. An item the unit did not grant does not exist for the agent.
 
-For a manual run, use _lib/run-agent, which starts the command the same way its unit would:
-    ~/agents/_lib/run-agent gmail -- .venv/bin/python triage.py --dry-run
+For a manual run, use nobby-run-agent, which starts the command the same way its unit would:
+    nobby-run-agent mail -- /usr/bin/python3 triage.py --dry-run
 """
 import json, os
 

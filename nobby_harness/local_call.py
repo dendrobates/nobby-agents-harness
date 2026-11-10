@@ -6,13 +6,13 @@ Every agent that calls a local model goes through chat() so the dashboard can sh
 and tokens per agent, and what the same tokens would have cost on the Claude API. Appends one
 line per call to ~/agents/_lib/state/local_usage.jsonl:
 
-  {"t": "2026-09-29T17:00:05", "agent": "gmail", "model": "qwen3-next-80b", "ok": true,
+  {"t": "2026-09-29T17:00:05", "agent": "mail", "model": "qwen3-next-80b", "ok": true,
    "input_tokens": 1811, "output_tokens": 26, "cached_tokens": 192, "sec": 1.42}
 
 Stdlib only, so any agent venv can import it:
 
   from nobby_harness import local_call
-  resp = local_call.chat('gmail', {'model': 'qwen3-next-80b', 'messages': [...]}, timeout=300)
+  resp = local_call.chat('mail', {'model': 'qwen3-next-80b', 'messages': [...]}, timeout=300)
 
 Returns the parsed OpenAI-style response dict. Raises on HTTP or network errors, like
 requests.post(...).json() would; the failure is logged first. Logging never raises.
