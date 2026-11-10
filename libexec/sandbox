@@ -5,25 +5,33 @@
 #
 #   sandbox [--ro PATH]... [--rw PATH]... [--hide PATH]... [--systemd] -- COMMAND [ARGS...]
 #
-# The agent sees the system read-only, a private /tmp and /var/tmp, and empty read-only /home,
-# /srv and runtime folder, with only the listed paths added back:
+# The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
+# empty read-only folders: /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the harness
+# state and configuration roots ($NOBBY_AGENTS_STATE, $NOBBY_AGENTS_ETC) when they are set.
+# Only the listed paths are added back:
 #   --ro PATH    visible, read-only
 #   --rw PATH    visible, writable
 #   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
-#   --systemd    the user systemd sockets (bus and private), for agents that list or control units
+#   --systemd    the user systemd sockets (bus and private), for agents that list or control
+#                units; only meaningful when the agent runs under a user manager
 # Its private items ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
 # Options apply in order, so list a parent before what it adds back or hides.
 #
-# Why bwrap and not systemd's sandbox options: a user unit's sandbox needs a user namespace, and
-# Ubuntu allows that only to programs with an AppArmor profile. Giving systemd's launcher one made
-# every system service inherit its label, and snaps then refused to talk to them (2026-10-16).
-# Ubuntu ships a profile for bwrap (bwrap-userns-restrict), which confines only what bwrap runs.
-# Units call it in ExecStart; _lib/run-agent applies the same options to manual runs.
+# So one agent never sees another agent's state, tokens or configuration unless its unit says so.
+#
+# Why bwrap: it needs no privilege, so the same file view applies in a system unit, a user unit
+# and a manual run. It does need unprivileged user namespaces; Ubuntu allows them to bwrap
+# through the AppArmor profile it ships (bwrap-userns-restrict).
+# Units call this in ExecStart; nobby-run-agent applies the same options to manual runs.
 set -euo pipefail
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp
-   --tmpfs /home --tmpfs /srv --tmpfs "$R" --die-with-parent --new-session)
-[ -n "${CREDENTIALS_DIRECTORY:-}" ] && a+=(--ro-bind "$CREDENTIALS_DIRECTORY" "$CREDENTIALS_DIRECTORY")
+hide=(/home /srv)
+for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
+  if [ -n "$d" ] && [ -d "$d" ]; then hide+=("$d"); fi
+done
+a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp --die-with-parent --new-session)
+for d in "${hide[@]}"; do a+=(--tmpfs "$d"); done
+if [ -n "${CREDENTIALS_DIRECTORY:-}" ]; then a+=(--ro-bind "$CREDENTIALS_DIRECTORY" "$CREDENTIALS_DIRECTORY"); fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --ro) a+=(--ro-bind "$2" "$2"); shift 2;;
@@ -37,5 +45,5 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -gt 0 ] || { echo "sandbox: no command" >&2; exit 2; }
-a+=(--remount-ro /home --remount-ro /srv --remount-ro "$R")
+for d in "${hide[@]}"; do a+=(--remount-ro "$d"); done
 exec /usr/bin/bwrap "${a[@]}" -- "$@"
