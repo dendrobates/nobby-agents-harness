@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 """Where code, state and configuration live.
 
 Each root comes from the environment. Unset, it points at the development tree (the checkout

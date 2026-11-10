@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 # notify.sh "title" "message" [priority 1-5]
 #
 # Pushes a notification to Rick's phone through ntfy.sh. Used by every agent that alerts.

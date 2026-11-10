@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 """One span per agent model call, sent to the OpenTelemetry Collector on this machine.
 
 claude_call.run() and local_call.chat() call span() right after they log, so every Claude call

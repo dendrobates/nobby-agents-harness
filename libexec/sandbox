@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
 #   sandbox [--ro PATH]... [--rw PATH]... [--hide PATH]... [--systemd] -- COMMAND [ARGS...]

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
 """Private settings for an agent: only the items its unit grants, nothing else.
 
 Values live in ~/.config/nobby-agents/ (one file per item, owner-only, never in git). An agent
