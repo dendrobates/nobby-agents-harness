@@ -65,7 +65,9 @@ def chat(agent, payload, timeout=300, url=URL):
                 'cached_tokens': (u.get('prompt_tokens_details') or {}).get('cached_tokens', 0),
                 'sec': round(time.time() - t0, 2)})
     if j.get('model'):
-        rec['response_model'] = j['model']
+        # llama.cpp reports the model file's full path. Keep the file name, not the folders.
+        m = str(j['model'])
+        rec['response_model'] = os.path.basename(m) if m.startswith('/') else m
     reasons = [c.get('finish_reason') for c in (j.get('choices') or []) if isinstance(c, dict) and c.get('finish_reason')]
     if reasons:
         rec['finish_reasons'] = reasons
