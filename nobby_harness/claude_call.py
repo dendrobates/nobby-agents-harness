@@ -2,9 +2,9 @@
 # Copyright 2026 Rick Clark
 """Run headless Claude Code (`claude -p`) for an agent and record what it used.
 
-Every agent that calls Claude goes through run() so the dashboard can show calls, tokens and
-cost per agent. It adds `--output-format json`, returns the reply text, and appends one line to
-~/agents/_lib/state/claude_usage.jsonl:
+Every agent that calls Claude goes through run() so calls, tokens and cost are
+recorded per agent. It adds `--output-format json`, returns the reply text, and appends one line to
+claude_usage.jsonl in the harness state folder:
 
   {"t": "2026-09-29T12:30:05", "agent": "mail", "ok": true, "cost_usd": 0.03, "input_tokens": 2,
    "output_tokens": 180, "cache_read_tokens": 531, "cache_create_tokens": 2983, "duration_ms": 3240,
