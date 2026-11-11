@@ -2,9 +2,9 @@
 # Copyright 2026 Rick Clark
 """Call a local model through llama-swap and record what it used.
 
-Every agent that calls a local model goes through chat() so the dashboard can show local calls
-and tokens per agent, and what the same tokens would have cost on the Claude API. Appends one
-line per call to ~/agents/_lib/state/local_usage.jsonl:
+Every agent that calls a local model goes through chat() so local calls and tokens are
+recorded per agent, and what the same tokens would have cost on the Claude API. Appends one
+line per call to local_usage.jsonl in the harness state folder:
 
   {"t": "2026-09-29T17:00:05", "agent": "mail", "model": "qwen3-next-80b", "ok": true,
    "input_tokens": 1811, "output_tokens": 26, "cached_tokens": 192, "sec": 1.42}

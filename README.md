@@ -16,21 +16,20 @@ uses those means and adds only what is specific to agents.
 | Model calls, with usage logs and traces | `nobby_harness.claude_call`, `nobby_harness.local_call`, `nobby_harness.otel` |
 | Where code, state and configuration live | `nobby_harness.paths` |
 | Prompts built from a shipped template and an owner's file | `nobby_harness.prompt` |
-| Status and control | `dashboard/` |
 | Installation and updates | apt (Debian packaging, in progress) |
 
 ## Status
 
 Early. The code was split out of a working set of agents on 2026-11-10 and still carries
-assumptions from them: the dashboard knows those agents by name and is not part of the packaged harness. Removing those assumptions and adding the
-Debian packaging is the current work.
+assumptions from them. Removing those assumptions and adding the Debian packaging is the current
+work. The web dashboard that came with the split knew those agents by name; it was taken out of
+this repository on 2026-11-11 and would return as an add-on that agents describe themselves to.
 
 ## Layout
 
 - `nobby_harness/` the Python library agents import
 - `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`
 - `bin/` commands for a person: `nobby-run-agent`
-- `dashboard/` the web dashboard
 
 ## License
 
