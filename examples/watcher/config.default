@@ -1,0 +1,20 @@
+# What the watcher checks and where it alerts. Yours to edit: package updates keep your version.
+# NAME=value, one per line. Remove a line, or leave its value empty, and that check does not run.
+
+# Alert when less than this many GB of memory are available.
+MEM_MIN_GB=2
+
+# Alert when the hottest temperature sensor reaches this many degrees C.
+TEMP_MAX_C=90
+
+# Alert when a disk listed in the "disks" file is this full, in percent.
+DISK_MAX_PCT=90
+
+# Alert when a system unit fails or recovers: on, or empty.
+FAILED_UNITS=on
+
+# Units whose failures never alert, space separated.
+IGNORE_UNITS=
+
+# Alert when the agents' Claude calls start failing: on, or empty.
+CLAUDE_CALLS=on
