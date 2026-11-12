@@ -3,7 +3,7 @@
 A machine health check with no model. Every 15 minutes it runs a few checks and alerts only when
 one changes state, in both directions: a problem alert, then a "back to ok" alert when it
 clears. Nothing is sent while things stay the same. The first run of a check records a baseline
-without alerting.
+without alerting, unless the check cannot read its source: `unreadable` always alerts.
 
 | Check | Problem when | Configured by |
 |---|---|---|

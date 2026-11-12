@@ -1,5 +1,4 @@
-# Disks the watcher checks. One per line: a mount point or a device, then an optional name used
-# in the alert. Use a /dev/disk/by-uuid device for a drive mounted where the service user cannot
-# look:
-#   /dev/disk/by-uuid/0123abcd-0000-0000-0000-000000000000 data
+# Disks the watcher checks. One per line: a mount point, then an optional name used in the
+# alert. The path must be visible inside the agent's sandbox; a drive mounted under /home or
+# /srv is not (see the note in watch.sh).
 / root
