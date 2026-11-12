@@ -1,0 +1,38 @@
+[Unit]
+Description=Gmail triage: a local model sorts, Claude drafts replies, nothing is sent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=nobby-agents
+Group=nobby-agents
+Environment=NOBBY_AGENTS_CODE=/usr/local/share/nobby-agents
+Environment=NOBBY_AGENTS_STATE=/var/lib/nobby-agents
+Environment=NOBBY_AGENTS_ETC=/etc/nobby-agents
+# The model that sorts the mail, by the name your local endpoint serves it under.
+Environment=MAIL_SORT_MODEL=CHANGE-ME
+#Environment=MAIL_SORT_URL=http://localhost:8080/v1/chat/completions
+#Environment=MAIL_DRAFT_CAP=15
+# The unit gets its own runtime directory; the sandbox hides it from the agent.
+RuntimeDirectory=nobby-agents/gmail
+Environment=XDG_RUNTIME_DIR=/run/nobby-agents/gmail
+StateDirectory=nobby-agents/gmail
+# Everything this agent may see beyond the read-only system: the owner's voice file, the
+# harness's usage logs, its own state (the Gmail token is in it), and the service user's
+# Claude sign-in.
+ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
+    --ro /etc/nobby-agents/gmail \
+    --rw /var/lib/nobby-agents/harness \
+    --rw /var/lib/nobby-agents/gmail \
+    --rw /var/lib/nobby-agents/.claude \
+    --rw /var/lib/nobby-agents/.claude.json \
+    -- /usr/bin/python3 /usr/local/share/nobby-agents/gmail/triage.py
+LoadCredential=ntfy-url:/etc/nobby-agents/private/ntfy-url
+LoadCredential=gmail-address:/etc/nobby-agents/private/gmail-address
+# Optional: sender domains that are never ignored and alert louder, one per line.
+#LoadCredential=priority-domains:/etc/nobby-agents/private/priority-domains
+MemoryMax=768M
+TimeoutStartSec=1800
+Nice=5
+NoNewPrivileges=yes

@@ -1,0 +1,25 @@
+[Unit]
+Description=Watcher: machine health check, alerts on change (no model)
+
+[Service]
+Type=oneshot
+User=nobby-agents
+Group=nobby-agents
+Environment=NOBBY_AGENTS_CODE=/usr/local/share/nobby-agents
+Environment=NOBBY_AGENTS_STATE=/var/lib/nobby-agents
+Environment=NOBBY_AGENTS_ETC=/etc/nobby-agents
+# The unit gets its own runtime directory; the sandbox hides it from the agent.
+RuntimeDirectory=nobby-agents/watcher
+Environment=XDG_RUNTIME_DIR=/run/nobby-agents/watcher
+StateDirectory=nobby-agents/watcher
+# Everything this agent may see beyond the read-only system: its configuration, the harness's
+# usage logs, and its own state. Its one private item is the alert address.
+ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
+    --ro /etc/nobby-agents/watcher \
+    --ro /var/lib/nobby-agents/harness \
+    --rw /var/lib/nobby-agents/watcher \
+    -- /usr/local/share/nobby-agents/watcher/watch.sh
+LoadCredential=ntfy-url:/etc/nobby-agents/private/ntfy-url
+MemoryMax=256M
+Nice=10
+NoNewPrivileges=yes

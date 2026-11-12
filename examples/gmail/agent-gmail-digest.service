@@ -1,0 +1,25 @@
+[Unit]
+Description=Mail digest: one alert with what the triage agent logged
+
+[Service]
+Type=oneshot
+User=nobby-agents
+Group=nobby-agents
+Environment=NOBBY_AGENTS_CODE=/usr/local/share/nobby-agents
+Environment=NOBBY_AGENTS_STATE=/var/lib/nobby-agents
+Environment=NOBBY_AGENTS_ETC=/etc/nobby-agents
+#Environment=MAIL_DIGEST_SHOW_IGNORED=1
+# The unit gets its own runtime directory; the sandbox hides it from the agent.
+RuntimeDirectory=nobby-agents/gmail-digest
+Environment=XDG_RUNTIME_DIR=/run/nobby-agents/gmail-digest
+StateDirectory=nobby-agents/gmail-digest
+# A second agent reading the first one's output: it gets the triage agent's state folder
+# read-only (the decision log; not the Gmail token, which sits one level up) and writes only
+# its own folder.
+ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
+    --ro /var/lib/nobby-agents/gmail/state \
+    --rw /var/lib/nobby-agents/gmail-digest \
+    -- /usr/bin/python3 /usr/local/share/nobby-agents/gmail/digest.py
+LoadCredential=ntfy-url:/etc/nobby-agents/private/ntfy-url
+MemoryMax=128M
+NoNewPrivileges=yes

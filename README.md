@@ -16,20 +16,24 @@ uses those means and adds only what is specific to agents.
 | Model calls, with usage logs and traces | `nobby_harness.claude_call`, `nobby_harness.local_call`, `nobby_harness.otel` |
 | Where code, state and configuration live | `nobby_harness.paths` |
 | Prompts built from a shipped template and an owner's file | `nobby_harness.prompt` |
-| Installation and updates | apt (Debian packaging, in progress) |
+| Installation and updates | apt |
 
 ## Status
 
-Early. The code was split out of a working set of agents on 2026-11-10 and still carries
-assumptions from them. Removing those assumptions and adding the Debian packaging is the current
-work. The web dashboard that came with the split knew those agents by name; it was taken out of
-this repository on 2026-11-11 and would return as an add-on that agents describe themselves to.
+Early. Version 0.1.0 is what runs its author's own agents: the library, the sandbox, the probe
+and `nobby-run-agent`, packaged for Ubuntu. Ubuntu comes first; nothing in the code is meant to
+be specific to it, and ports are welcome. Agents are still described by hand-written unit
+files. A web dashboard that came with the original code knew its author's agents by name; it
+was taken out on 2026-11-11 and would return as an add-on that agents describe themselves to.
 
 ## Layout
 
 - `nobby_harness/` the Python library agents import
 - `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`
 - `bin/` commands for a person: `nobby-run-agent`
+- `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
+  and digest pair
+- `docs/` design notes; `docs/oversight.md` is a proposal, not built
 
 ## License
 
