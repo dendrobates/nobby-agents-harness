@@ -8,7 +8,8 @@
 #   - same value: silent
 #   - different value: stores it and sends an alert (both directions, so a "back to ok" alert
 #     follows every problem alert)
-#   - no previous value (the first run for that key): stores it silently, as a baseline
+#   - no previous value (the first run for that key): stores it silently, as a baseline,
+#     except "unreadable", which always alerts
 # Every run also appends one summary line to watch.log.
 #
 # Every threshold is the owner's: <etc>/watcher/config, lines of NAME=value. A check whose value
@@ -28,7 +29,12 @@ num(){ case "$1" in ''|*[!0-9]*) return 1;; esac; }
 
 change(){ # key new_value title message priority
   local old; old=$(cat "$S/$1" 2>/dev/null)
-  if [ "$old" != "$2" ]; then echo "$2" > "$S/$1"; [ -n "$old" ] && "$N" "$3" "$4" "${5:-3}"; fi; }
+  if [ "$old" != "$2" ]; then
+    echo "$2" > "$S/$1"
+    # A first value is a silent baseline, unless the check could not read its source: that is
+    # a fault in the setup and would otherwise never be seen.
+    if [ -n "$old" ] || [ "$2" = unreadable ]; then "$N" "$3" "$4" "${5:-3}"; fi
+  fi; }
 
 # 1. Memory: "low" under MEM_MIN_GB available.
 m=off; min=$(cfg MEM_MIN_GB)
@@ -50,8 +56,10 @@ if num "$max"; then
 fi
 
 # 3. Disks: "full" at DISK_MAX_PCT or more. The list is <etc>/watcher/disks, one per line: a
-#    mount point or a /dev/disk/by-uuid device, then an optional name for the alert. A device is
-#    for a drive mounted where the service user cannot look. No file means the root disk only.
+#    mount point, then an optional name for the alert. No file means the root disk only.
+#    The path must be reachable inside the sandbox. A drive mounted under /home or /srv is
+#    hidden there, and a device name does not help (the sandbox has its own /dev): give the
+#    unit a path on that drive, for example with BindReadOnlyPaths= to a folder outside /home.
 d=off; pct=$(cfg DISK_MAX_PCT)
 if num "$pct"; then
   d=ok
