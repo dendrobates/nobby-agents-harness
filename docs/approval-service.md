@@ -1,0 +1,199 @@
+# The approval service: answering from Slack
+
+Status: proposed 2026-11-14. Not decided, not built. It is the next form named in
+`approvals.md`: something that listens for the owner's answer when it does not come from a
+terminal on the machine.
+
+## What it is for
+
+The first form works and has three weak points:
+
+- The owner is told once, by one alert, and has to be at a terminal to answer.
+- Nothing reminds the owner before a request closes.
+- After a yes, the agent acts only at its next scheduled run.
+
+The service fixes the first two. The third is fixed in the agent's package, not here (see "After
+a yes").
+
+## What it is
+
+One small process, outside every agent, that does three things:
+
+1. Shows each request that waits for a person on a surface the owner can answer from.
+2. Takes the owner's answer from that surface and writes the decision file, the same file
+   `nobby-approve` writes.
+3. Keeps what it showed true: when a request is answered another way, expires or is withdrawn,
+   it says so on the surface.
+
+It decides nothing. The rules, the hash, expiry and what counts as approved stay in
+`nobby_harness.approval`, and the service calls that library. A request the service never saw is
+still answered from the terminal. If the service is stopped, nothing is approved by accident:
+silence is never consent.
+
+Surfaces are modules, one file each, the same way notification channels are. Slack is the first.
+The service does not know Slack; the Slack module does.
+
+## Why Slack, and how it reaches the machine
+
+Slack's Socket Mode lets an app receive button clicks over a WebSocket that the app opens
+outward. The machine exposes no port and needs no public address. The app needs one permission
+to post messages (`chat:write`), and one app-level token (`connections:write`) to open the
+socket. It cannot read the owner's channels.
+
+There is no Slack SDK in the Ubuntu archive. The module is a small Socket Mode client of our own
+on `python3-websocket`, which is in the archive, plus the HTTP helper the notification channels
+already use.
+
+## Who it runs as, and what it can reach
+
+- Its own system user, `nobby-approvals`. That user is a member of `nobby-approvers` and is
+  never the agents' user. So it can read every agent's requests and write decisions, and no
+  agent can read its files.
+- The Slack tokens are a private item granted to this one unit (`LoadCredential`). No agent's
+  unit is ever granted it. This is a rule, not a convenience: see "What an agent must not be
+  able to do".
+- The unit is confined by systemd: no home, a read-only system, write access only to the
+  approvals root and its own state folder, no new privileges.
+- Its own state folder, `/var/lib/nobby-agents-harness/approval-service`, holds which request
+  was posted where. Nothing else.
+
+## What the owner sees
+
+One message per request, in one channel the owner chooses for approvals:
+
+- The summary as the headline.
+- The agent, the action, its effects, and when the request closes.
+- The detail in full: the exact text the agent would act on.
+- Two buttons: Approve and Deny. Approve asks "are you sure" before it counts, so a touch in a
+  pocket does not send mail.
+
+**Buttons only when everything was shown.** A yes covers the hash of the whole request. If the
+detail does not fit in a message, the message says so, shows no buttons, and names the terminal
+command. The owner never approves text the surface did not show.
+
+After an answer the buttons are replaced by one line: who answered, how and when. The same
+happens when the request is answered from the terminal, settled by a rule, expires or is
+withdrawn. A message never offers a button that no longer does anything.
+
+## What a click does
+
+1. The click arrives with the Slack user who made it, the channel, the message, and the value
+   the button carried (the request id and its hash).
+2. The user must be on the owner's list (`[approvers]`: a Slack member id and the login it
+   stands for). Anyone else gets a refusal only they can see. The first time, that refusal
+   shows them their member id, which is how the owner learns their own.
+3. The message must be the one the service itself posted for that request, in that channel.
+   This is checked against the service's own record, not against anything in the click.
+4. The request must still be open and its hash must be the one on the button. If the agent has
+   since asked for something different, the click is refused and the message is replaced by
+   the new request.
+5. The service writes the decision through the library, by "`<login>` via slack".
+
+Deny carries no reason in this form. A reason needs a second dialog; it can follow.
+
+## Reminders
+
+One reminder per request, a set time before it closes (`remind`, default 6 hours), as a reply
+under the request's message that mentions the owner. No reminder for a request that is open for
+less than twice that time.
+
+## After a yes
+
+The agent acts at its next run. To make that soon, the agent's package ships a path unit that
+starts the agent when a file appears in its `decisions` folder. That needs no privilege, works
+for an answer from the terminal as well, and keeps the service from starting anything: the
+service never starts, stops or signals an agent.
+
+## Settings
+
+Two files, both read through `nobby_harness.config`.
+
+The private item `approval-slack`, granted only to the service:
+
+    [slack]
+    bot_token = ...
+    app_token = ...
+
+The plain file `/etc/nobby-agents/approval-service.conf`:
+
+    [slack]
+    channel = <channel id>
+    remind = 6h
+
+    [approvers]
+    <slack member id> = <login>
+
+`nobby-approve check` learns to report on the service: whether it is running, connected, and
+whether a request that waits has been shown.
+
+## What an agent must not be able to do
+
+A person answers what they are shown. So the weak point of any surface is the picture, not the
+decision file. Three rules follow, and the design depends on each.
+
+- **No agent holds the bot token.** With it an agent could change the text of a request's
+  message after it was posted, and the owner would approve one text while the decision is
+  written for another.
+- **A click counts only on a message the service posted.** Agents may post alerts to Slack
+  through webhooks. A webhook can post a message with buttons that belong to the same app, next
+  to any text. Rule 3 under "What a click does" is what makes such a button worthless.
+- **Agents get no webhook into the approvals channel.** Alerts go to other channels. The
+  approvals channel shows only what the service posted.
+
+What this form still does not prevent is in `approvals.md`: an agent can rewrite its own request
+file, and an agent that holds the means to act can act without asking. Both end only when a
+service holds the capability.
+
+## Alerts through the same workspace
+
+Separate from approvals, and optional. The existing `slack` notification channel posts through a
+webhook, and a webhook is tied to one channel. So the owner can route by priority to channels:
+one webhook for alerts that need action, one for routine reports. The app gains the
+`incoming-webhook` permission for that. Agents hold webhooks, never the bot token.
+
+When a request waits, the agent's own "Approval needed" alert still goes out on the owner's
+alert routes. It is the fallback for when the service or Slack is down.
+
+## When Slack or the connection is down
+
+- Requests stay pending and are answered from the terminal, as today.
+- The service reconnects with a growing wait and, once back, shows every request that waits and
+  was not shown.
+- A click that reached Slack but not the service is lost. The message keeps its buttons and the
+  owner clicks again.
+- If the decision cannot be written, the click is answered with the reason and nothing is
+  marked as answered.
+
+## What leaves the machine
+
+The summary and the detail of each request go to Slack and are kept there under the workspace's
+retention. For the first agent that is the text of an email the owner is about to send to
+someone outside. The owner chooses this by setting the service up; an agent cannot turn it on.
+The record of requests and decisions stays on the machine either way.
+
+## Open questions for the owner
+
+1. Deny without a reason in this form: enough?
+2. One reminder, 6 hours before closing: right?
+3. The path unit that starts the agent on an answer: wanted?
+4. Alerts to Slack through webhooks now, or approvals only first?
+5. The email text in Slack: acceptable, given what it is?
+
+## Build order, if decided
+
+Each step stops for review.
+
+1. The Socket Mode client and the Slack surface module, with tests against a stand-in for
+   Slack. No service yet.
+2. The service: showing, answering, keeping messages true, reminders. Tests with the stand-in.
+3. Packaging: the user, the unit (shipped disabled), the settings, `nobby-approve check`.
+4. First run against the real workspace with a proof request, then with the first agent.
+
+## To verify before building
+
+- The size limits of a Slack message and of one block, which decide when "everything was
+  shown" is false.
+- The exact shape of the Socket Mode envelope and its acknowledgement, from Slack's reference,
+  not from memory.
+- That updating a message and posting an "only you can see this" refusal need no permission
+  beyond `chat:write`.

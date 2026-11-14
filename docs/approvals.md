@@ -194,7 +194,7 @@ Surfaces are separate from the core, the same way notification channels are.
 - **Answering, later forms.** From the phone, or from a dashboard. Each needs something that
   listens outside the agents, which is the service described below. Which of the notification
   channels can carry an answer back, and how, has to be checked against each service before it is
-  designed.
+  designed. The first of these, answering from Slack, is proposed in `approval-service.md`.
 
 ## Where requests and decisions live
 
