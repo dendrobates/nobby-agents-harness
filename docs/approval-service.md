@@ -1,6 +1,6 @@
 # The approval service: answering from Slack
 
-Status: proposed 2026-11-14. Not decided, not built. It is the next form named in
+Status: decided by the owner 2026-11-14 (see "Decided"). Not built. It is the next form named in
 `approvals.md`: something that listens for the owner's answer when it does not come from a
 terminal on the machine.
 
@@ -171,15 +171,15 @@ retention. For the first agent that is the text of an email the owner is about t
 someone outside. The owner chooses this by setting the service up; an agent cannot turn it on.
 The record of requests and decisions stays on the machine either way.
 
-## Open questions for the owner
+## Decided, 2026-11-14
 
-1. Deny without a reason in this form: enough?
-2. One reminder, 6 hours before closing: right?
-3. The path unit that starts the agent on an answer: wanted?
-4. Alerts to Slack through webhooks now, or approvals only first?
-5. The email text in Slack: acceptable, given what it is?
+1. Deny from Slack carries no reason in this form.
+2. One reminder, 6 hours before a request closes.
+3. The agent runs at once after an answer, through a path unit in the agent's package.
+4. Approvals first. Alerts to Slack through webhooks follow once the service is proven.
+5. The message shows the full text the agent would act on.
 
-## Build order, if decided
+## Build order
 
 Each step stops for review.
 
