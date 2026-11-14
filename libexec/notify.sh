@@ -1,26 +1,34 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-# notify.sh "title" "message" [priority 1-5]
+# notify.sh "title" ["message"] [priority 1-5]
+# notify.sh --check
+# notify.sh --test [priority 1-5]
 #
-# Pushes a notification through ntfy.sh. Used by every agent that alerts.
+# Sends an alert. Used by every agent that alerts. The agent says what happened and how urgent it
+# is (3 default, 4 high, 5 urgent); the owner's settings decide which channels it goes to.
 #
-# Configuration (environment, like NOBBY_OTEL in otel.py):
-#   NOBBY_NTFY=off        send nothing and exit 0. Any of off, 0, false, no disables it.
-#   NOBBY_NTFY_URL=...    the topic URL to post to. Unset, the URL comes from the private item
-#                         "ntfy-url", granted to each alerting agent by its unit (see
-#                         nobby_harness/settings.py). The topic is a secret: anyone who knows it can
-#                         read and send, so keep it out of the repo.
-# Priority: 3 default, 4 high, 5 urgent. Output is discarded; failures are silent, except a missing
-# grant or URL, which is reported.
-case "${NOBBY_NTFY:-on}" in off|0|false|no) exit 0 ;; esac
-if [ -n "${NOBBY_NTFY_URL:-}" ]; then
-  url="$NOBBY_NTFY_URL"
-else
-  f="${CREDENTIALS_DIRECTORY:-}/ntfy-url"
-  if [ -z "${CREDENTIALS_DIRECTORY:-}" ] || [ ! -r "$f" ]; then
-    echo "notify.sh: ntfy-url not granted to this run (set NOBBY_NTFY_URL or NOBBY_NTFY=off)" >&2; exit 1
-  fi
-  url="$(cat "$f")"
-fi
-curl -s -m 20 -H "Title: $1" -H "Priority: ${3:-3}" -d "$2" "$url" >/dev/null
+# This file is only the entry point. Routing is nobby_harness/notify.py, each channel is a file in
+# nobby_harness/channels/, and the design is docs/notifications.md.
+#
+# Settings: the private item "notify", granted to each alerting agent by its unit
+#     LoadCredential=notify:/etc/nobby-agents/private/notify
+# A unit that still grants only the older item "ntfy-url" works as before: every alert goes to
+# that ntfy topic.
+#
+# --check  checks the settings and prints them with secrets masked.
+# --test   sends one labeled message through every configured channel and says how each went.
+# Run both the way an agent would see them:  nobby-run-agent NAME -- .../notify.sh --check
+#
+# Environment:
+#   NOBBY_NOTIFY=off      send nothing and exit 0. Any of off, 0, false, no. NOBBY_NTFY=off is
+#                         the older name and still works.
+#   NOBBY_NTFY_URL=...    send everything to this ntfy topic, for a run from a checkout.
+#
+# Exit status: 0 sent (or nothing routed), 1 a channel failed or the settings are wrong, 2 usage.
+# A failed send is one line on standard error: the channel, the title, the reason. Never a secret.
+# -P: do not look for modules in the agent's working directory, where a file such as email.py
+# would be picked up in place of Python's own.
+exec /usr/bin/python3 -P -c 'import sys
+from nobby_harness import notify_cli
+sys.exit(notify_cli.main(sys.argv[1:]))' "$@"

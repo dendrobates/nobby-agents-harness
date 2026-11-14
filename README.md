@@ -14,6 +14,8 @@ uses those means and adds only what is specific to agents.
 | What an agent can see | bubblewrap, through `libexec/sandbox` |
 | Logs | journald |
 | Model calls, with usage logs and traces | `nobby_harness.claude_call`, `nobby_harness.local_call`, `nobby_harness.otel` |
+| Alerts to the owner, on the channels the owner chooses | `libexec/notify.sh`, `nobby_harness.notify`, one file per channel in `nobby_harness/channels/` |
+| Settings files, one format and one loader | `nobby_harness.config` |
 | Where code, state and configuration live | `nobby_harness.paths` |
 | Prompts built from a shipped template and an owner's file | `nobby_harness.prompt` |
 | Installation and updates | apt |
@@ -33,7 +35,8 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
 - `bin/` commands for a person: `nobby-run-agent`
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
   and digest pair
-- `docs/` design notes; `docs/oversight.md` and `docs/notifications.md` are proposals, not built
+- `docs/` design notes; `docs/oversight.md` is a proposal, not built; `docs/notifications.md` is the design of the alerts
+- `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 
 ## License
 

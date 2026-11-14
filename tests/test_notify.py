@@ -23,6 +23,7 @@ def send(title, message, priority, settings):
 FAILS = "from nobby_harness.notify import Failed\nSETTINGS = {'*': 'optional'}\ndef send(t, m, p, s): raise Failed('the service said no')\n"
 CRASHES = "SETTINGS = {'*': 'optional secret'}\ndef send(t, m, p, s): raise RuntimeError('leaked ' + s['to'])\n"
 NO_CONTRACT = "SETTINGS = {}\n"
+SLOW = "import time\nSETTINGS = {}\ndef send(t, m, p, s): time.sleep(30)\n"
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -34,7 +35,7 @@ class Base(unittest.TestCase):
         for v in self.saved: os.environ.pop(v, None)
         os.environ.update(CREDENTIALS_DIRECTORY=self.cred, TEST_NOTIFY_LOG=self.sent)
         self.old = (paths.CHANNELS, paths.ETC); paths.CHANNELS, paths.ETC = self.added, os.path.join(t, 'etc')
-        for name, text in (('one', RECORDS % 'one'), ('two', RECORDS % 'two'), ('fails', FAILS), ('crashes', CRASHES), ('nocontract', NO_CONTRACT)):
+        for name, text in (('one', RECORDS % 'one'), ('two', RECORDS % 'two'), ('fails', FAILS), ('crashes', CRASHES), ('nocontract', NO_CONTRACT), ('slow', SLOW)):
             self.put(self.added, name + '.py', text)
         self.log = io.StringIO()
 
@@ -65,11 +66,11 @@ class Routing(Base):
         self.assertTrue(self.send(priority=3))
         self.assertEqual(self.delivered(), [['one', 'T', 'M', 3, {'to': 'a'}]])
 
-    def test_a_priority_with_its_own_line_fans_out_in_order(self):
+    def test_a_priority_with_its_own_line_fans_out(self):
         self.settings(self.BOTH)
         self.assertTrue(self.send(priority=4))
-        self.assertEqual([d[0] for d in self.delivered()], ['one', 'two'])
-        self.assertEqual(self.delivered()[1][4], {'to': 'b', 'note': 'n'})
+        got = {d[0]: d[4] for d in self.delivered()}
+        self.assertEqual(got, {'one': {'to': 'a'}, 'two': {'to': 'b', 'note': 'n'}})
 
     def test_an_empty_route_sends_nothing_and_is_not_a_failure(self):
         self.settings(self.BOTH)
@@ -107,6 +108,26 @@ class Failing(Base):
         self.assertFalse(self.send())
         self.assertEqual(self.log.getvalue(), 'notify: crashes: "T": RuntimeError\n')
         self.assertEqual(len(self.delivered()), 1)
+
+    def test_failures_are_reported_in_route_order(self):
+        self.settings('[routes]\ndefault = absent fails\n[absent]\n[fails]\n')
+        self.send()
+        self.assertEqual([line.split(':')[1].strip() for line in self.log.getvalue().splitlines()], ['absent', 'fails'])
+
+    def test_a_channel_that_does_not_answer_is_given_up_on_and_the_others_still_deliver(self):
+        import time
+        self.settings('[routes]\ndefault = slow one\n[slow]\n[one]\nto = a\n')
+        old, notify.LIMIT = notify.LIMIT, 0.5
+        try:
+            start = time.monotonic(); ok = self.send(); took = time.monotonic() - start
+        finally: notify.LIMIT = old
+        self.assertFalse(ok); self.assertLess(took, 5)
+        self.assertEqual(self.log.getvalue(), 'notify: slow: "T": no answer in 0.5 seconds\n')
+        self.assertEqual(len(self.delivered()), 1)
+
+    def test_the_limit_leaves_room_inside_the_30_seconds_agents_allow(self):
+        from nobby_harness import post
+        self.assertLess(post.TIMEOUT, notify.LIMIT); self.assertLess(notify.LIMIT, 30)
 
     def test_route_names_a_channel_with_no_section(self):
         self.settings('[routes]\ndefault = two one\n[one]\nto = a\n')
