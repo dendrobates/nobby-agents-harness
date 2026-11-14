@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""Approvals: an agent asks its owner before it acts. Design: docs/approvals.md.
+
+    from nobby_harness import approval
+
+    a = approval.ask('scheduler', 'send-reply', key=thread_id,
+                     effects=['reaches-outside', 'cannot-undo'],
+                     summary='Reply to the sender with three meeting times',
+                     detail=reply_text, expires='2d')
+    if a.approved:   send(reply_text); approval.withdraw('scheduler', 'send-reply', thread_id)
+    elif a.pending:  pass          # no answer yet; the next run asks again and gets this request
+    else:            give_up()     # denied, expired or withdrawn
+
+Asking does not wait. The agent files a request and ends its run; a later run asks again with the
+same key and reads the answer. The agent always asks. Whether a person is asked is the owner's
+policy, the settings called `approvals` (read through config.py):
+
+    [effects]
+    reaches-outside = ask
+
+    [standing]
+    scheduler.send-reply = approve
+
+    [limits]
+    longest = 7d
+
+Each line is `ask`, `approve` or `deny`. Two lines are settled in this order: any `deny` wins;
+otherwise the action's own [standing] line; otherwise the strictest of its effects. An effect or
+action with no line is `ask`, and so is everything when there are no settings at all.
+A person's answer to one request stands over a standing approval, so a no to this request is not
+undone by a rule that says yes in general. A `deny` in the rules stands over everything.
+
+Files, under paths.harness_state('approvals', <agent>):
+  requests/<id>.json    written by the agent. What it asked, and how policy settled it if it did.
+  decisions/<id>.json   written by a person, with nobby-approve. No agent can write here.
+A decision counts only while its hash matches the request, so an approval covers exactly what was
+shown: change the summary, the detail or the effects and the question is open again.
+
+This first form is cooperative. It organizes agents that ask; it does not stop one that acts
+without asking. See "The destination" in the design.
+"""
+import hashlib, json, os, re, time
+from . import config, notify, paths
+
+EFFECTS = ('leaves-machine', 'reaches-outside', 'cannot-undo', 'spends', 'personal-data', 'deletes')
+WORDS = ('ask', 'approve', 'deny')
+SETTINGS = 'approvals'
+_UNIT = {'m': 60, 'h': 3600, 'd': 86400}
+_now = time.time     # tests replace this
+
+class Refused(ValueError):
+    """The request cannot be filed as written: the caller has to change it."""
+
+class Result:
+    """How a request stands. state is pending, approved, denied, expired or withdrawn."""
+    def __init__(self, state, id, by=None, at=None, reason=None, rule=None):
+        self.state, self.id, self.by, self.at, self.reason, self.rule = state, id, by, at, reason, rule
+    approved = property(lambda self: self.state == 'approved')
+    pending = property(lambda self: self.state == 'pending')
+    def __repr__(self): return f'<approval {self.id} {self.state}' + (f' by {self.by}' if self.by else '') + '>'
+
+def seconds(text, what='a length of time'):
+    """'30m', '12h' or '2d' -> seconds."""
+    m = re.fullmatch(r'(\d+)([mhd])', str(text))
+    if not m or int(m.group(1)) == 0: raise Refused(f'{what} is written like 30m, 12h or 2d')
+    return int(m.group(1)) * _UNIT[m.group(2)]
+
+def request_id(agent, action, key):
+    return hashlib.sha256('\0'.join((agent, action, key)).encode()).hexdigest()[:16]
+
+def content_hash(agent, action, key, effects, summary, detail):
+    """The hash a decision has to carry. It covers everything the owner was shown."""
+    return hashlib.sha256(json.dumps([agent, action, key, sorted(effects), summary, detail]).encode()).hexdigest()
+
+def folder(agent, kind): return paths.harness_state('approvals', agent, kind)
+
+def _read(path):
+    try:
+        with open(path) as f: return json.load(f)
+    except (OSError, ValueError): return None
+
+def _write(path, record):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.new', 'w') as f: json.dump(record, f, indent=1)
+    os.replace(path + '.new', path)
+
+def policy():
+    """The owner's rules, checked -> {'effects': {...}, 'standing': {...}, 'longest': seconds or None}.
+    No settings at all is an empty policy: everything is asked. Settings that are wrong raise
+    ConfigError, so a mistake in the file stops the agent and is never read as permission."""
+    try: s = config.load(SETTINGS)
+    except config.Missing: return {'effects': {}, 'standing': {}, 'longest': None}
+    for section in s:
+        if section not in ('effects', 'standing', 'limits'): raise config.ConfigError(f'{SETTINGS}: [{section}] is not a section here')
+    effects, standing = s.get('effects', {}), s.get('standing', {})
+    for key in effects:
+        if key not in EFFECTS: raise config.ConfigError(f'{SETTINGS} [effects]: "{key}" is not an effect')
+    for section, lines in (('effects', effects), ('standing', standing)):
+        for key, word in lines.items():
+            if word not in WORDS: raise config.ConfigError(f'{SETTINGS} [{section}]: "{key}" must be ask, approve or deny')
+    for key in standing:
+        if key.count('.') != 1 or not all(key.split('.')): raise config.ConfigError(f'{SETTINGS} [standing]: "{key}" is not written <agent>.<action>')
+    limits = config.check(s.get('limits', {}), {'longest': 'optional'}, SETTINGS, 'limits')
+    try: longest = seconds(limits['longest']) if limits.get('longest') else None
+    except Refused: raise config.ConfigError(f'{SETTINGS} [limits]: "longest" is written like 30m, 12h or 2d') from None
+    return {'effects': effects, 'standing': standing, 'longest': longest}
+
+def settle(rules, agent, action, effects):
+    """What the owner's rules say about this request -> (ask, approve or deny; the line that decided)."""
+    own = f'{agent}.{action}'
+    for e in effects:
+        if rules['effects'].get(e) == 'deny': return 'deny', f'[effects] {e} = deny'
+    if own in rules['standing']: return rules['standing'][own], f'[standing] {own} = {rules["standing"][own]}'
+    for e in effects:
+        if rules['effects'].get(e, 'ask') == 'ask':
+            return 'ask', f'[effects] {e} = ask' if e in rules['effects'] else f'no rule for {e}'
+    return 'approve', 'every effect is approved: ' + ', '.join(effects)
+
+def _names(agent, action, key):
+    for what, value in (('agent', agent), ('action', action)):
+        if not isinstance(value, str) or not config.NAME.match(value) or '.' in value: raise Refused(f'the {what} is a name of a-z, 0-9, - and _')
+    if not isinstance(key, str) or not key: raise Refused('the key is text that tells this request from the others')
+
+def ask(agent, action, key, effects, summary, detail='', expires=None, priority=3):
+    """File a request, or read how the one already filed under this key stands -> Result. Never waits.
+
+    effects   what the action does, from EFFECTS. At least one.
+    summary   one line the owner can decide from.   detail   the full text to review.
+    expires   how long the question stays open, like '2d'. Required; the owner's limit may shorten it.
+    priority  1 to 5, for the alert that tells the owner an answer is wanted."""
+    _names(agent, action, key)
+    effects = list(dict.fromkeys(effects or ()))
+    if not effects: raise Refused('a request must say what the action does: give at least one effect')
+    for e in effects:
+        if e not in EFFECTS: raise Refused(f'"{e}" is not an effect ({", ".join(EFFECTS)})')
+    if not isinstance(summary, str) or not summary.strip(): raise Refused('a request needs a summary the owner can decide from')
+    if expires is None: raise Refused('a request must say how long it stays open (expires)')
+    open_for = seconds(expires, 'expires')
+    rules = policy()
+    if rules['longest']: open_for = min(open_for, rules['longest'])
+
+    id, digest, now = request_id(agent, action, key), content_hash(agent, action, key, effects, summary, detail), int(_now())
+    path = os.path.join(folder(agent, 'requests'), id + '.json')
+    req = _read(path)
+    if not req or req.get('hash') != digest:    # new, or the agent now asks for something different
+        req = {'id': id, 'agent': agent, 'action': action, 'key': key, 'effects': effects, 'summary': summary,
+               'detail': detail, 'hash': digest, 'asked_at': now, 'expires_at': now + open_for}
+        _write(path, req)
+    if req.get('withdrawn_at'): return Result('withdrawn', id, at=req['withdrawn_at'])
+
+    # The rules are read on every ask, never remembered: a standing approval the owner has taken
+    # back stops applying at once. The request keeps the last ruling only as a record.
+    word, rule = settle(rules, agent, action, effects)
+    ruling = None if word == 'ask' else {'decision': 'approved' if word == 'approve' else 'denied', 'rule': rule}
+    if ruling != ({k: req['policy'][k] for k in ('decision', 'rule')} if req.get('policy') else None):
+        if ruling: req['policy'] = {**ruling, 'at': now}
+        else: req.pop('policy', None)
+        _write(path, req)
+    if word == 'deny': return Result('denied', id, by='policy', at=req['policy']['at'], rule=rule)
+
+    d = _read(os.path.join(folder(agent, 'decisions'), id + '.json'))    # a person's answer to exactly this
+    if (d and d.get('hash') == digest and d.get('decision') in ('approved', 'denied')
+            and isinstance(d.get('at'), int) and d['at'] <= req['expires_at']):
+        return Result(d['decision'], id, by=d.get('by') or 'a person', at=d['at'], reason=d.get('reason'))
+    if word == 'approve': return Result('approved', id, by='policy', at=req['policy']['at'], rule=rule)
+    if now > req['expires_at']: return Result('expired', id, at=req['expires_at'])
+    if 'alerted' not in req:                    # tell the owner once that an answer is wanted
+        req['alerted'] = notify.send(f'Approval needed: {summary}', f'{agent} asks to {action}. See it: nobby-approve show {id}', priority)
+        _write(path, req)
+    return Result('pending', id)
+
+def withdraw(agent, action, key):
+    """Close a request that no longer matters: the action was done, or it was dropped. After this,
+    asking for the same thing under the same key answers `withdrawn`, never `approved`.
+    Returns False when there was no such request."""
+    _names(agent, action, key)
+    path = os.path.join(folder(agent, 'requests'), request_id(agent, action, key) + '.json')
+    req = _read(path)
+    if not req: return False
+    if not req.get('withdrawn_at'): req['withdrawn_at'] = int(_now()); _write(path, req)
+    return True
