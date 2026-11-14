@@ -133,13 +133,15 @@ class Load(unittest.TestCase):
         self.assertEqual(config.load('thing'), {'a': {'b': 'c'}})
 
     def test_missing_names_both_places(self):
-        with self.assertRaises(ConfigError) as e: config.load('absent')
+        with self.assertRaises(config.Missing) as e: config.load('absent')
+        self.assertIsInstance(e.exception, ConfigError)
         self.assertIn('no settings named "absent"', str(e.exception))
         self.assertIn(os.path.join(self.etc, 'absent.conf'), str(e.exception))
 
     def test_error_names_the_private_item(self):
         self.put(self.cred, 'notify', 'oops\n')
         with self.assertRaises(ConfigError) as e: config.load('notify')
+        self.assertNotIsInstance(e.exception, config.Missing)
         self.assertIn('private item "notify", line 1', str(e.exception))
 
     def test_a_name_cannot_leave_the_folder(self):

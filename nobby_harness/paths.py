@@ -11,6 +11,7 @@ checkout, set the variables.
   NOBBY_AGENTS_ETC        /etc/nobby-agents                    what the admin edits
   NOBBY_HARNESS_LIBEXEC   /usr/libexec/nobby-agents-harness    notify.sh, sandbox
   NOBBY_HARNESS_STATE     /var/lib/nobby-agents/harness        the two usage logs
+  NOBBY_HARNESS_CHANNELS  /usr/local/lib/nobby-agents-harness/channels   notification channels the owner added
 
 A path under a root is the same wherever the root is: state('mail/state') is
 /var/lib/nobby-agents/mail/state unless NOBBY_AGENTS_STATE says otherwise.
@@ -24,6 +25,7 @@ CODE = _root('NOBBY_AGENTS_CODE', '/usr/share/nobby-agents')
 STATE = _root('NOBBY_AGENTS_STATE', '/var/lib/nobby-agents')
 ETC = _root('NOBBY_AGENTS_ETC', '/etc/nobby-agents')
 LIBEXEC = _root('NOBBY_HARNESS_LIBEXEC', '/usr/libexec/nobby-agents-harness')
+CHANNELS = _root('NOBBY_HARNESS_CHANNELS', '/usr/local/lib/nobby-agents-harness/channels')
 
 def code(*p): return os.path.join(CODE, *p)
 def state(*p): return os.path.join(STATE, *p)
