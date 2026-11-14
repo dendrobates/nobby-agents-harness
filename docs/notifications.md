@@ -1,7 +1,7 @@
 # Notifications: how an agent's alert reaches a person
 
-Status: a design proposal, first drafted 2026-11-14. Nothing here is built. Today `notify.sh`
-sends every alert to one ntfy topic.
+Status: a design proposal, first drafted 2026-11-14 and revised the same day to make it modular.
+Nothing here is built. Today `notify.sh` sends every alert to one ntfy topic.
 
 ## The problem
 
@@ -9,7 +9,10 @@ An alert that arrives and does not get the owner's attention is a failed alert. 
 attention differs by person, by phone and by how urgent the alert is. One hard-wired channel
 cannot be right for everyone, and changing it today means changing code.
 
-## The rule
+Notifications are also the first of several things the harness will make configurable. How this
+one is built sets the pattern for the rest.
+
+## The rules
 
 The harness supplies mechanism. The user supplies policy.
 
@@ -17,21 +20,53 @@ The harness supplies mechanism. The user supplies policy.
 - The user decides which channels each level of urgency goes to, in one file.
 - No channel is on until the user's file turns it on.
 
-## What does not change
+The harness is modular and easy to extend.
 
-The interface agents already use:
+- The core knows nothing about any specific channel or service.
+- Each module has one job and one documented entry point.
+- Adding an option never requires a change to an agent or a unit.
+- Adding a channel means adding a file, not editing the core.
+
+## Three parts
+
+| Part | What it is | Who changes it |
+|---|---|---|
+| Interface | `notify.sh "title" "message" [priority 1-5]` | nobody; agents already use it |
+| Settings | one file: routes, and a section per channel | the user |
+| Channels | one small file per channel, found by name | whoever adds a channel |
+
+The parts meet at two fixed points: the settings loader, shared by the whole harness, and the
+channel contract. Both are described below. Neither is specific to notifications.
+
+## Interface
 
     notify.sh "title" "message" [priority 1-5]
 
-Priority 3 is the default, 4 is high, 5 is urgent. Existing agents need no change.
+Priority 3 is the default, 4 is high, 5 is urgent. Existing agents need no change. `notify.sh`
+becomes a thin entry point; the work moves into the library (`nobby_harness.notify`), Python
+standard library only, like the rest of the harness.
 
-## The settings file
+## Settings
+
+### The shared loader
+
+A new module, `nobby_harness.config`, reads every settings file the harness has, now and later:
+
+- One format for all of them: sections of `key = value` lines.
+- Each module that takes settings declares what it accepts: its sections, its keys, and which are
+  required. The loader checks a file against that declaration and reports the file, section and
+  key of anything wrong. An unknown key is an error, not ignored.
+- A module asks for its settings by name (`config.load('notify')`) and never opens a file itself.
+  Where a file lives, and whether it is private, is the loader's business.
+
+The next configurable thing declares its settings and calls the loader. It adds no parsing code,
+no new file format and no new error style.
+
+### The notifications file
 
 One private item named `notify`, a root-only file like every other private item:
 
     /etc/nobby-agents/private/notify
-
-It holds the routes and each channel's own settings:
 
     [routes]
     default = ntfy
@@ -51,8 +86,10 @@ It holds the routes and each channel's own settings:
 
 - `[routes]` maps a priority to a list of channels. A priority with no line of its own uses
   `default`. A route may be empty, which sends nothing at that priority.
-- A channel section exists only for a channel the user uses. A route that names a channel with no
-  section is a configuration error, reported on every send.
+- Every other section is a channel's own settings, named after the channel. The core passes the
+  section to that channel and does not read it.
+- A route that names a channel with no section, or no installed channel file, is a configuration
+  error, reported on every send.
 - Routing is by priority only. Routing by agent is left out on purpose and can be added later as
   `[routes.<agent>]` without changing this format.
 
@@ -71,7 +108,32 @@ The cost: routes are not secret, and they sit in a file only root can read. That
 
 ## Channels
 
-Each channel is a small function: take title, message and priority, make one HTTPS request.
+### The contract
+
+A channel is one Python file named after the channel, with two things in it:
+
+    SETTINGS = {'url': 'required'}
+
+    def send(title, message, priority, settings):
+        ...
+
+- `SETTINGS` declares the keys the channel accepts. The shared loader uses it to check the
+  channel's section. This is the same declaration every configurable module makes.
+- `send` delivers one alert. `priority` is the harness's 1 to 5; the channel maps it to whatever
+  its service uses. It returns on success and raises with a plain reason on failure. It never
+  prints or raises a secret.
+
+The core finds a channel by looking for a file with the route's name. It imports nothing else and
+has no list of known channels.
+
+### Where channel files live
+
+- Shipped with the harness: inside the library, `nobby_harness/channels/`.
+- Added by another package or by the user: one further directory the harness owns and searches.
+  This matches the direction already set for third-party agents, which drop their definition into
+  a directory the harness owns. The exact path is an open question below.
+
+### The first three
 
 | Channel | Sends to | Priority becomes |
 |---|---|---|
@@ -79,12 +141,11 @@ Each channel is a small function: take title, message and priority, make one HTT
 | `slack` | a Slack incoming webhook | no native priority; the level is shown in the message text |
 | `pushover` | the Pushover message API | Pushover's -2 to 2; at `emergency_from` and above, its emergency level, which repeats until acknowledged |
 
-Pushover's emergency level needs a retry interval and an expiry. Both get settings with no
+Pushover's emergency level needs a retry interval and an expiry. Both are settings with no
 built-in value: the user must set them to use `emergency_from`. The exact API fields are to be
 checked against Pushover's documentation before any code is written.
 
-A new channel is one more function and one more section name. Email and a plain webhook are the
-likely next two.
+Email and a plain webhook are the likely next two. Each is one more file.
 
 ## Behavior
 
@@ -103,10 +164,12 @@ likely next two.
 
 Run through `nobby-run-agent`, so they see exactly what an agent sees:
 
-    notify.sh --check    parse the file, print the routes and channel names, secrets masked
+    notify.sh --check    check the file, print the routes and channel names, secrets masked
     notify.sh --test     send one labeled test message to every configured channel
 
-`--test` reports each channel's result. It is the answer to "would an alert reach me right now".
+`--check` is the shared loader's check, pointed at this file. Every later settings file gets the
+same check without new code. `--test` reports each channel's result. It is the answer to "would
+an alert reach me right now".
 
 ## Compatibility
 
@@ -128,14 +191,19 @@ An agent that can read the ntfy topic can read every alert sent to it.
 The stronger design is a small notifier service that owns the secrets. Agents write an alert to a
 spool they can only append to, and the service delivers it. Agents then hold no channel secret,
 delivery can be retried when the network is down, and one place records every alert sent. It is a
-larger change: a new service and a spool with its own permissions. This proposal does not block it.
-The agent interface and the settings file stay the same; only who reads the file changes.
+larger change: a new service and a spool with its own permissions.
+
+Because the parts are separate, this proposal does not block it. The interface, the settings file
+and the channel files all stay the same. Only the caller of `send` moves, from the agent's
+process to the service.
 
 ## Open questions
 
 1. One private file for routes and secrets, as proposed, or routes in a readable file with a
    one-time edit of every unit to show it in the sandbox?
-2. Should Slack mention the channel (`@here`) from some priority up, as a setting?
-3. Is "any channel failed" the right meaning for exit status 1, or should it be "every channel
+2. Where do added channel files live: a directory under `/usr/local`, under `/etc/nobby-agents`,
+   or both? A file there is code that runs inside every alerting agent's sandbox.
+3. Should Slack mention the channel (`@here`) from some priority up, as a setting?
+4. Is "any channel failed" the right meaning for exit status 1, or should it be "every channel
    failed"?
-4. Build the notifier service first and skip the in-agent step?
+5. Build the notifier service first and skip the in-agent step?
