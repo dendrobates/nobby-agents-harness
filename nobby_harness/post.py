@@ -7,6 +7,7 @@
 
 post() returns when the service answered with success. Otherwise it raises notify.Failed with a
 short reason that never contains the URL, since for most channels the URL is the secret.
+read() is the same call for a service whose answer has to be read: it returns the answer's bytes.
 """
 import urllib.error, urllib.request
 from .notify import Failed
@@ -19,10 +20,14 @@ def header(text):
     return ' '.join(str(text).splitlines()).encode('utf-8').decode('latin-1')
 
 def post(url, body, headers=None, timeout=TIMEOUT):
+    read(url, body, headers, timeout)
+
+def read(url, body, headers=None, timeout=TIMEOUT, limit=1 << 20):
+    """POST and return what the service answered, up to `limit` bytes."""
     if not str(url).lower().startswith(('https://', 'http://')): raise Failed('its URL is not an http or https address')
     try:
         request = urllib.request.Request(url, data=body, method='POST', headers={'User-Agent': AGENT, **(headers or {})})
-        with urllib.request.urlopen(request, timeout=timeout) as answer: answer.read()
+        with urllib.request.urlopen(request, timeout=timeout) as answer: return answer.read(limit)
     except urllib.error.HTTPError as e:
         e.close()
         raise Failed(f'the service answered HTTP {e.code}') from None

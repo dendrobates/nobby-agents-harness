@@ -189,11 +189,19 @@ Each step stops for review.
 3. Packaging: the user, the unit (shipped disabled), the settings, `nobby-approve check`.
 4. First run against the real workspace with a proof request, then with the first agent.
 
-## To verify before building
+## Checked against Slack's reference, 2026-11-14
 
-- The size limits of a Slack message and of one block, which decide when "everything was
-  shown" is false.
-- The exact shape of the Socket Mode envelope and its acknowledgement, from Slack's reference,
-  not from memory.
-- That updating a message and posting an "only you can see this" refusal need no permission
-  beyond `chat:write`.
+- A message holds at most 50 blocks, the text of one section block at most 3,000 characters, a
+  button's value at most 2,000. The limit on a whole message was not found, so a message with
+  buttons shows at most 12,000 characters of detail; a longer request is answered from the
+  terminal.
+- The socket: `apps.connections.open` with the app-level token gives a `wss` address. Slack
+  says `hello`, then sends envelopes with an `envelope_id`, each acknowledged by sending that
+  id back. A `disconnect` message with the reason `refresh_requested` or `warning` means
+  connect again; `link_disabled` means Socket Mode was turned off for the app.
+- A click is a `block_actions` payload: who clicked, the container (channel and message), the
+  button's `action_id` and `value`, and a `response_url`.
+- `chat:write` covers posting, updating a message and the "only you can see this" reply.
+
+Not checked until the first real run: that Slack accepts our messages exactly as built, and the
+reply only the clicker sees.
