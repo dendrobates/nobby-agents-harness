@@ -196,6 +196,39 @@ class Checking(Cli):
         self.assertIn(f'{approval.folder("scheduler", "decisions")} can be written by an agent', text)
         self.assertEqual(text.count(f'{paths.APPROVALS} can be written'), 1, 'the root is reported once, not once per agent')
 
+class ServiceStatus(Cli):
+    def setUp(self):
+        super().setUp()
+        self.old_env = os.environ.get('NOBBY_HARNESS_APPROVAL_SERVICE'); os.environ['NOBBY_HARNESS_APPROVAL_SERVICE'] = os.path.join(self.tmp.name, 'service')
+        os.makedirs(paths.approval_service())
+    def tearDown(self):
+        os.environ.pop('NOBBY_HARNESS_APPROVAL_SERVICE', None)
+        if self.old_env is not None: os.environ['NOBBY_HARNESS_APPROVAL_SERVICE'] = self.old_env
+        super().tearDown()
+    def setup_service(self, **status):
+        import json
+        with open(os.path.join(paths.ETC, 'approval-service.conf'), 'w') as f: f.write('[slack]\nchannel = C1\n')
+        if status:
+            with open(paths.approval_service('status.json'), 'w') as f: json.dump({'pid': 1, 'at': self.now, 'connected': True, 'surface': 'slack', 'shown': 0, **status}, f)
+
+    def test_no_service_set_up_is_not_a_fault(self):
+        self.assertEqual(self.run_cli('check'), 0); self.assertIn('the approval service is not set up; answers come from this command', self.out.getvalue())
+
+    def test_running_and_connected(self):
+        self.ask(); self.setup_service(shown=1)
+        self.assertEqual(self.run_cli('check'), 0); self.assertIn('running and connected to slack; 1 request(s) shown', self.out.getvalue())
+
+    def test_set_up_but_no_sign_of_life(self):
+        self.setup_service(); self.assertEqual(self.run_cli('check'), 1); self.assertIn('set up but not running', self.out.getvalue())
+        self.setup_service(at=self.now - 151); self.assertEqual(self.run_cli('check'), 1); self.assertIn('set up but not running', self.out.getvalue())
+
+    def test_running_but_not_connected(self):
+        self.setup_service(connected=False); self.assertEqual(self.run_cli('check'), 1); self.assertIn('running but not connected to slack', self.out.getvalue())
+
+    def test_a_waiting_request_that_was_not_shown(self):
+        self.ask(); self.ask(key='thread-2'); self.setup_service(shown=1)
+        self.assertEqual(self.run_cli('check'), 1); self.assertIn('1 waiting request(s) not shown on slack yet', self.out.getvalue())
+
 class Script(Cli):
     def test_the_command_itself_runs_and_is_executable(self):
         sh = os.path.join(HERE, '..', 'bin', 'nobby-approve')

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# The approval service. Installed, never enabled or started by the package: the owner sets it up
+# (docs/approval-service.md) and enables it.
+[Unit]
+Description=Approval service: shows agents' requests to the owner and records the answers
+Documentation=man:nobby-approve(1)
+After=network-online.target
+Wants=network-online.target
+# Without the owner's settings there is nothing to do, and that is not a failure.
+ConditionPathExists=/etc/nobby-agents/approval-service.conf
+
+[Service]
+Type=simple
+# Its own user: a member of nobby-approvers, so it may write decisions, and never the agents'
+# user, so no agent can read what this service holds.
+User=nobby-approvals
+Group=nobby-approvals
+SupplementaryGroups=nobby-approvers
+ExecStart=/usr/libexec/nobby-agents-harness/approval-service
+# The surface's secrets. No agent's unit is ever granted this item. For a surface other than
+# Slack, a drop-in replaces this line.
+LoadCredential=approval-slack:/etc/nobby-agents/private/approval-slack
+Restart=on-failure
+RestartSec=30
+# Exit status 2 is "the settings are wrong": starting again would not help.
+RestartPreventExitStatus=2
+# What it may touch: the requests and decisions, and its own record of what it showed.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nobby-agents-harness/approvals /var/lib/nobby-agents-harness/approval-service
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0022
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

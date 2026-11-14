@@ -13,12 +13,14 @@ The rules for what counts are in approval.py; this file reads arguments and prin
 ID is the id from list, or the start of it. Answering needs root or membership of the group
 nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
-import grp, os, pwd, subprocess, sys, time
+import grp, json, os, pwd, subprocess, sys, time
 from . import approval, config, paths
 
 USAGE = __doc__.split('\n\n')[1]
 GROUP, SERVICE_USER = 'nobby-approvers', 'nobby-agents'
 RULES = 'approvals.conf'
+SERVICE_CONF = 'approval-service.conf'
+STALE = 150        # seconds without a sign of life before the approval service counts as not running
 HEADER = """# The owner's rules for what agents may do without asking. Not a secret: no values belong here
 # that should be hidden. Agents read it; only root writes it.
 # An effect or an action with no line is "ask". Words: ask, approve, deny.
@@ -161,6 +163,21 @@ def check(out):
     if there:
         if all(os.access(p, os.W_OK) for p in there): ok(f'{who()} can answer')
         else: bad(f'{who()} cannot answer: not root and not in {GROUP} (sudo adduser {who()} {GROUP}, then log in again)')
+    # The approval service, when the owner has set one up. Without it answers come from here.
+    if not os.path.exists(paths.etc(SERVICE_CONF)): ok('the approval service is not set up; answers come from this command')
+    else:
+        try:
+            with open(paths.approval_service('status.json')) as f: status = json.load(f)
+        except PermissionError: status = 'hidden'
+        except (OSError, ValueError): status = None
+        if status == 'hidden': ok(f'the approval service is set up; {who()} may not read its status')
+        elif not isinstance(status, dict) or approval._now() - status.get('at', 0) > STALE:
+            bad('the approval service is set up but not running (systemctl status nobby-approval-service)')
+        elif not status.get('connected'): bad(f'the approval service is running but not connected to {status.get("surface", "its surface")}')
+        else:
+            waiting = sum(1 for r in approval.all_requests() if approval.stands(r).pending)
+            if waiting > status.get('shown', 0): bad(f'{waiting - status.get("shown", 0)} waiting request(s) not shown on {status.get("surface")} yet')
+            else: ok(f'the approval service is running and connected to {status.get("surface")}; {status.get("shown", 0)} request(s) shown')
     print('nothing wrong found' if not wrong else f'{len(wrong)} thing(s) wrong', file=out)
     return not wrong
 

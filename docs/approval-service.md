@@ -104,6 +104,9 @@ starts the agent when a file appears in its `decisions` folder. That needs no pr
 for an answer from the terminal as well, and keeps the service from starting anything: the
 service never starts, stops or signals an agent.
 
+If the agent is already running when the answer lands, nothing is started, and the agent's next
+scheduled run picks the answer up.
+
 ## Settings
 
 Two files, both read through `nobby_harness.config`.
@@ -128,8 +131,12 @@ The plain file `/etc/nobby-agents/approval-service.conf`:
 The tokens are accepted only as a private item. The same lines in a plain file are refused.
 `remind` may be left out (6 hours) or set to `off`.
 
-`nobby-approve check` learns to report on the service: whether it is running, connected, and
+`nobby-approve check` reports on the service: whether it is set up, running and connected, and
 whether a request that waits has been shown.
+
+The service is `nobby-approval-service.service`, installed and never enabled by the package. It
+runs as the user `nobby-approvals`. Its state folder is readable by `nobby-approvers` so that
+`check` can read its status; the record of what it showed is readable by the service alone.
 
 ## What an agent must not be able to do
 
