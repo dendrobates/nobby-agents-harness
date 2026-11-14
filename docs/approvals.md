@@ -1,6 +1,7 @@
 # Approvals: an agent asks its owner before it acts
 
-Status: a design proposal, first drafted 2026-11-14. Nothing here is built.
+Status: a design proposal, first drafted 2026-11-14 and revised the same day so that a rule can
+be stated about what an action does, not only about which agent does it. Nothing here is built.
 
 ## The problem
 
@@ -34,14 +35,25 @@ The harness supplies mechanism. The user supplies policy.
 - **Silence is never consent.** A request nobody answers ends as not approved.
 - **An approval covers exactly what was shown.** If the agent changes what it is asking for, the
   earlier answer no longer applies.
+- **A rule is about what an action does, not about who does it.** "Nothing reaches an outside
+  party without a person's yes" is a rule an owner can state once. It should hold for every agent
+  that exists and every agent added later, without the owner knowing their names.
+- **The platform honors the rule.** Where a rule matters, keeping it must not depend on each
+  agent's author remembering to ask. The first form below does depend on that, and is a step
+  toward one that does not.
 
 ## What an approval is not
 
 - **Not a notification.** An alert tells the owner something. An approval asks and waits for an
   answer. An approval request uses the notification service to reach the owner.
-- **Not containment.** In its first form this service is cooperative: it organizes agents that
-  ask. It does not stop an agent that acts without asking. What an agent is able to do is set by
-  its grants. The later direction below closes that gap.
+- **Not containment, yet.** In its first form this service is cooperative: it organizes agents
+  that ask. It does not stop an agent that acts without asking. What an agent is able to do is
+  set by its grants. The destination below closes that gap.
+- **Not a policy language.** The settings here are a short list of rules with no conditions and
+  no logic, and they stay that way. A richer statement of what an owner or an organization
+  intends belongs to a language made for that. This service is something such a language can be
+  carried out on: its settings are what a statement of intent would be turned into, not where a
+  person states it.
 
 ## The interface
 
@@ -50,14 +62,16 @@ wait. The agent files a request and ends its run. A later run reads the answer.
 
     from nobby_harness import approval
 
-    a = approval.ask('send-reply', key=thread_id,
+    a = approval.ask('send-reply', key=thread_id, effects=['reaches-outside', 'cannot-undo'],
                      summary='Reply to the sender with three meeting times',
                      detail=reply_text, expires='2d')
     if a.approved:   send(reply_text)
     elif a.pending:  pass        # nothing yet; the next run asks again and gets the same request
     else:            give_up()   # denied or expired
 
-- `action` (here `send-reply`) names the kind of thing being asked. Policy is written against it.
+- `action` (here `send-reply`) names the kind of thing being asked.
+- `effects` says what the action does, in words from a short fixed list (next section). Rules are
+  written against these.
 - `key` identifies this one request among the agent's requests of that kind. Asking again with
   the same key returns the same request, so an agent that runs every ten minutes does not ask
   every ten minutes.
@@ -69,24 +83,68 @@ wait. The agent files a request and ends its run. A later run reads the answer.
 
 There is one more call, `approval.withdraw(action, key)`, for a request that no longer matters.
 
+## Effects: what an action does
+
+An effect is a plain fact about an action that an owner would care about before saying yes. The
+list is short and fixed by the harness, so that the same word means the same thing in every
+agent:
+
+| Effect | The action |
+|---|---|
+| `leaves-machine` | sends data off this machine |
+| `reaches-outside` | puts something in front of a person or system outside the owner's own |
+| `cannot-undo` | cannot be taken back once done |
+| `spends` | costs money |
+| `personal-data` | reads or sends data about a person |
+| `deletes` | removes something |
+
+- An action may have several effects. A request with none is refused: an agent that asks must say
+  what it is asking to do.
+- The list grows only by adding a word with a definition. A word is never redefined.
+- Where an action's effects are declared is the same question as where its grants are declared.
+  The harness plans a manifest per agent that names what the agent is granted and never how the
+  grant is enforced. An agent's actions and their effects belong in that manifest, and until it
+  exists they are stated in the call, as above.
+- Effects are how wider rules attach later. A rule about a region or a regulation is a rule about
+  an effect with more detail ("personal data leaving this region"), which the list can carry
+  without changing how agents ask.
+
 ## Policy
 
 One settings file, read through the shared loader (`nobby_harness.config`), named `approvals`.
 
+    [effects]
+    reaches-outside = ask
+    spends = ask
+    deletes = ask
+
     [standing]
-    mail-drafts.send-reply = ask
     scheduler.send-reply = approve
-    scheduler.cancel-meeting = ask
 
     [limits]
     longest = 7d
 
-- `[standing]` maps `<agent>.<action>` to `ask`, `approve` or `deny`. `approve` is a standing
-  approval: the agent's request is answered at once and recorded as approved by policy. `deny`
-  switches an action off without touching the agent.
-- An action with no line is `ask`. Nothing is approved until the owner's file says so.
-- A standing approval is the general form of the on/off file one agent has today. It is per
-  agent and per action, it is in one place, and removing the line takes it back.
+- `[effects]` maps an effect to `ask`, `approve` or `deny`. This is where an owner states a rule
+  once for every agent: anything that reaches an outside party needs a yes.
+- `[standing]` maps `<agent>.<action>` to the same three words. It is the exception for one
+  agent's one action: a standing approval, or a switch that turns an action off without touching
+  the agent. It is the general form of the on/off file one agent has today.
+- When more than one line applies, they are settled in this order:
+  1. Any `deny` that applies, on an effect or on the action, wins. A standing approval never
+     overrides a `deny` on an effect.
+  2. Otherwise the action's own `[standing]` line decides, if it has one. This is how the example
+     above works: reaching an outside party needs a yes, except for the one action the owner has
+     chosen to trust.
+  3. Otherwise the strictest of the action's effects decides: `ask` before `approve`.
+- An effect or an action with no line is `ask`. Nothing is approved until the owner's file says
+  so.
+- There are no conditions. A line never says "approve when the amount is under" or "ask outside
+  working hours". If a rule needs that, the request is `ask` and a person decides.
+
+A person can write this file by hand, and for one owner with a few agents that is enough. It is
+also deliberately the kind of file a tool can write. A declaration of intent, in a language made
+for stating it, would be turned into these lines for this platform, as it would be turned into
+something else for another.
 
 ## How the owner sees and answers
 
@@ -115,8 +173,8 @@ No new process is needed for the first form. It is files and permissions.
   `harness/approvals/<agent>/requests/`.
 - A decision is a file in `harness/approvals/<agent>/decisions/`, owned by root. No agent can
   write there, inside its sandbox or outside it.
-- A decision names the request and carries a hash of the request's action, key, summary and
-  detail. The library accepts a decision only when the hash matches what the agent is asking
+- A decision names the request and carries a hash of the request's action, key, effects, summary
+  and detail. The library accepts a decision only when the hash matches what the agent is asking
   now. That is what makes an approval cover exactly what was shown.
 - Requests and decisions are kept after they are settled. They are the record of what was asked,
   what was answered and when.
@@ -127,28 +185,32 @@ requests. It cannot write them. Separating what agents can read belongs to the c
 ## Telemetry and the record
 
 Each request and each decision is an event in the same telemetry as model calls: the agent, the
-action, the outcome, how long the answer took, and whether a person or policy gave it. The
+action, its effects, the rule that applied, the outcome, how long the answer took, and whether a person or policy gave it. The
 summary and detail stay on the machine unless the owner's policy says otherwise, as with every
 other content field (see `oversight.md`).
 
 "How often does this agent ask, how often is it refused, how long do I take to answer" then needs
 no extra code. It is also the evidence for when to grant a standing approval.
 
-## A later direction: a service that holds the capability
+## The destination: a service that holds the capability
 
-Two things are missing from the first form.
+The first form is a step. Two things are missing from it, and the second is the one that matters.
 
 - **Answers from anywhere.** Something has to listen for the owner's answer when it does not come
   from a terminal on the machine. That is a small approval service running outside the agents.
-  It takes answers from a surface and writes the decision files. Agents and the interface do not
-  change.
-- **Enforcement.** Today an agent that holds the means to act can act without asking. The
-  stronger design gives the capability to a service, not to the agent: the agent asks the service
-  to send the message, and the service sends it only with an approval on record. That is the same
-  shape as the model broker already planned. It turns approval from a convention into a control.
+  It takes answers from a surface and writes the decision files.
+- **Enforcement.** In the first form an agent that holds the means to act can act without asking,
+  and an agent can understate its effects. A rule that depends on every author's care is a
+  convention. For the platform to honor a rule, the capability has to sit with a service and not
+  with the agent: the agent asks the service to send the message, the service knows that sending
+  reaches outside, applies the owner's rule and sends only with a decision on record. The agent
+  no longer declares the effect; the service that performs the action does. That is the same
+  shape as the model broker already planned.
 
-The first form is built so that both can follow without changing an agent: the agent already
-only asks and reads an answer.
+The first form is built so that this can follow without rewriting an agent: the agent already
+only asks and reads an answer. Each capability that moves into a service (sending mail, writing
+to a calendar, spending) is one more action whose rule is then enforced and not merely asked
+about.
 
 ## Left out, on purpose
 
@@ -161,10 +223,14 @@ only asks and reads an answer.
 
 1. Is answering from a terminal on the machine enough for a first version, or is an answer from
    the phone the point, so the service comes first?
-2. Standing approvals in the owner's settings, as proposed: is `<agent>.<action>` the right grain?
+2. Rules by effect with per-agent exceptions, as proposed. Is the list of six effects the right
+   starting list, and is the order for settling two lines right (a `deny` always wins, then the
+   action's own line, then its strictest effect)?
 3. A request nobody answers ends as not approved, always. Should the owner be able to set
    otherwise for an action? The proposal says no.
 4. Who may answer: root only, or the owner's own login without sudo?
 5. Which existing agent is the first user: the one that drafts and never sends, or the one with
    the on/off file?
 6. Yes or no only, as proposed, or a short list of choices the agent supplies?
+7. Which capability moves into a service first, so that its rule is enforced: sending mail is the
+   one the author's agents use most.
