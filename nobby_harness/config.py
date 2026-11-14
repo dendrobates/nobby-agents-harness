@@ -45,6 +45,9 @@ WORDS = {'required', 'optional', 'secret'}
 class ConfigError(Exception):
     """Something is wrong with a settings file or with a module's declaration."""
 
+class Missing(ConfigError):
+    """There are no settings by that name. A caller with a fallback catches this one."""
+
 def parse(text, source):
     """Text in the format above -> {section: {key: value}}. `source` names the file in errors."""
     out, section = {}, None
@@ -101,4 +104,4 @@ def load(name):
             with open(path) as f: return parse(f.read(), source)
         except FileNotFoundError: continue
         except OSError as e: raise ConfigError(f'{source}: cannot be read ({e.strerror})')
-    raise ConfigError(f'no settings named "{name}": not granted to this run as a private item, and no {plain}')
+    raise Missing(f'no settings named "{name}": not granted to this run as a private item, and no {plain}')
