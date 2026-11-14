@@ -1,8 +1,8 @@
 # Notifications: how an agent's alert reaches a person
 
 Status: a design proposal, first drafted 2026-11-14 and revised the same day to make it modular.
-Its open questions were decided that day (see "Decided" at the end). Being built in steps on the
-`notifications` branch; until that is merged, `notify.sh` sends every alert to one ntfy topic.
+Its open questions were decided that day (see "Decided" at the end), and it was built that day:
+`nobby_harness/config.py`, `notify.py`, `notify_cli.py`, `post.py`, `channels/` and `libexec/notify.sh`.
 
 ## The problem
 

@@ -44,16 +44,18 @@ only that behaves as it always did: every alert to that ntfy topic.
 Switches (environment): NOBBY_NOTIFY=off sends nothing (NOBBY_NTFY=off is the older name);
 NOBBY_NTFY_URL=... sends everything to that ntfy topic, for a run from a checkout.
 """
-import importlib.util, os, sys
+import importlib.util, os, sys, threading, time
 from . import config, paths
 
 ROUTES = ('default', '1', '2', '3', '4', '5')
 SHIPPED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'channels')
+LIMIT = 25   # seconds for all channels together. Agents allow notify.sh 30 before giving up on it.
 
 class Failed(Exception):
     """A channel did not deliver. The text is a plain reason, safe to record."""
 
-def _off():
+def off():
+    """True when the environment switches notifications off."""
     return any(os.environ.get(v, 'on').lower() in ('off', '0', 'false', 'no') for v in ('NOBBY_NOTIFY', 'NOBBY_NTFY'))
 
 def _ntfy_only(url):
@@ -94,20 +96,29 @@ def channel(name):
         return module
     raise Failed('no channel file by that name is installed')
 
-def _deliver(name, title, message, priority, all_settings, source):
-    if name not in all_settings: raise config.ConfigError(f'{source}: no [{name}] section')
-    module = channel(name)
-    module.send(title, message, priority, config.check(all_settings[name], module.SETTINGS, source, name))
+def deliver(name, title, message, priority, all_settings, source):
+    """Hand one alert to one channel. Returns None when it was accepted, else the reason as text
+    that is safe to record."""
+    try:
+        if name not in all_settings: raise config.ConfigError(f'{source}: no [{name}] section')
+        module = channel(name)
+        module.send(title, message, priority, config.check(all_settings[name], module.SETTINGS, source, name))
+    except (Failed, config.ConfigError) as e:
+        return str(e)
+    except Exception as e:
+        return type(e).__name__
 
 def send(title, message, priority=3, log=None):
     """Send one alert to every channel on its route -> True when none failed.
 
-    One channel failing does not stop the others. Each failure is one line on `log` (standard
-    error unless given): the channel, the title and the reason. Never raises."""
+    The channels are called at the same time, so the whole send takes as long as the slowest one
+    and never more than LIMIT. One channel failing does not stop the others. Each failure is one
+    line on `log` (standard error unless given): the channel, the title and the reason.
+    Never raises."""
     log = log or sys.stderr
     def say(what): print(f'notify: {what}', file=log)
     try:
-        if _off(): return True
+        if off(): return True
         if str(priority) not in ROUTES[1:]:
             say(f'"{title}": priority is not 1 to 5, sent as 3'); priority = 3
         priority = int(priority)
@@ -116,12 +127,13 @@ def send(title, message, priority=3, log=None):
         names = route(all_settings['routes'], priority, source)
     except config.ConfigError as e:
         say(f'"{title}" was not sent: {e}'); return False
-    ok = True
-    for name in names:
-        try:
-            _deliver(name, title, message, priority, all_settings, source)
-        except (Failed, config.ConfigError) as e:
-            ok = False; say(f'{name}: "{title}": {e}')
-        except Exception as e:
-            ok = False; say(f'{name}: "{title}": {type(e).__name__}')
-    return ok
+    done = {}
+    def one(name): done[name] = deliver(name, title, message, priority, all_settings, source)
+    threads = [threading.Thread(target=one, args=(name,), daemon=True) for name in names]
+    for t in threads: t.start()
+    end = time.monotonic() + LIMIT
+    for t in threads: t.join(max(0, end - time.monotonic()))
+    failed = {name: done.get(name, f'no answer in {LIMIT} seconds') for name in names}
+    for name, why in failed.items():
+        if why: say(f'{name}: "{title}": {why}')
+    return not any(failed.values())
