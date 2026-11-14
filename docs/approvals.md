@@ -67,9 +67,10 @@ wait. The agent files a request and ends its run. A later run reads the answer.
                      effects=['reaches-outside', 'cannot-undo'],
                      summary='Reply to the sender with three meeting times',
                      detail=reply_text, expires='2d')
-    if a.approved:   send(reply_text)
+    if a.approved:
+        if approval.take('scheduler', 'send-reply', thread_id): send(reply_text)
     elif a.pending:  pass        # nothing yet; the next run asks again and gets the same request
-    else:            give_up()   # denied or expired
+    else:            give_up()   # denied, expired, withdrawn or already used
 
 - The first argument is the agent's own name, as with the model calls. An agent can file a
   request only in its own folder, so the name it gives has to be its own.
@@ -85,9 +86,14 @@ wait. The agent files a request and ends its run. A later run reads the answer.
 - The result is one of: pending, approved, denied, expired. With it come when it was decided and,
   for an approval by policy, that no person was asked.
 
-There is one more call, `approval.withdraw(agent, action, key)`, for a request that no longer
-matters: the action was done, or it was dropped. A withdrawn request is never approved again
-unless the agent asks for something different under the same key.
+`approval.take(agent, action, key)` hands an approval out exactly once. The agent takes it just
+before it acts. If the run dies between taking and acting, the action is lost and nothing is done
+twice, which is the right way to fail for something that cannot be undone. Taking goes by the
+rules and answers as they are at that moment, not as they were when the agent asked.
+
+`approval.withdraw(agent, action, key)` is for a request that no longer matters. A request that
+was used or withdrawn is never approved again unless the agent asks for something different under
+the same key.
 
 ## Effects: what an action does
 
@@ -179,18 +185,35 @@ Surfaces are separate from the core, the same way notification channels are.
 
 No new process is needed for the first form. It is files and permissions.
 
-- A request is a file the agent writes in a folder only that agent's sandbox can write:
-  `harness/approvals/<agent>/requests/`.
-- A decision is a file in `harness/approvals/<agent>/decisions/`, owned by root. No agent can
-  write there, inside its sandbox or outside it.
+Approvals have a root of their own, `/var/lib/nobby-agents-harness/approvals`, owned by root.
+They are not kept under the agents' state. Agents share one user and several are granted the
+whole harness state folder for their usage logs, so anything there could be written by an agent
+it does not belong to, and the owner's own login cannot reach it at all.
+
+- Each agent has `<root>/<agent>/requests/` and `<root>/<agent>/decisions/`. The administrator
+  makes them; an agent never makes its own.
+- A request is a file the agent writes in its `requests` folder. Its unit grants it that one
+  folder to write, and its own `decisions` folder to read. The sandbox shows it nothing else
+  there as writable.
+- A decision is a file in `decisions`, which belongs to root and the group `nobby-approvers`. The
+  service user is not in that group, so no agent can write there, inside its sandbox or outside
+  it. The folders above it belong to root too, so an agent cannot move a `decisions` folder aside
+  and put its own in its place.
 - A decision names the request and carries a hash of the request's action, key, effects, summary
   and detail. The library accepts a decision only when the hash matches what the agent is asking
   now. That is what makes an approval cover exactly what was shown.
 - Requests and decisions are kept after they are settled. They are the record of what was asked,
   what was answered and when.
 
-One known weakness: all agents run as one user today, so an agent can read another agent's
-requests. It cannot write them. Separating what agents can read belongs to the confinement work.
+What this form does not prevent, stated plainly:
+
+- All agents run as one user, so an agent can read another agent's requests. Separating what
+  agents can read belongs to the confinement work.
+- An agent can rewrite its own request file, for example to move its closing time. Like an agent
+  understating its effects, that ends only when a service holds the capability.
+- An agent whose unit is not granted the owner's rules sees no rules, so a `deny` meant for it
+  becomes `ask`. Nothing is approved without a person in that case, but the `deny` is lost.
+  `nobby-approve` reports an agent that asks without the rules.
 
 ## Telemetry and the record
 

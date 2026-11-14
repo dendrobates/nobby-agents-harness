@@ -8,9 +8,14 @@
                      effects=['reaches-outside', 'cannot-undo'],
                      summary='Reply to the sender with three meeting times',
                      detail=reply_text, expires='2d')
-    if a.approved:   send(reply_text); approval.withdraw('scheduler', 'send-reply', thread_id)
+    if a.approved:
+        if approval.take('scheduler', 'send-reply', thread_id): send(reply_text)
     elif a.pending:  pass          # no answer yet; the next run asks again and gets this request
-    else:            give_up()     # denied, expired or withdrawn
+    else:            give_up()     # denied, expired, withdrawn or already used
+
+take() hands an approval out exactly once, and the agent takes it before it acts. If the run dies
+between taking and acting, the action is lost and nothing is done twice, which is the right way
+to fail for something that cannot be undone.
 
 Asking does not wait. The agent files a request and ends its run; a later run asks again with the
 same key and reads the answer. The agent always asks. Whether a person is asked is the owner's
@@ -31,9 +36,11 @@ action with no line is `ask`, and so is everything when there are no settings at
 A person's answer to one request stands over a standing approval, so a no to this request is not
 undone by a rule that says yes in general. A `deny` in the rules stands over everything.
 
-Files, under paths.harness_state('approvals', <agent>):
+Files, under paths.approvals(<agent>), a root of its own outside the agents' state:
   requests/<id>.json    written by the agent. What it asked, and how policy settled it if it did.
   decisions/<id>.json   written by a person, with nobby-approve. No agent can write here.
+Both folders are made for an agent by the administrator, never by the agent: the agent is granted
+its own requests folder to write and its own decisions folder to read, and nothing else there.
 A decision counts only while its hash matches the request, so an approval covers exactly what was
 shown: change the summary, the detail or the effects and the question is open again.
 
@@ -52,8 +59,11 @@ _now = time.time     # tests replace this
 class Refused(ValueError):
     """The request cannot be filed as written: the caller has to change it."""
 
+class NotSetUp(RuntimeError):
+    """This agent has no approvals folder it can write. An administrator has to make it."""
+
 class Result:
-    """How a request stands. state is pending, approved, denied, expired or withdrawn."""
+    """How a request stands. state is pending, approved, denied, expired, withdrawn or used."""
     def __init__(self, state, id, by=None, at=None, reason=None, rule=None):
         self.state, self.id, self.by, self.at, self.reason, self.rule = state, id, by, at, reason, rule
     approved = property(lambda self: self.state == 'approved')
@@ -73,7 +83,7 @@ def content_hash(agent, action, key, effects, summary, detail):
     """The hash a decision has to carry. It covers everything the owner was shown."""
     return hashlib.sha256(json.dumps([agent, action, key, sorted(effects), summary, detail]).encode()).hexdigest()
 
-def folder(agent, kind): return paths.harness_state('approvals', agent, kind)
+def folder(agent, kind): return paths.approvals(agent, kind)
 
 def _read(path):
     try:
@@ -81,9 +91,13 @@ def _read(path):
     except (OSError, ValueError): return None
 
 def _write(path, record):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + '.new', 'w') as f: json.dump(record, f, indent=1)
-    os.replace(path + '.new', path)
+    try:
+        with open(path + '.new', 'w') as f: json.dump(record, f, indent=1)
+        os.replace(path + '.new', path)
+    except (FileNotFoundError, PermissionError):
+        raise NotSetUp(f'no approvals folder this agent can write: {os.path.dirname(path)}') from None
+
+def _marker(req): return os.path.join(folder(req['agent'], 'requests'), f"{req['id']}.{req['hash'][:16]}.taken")
 
 def policy():
     """The owner's rules, checked -> {'effects': {...}, 'standing': {...}, 'longest': seconds or None}.
@@ -147,28 +161,48 @@ def ask(agent, action, key, effects, summary, detail='', expires=None, priority=
         req = {'id': id, 'agent': agent, 'action': action, 'key': key, 'effects': effects, 'summary': summary,
                'detail': detail, 'hash': digest, 'asked_at': now, 'expires_at': now + open_for}
         _write(path, req)
-    if req.get('withdrawn_at'): return Result('withdrawn', id, at=req['withdrawn_at'])
-
-    # The rules are read on every ask, never remembered: a standing approval the owner has taken
-    # back stops applying at once. The request keeps the last ruling only as a record.
-    word, rule = settle(rules, agent, action, effects)
-    ruling = None if word == 'ask' else {'decision': 'approved' if word == 'approve' else 'denied', 'rule': rule}
+    result = _stands(req, rules, now)
+    # The request keeps the last ruling of the rules only as a record. The rules themselves are read
+    # on every ask, never remembered: a standing approval the owner has taken back stops at once.
+    ruling = {'decision': result.state, 'rule': result.rule} if result.by == 'policy' else None
     if ruling != ({k: req['policy'][k] for k in ('decision', 'rule')} if req.get('policy') else None):
         if ruling: req['policy'] = {**ruling, 'at': now}
         else: req.pop('policy', None)
         _write(path, req)
-    if word == 'deny': return Result('denied', id, by='policy', at=req['policy']['at'], rule=rule)
+    if result.pending and not req.get('alerted'):    # tell the owner an answer is wanted; try again until one alert is accepted
+        req['alerted'] = bool(notify.send(f'Approval needed: {summary}', f'{agent} asks to {action}. See it: nobby-approve show {id}', priority))
+        if req['alerted']: _write(path, req)
+    return result
 
-    d = _read(os.path.join(folder(agent, 'decisions'), id + '.json'))    # a person's answer to exactly this
-    if (d and d.get('hash') == digest and d.get('decision') in ('approved', 'denied')
+def _stands(req, rules, now):
+    """How this request stands now, by the rules as they are now."""
+    id = req['id']
+    if req.get('withdrawn_at'): return Result('withdrawn', id, at=req['withdrawn_at'])
+    if os.path.exists(_marker(req)): return Result('used', id)
+    word, rule = settle(rules, req['agent'], req['action'], req['effects'])
+    if word == 'deny': return Result('denied', id, by='policy', at=now, rule=rule)
+    d = _read(os.path.join(folder(req['agent'], 'decisions'), id + '.json'))    # a person's answer to exactly this
+    if (d and d.get('hash') == req['hash'] and d.get('decision') in ('approved', 'denied')
             and isinstance(d.get('at'), int) and d['at'] <= req['expires_at']):
         return Result(d['decision'], id, by=d.get('by') or 'a person', at=d['at'], reason=d.get('reason'))
-    if word == 'approve': return Result('approved', id, by='policy', at=req['policy']['at'], rule=rule)
+    if word == 'approve': return Result('approved', id, by='policy', at=now, rule=rule)
     if now > req['expires_at']: return Result('expired', id, at=req['expires_at'])
-    if 'alerted' not in req:                    # tell the owner once that an answer is wanted
-        req['alerted'] = notify.send(f'Approval needed: {summary}', f'{agent} asks to {action}. See it: nobby-approve show {id}', priority)
-        _write(path, req)
     return Result('pending', id)
+
+def take(agent, action, key):
+    """Take the approval of the request filed under this key -> True exactly once, and only while
+    the request stands approved by the rules and answers as they are at this moment. Call it just
+    before acting. Every later call, and every later ask for the same thing, finds it used."""
+    _names(agent, action, key)
+    req = _read(os.path.join(folder(agent, 'requests'), request_id(agent, action, key) + '.json'))
+    if not req or not _stands(req, policy(), int(_now())).approved: return False
+    try:
+        fd = os.open(_marker(req), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o640)
+    except FileExistsError: return False
+    except (FileNotFoundError, PermissionError):
+        raise NotSetUp(f'no approvals folder this agent can write: {folder(agent, "requests")}') from None
+    with os.fdopen(fd, 'w') as f: f.write(str(int(_now())))
+    return True
 
 def withdraw(agent, action, key):
     """Close a request that no longer matters: the action was done, or it was dropped. After this,

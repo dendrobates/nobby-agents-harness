@@ -15,15 +15,18 @@ ASK = dict(effects=['reaches-outside', 'cannot-undo'], summary='Reply with three
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); t = self.tmp.name
-        self.saved = {v: os.environ.get(v) for v in ('NOBBY_HARNESS_STATE', 'CREDENTIALS_DIRECTORY')}
-        os.environ['NOBBY_HARNESS_STATE'] = os.path.join(t, 'harness'); os.environ.pop('CREDENTIALS_DIRECTORY', None)
+        self.saved = {v: os.environ.get(v) for v in ('CREDENTIALS_DIRECTORY',)}
+        os.environ.pop('CREDENTIALS_DIRECTORY', None)
         self.old_etc, paths.ETC = paths.ETC, os.path.join(t, 'etc'); os.mkdir(paths.ETC)
+        self.old_root, paths.APPROVALS = paths.APPROVALS, os.path.join(t, 'approvals')
+        for agent in ('scheduler', 'mailer'):          # what the administrator sets up for each agent
+            os.makedirs(approval.folder(agent, 'requests')); os.makedirs(approval.folder(agent, 'decisions'))
         self.now = 1_800_000_000; self.old_now, approval._now = approval._now, lambda: self.now
         self.alerts = []; self.old_send = approval.notify.send
         approval.notify.send = lambda title, message, priority=3, log=None: self.alerts.append((title, message, priority)) or True
 
     def tearDown(self):
-        approval.notify.send, approval._now, paths.ETC = self.old_send, self.old_now, self.old_etc
+        approval.notify.send, approval._now, paths.ETC, paths.APPROVALS = self.old_send, self.old_now, self.old_etc, self.old_root
         for v, value in self.saved.items():
             os.environ.pop(v, None)
             if value is not None: os.environ[v] = value
@@ -40,7 +43,6 @@ class Base(unittest.TestCase):
 
     def decide(self, decision, agent='scheduler', reason=None, at=None, hash=None, **which):
         req = self.request(agent, **which)
-        os.makedirs(approval.folder(agent, 'decisions'), exist_ok=True)
         with open(os.path.join(approval.folder(agent, 'decisions'), req['id'] + '.json'), 'w') as f:
             json.dump({'id': req['id'], 'hash': hash or req['hash'], 'decision': decision, 'by': 'owner', 'at': at or self.now, 'reason': reason}, f)
 
@@ -65,13 +67,32 @@ class Asking(Base):
         self.assertEqual(self.request()['asked_at'], self.now - 600, 'the clock on the question does not restart')
 
     def test_asking_never_writes_a_decision(self):
-        self.ask()
-        self.assertFalse(os.path.exists(approval.folder('scheduler', 'decisions')))
+        self.ask(); self.ask(detail='other')
+        self.assertEqual(os.listdir(approval.folder('scheduler', 'decisions')), [])
+
+    def test_an_agent_with_no_folder_of_its_own_cannot_ask_and_none_is_made_for_it(self):
+        with self.assertRaises(approval.NotSetUp) as e: self.ask(agent='newcomer')
+        self.assertIn(os.path.join('newcomer', 'requests'), str(e.exception))
+        self.assertFalse(os.path.exists(paths.approvals('newcomer'))); self.assertEqual(self.alerts, [])
+
+    def test_the_folders_are_under_their_own_root_not_under_the_agents_state(self):
+        self.assertEqual(approval.folder('scheduler', 'requests'), os.path.join(paths.APPROVALS, 'scheduler', 'requests'))
+        self.assertFalse(paths.APPROVALS.startswith(paths.STATE))
+        import importlib, nobby_harness.paths as fresh
+        self.assertEqual(os.environ.get('NOBBY_HARNESS_APPROVALS') or '/var/lib/nobby-agents-harness/approvals',
+                         importlib.reload(fresh).APPROVALS); fresh.APPROVALS, fresh.ETC = paths.APPROVALS, paths.ETC
+
+    def test_an_alert_that_failed_is_tried_again_until_one_is_accepted(self):
+        accepted = []
+        approval.notify.send = lambda *a, **k: (self.alerts.append(a), accepted[0] if accepted else False)[1]
+        self.ask(); self.ask(); self.assertEqual(len(self.alerts), 2, 'not accepted, so tried again')
+        accepted.append(True); self.ask(); self.assertEqual(len(self.alerts), 3)
+        self.ask(); self.ask(); self.assertEqual(len(self.alerts), 3, 'accepted once, so no more')
 
     def test_each_agent_has_its_own_folder_and_its_own_requests(self):
         a, b = self.ask(agent='scheduler'), self.ask(agent='mailer')
         self.assertNotEqual(a.id, b.id)
-        self.assertEqual(sorted(os.listdir(paths.harness_state('approvals'))), ['mailer', 'scheduler'])
+        self.assertEqual(len(os.listdir(approval.folder('scheduler', 'requests'))), 1); self.assertEqual(len(os.listdir(approval.folder('mailer', 'requests'))), 1)
 
     def refused(self, says, **change):
         with self.assertRaises(approval.Refused) as e: self.ask(**change)
@@ -133,12 +154,50 @@ class Answers(Base):
         self.assertTrue(self.ask().approved)
 
     def test_a_decision_file_that_is_not_one_is_ignored(self):
-        self.ask(); os.makedirs(approval.folder('scheduler', 'decisions'))
+        self.ask()
         path = os.path.join(approval.folder('scheduler', 'decisions'), self.request()['id'] + '.json')
         for text in ('not json', '[]'.replace('[]', '{}'), json.dumps({'hash': self.request()['hash'], 'decision': 'maybe', 'at': self.now}),
                      json.dumps({'hash': self.request()['hash'], 'decision': 'approved', 'at': 'now'})):
             with open(path, 'w') as f: f.write(text)
             self.assertTrue(self.ask().pending, text)
+
+class Taking(Base):
+    T = ('scheduler', 'send-reply', 'thread-1')
+
+    def test_an_approval_is_handed_out_exactly_once(self):
+        self.ask(); self.decide('approved')
+        self.assertTrue(approval.take(*self.T)); self.assertFalse(approval.take(*self.T)); self.assertFalse(approval.take(*self.T))
+
+    def test_after_it_is_taken_the_same_request_is_used_not_approved(self):
+        self.ask(); self.decide('approved'); approval.take(*self.T)
+        a = self.ask()
+        self.assertEqual((a.state, a.approved, a.pending), ('used', False, False))
+
+    def test_nothing_to_take_while_pending_denied_expired_or_never_asked(self):
+        self.assertFalse(approval.take(*self.T))
+        self.ask(); self.assertFalse(approval.take(*self.T))
+        self.decide('denied'); self.assertFalse(approval.take(*self.T))
+        self.ask(key='t2'); self.now += 3 * 86400; self.assertFalse(approval.take('scheduler', 'send-reply', 't2'))
+        self.assertEqual([f for f in os.listdir(approval.folder('scheduler', 'requests')) if f.endswith('.taken')], [])
+
+    def test_a_standing_approval_can_be_taken_once_per_request(self):
+        self.rules('[standing]\nscheduler.send-reply = approve\n'); self.ask()
+        self.assertTrue(approval.take(*self.T)); self.assertFalse(approval.take(*self.T))
+        self.ask(key='thread-2'); self.assertTrue(approval.take('scheduler', 'send-reply', 'thread-2'))
+
+    def test_take_goes_by_the_rules_as_they_are_now_not_as_they_were_at_the_ask(self):
+        self.rules('[standing]\nscheduler.send-reply = approve\n'); self.assertTrue(self.ask().approved)
+        self.rules('[effects]\ncannot-undo = deny\n')
+        self.assertFalse(approval.take(*self.T))
+
+    def test_a_new_question_under_the_same_key_can_be_approved_and_taken_again(self):
+        self.ask(); self.decide('approved'); self.assertTrue(approval.take(*self.T))
+        self.assertTrue(self.ask(detail='the next reply').pending)
+        self.decide('approved'); self.assertTrue(approval.take(*self.T)); self.assertFalse(approval.take(*self.T))
+
+    def test_a_withdrawn_request_cannot_be_taken(self):
+        self.ask(); self.decide('approved'); approval.withdraw(*self.T)
+        self.assertFalse(approval.take(*self.T))
 
 class Withdrawing(Base):
     def test_after_the_action_is_done_the_same_request_is_never_approved_again(self):
