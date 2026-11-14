@@ -1,7 +1,8 @@
 # Approvals: an agent asks its owner before it acts
 
 Status: a design proposal, first drafted 2026-11-14 and revised the same day so that a rule can
-be stated about what an action does, not only about which agent does it. Nothing here is built.
+be stated about what an action does, not only about which agent does it. Its open questions were
+decided that day (see "Decided" at the end). Being built in steps on the `approvals` branch.
 
 ## The problem
 
@@ -62,13 +63,16 @@ wait. The agent files a request and ends its run. A later run reads the answer.
 
     from nobby_harness import approval
 
-    a = approval.ask('send-reply', key=thread_id, effects=['reaches-outside', 'cannot-undo'],
+    a = approval.ask('scheduler', 'send-reply', key=thread_id,
+                     effects=['reaches-outside', 'cannot-undo'],
                      summary='Reply to the sender with three meeting times',
                      detail=reply_text, expires='2d')
     if a.approved:   send(reply_text)
     elif a.pending:  pass        # nothing yet; the next run asks again and gets the same request
     else:            give_up()   # denied or expired
 
+- The first argument is the agent's own name, as with the model calls. An agent can file a
+  request only in its own folder, so the name it gives has to be its own.
 - `action` (here `send-reply`) names the kind of thing being asked.
 - `effects` says what the action does, in words from a short fixed list (next section). Rules are
   written against these.
@@ -81,7 +85,9 @@ wait. The agent files a request and ends its run. A later run reads the answer.
 - The result is one of: pending, approved, denied, expired. With it come when it was decided and,
   for an approval by policy, that no person was asked.
 
-There is one more call, `approval.withdraw(action, key)`, for a request that no longer matters.
+There is one more call, `approval.withdraw(agent, action, key)`, for a request that no longer
+matters: the action was done, or it was dropped. A withdrawn request is never approved again
+unless the agent asks for something different under the same key.
 
 ## Effects: what an action does
 
@@ -160,6 +166,10 @@ Surfaces are separate from the core, the same way notification channels are.
         nobby-approve yes <id>
         nobby-approve no <id> [reason]
 
+  Decisions may be written by root and by the members of one group, `nobby-approvers`. The owner
+  adds their own login to it once and then answers without sudo. The service user is never a
+  member, so no agent can answer.
+
 - **Answering, later forms.** From the phone, or from a dashboard. Each needs something that
   listens outside the agents, which is the service described below. Which of the notification
   channels can carry an answer back, and how, has to be checked against each service before it is
@@ -219,18 +229,27 @@ about.
   reason and the agent asks again.
 - Asking for information. This service asks yes or no, not open questions.
 
-## Open questions
+## Decided, 2026-11-14
 
-1. Is answering from a terminal on the machine enough for a first version, or is an answer from
-   the phone the point, so the service comes first?
-2. Rules by effect with per-agent exceptions, as proposed. Is the list of six effects the right
-   starting list, and is the order for settling two lines right (a `deny` always wins, then the
-   action's own line, then its strictest effect)?
-3. A request nobody answers ends as not approved, always. Should the owner be able to set
-   otherwise for an action? The proposal says no.
-4. Who may answer: root only, or the owner's own login without sudo?
-5. Which existing agent is the first user: the one that drafts and never sends, or the one with
-   the on/off file?
-6. Yes or no only, as proposed, or a short list of choices the agent supplies?
-7. Which capability moves into a service first, so that its rule is enforced: sending mail is the
-   one the author's agents use most.
+1. The first version is answered from a terminal on the machine. The approval service, and
+   answers from a phone, come after.
+2. The starting list of effects is the six above.
+3. Two rule lines are settled in the order given under Policy: a `deny` always wins, then the
+   action's own line, then its strictest effect.
+4. A request nobody answers ends as not approved. No setting changes that.
+5. Root and the members of the group `nobby-approvers` may answer.
+6. The first agent to use approvals is the one with the on/off file.
+7. An answer is yes or no, with an optional reason on a no.
+8. Sending mail is the first capability to move into a service. Direction only; not part of the
+   first version.
+
+## Build order
+
+Each step stops for review before the next.
+
+1. The library, `nobby_harness.approval`, with tests: asking, the request's hash, expiry, and
+   settling a request against the owner's rules.
+2. The `nobby-approve` command, and packaging for the group and the folders.
+3. The first agent asks through it, in place of its on/off file.
+
+Telemetry events for requests and decisions follow once the first three steps are in use.

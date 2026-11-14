@@ -40,8 +40,8 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
 - `bin/` commands for a person: `nobby-run-agent`
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
   and digest pair
-- `docs/` design notes; `docs/oversight.md` and `docs/approvals.md` are proposals, not built;
-  `docs/notifications.md` is the design of the alerts
+- `docs/` design notes; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` is
+  decided and being built; `docs/notifications.md` is the design of the alerts
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 
 ## License
