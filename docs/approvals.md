@@ -123,7 +123,9 @@ agent:
 
 ## Policy
 
-One settings file, read through the shared loader (`nobby_harness.config`), named `approvals`.
+One settings file, read through the shared loader (`nobby_harness.config`), named `approvals`. It
+is the plain file `/etc/nobby-agents/approvals.conf`, not a private item: it holds no secret, and
+the command the owner answers with has to read the same rules the agents read. Root writes it.
 
     [effects]
     reaches-outside = ask
@@ -167,10 +169,23 @@ Surfaces are separate from the core, the same way notification channels are.
   it.
 - **Answering, first form.** A command for a person:
 
-        nobby-approve list
+        nobby-approve list [--all]
         nobby-approve show <id>
         nobby-approve yes <id>
         nobby-approve no <id> [reason]
+        nobby-approve setup <agent>
+        nobby-approve check
+
+  `list` shows what is waiting; `--all` shows every request and how it ended. An id may be
+  shortened to its first characters. A later answer replaces an earlier one for as long as the
+  request is open; once it is used, withdrawn or expired there is nothing left to answer. A yes
+  against a `deny` in the rules is refused, and the refusal names the rule.
+
+  `setup`, run by root, makes an agent's two folders with the ownership described below, makes
+  the rules file when there is none, and prints the two lines the agent's unit needs. `check`
+  looks for what is wrong: a missing group or folder, a `decisions` folder an agent could write,
+  rules that do not read, a unit without its grants, and whether the person running it can
+  answer.
 
   Decisions may be written by root and by the members of one group, `nobby-approvers`. The owner
   adds their own login to it once and then answers without sudo. The service user is never a
@@ -193,8 +208,12 @@ it does not belong to, and the owner's own login cannot reach it at all.
 - Each agent has `<root>/<agent>/requests/` and `<root>/<agent>/decisions/`. The administrator
   makes them; an agent never makes its own.
 - A request is a file the agent writes in its `requests` folder. Its unit grants it that one
-  folder to write, and its own `decisions` folder to read. The sandbox shows it nothing else
-  there as writable.
+  folder to write (`--rw`), and the rules file to read (`--ro`). The sandbox already shows the
+  approvals root read-only, so the agent reads its `decisions` folder with no grant, and nothing
+  else there is writable to it.
+- `requests` belongs to the service user and the group `nobby-approvers`, mode 2750: the agent
+  writes, approvers read, nobody else sees it. `decisions` belongs to root and `nobby-approvers`,
+  mode 2775: approvers write, the agent reads.
 - A decision is a file in `decisions`, which belongs to root and the group `nobby-approvers`. The
   service user is not in that group, so no agent can write there, inside its sandbox or outside
   it. The folders above it belong to root too, so an agent cannot move a `decisions` folder aside

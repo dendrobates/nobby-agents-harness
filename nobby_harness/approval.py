@@ -214,3 +214,44 @@ def withdraw(agent, action, key):
     if not req: return False
     if not req.get('withdrawn_at'): req['withdrawn_at'] = int(_now()); _write(path, req)
     return True
+
+# ---- For nobby-approve, the command a person answers with. An agent has no use for these: it
+# ---- cannot write a decision, and it is granted only its own folders.
+
+class NotAllowed(PermissionError):
+    """The person running the command may not read the requests or write a decision."""
+
+def all_requests():
+    """Every request on this machine, oldest first. A file that names an agent other than the
+    one whose folder it is in is left out: the folder is what says who asked."""
+    out, root = [], paths.approvals()
+    try:
+        for agent in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+            d = folder(agent, 'requests')
+            for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+                r = _read(os.path.join(d, name)) if name.endswith('.json') else None
+                if isinstance(r, dict) and r.get('agent') == agent and all(k in r for k in ('id', 'action', 'effects', 'hash', 'expires_at')): out.append(r)
+    except PermissionError:
+        raise NotAllowed('you may not read the requests') from None
+    return sorted(out, key=lambda r: r.get('asked_at', 0))
+
+def stands(req):
+    """How a request stands now -> Result."""
+    return _stands(req, policy(), int(_now()))
+
+def decide(req, decision, by, reason=None):
+    """Write a person's answer to a request: 'approved' or 'denied'. A later answer replaces an
+    earlier one for as long as the request is still open."""
+    if decision not in ('approved', 'denied'): raise Refused('an answer is approved or denied')
+    now = int(_now()); state = _stands(req, policy(), now)
+    if state.state in ('withdrawn', 'used', 'expired'): raise Refused(f'this request is {state.state}: there is nothing left to answer')
+    if state.state == 'denied' and state.by == 'policy': raise Refused(f'the rules deny this ({state.rule}); a yes would not count until that rule is changed')
+    path = os.path.join(folder(req['agent'], 'decisions'), req['id'] + '.json')
+    try:
+        with open(path + '.new', 'w') as f:
+            json.dump({'id': req['id'], 'hash': req['hash'], 'decision': decision, 'by': by, 'at': now, 'reason': reason or None}, f, indent=1)
+        os.chmod(path + '.new', 0o644)
+        os.replace(path + '.new', path)
+    except (PermissionError, FileNotFoundError):
+        raise NotAllowed(f'you may not write a decision in {os.path.dirname(path)}') from None
+    return _stands(req, policy(), now)
