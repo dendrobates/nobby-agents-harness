@@ -90,10 +90,12 @@ def remind(token, channel, ts, member, req):
                    text=f"<@{_escape(member)}> this still waits for your answer. It closes {_when(req['expires_at'])}.")
 
 class Click:
-    """What a button click says, as plain facts. Nothing here has been checked."""
+    """What a button click says, as plain facts. Nothing here has been checked.
+    .ref names the message that was clicked, in the form show() returns."""
     def __init__(self, user, channel, ts, decision, request, hash, response_url):
         self.user, self.channel, self.ts, self.decision = user, channel, ts, decision
         self.request, self.hash, self.response_url = request, hash, response_url
+        self.ref = {'channel': channel, 'ts': ts}
 
 def click(payload):
     """A Socket Mode 'interactive' payload -> Click, or None when it is not one of our buttons on
@@ -113,3 +115,34 @@ def click(payload):
 def tell(click, text):
     """A line only the person who clicked can see. The request's message is left as it is."""
     slack_api.respond(click.response_url, response_type='ephemeral', replace_original=False, text=text)
+
+# ---- The surface as the approval service uses it. The service knows these names and no Slack.
+
+PRIVATE = {'bot_token': 'required secret', 'app_token': 'required secret'}    # the private item's [slack]
+PLAIN = {'channel': 'required'}                                                # the plain file's [slack]
+
+class Surface:
+    NAME = 'slack'
+    Failed = slack_api.SlackError     # what every call below raises when Slack says no or cannot be reached
+
+    def __init__(self, private, plain, log=lambda *a: None):
+        self.bot, self.channel, self.log = private['bot_token'], plain['channel'], log
+        self.socket = slack_api.Socket(private['app_token'], log=log)
+
+    connected = property(lambda self: self.socket.connected)
+
+    def show(self, req):
+        """Post a waiting request -> a ref that names the message from then on."""
+        return {'channel': self.channel, 'ts': post(self.bot, self.channel, req)}
+    def settle(self, ref, req, line): settle(self.bot, ref['channel'], ref['ts'], req, line)
+    def remind(self, ref, req, person): remind(self.bot, ref['channel'], ref['ts'], person, req)
+    def tell(self, click, text): tell(click, text)
+    def identity(self, click): return f'Your Slack member id is {click.user}.'
+
+    def events(self, idle):
+        """Yields ('click', Click), ('connected', None) and ('idle', None). Never returns."""
+        for kind, payload in self.socket.events(idle):
+            if kind == 'interactive':
+                c = click(payload)
+                if c: yield 'click', c
+            elif kind in ('idle', 'connected'): yield kind, None

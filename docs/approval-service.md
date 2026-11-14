@@ -79,8 +79,8 @@ withdrawn. A message never offers a button that no longer does anything.
 
 1. The click arrives with the Slack user who made it, the channel, the message, and the value
    the button carried (the request id and its hash).
-2. The user must be on the owner's list (`[approvers]`: a Slack member id and the login it
-   stands for). Anyone else gets a refusal only they can see. The first time, that refusal
+2. The user must be on the owner's list (`[approvers]`: a login and that person's Slack member
+   id). Anyone else gets a refusal only they can see. The first time, that refusal
    shows them their member id, which is how the owner learns their own.
 3. The message must be the one the service itself posted for that request, in that channel.
    This is checked against the service's own record, not against anything in the click.
@@ -116,12 +116,17 @@ The private item `approval-slack`, granted only to the service:
 
 The plain file `/etc/nobby-agents/approval-service.conf`:
 
-    [slack]
-    channel = <channel id>
+    [service]
     remind = 6h
 
+    [slack]
+    channel = <channel id>
+
     [approvers]
-    <slack member id> = <login>
+    <login> = <that person's Slack member id>
+
+The tokens are accepted only as a private item. The same lines in a plain file are refused.
+`remind` may be left out (6 hours) or set to `off`.
 
 `nobby-approve check` learns to report on the service: whether it is running, connected, and
 whether a request that waits has been shown.
