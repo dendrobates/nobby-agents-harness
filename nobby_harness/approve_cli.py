@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""The command line of nobby-approve: a person sees what agents are asking and answers.
+The rules for what counts are in approval.py; this file reads arguments and prints.
+
+    nobby-approve list [--all]          requests waiting for an answer (--all: every request)
+    nobby-approve show ID               one request in full, and how it stands
+    nobby-approve yes ID                approve it
+    nobby-approve no ID [REASON...]     deny it
+    nobby-approve setup AGENT           make an agent's two folders (root)
+    nobby-approve check                 look for what is wrong with the setup
+
+ID is the id from list, or the start of it. Answering needs root or membership of the group
+nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
+"""
+import grp, os, pwd, subprocess, sys, time
+from . import approval, config, paths
+
+USAGE = __doc__.split('\n\n')[1]
+GROUP, SERVICE_USER = 'nobby-approvers', 'nobby-agents'
+RULES = 'approvals.conf'
+HEADER = """# The owner's rules for what agents may do without asking. Not a secret: no values belong here
+# that should be hidden. Agents read it; only root writes it.
+# An effect or an action with no line is "ask". Words: ask, approve, deny.
+#
+# [effects]
+# spends = deny
+#
+# [standing]
+# scheduler.send-reply = approve
+#
+# [limits]
+# longest = 2d
+"""
+
+def _service_uid():
+    """The uid agents run as, or None when this machine has no such user."""
+    try: return pwd.getpwnam(SERVICE_USER).pw_uid
+    except KeyError: return None
+
+def _group():
+    """(gid, members) of the approvers group, or None when this machine has no such group."""
+    try: g = grp.getgrnam(GROUP); return g.gr_gid, list(g.gr_mem)
+    except KeyError: return None
+
+def _owner(path): return os.stat(path).st_uid
+
+def who():
+    """The login of the person at the keyboard, through sudo too."""
+    return (os.environ.get('SUDO_USER') if os.geteuid() == 0 else None) or pwd.getpwuid(os.getuid()).pw_name
+
+def _span(seconds):
+    seconds = int(abs(seconds)); d, h, m = seconds // 86400, seconds % 86400 // 3600, seconds % 3600 // 60
+    return f'{d}d {h}h' if d else f'{h}h {m}m' if h else f'{m}m'
+
+def _when(t): return time.strftime('%Y-%m-%d %H:%M', time.localtime(t))
+
+def _find(id):
+    found = [r for r in approval.all_requests() if str(r['id']).startswith(id)]
+    if len(id) < 4 or not found: raise approval.Refused(f'no request has an id starting "{id}" (give at least 4 characters)')
+    if len(found) > 1: raise approval.Refused(f'"{id}" is the start of {len(found)} ids; give more of it')
+    return found[0]
+
+def list_(everything, out):
+    now, rows = approval._now(), []
+    for r in approval.all_requests():
+        s = approval.stands(r)
+        if everything or s.pending:
+            closes = f'closes in {_span(r["expires_at"] - now)}' if s.pending else s.state + (f' by {s.by}' if s.by else '')
+            rows.append((str(r['id'])[:8], r['agent'], r['action'], closes, str(r.get('summary', ''))[:70]))
+    if not rows: print('nothing is waiting for an answer' if not everything else 'no requests', file=out); return
+    widths = [max(len(row[i]) for row in rows) for i in range(4)]
+    for row in rows: print('  '.join(row[i].ljust(widths[i]) for i in range(4)) + '  ' + row[4], file=out)
+
+def show(req, out):
+    s = approval.stands(req)
+    word, rule = approval.settle(approval.policy(), req['agent'], req['action'], req['effects'])
+    print(f'id       {req["id"]}', file=out)
+    print(f'agent    {req["agent"]}', file=out)
+    print(f'action   {req["action"]}', file=out)
+    print(f'effects  {", ".join(req["effects"])}', file=out)
+    print(f'asked    {_when(req.get("asked_at", 0))}', file=out)
+    print(f'closes   {_when(req["expires_at"])}', file=out)
+    print(f'rules    {word} ({rule})', file=out)
+    print(f'stands   {s.state}' + (f' by {s.by}' if s.by else '') + (f' at {_when(s.at)}' if s.at and s.state != 'pending' else '')
+          + (f': {s.reason}' if s.reason else ''), file=out)
+    print(f'summary  {req.get("summary", "")}', file=out)
+    if str(req.get('detail') or '').strip():
+        print('detail', file=out)
+        for line in str(req['detail']).splitlines(): print('  | ' + line, file=out)
+
+def answer(req, decision, reason, out):
+    before = approval.stands(req)
+    after = approval.decide(req, decision, who(), reason)
+    earlier = f' (replaces the earlier answer: {before.state})' if before.by not in (None, 'policy') and before.state != after.state else ''
+    print(f'{req["agent"]} {req["action"]} {str(req["id"])[:8]}: {after.state} by {after.by}{earlier}', file=out)
+    if after.state != decision: print(f'note: it stands as {after.state}, not {decision}', file=out)
+    return after.state == decision
+
+def setup(agent, out):
+    """Make <root>/<agent>/requests (the agent writes, approvers read) and decisions (approvers
+    write, everyone reads). The folders above them stay root's, so neither can be replaced.
+    Make the rules file too when there is none."""
+    approval._names(agent, 'x', 'x')
+    if os.geteuid() != 0: raise approval.NotAllowed('setup makes folders that belong to root: run it with sudo')
+    uid, group = _service_uid(), _group()
+    if uid is None or group is None:
+        raise approval.Refused(f'this machine has no {"user " + SERVICE_USER if uid is None else "group " + GROUP}; is nobby-agents-harness installed?')
+    gid = group[0]
+    for path, owner, group, mode in ((paths.approvals(), 0, 0, 0o755), (paths.approvals(agent), 0, 0, 0o755),
+                                     (approval.folder(agent, 'requests'), uid, gid, 0o2750),
+                                     (approval.folder(agent, 'decisions'), 0, gid, 0o2775)):
+        os.makedirs(path, exist_ok=True); os.chown(path, owner, group); os.chmod(path, mode)
+    print(f'made {paths.approvals(agent)}', file=out)
+    rules = paths.etc(RULES)
+    if not os.path.exists(rules):       # the unit's grant names this file, so it has to exist; it is never overwritten
+        try:
+            with open(rules, 'x') as f: f.write(HEADER)
+            os.chmod(rules, 0o644); print(f'made {rules}, with no rules in it: every request is asked', file=out)
+        except OSError as e: raise approval.Refused(f'{rules} could not be made ({e.strerror}); is nobby-agents-harness installed?') from None
+    print('The agent\'s unit needs these two lines among its sandbox grants:', file=out)
+    print(f'    --rw {approval.folder(agent, "requests")} \\', file=out)
+    print(f'    --ro {paths.etc(RULES)} \\', file=out)
+
+def _unit(agent):
+    """The text of the agent's unit file, or None when there is none to read."""
+    try:
+        path = subprocess.run(['systemctl', 'show', '-p', 'FragmentPath', '--value', f'agent-{agent}.service'], capture_output=True, text=True, timeout=10).stdout.strip()
+        with open(path) as f: return f.read()
+    except (OSError, subprocess.SubprocessError): return None
+
+def check(out):
+    wrong = []
+    def ok(text): print(f'ok     {text}', file=out)
+    def bad(text): wrong.append(text); print(f'WRONG  {text}', file=out)
+    root = paths.approvals()
+    service, group = _service_uid(), _group()
+    if service is None: bad(f'there is no user {SERVICE_USER}')
+    if group is None: bad(f'there is no group {GROUP}')
+    else: ok(f'group {GROUP}: ' + (', '.join(group[1]) or 'no members; only root can answer'))
+    try: approval.policy(); ok(f'the rules in {paths.etc(RULES)} read correctly' if os.path.exists(paths.etc(RULES)) else f'no {paths.etc(RULES)}: every request is asked')
+    except config.ConfigError as e: bad(str(e))
+    if not os.path.isdir(root): bad(f'{root} does not exist'); agents = []
+    else: agents = sorted(a for a in os.listdir(root) if os.path.isdir(paths.approvals(a)))
+    if os.path.isdir(root) and not agents: ok('no agent is set up to ask yet (nobby-approve setup AGENT)')
+    for agent in agents:
+        before = len(wrong)
+        for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.folder(agent, 'decisions')):
+            if not os.path.isdir(path): bad(f'{path} does not exist'); continue
+            if _owner(path) == service or os.stat(path).st_mode & 0o002: bad(f'{path} can be written by an agent: it must not belong to {SERVICE_USER} or be open to everyone')
+        req = approval.folder(agent, 'requests')
+        if not os.path.isdir(req): bad(f'{req} does not exist')
+        elif service is not None and _owner(req) != service: bad(f'{req} does not belong to {SERVICE_USER}, so the agent cannot ask')
+        unit = _unit(agent)
+        if unit is not None:
+            if f'--rw {req}' not in unit: bad(f'{agent}: its unit does not grant --rw {req}, so it cannot ask')
+            if os.path.exists(paths.etc(RULES)) and paths.etc(RULES) not in unit:
+                bad(f'{agent}: its unit does not show it {paths.etc(RULES)}, so it sees no rules and a deny meant for it becomes ask')
+        if len(wrong) == before: ok(f'{agent}: folders in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to look at'))
+    there = [approval.folder(a, 'decisions') for a in agents if os.path.isdir(approval.folder(a, 'decisions'))]
+    if there:
+        if all(os.access(p, os.W_OK) for p in there): ok(f'{who()} can answer')
+        else: bad(f'{who()} cannot answer: not root and not in {GROUP} (sudo adduser {who()} {GROUP}, then log in again)')
+    print('nothing wrong found' if not wrong else f'{len(wrong)} thing(s) wrong', file=out)
+    return not wrong
+
+def main(argv, out=None, err=None):
+    out, err = out or sys.stdout, err or sys.stderr
+    def usage(): print(USAGE, file=err); return 2
+    if not argv or argv[0] in ('-h', '--help'): return usage()
+    cmd, rest = argv[0], argv[1:]
+    try:
+        if cmd == 'list' and rest in ([], ['--all']): list_(bool(rest), out); return 0
+        if cmd == 'show' and len(rest) == 1: show(_find(rest[0]), out); return 0
+        if cmd == 'yes' and len(rest) == 1: return 0 if answer(_find(rest[0]), 'approved', None, out) else 1
+        if cmd == 'no' and rest: return 0 if answer(_find(rest[0]), 'denied', ' '.join(rest[1:]), out) else 1
+        if cmd == 'setup' and len(rest) == 1: setup(rest[0], out); return 0
+        if cmd == 'check' and not rest: return 0 if check(out) else 1
+    except (approval.Refused, approval.NotAllowed, approval.NotSetUp, config.ConfigError) as e:
+        print(f'nobby-approve: {e}', file=err); return 1
+    return usage()
