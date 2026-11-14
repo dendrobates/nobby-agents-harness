@@ -1,7 +1,8 @@
 # Notifications: how an agent's alert reaches a person
 
 Status: a design proposal, first drafted 2026-11-14 and revised the same day to make it modular.
-Nothing here is built. Today `notify.sh` sends every alert to one ntfy topic.
+Its open questions were decided that day (see "Decided" at the end). Being built in steps on the
+`notifications` branch; until that is merged, `notify.sh` sends every alert to one ntfy topic.
 
 ## The problem
 
@@ -129,9 +130,14 @@ has no list of known channels.
 ### Where channel files live
 
 - Shipped with the harness: inside the library, `nobby_harness/channels/`.
-- Added by another package or by the user: one further directory the harness owns and searches.
-  This matches the direction already set for third-party agents, which drop their definition into
-  a directory the harness owns. The exact path is an open question below.
+- Added by the user: one further directory, `/usr/local/lib/nobby-agents-harness/channels/`,
+  writable only by root. A file there is code that runs inside every alerting agent's sandbox,
+  so there is exactly one such place, and it is not under `/etc`.
+- Added by another package: that package installs its channel file into the library's own
+  `channels/` directory. This matches the direction already set for third-party agents, which
+  drop their definition into a directory the harness owns.
+
+A channel shipped with the harness wins over an added file of the same name.
 
 ### The first three
 
@@ -140,6 +146,9 @@ has no list of known channels.
 | `ntfy` | an ntfy topic URL | ntfy's own 1 to 5, unchanged |
 | `slack` | a Slack incoming webhook | no native priority; the level is shown in the message text |
 | `pushover` | the Pushover message API | Pushover's -2 to 2; at `emergency_from` and above, its emergency level, which repeats until acknowledged |
+
+Slack can mention the channel (`@here`) from a chosen priority up, with `mention_from = 5` in its
+section. Without that line it never mentions anyone.
 
 Pushover's emergency level needs a retry interval and an expiry. Both are settings with no
 built-in value: the user must set them to use `emergency_from`. The exact API fields are to be
@@ -197,13 +206,21 @@ Because the parts are separate, this proposal does not block it. The interface, 
 and the channel files all stay the same. Only the caller of `send` moves, from the agent's
 process to the service.
 
-## Open questions
+## Decided, 2026-11-14
 
-1. One private file for routes and secrets, as proposed, or routes in a readable file with a
-   one-time edit of every unit to show it in the sandbox?
-2. Where do added channel files live: a directory under `/usr/local`, under `/etc/nobby-agents`,
-   or both? A file there is code that runs inside every alerting agent's sandbox.
-3. Should Slack mention the channel (`@here`) from some priority up, as a setting?
-4. Is "any channel failed" the right meaning for exit status 1, or should it be "every channel
-   failed"?
-5. Build the notifier service first and skip the in-agent step?
+1. Routes and secrets live together in one private file, as proposed.
+2. Added channel files live under `/usr/local` only.
+3. Slack's `@here` is a setting, off unless the user sets it.
+4. Exit status 1 means any routed channel failed.
+5. The in-agent version is built first. The notifier service comes later.
+6. Routing is by priority only.
+
+## Build order
+
+Each step stops for review before the next.
+
+1. The shared settings loader, `nobby_harness.config`, with tests.
+2. The channel contract, `nobby_harness.notify`, and the ntfy channel, shown to behave as
+   `notify.sh` does today.
+3. The Slack and Pushover channels.
+4. `notify.sh` becomes the thin entry point; `--check` and `--test`.
