@@ -144,5 +144,33 @@ class Clicks(unittest.TestCase):
         finally: slack_api.respond = old
         self.assertEqual(sent, [('https://hooks.slack.com/actions/T1/2/abc', {'response_type': 'ephemeral', 'replace_original': False, 'text': 'You may not answer this.'})])
 
+class AsTheServiceUsesIt(unittest.TestCase):
+    def setUp(self):
+        self.old, self.calls = slack_api.call, []
+        slack_api.call = lambda method, token, **a: self.calls.append((method, token, a)) or {'ok': True, 'ts': '111.222'}
+        self.s = slack.Surface({'bot_token': 'xoxb-t', 'app_token': 'xapp-t'}, {'channel': 'C1'})
+    def tearDown(self): slack_api.call = self.old
+
+    def test_show_returns_a_ref_that_a_click_on_that_message_matches(self):
+        ref = self.s.show(request())
+        self.assertEqual(ref, {'channel': 'C1', 'ts': '111.222'}); self.assertEqual(slack.click(payload()).ref, ref)
+        self.assertNotEqual(slack.click(payload(container={'type': 'message', 'message_ts': '111.222', 'channel_id': 'C2'})).ref, ref)
+
+    def test_posting_uses_the_bot_token_and_the_socket_the_app_token(self):
+        self.s.show(request()); self.s.settle({'channel': 'C1', 'ts': '111.222'}, request(), 'Approved by rick via slack'); self.s.remind({'channel': 'C1', 'ts': '111.222'}, request(), 'U123')
+        self.assertEqual({c[1] for c in self.calls}, {'xoxb-t'}); self.assertEqual(self.s.socket.token, 'xapp-t')
+        self.assertEqual([c[0] for c in self.calls], ['chat.postMessage', 'chat.update', 'chat.postMessage'])
+
+    def test_events_pass_on_our_clicks_and_drop_everything_else(self):
+        self.s.socket.events = lambda idle: iter([('connected', None), ('interactive', payload()), ('interactive', payload('someone-elses')),
+                                                  ('events_api', {'x': 1}), ('idle', None), ('interactive', {'type': 'view_submission'})])
+        got = list(self.s.events(5))
+        self.assertEqual([k for k, _ in got], ['connected', 'click', 'idle']); self.assertEqual(got[1][1].decision, 'approved')
+
+    def test_it_has_what_the_service_expects_of_a_surface(self):
+        self.assertEqual((slack.Surface.NAME, slack.Surface.Failed), ('slack', slack_api.SlackError))
+        self.assertEqual(self.s.identity(slack.click(payload())), 'Your Slack member id is U123.'); self.assertFalse(self.s.connected)
+        self.assertEqual((slack.PRIVATE, slack.PLAIN), ({'bot_token': 'required secret', 'app_token': 'required secret'}, {'channel': 'required'}))
+
 if __name__ == '__main__':
     unittest.main()
