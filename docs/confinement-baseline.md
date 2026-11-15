@@ -1,6 +1,6 @@
 # The confinement baseline
 
-Status: proposal. Not decided, not built. For the maintainer's review.
+Status: decided by the maintainer 2026-11-15 (see "Decided"). Not built.
 
 It covers the roadmap item of the same name in `direction.md`: an empty `/run`, more
 namespaces, agents off the owner's model sign-in, read-only code. Everything here is a change to
@@ -95,8 +95,10 @@ The probe is the proof for every point above, so it changes first. New lines:
 
 - Every entry under `/run`, to depth 2, with type and access, in the form the probe already uses.
 - `system-bus reachable` or `system-bus not reachable`.
-- `processes N` and the name of process 1.
-- The sign-in lines from section 3 and the code lines from section 4.
+- `processes N pid1 NAME`: how many processes are visible and the name of process 1.
+- `signin PATH r|rw home|not-home` for each Claude sign-in that can be read, or `signin none`.
+- `code read-only PATH`, `CODE WRITABLE PATH` or `code absent PATH`, for the two code folders of
+  section 4.
 
 Run before and after the change, the two outputs differ in exactly what this note says is taken
 away.
@@ -114,17 +116,17 @@ away.
 - **Agents reading each other through what both are granted.** Two agents that are both given
   `--rw` on the harness's usage logs can each change the other's lines.
 
-## Decisions for the maintainer
+## Decided, 2026-11-15
 
-1. **On for every agent, or asked for per agent.** Recommended: on for every agent, released as
-   0.3.0, with the changelog saying what an agent loses. Fail safe means the default is the
-   closed one. An agent that needs something back says so in its unit, where grants already are.
-2. **`--host-pids`.** Recommended: yes, and `--systemd` implies it.
-3. **The name server file is added back without being asked for.** Recommended: yes. Otherwise
-   every agent that uses the network needs the same line.
-4. **Writable code is reported, not refused.** Recommended: reported. Mechanism, not policy.
-5. **seccomp stays out of this step.** Recommended: yes. It needs its own note: which calls a
-   model CLI and a browser make is not known.
+1. The baseline is on for every agent, released as 0.3.0, with the changelog saying what an
+   agent loses. Fail safe means the default is the closed one. An agent that needs something
+   back says so in its unit, where grants already are.
+2. `--host-pids` keeps the host's process view, and `--systemd` implies it.
+3. The name server file is added back without being asked for. Otherwise every agent that uses
+   the network would need the same line.
+4. Writable code is reported by the probe, not refused by the sandbox. Mechanism, not policy.
+5. seccomp stays out of this step. It needs its own note: which calls a model CLI and a browser
+   make is not known.
 
 ## Build order
 
@@ -137,7 +139,8 @@ Each step stops for review.
 5. On a real machine, outside this repository: the probe for each agent before and after, and
    one real run of each agent.
 
-Tests run the real sandbox with the probe as the command. Where bwrap cannot make a user
+The probe's tests run it outside any sandbox, against folders made for the test. The sandbox's
+tests run the real sandbox with the probe as the command. Where bwrap cannot make a user
 namespace, as on some build machines, a test prints that it was skipped and that nothing was
 proven. It does not pass.
 
