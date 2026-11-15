@@ -1,18 +1,19 @@
 # The confinement baseline
 
-Status: decided by the maintainer 2026-11-15 (see "Decided"). Not built.
+Status: decided by the maintainer 2026-11-15 (see "Decided"). Steps 1 to 4 of the build order
+are built. Step 5, the run on a real machine, is not done, and nothing is released.
 
 It covers the roadmap item of the same name in `direction.md`: an empty `/run`, more
 namespaces, agents off the owner's model sign-in, read-only code. Everything here is a change to
 `libexec/sandbox`, `libexec/sandbox-probe`, the examples and the docs. No agent's code changes.
 
-Written from the repository alone. `direction.md` says a fix for the first three weaknesses "has
+Written from the repository alone. `direction.md` said a fix for the first three weaknesses "has
 been tested and not yet applied". That fix is not in this repository and this note was written
 without it. Where the two differ, the tested one decides.
 
 ## What it is for
 
-`direction.md` lists what an agent can reach inside the sandbox today:
+Before this step `direction.md` listed what an agent could reach inside the sandbox:
 
 - `/run` is visible, so every socket there is reachable.
 - The system D-Bus socket is reachable. It is one of those sockets.
@@ -39,7 +40,7 @@ not prevent".
 Anything else under `/run` that an agent needs is added by its unit with `--ro` or `--rw`, the
 same options as for any other path. Options apply in order, so they work without change.
 
-What an agent loses that it has today:
+What an agent loses that it had before:
 
 - The system D-Bus socket.
 - journald's sockets. An agent's output still reaches the journal, because the unit's output
@@ -51,7 +52,7 @@ What an agent loses that it has today:
 
 ## 2. More namespaces
 
-The sandbox unshares the mount and user namespaces today. It adds:
+The sandbox unshared the mount and user namespaces before. It adds:
 
 - **PID.** The agent sees only the processes in its own sandbox. bwrap is the first process
   there and collects the ones the agent leaves behind.
@@ -68,7 +69,7 @@ have its own PID namespace. So `--systemd` keeps the host's process view, and a 
 
 ## 3. The model sign-in
 
-The mechanism is already here and nothing in the sandbox changes for it:
+The mechanism was already here and nothing in the sandbox changes for it:
 
 - `/home` is empty inside the sandbox, so the owner's own Claude sign-in is not visible unless a
   unit adds it back.
@@ -91,7 +92,7 @@ The sandbox does not refuse that; where code lives is the owner's decision. The 
 
 ## The probe
 
-The probe is the proof for every point above, so it changes first. New lines:
+The probe is the proof for every point above, so it changed first. New lines:
 
 - Every entry under `/run`, to depth 2, with type and access, in the form the probe already uses.
 - `system-bus reachable` or `system-bus not reachable`.
@@ -115,6 +116,8 @@ away.
   sign-in. That ends with the model broker.
 - **Agents reading each other through what both are granted.** Two agents that are both given
   `--rw` on the harness's usage logs can each change the other's lines.
+- **What a unit adds back.** An agent given the system bus socket, as the watcher example is,
+  can ask the system bus anything the service user is allowed to ask.
 
 ## Decided, 2026-11-15
 
@@ -132,25 +135,48 @@ away.
 
 Each step stops for review.
 
-1. The probe's new lines, and a test for each.
-2. The sandbox: empty `/run` and the name server file.
-3. The sandbox: the namespaces and `--host-pids`.
+1. The probe's new lines, and a test for each. Built.
+2. The sandbox: empty `/run` and the name server file. Built.
+3. The sandbox: the namespaces and `--host-pids`. Built.
 4. The examples, `README.md` and the weaknesses section of `direction.md`, and the changelog.
+   Built. The watcher example's unit adds back the system bus socket.
 5. On a real machine, outside this repository: the probe for each agent before and after, and
-   one real run of each agent.
+   one real run of each agent. Not done.
 
 The probe's tests run it outside any sandbox, against folders made for the test. The sandbox's
 tests run the real sandbox with the probe as the command. Where bwrap cannot make a user
 namespace, as on some build machines, a test prints that it was skipped and that nothing was
 proven. It does not pass.
 
+## Proven, 2026-11-15
+
+With bwrap 0.9.0 on Ubuntu 24.04, in a container with no AppArmor and no systemd, as root and as
+an unprivileged user:
+
+- Inside the sandbox `/run` holds only the folders that lead to the name server file, and
+  nothing can be written there.
+- The name server file reads the same inside and cannot be written; its folder shows only that
+  file.
+- A folder under `/run` added with `--ro` is visible, and only that one. Private items kept
+  under `/run` stay readable.
+- The agent sees at most three processes, the first is bwrap, and it cannot signal a process
+  outside. Its IPC, UTS and cgroup namespaces are its own; the network namespace is the host's.
+- `--host-pids` and `--systemd` give the host's process view, and `--host-pids` changes nothing
+  else.
+
 ## Not verified
 
+- Anything under AppArmor, on a machine that runs systemd, or with a real system D-Bus socket.
+- That a hostname resolves from inside the sandbox. The file was checked, not a lookup.
 - That Claude Code, a browser or a Python agent with Google's client library runs unchanged in
   its own PID and IPC namespaces with an empty `/run`.
+- That the system bus socket alone is enough for `systemctl --failed` from inside the sandbox,
+  which the watcher example needs.
+- That `--systemd` still lets an agent talk to a real user manager. It was tested with two empty
+  files standing in for the sockets.
 - Name resolution on a system where `/etc/resolv.conf` is not a link into `/run`, or where
   lookups go through a socket instead of the file.
-- That the bwrap versions in Ubuntu 24.04 and 26.04 both accept every option used.
+- That the bwrap in Ubuntu 26.04 accepts every option used.
 - Why an agent that uses the user's systemd manager cannot have its own PID namespace. This note
   takes it from `direction.md`.
 - That `nobby-run-agent` needs no change. It passes the sandbox's options through as written, so

@@ -1,3 +1,24 @@
+nobby-agents-harness (0.3.0-0ppa1) resolute; urgency=medium
+
+  * The sandbox is closed further (docs/confinement-baseline.md). This
+    changes what every agent can reach from its next run after the upgrade.
+    Run sandbox-probe for each agent before and after, and add back in the
+    agent's unit what it needs.
+  * /run is empty and read-only inside the sandbox. An agent no longer
+    reaches the system D-Bus socket, journald's sockets or any other
+    daemon's socket there. A unit adds a path back with --ro or --rw.
+    Private items stay visible, and so does the name server file when
+    /etc/resolv.conf is a link to a file under /run.
+  * An agent has its own PID, IPC, UTS and cgroup namespaces and sees only
+    the processes in its own sandbox. The new option --host-pids keeps the
+    machine's process view, and --systemd implies it. The network namespace
+    is still shared.
+  * sandbox-probe also lists /run and reports whether the system bus is
+    reachable, how many processes are visible, which Claude sign-ins can be
+    read and whether agent code is writable.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Sun, 15 Nov 2026 12:50:00 -0500
+
 nobby-agents-harness (0.2.0-0ppa1) resolute; urgency=medium
 
   * Approvals, first form. An agent asks before an action with an effect

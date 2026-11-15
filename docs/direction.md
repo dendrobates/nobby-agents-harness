@@ -52,6 +52,9 @@ confirmed by the maintainer).
 - The harness's shared services stay consistent with the direction of a declarative way to
   state what an agent may do: the owner states what, the platform honours it. Settings are
   written so that such a declaration can later be compiled into them. See `approvals.md`.
+- The confinement baseline is on for every agent: an empty `/run` and the agent's own PID, IPC,
+  UTS and cgroup namespaces. An agent that needs something back says so in its unit. See
+  `confinement-baseline.md`.
 
 ## Design rules (direction accepted; not each rule signed off)
 
@@ -89,12 +92,21 @@ Raise a conflict with the maintainer; do not silently pick.
 
 ## Known weaknesses of the sandbox today
 
-Stated plainly so nobody relies on more than is there. The sandbox unshares the mount and user
-namespaces only. Inside it: `/run` is visible, so sockets there are reachable; the system D-Bus
-socket is reachable; host processes are visible; there is no network isolation, so every
-localhost port is open to every agent; there is no seccomp filter. A fix for the first three has
-been tested and not yet applied; it is the confinement baseline on the roadmap. An agent that
-needs the user's systemd manager cannot have its own PID namespace.
+Stated plainly so nobody relies on more than is there.
+
+Since the confinement baseline (`confinement-baseline.md`) the sandbox gives an agent an empty
+`/run` and its own PID, IPC, UTS and cgroup namespaces. The sockets under `/run`, the system
+D-Bus socket among them, and the host's processes are out of its reach unless its unit adds them
+back. That is tested with bwrap on Ubuntu 24.04 and not yet with real agents.
+
+Still open inside the sandbox:
+
+- There is no network isolation. Every localhost port and every abstract socket is open to
+  every agent.
+- There is no seccomp filter.
+- Every agent that calls Claude can read and change the service user's sign-in.
+- An agent that needs the user's systemd manager cannot have its own PID namespace, so
+  `--systemd` keeps the host's process view for it.
 
 ## Not verified; do not assume
 
@@ -113,7 +125,9 @@ than this list.
 - Packaging, the service user, a PPA. Done.
 - Shared services: configurable notifications, approvals, the approval service. Done.
 - Confinement baseline: empty `/run`, more namespaces, agents off the owner's model sign-in,
-  read-only code.
+  read-only code. Built, not yet run with real agents and not released. The sandbox hides the
+  owner's sign-in and the probe reports sign-ins and writable code; moving a machine's agents
+  onto the service user's sign-in is done on that machine.
 - Telemetry events for approval requests and decisions; the oversight framework.
 - The manifest and unit generation; the CLI and the probe read the manifest.
 - Network default deny with per-agent grants.
