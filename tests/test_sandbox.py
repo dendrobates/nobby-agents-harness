@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of libexec/sandbox: what an agent can reach under /run (docs/confinement-baseline.md).
+"""Tests of libexec/sandbox: what an agent can reach under /run, and which processes and
+namespaces it has (docs/confinement-baseline.md).
 
 These run the real sandbox, with bwrap, on this machine, and look from inside with
 libexec/sandbox-probe. Where bwrap cannot run, every test is skipped and nothing is proven. A
@@ -111,6 +112,62 @@ class NameServer(Base):
     def test_the_file_cannot_be_written(self):
         r = self.sandbox('--', '/bin/sh', '-c', f'echo x >> {NS}')
         self.assertNotEqual(r.returncode, 0)
+
+def ns(kind):
+    return os.readlink(f'/proc/self/ns/{kind}')
+
+class Namespaces(Base):
+    def inside(self, kind, *options):
+        r = self.sandbox(*options, '--', '/usr/bin/readlink', f'/proc/self/ns/{kind}')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def processes(self, *options):
+        (line,) = [l for l in self.probe(*options) if l.startswith('processes ')]
+        m = re.fullmatch(r'processes (\d+) pid1 (.+)', line)
+        return int(m.group(1)), m.group(2)
+
+    def host_pid1(self):
+        with open('/proc/1/comm') as f:
+            return f.read().strip()
+
+    def user_systemd(self):
+        """Stand-ins for the user systemd sockets, so --systemd has something to add back."""
+        r = self.env['XDG_RUNTIME_DIR']; os.mkdir(os.path.join(r, 'systemd'))
+        for name in ('bus', 'systemd/private'):
+            open(os.path.join(r, name), 'w').close()
+
+    def test_the_agent_sees_only_the_processes_in_its_own_sandbox(self):
+        n, first = self.processes()
+        self.assertEqual(first, 'bwrap'); self.assertLessEqual(n, 3)
+        self.assertNotEqual(self.inside('pid'), ns('pid'))
+
+    def test_the_agent_cannot_signal_a_process_outside(self):
+        r = self.sandbox('--', '/bin/sh', '-c', f'kill -0 {os.getpid()}')
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_ipc_and_uts_are_the_agents_own(self):
+        for kind in ('ipc', 'uts'):
+            self.assertNotEqual(self.inside(kind), ns(kind), kind)
+
+    def test_the_cgroup_namespace_is_the_agents_own(self):
+        if self.inside('cgroup') == ns('cgroup'):
+            self.skipTest('bwrap could not make a cgroup namespace here: not proven')
+
+    def test_the_network_namespace_is_shared(self):
+        self.assertEqual(self.inside('net'), ns('net'))
+
+    def test_host_pids_keeps_the_machines_process_view_and_nothing_else(self):
+        n, first = self.processes('--host-pids')
+        self.assertEqual(first, self.host_pid1()); self.assertEqual(self.inside('pid', '--host-pids'), ns('pid'))
+        self.assertEqual(self.sandbox('--host-pids', '--', '/bin/sh', '-c', f'kill -0 {os.getpid()}').returncode, 0)
+        self.assertNotEqual(self.inside('ipc', '--host-pids'), ns('ipc'))
+        self.assertEqual(self.under_run('--host-pids'), kept())
+
+    def test_systemd_implies_the_machines_process_view(self):
+        self.user_systemd()
+        self.assertEqual(self.processes('--systemd')[1], self.host_pid1())
+        self.assertEqual(self.inside('pid', '--systemd'), ns('pid'))
 
 class Usage(Base):
     def test_an_unknown_option_is_exit_2(self):
