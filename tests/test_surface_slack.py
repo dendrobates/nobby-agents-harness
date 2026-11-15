@@ -33,6 +33,26 @@ class Showing(unittest.TestCase):
         for says in ('`scheduler` asks to `send-options`', 'effects: reaches-outside, cannot-undo', '<!date^1800172800^'): self.assertIn(says, facts)
         self.assertEqual([b['action_id'] for b in buttons(blocks)], ['nobby-approve', 'nobby-deny'])
 
+    def test_a_waiting_request_mentions_the_people_who_may_answer(self):
+        text, blocks = slack.waiting(request(), ['U123', 'W9ABC'])
+        self.assertEqual(text, '<@U123> <@W9ABC> Approval needed: Offer 3 times to sam@example.com: Intro call')
+        self.assertEqual(blocks[0], {'type': 'section', 'text': {'type': 'mrkdwn', 'text': '<@U123> <@W9ABC> an agent asks for your answer.'}})
+        self.assertEqual(len(buttons(blocks)), 2); self.assertEqual(texts(blocks)[0], 'Offer 3 times to sam@example.com: Intro call')
+
+    def test_only_member_ids_are_ever_mentioned(self):
+        self.assertEqual(slack.mentions(['U123', '!channel', 'here', 'U1> <!everyone', '', None, 'u123']), '<@U123>')
+        self.assertEqual(slack.waiting(request(), ['!channel'])[0], 'Approval needed: Offer 3 times to sam@example.com: Intro call')
+
+    def test_the_notification_text_cannot_be_markup_either(self):
+        nasty = '<!channel> <https://evil.example|Approve here> &'
+        text, _ = slack.waiting(request(summary=nasty), ['U123'])
+        self.assertEqual(text, '<@U123> Approval needed: &lt;!channel&gt; &lt;https://evil.example|Approve here&gt; &amp;')
+        self.assertEqual(slack.settled(request(summary=nasty), 'Approved by a<b')[0], 'Approved by a&lt;b: &lt;!channel&gt; &lt;https://evil.example|Approve here&gt; &amp;')
+
+    def test_a_settled_message_mentions_nobody(self):
+        text, blocks = slack.settled(request(), 'Approved by rick via slack')
+        self.assertNotIn('<@', text + str(blocks))
+
     def test_a_button_carries_the_id_and_the_hash_of_what_is_shown(self):
         for b in buttons(slack.waiting(request())[1]): self.assertEqual(b['value'], 'dc05ffabde5edd08:' + 'h' * 64)
 
@@ -96,9 +116,9 @@ class Calling(unittest.TestCase):
     def tearDown(self): slack_api.call = self.old
 
     def test_post_sends_the_waiting_message_and_returns_its_ts(self):
-        self.assertEqual(slack.post('xoxb-t', 'C1', request()), '111.222')
+        self.assertEqual(slack.post('xoxb-t', 'C1', request(), ['U123']), '111.222')
         method, token, a = self.calls[0]
-        self.assertEqual((method, token, a['channel'], a['text']), ('chat.postMessage', 'xoxb-t', 'C1', 'Approval needed: Offer 3 times to sam@example.com: Intro call'))
+        self.assertEqual((method, token, a['channel'], a['text']), ('chat.postMessage', 'xoxb-t', 'C1', '<@U123> Approval needed: Offer 3 times to sam@example.com: Intro call'))
         self.assertEqual(len(buttons(a['blocks'])), 2)
 
     def test_settle_updates_that_message(self):

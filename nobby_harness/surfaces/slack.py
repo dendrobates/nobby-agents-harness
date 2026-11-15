@@ -13,8 +13,11 @@ Rules this file keeps:
 - Buttons only when everything was shown. A yes covers the whole request; if the text does not
   fit, the message says so and has no buttons.
 - A button carries the request's id and the hash of exactly what was shown.
+- A waiting request mentions the people who may answer it. Slack alerts a phone for a mention
+  under its default settings; a plain message in a channel alerts nobody unless each person has
+  changed that channel's setting on each device.
 """
-import time
+import re, time
 from nobby_harness import slack_api
 
 BLOCK = 3000            # Slack's limit for the text of one section block
@@ -26,6 +29,10 @@ def _plain(text): return {'type': 'plain_text', 'text': text, 'emoji': False}
 def _mrkdwn(text): return {'type': 'mrkdwn', 'text': text}
 def _escape(text): return str(text).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 def _when(t): return f'<!date^{int(t)}^{{date_short_pretty}} {{time}}|{time.strftime("%Y-%m-%d %H:%M", time.localtime(t))}>'
+
+def mentions(people):
+    """The people who may answer, as Slack mentions. Anything that is not a member id is left out."""
+    return ' '.join(f'<@{p}>' for p in people or () if re.fullmatch(r'[UW][A-Z0-9]{2,}', str(p)))
 
 def pieces(text, size=BLOCK):
     """The text in order, in pieces of at most `size` characters, cut at line ends where it can be."""
@@ -50,10 +57,11 @@ def _body(req):
     blocks += [{'type': 'section', 'text': _plain(p)} for p in pieces(detail[:SHOWN])]
     return blocks
 
-def waiting(req):
+def waiting(req, people=()):
     """The message for a request that waits for a person -> (text, blocks). text is what a phone's
-    notification shows."""
-    blocks = _body(req)
+    notification shows. people: the ids of those who may answer; they are mentioned."""
+    who = mentions(people)
+    blocks = ([{'type': 'section', 'text': _mrkdwn(f'{who} an agent asks for your answer.')}] if who else []) + _body(req)
     if fits(req):
         value = f"{req['id']}:{req['hash']}"
         blocks.append({'type': 'context', 'elements': [_mrkdwn(f"Closes {_when(req['expires_at'])}. Nothing happens without an answer.")]})
@@ -66,17 +74,18 @@ def waiting(req):
         blocks.append({'type': 'context', 'elements': [_mrkdwn(
             f"This is longer than a message can show, so it cannot be answered here. Closes {_when(req['expires_at'])}. "
             f"On the machine: `nobby-approve show {_escape(str(req['id'])[:8])}`")]})
-    return f"Approval needed: {str(req.get('summary') or '')[:SUMMARY]}", blocks
+    # Slack reads this text as markup, so what the agent wrote is escaped here too.
+    return f"{who} Approval needed: {_escape(str(req.get('summary') or '')[:SUMMARY])}".strip(), blocks
 
 def settled(req, line):
     """The same message once it no longer waits: the request, and one line saying how it ended.
     No buttons. `line` is the service's own text, for example 'Approved by rick via slack'."""
     blocks = _body(req) + [{'type': 'context', 'elements': [_mrkdwn(f'*{_escape(line)}*')]}]
-    return f"{line}: {str(req.get('summary') or '')[:SUMMARY]}", blocks
+    return f"{_escape(line)}: {_escape(str(req.get('summary') or '')[:SUMMARY])}", blocks
 
-def post(token, channel, req):
+def post(token, channel, req, people=()):
     """Show a waiting request -> the message's ts, which with the channel names it from then on."""
-    text, blocks = waiting(req)
+    text, blocks = waiting(req, people)
     return slack_api.call('chat.postMessage', token, channel=channel, text=text, blocks=blocks, unfurl_links=False, unfurl_media=False)['ts']
 
 def settle(token, channel, ts, req, line):
@@ -131,9 +140,10 @@ class Surface:
 
     connected = property(lambda self: self.socket.connected)
 
-    def show(self, req):
-        """Post a waiting request -> a ref that names the message from then on."""
-        return {'channel': self.channel, 'ts': post(self.bot, self.channel, req)}
+    def show(self, req, people=()):
+        """Post a waiting request, addressed to the people who may answer -> a ref that names the
+        message from then on."""
+        return {'channel': self.channel, 'ts': post(self.bot, self.channel, req, people)}
     def settle(self, ref, req, line): settle(self.bot, ref['channel'], ref['ts'], req, line)
     def remind(self, ref, req, person): remind(self.bot, ref['channel'], ref['ts'], person, req)
     def tell(self, click, text): tell(click, text)
