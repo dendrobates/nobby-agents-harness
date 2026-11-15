@@ -13,11 +13,13 @@ RuntimeDirectory=nobby-agents/watcher
 Environment=XDG_RUNTIME_DIR=/run/nobby-agents/watcher
 StateDirectory=nobby-agents/watcher
 # Everything this agent may see beyond the read-only system: its configuration, the harness's
-# usage logs, and its own state. Its one private item is the alert address.
+# usage logs, its own state, and the system bus socket, which the failed-units check asks
+# systemd over. /run is otherwise empty for it. Its one private item is the alert address.
 ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
     --ro /etc/nobby-agents/watcher \
     --ro /var/lib/nobby-agents/harness \
     --rw /var/lib/nobby-agents/watcher \
+    --ro /run/dbus/system_bus_socket \
     -- /usr/local/share/nobby-agents/watcher/watch.sh
 LoadCredential=ntfy-url:/etc/nobby-agents/private/ntfy-url
 MemoryMax=256M

@@ -26,6 +26,16 @@ unit gives it the triage agent's decision log read-only and nothing else.
 - **No send path.** There is no call to send in the code. Gmail has no drafts-only permission,
   so the token could send; the guarantee is the code and the sandbox around it.
 
+## What the triage unit grants
+
+Read-only: the owner's voice file. Writable: its own state, the harness's usage logs and the
+service user's Claude sign-in. Nothing under `/home` or `/srv`, and nothing under `/run` but its
+private items and the name server file. It sees only its own processes.
+
+It reaches Gmail, Claude and the local model over the network, which the sandbox does not limit.
+Not yet run on a real machine since `/run` became empty and the agent got its own process view:
+that Claude Code and Google's client library need nothing else is not proven.
+
 ## Setting it up
 
 After the steps in `../README.md`:
