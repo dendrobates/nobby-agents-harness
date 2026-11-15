@@ -37,6 +37,9 @@ if [ -z "${RELEASE:-}" ]; then
 fi
 echo "building $V from $(git -C "$SRC" log -1 --format=%h)"
 dpkg-buildpackage -us -uc > "$OUT/build.log" 2>&1 || { tail -30 "$OUT/build.log"; echo "BUILD FAILED (full log: $OUT/build.log)"; exit 1; }
+# The build leaves working files in debian/. release-ppa.sh compares that folder with the tag's,
+# so the tree is cleaned here. The packages are already in $OUT and are not touched.
+make -f debian/rules clean >> "$OUT/build.log" 2>&1 || echo "could not clean $T: run 'make -f debian/rules clean' there before release-ppa.sh"
 cd "$OUT"; ls -1 ./*.deb
 # What a release upload has to match: the commit and the upstream tarball of this build.
 if [ -n "${RELEASE:-}" ]; then
