@@ -44,6 +44,8 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
 - `docs/` design notes; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` and
   `docs/approval-service.md` are decided and being built; `docs/notifications.md` is the design of the alerts
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
+- `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
+  Ubuntu. It is not part of the source tarball; see `packaging/README.md`
 
 ## License
 

@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+# Plain dh. Nothing is compiled: the files are placed by the *.install lists and dh_python3
+# (dh-sequence-python3) adds the byte-compilation hooks and the Python dependency.
+%:
+	dh $@
+
+# The approval service is installed and never enabled or started by the package: the owner sets
+# it up and enables it. --no-stop-on-upgrade: with --no-start alone, debhelper stops a running
+# unit on upgrade and nothing starts it again. After an upgrade the owner restarts it to get the
+# new code.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade

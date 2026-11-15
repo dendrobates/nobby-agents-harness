@@ -1,0 +1,39 @@
+.TH NOBBY-RUN-AGENT 1 "November 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-run-agent \- run a command the way an agent's unit runs it
+.SH SYNOPSIS
+.B nobby-run-agent
+.I AGENT
+.B \-\-
+.I COMMAND
+.RI [ ARGS ...]
+.SH DESCRIPTION
+.B nobby-run-agent
+runs
+.I COMMAND
+in a transient systemd unit with the settings of
+.BI agent- AGENT .service :
+the same user, working directory, private items (LoadCredential lines),
+environment, limits and sandbox. It is meant for manual test runs, so that a
+command tried by hand sees exactly what the scheduled run sees.
+.PP
+Run it as root for a system unit and as the unit's owner for a user unit.
+.PP
+The settings are read from the unit file itself. A setting that exists only
+in a drop-in is not applied.
+.SH EXAMPLES
+Print what the agent
+.B mail
+can see and write:
+.PP
+.RS
+.B nobby-run-agent mail \-\- /usr/libexec/nobby-agents-harness/sandbox-probe
+.RE
+.SH EXIT STATUS
+The exit status of
+.IR COMMAND ,
+or 2 when the arguments are wrong or the unit does not exist.
+.SH SEE ALSO
+.BR systemd-run (1),
+.BR bwrap (1),
+.BR systemd.exec (5)

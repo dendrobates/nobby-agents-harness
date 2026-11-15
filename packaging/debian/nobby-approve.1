@@ -1,0 +1,92 @@
+.TH NOBBY-APPROVE 1 "November 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-approve \- see what agents are asking to do, and answer
+.SH SYNOPSIS
+.B nobby-approve list
+.RB [ \-\-all ]
+.br
+.B nobby-approve show
+.I ID
+.br
+.B nobby-approve yes
+.I ID
+.br
+.B nobby-approve no
+.I ID
+.RI [ REASON ...]
+.br
+.B nobby-approve setup
+.I AGENT
+.br
+.B nobby-approve check
+.SH DESCRIPTION
+An agent that is about to do something with an effect outside itself asks
+first. The owner's rules answer some requests; the rest wait for a person.
+.B nobby-approve
+is how that person sees the requests and answers them.
+.PP
+.I ID
+is the id shown by
+.BR list ,
+or the first four or more characters of it.
+.TP
+.BR list " [" \-\-all ]
+The requests waiting for an answer. With
+.BR \-\-all ,
+every request and how it stands.
+.TP
+.BI show " ID"
+One request in full: the agent, the action, its effects, what the rules say,
+how it stands, and the text the agent would act on.
+.TP
+.BI yes " ID"
+Approve it. The answer covers exactly what
+.B show
+displays; if the agent changes what it asks, the answer no longer counts.
+.TP
+.BI no " ID \fR[\fIREASON\fR...]"
+Deny it. The agent is given the reason.
+.TP
+.BI setup " AGENT"
+Run as root. Makes the agent's requests and decisions folders with the right
+owners, makes the rules file when there is none, and prints the two lines
+the agent's unit needs.
+.TP
+.B check
+Looks for what is wrong with the setup, and says whether the person running
+it can answer.
+.PP
+A later answer replaces an earlier one while the request is open. A request
+that was used, withdrawn or has expired cannot be answered. A request nobody
+answers ends as not approved.
+.SH WHO MAY ANSWER
+Root, and the members of the group
+.BR nobby-approvers .
+The group starts empty. To answer without sudo, add a login to it once and
+log in again:
+.PP
+.RS
+.B sudo adduser
+.I LOGIN
+.B nobby-approvers
+.RE
+.PP
+The user the agents run as is never a member, so no agent can answer a
+request.
+.SH FILES
+.TP
+.I /etc/nobby-agents/approvals.conf
+The owner's rules: which effects and which actions are asked, approved or
+denied without asking. Written by root, read by agents.
+.TP
+.I /var/lib/nobby-agents-harness/approvals/AGENT/requests
+What the agent has asked.
+.TP
+.I /var/lib/nobby-agents-harness/approvals/AGENT/decisions
+What a person answered.
+.SH EXIT STATUS
+0 when done, 1 when not done or when
+.B check
+found something wrong, 2 when the arguments are wrong.
+.SH SEE ALSO
+.BR nobby-run-agent (1)
