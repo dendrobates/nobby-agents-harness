@@ -22,16 +22,25 @@ packaging, and the packaging travels in its own tarball beside it.
 
 ## Building, Debian and Ubuntu
 
-From a clean checkout, with `debhelper`, `dh-python` and `devscripts` installed:
+With `debhelper`, `dh-python`, `devscripts` and `lintian` installed, from a clean checkout:
 
-    V=$(dpkg-parsechangelog -l packaging/debian/changelog -SVersion); U=${V%-*}
-    git archive --format=tar.gz --prefix=nobby-agents-harness-$U/ -o ../nobby-agents-harness_$U.orig.tar.gz HEAD
-    tar -C .. -xzf ../nobby-agents-harness_$U.orig.tar.gz
-    cp -r packaging/debian ../nobby-agents-harness-$U/debian
-    cd ../nobby-agents-harness-$U && dpkg-buildpackage -us -uc
+    bash packaging/build-deb.sh
+
+That is a test build of HEAD, unsigned, with a version just below the release's so that the
+released build replaces it. The packages land in a folder beside the checkout (`OUT=` chooses
+another). Nothing an earlier build left there is deleted; it is moved into `prev/`.
 
 The packages install nothing that runs on its own: the approval service is installed and never
 enabled or started by the package.
+
+## Releasing to a PPA
+
+1. Add the changelog entry, commit, tag `v<upstream version>`, and check the tag out.
+2. `RELEASE=1 bash packaging/build-deb.sh`. It records the commit and the upstream tarball.
+3. Install those packages somewhere real and test them. Read every maintainer script.
+4. `PPA=ppa:<owner>/<name> KEY=<fingerprint> bash packaging/release-ppa.sh check`, then the
+   same without `check`. It uploads only the build from step 2, only from the tag, and asks
+   before it uploads. An upload cannot be taken back.
 
 ## Rules for the maintainer scripts
 
