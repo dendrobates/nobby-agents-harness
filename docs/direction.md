@@ -1,0 +1,122 @@
+# Where the harness is going
+
+What this project is for, what has been decided, and what has not. Read it before proposing a
+design. Decisions are the maintainer's; a design rule that has not been signed off is marked so.
+
+## Intent
+
+nobby-agents-harness is an open source, Ubuntu-first harness for unattended AI agents, for other
+people to use and extend.
+
+The thesis: an agent is a service. Linux already schedules, confines, credentials, logs and
+packages services. The harness is the thin layer that lets someone declare an agent once and get
+all of that applied. Projects exist that sandbox an interactive coding agent on a developer's
+machine. Running agents as scheduled, confined, credentialed, packaged system services is the
+gap this fills.
+
+It is a platform with two halves:
+
+- **Containment.** The sandbox, per-unit grants, private items, the service user, and later a
+  manifest and network grants.
+- **Shared services for agents.** Model calls, telemetry, settings, notifications, approvals.
+
+The rule for every shared service: an agent asks for it and never learns how it is delivered. A
+shared service that holds a secret belongs outside the containment boundary, with agents calling
+in. The approval service is the first built that way.
+
+Scope: unattended agents. Interactive coding agents are out of scope (recommended; not yet
+confirmed by the maintainer).
+
+## Decided
+
+- Ubuntu first. Others can port it. Build so that a port stays possible.
+- The harness and any one owner's agents are separate repositories. The harness is the long-term
+  project; an owner's agents are theirs.
+- License: Apache 2.0.
+- The names stay: `nobby-agents-harness`, the module `nobby_harness`, the `NOBBY_*` variables,
+  `/etc/nobby-agents`, `/var/lib/nobby-agents`, the `nobby-agents` user.
+- Debian packaging guidelines apply. Purge leaves nothing behind. Data that must survive a purge,
+  or is shared across packages, belongs to its own package.
+- Everything in this repository is read by strangers: no hostnames, network details, personal
+  identifiers or secrets, in files or in examples.
+- Mechanism, not policy. Everything is the owner's decision; the harness provides the means and
+  does not impose a policy on its users.
+- Easy to extend and modular. The core knows nothing about any specific service; each module
+  has one job and one documented entry point; a new option never requires a change to an agent
+  or a unit; an addition is a new file, not an edit to the core; one shared settings loader, not
+  a parser per feature. First applied in `notifications.md`.
+- Oversight of agents is a general framework that applies to every agent, optional and modular,
+  with its complexity hidden from users who do not need it. See `oversight.md`.
+- No dashboard in the core. It may become an optional add-on.
+- bwrap is kept, beside systemd's own confinement.
+- The harness's shared services stay consistent with the direction of a declarative way to
+  state what an agent may do: the owner states what, the platform honours it. Settings are
+  written so that such a declaration can later be compiled into them. See `approvals.md`.
+
+## Design rules (direction accepted; not each rule signed off)
+
+Raise a conflict with the maintainer; do not silently pick.
+
+- systemd is the dependency, the security module is the plug-in. Every grant is enforced by
+  systemd or the kernel first. AppArmor is a second layer on Ubuntu, never the only thing
+  holding a grant. A port to a distribution without AppArmor then loses depth, not correctness.
+- Policy will move into a per-agent manifest that names grants (read this path, reach this
+  host, hold this private item, this schedule, these limits) and never names mechanisms (no
+  systemd directives, AppArmor rules or bwrap flags). Units get generated from it. Not built.
+- The probe (`sandbox-probe`) becomes the conformance test: a backend or a port is correct when
+  the probe's output matches what the agent was granted.
+- Upstream source and packaging stay separate (`packaging/`). Standard install paths. No
+  Debian-only assumptions in harness code. Python standard library only where possible; a
+  dependency must be in the distribution's archive.
+- bwrap is one confinement backend, for installs that run as user units. It stops being the
+  foundation once agents run as system units.
+
+## What this means for decisions now
+
+- Keep each agent's policy (file grants, private items, limits, schedule) in one place per agent
+  and in a regular form. A later tool has to read it and turn it into a manifest. No policy
+  hidden in wrapper scripts or scattered across drop-ins.
+- A third-party agent will be a separate package that drops its definition into a directory the
+  harness owns, with the administrator's overrides in `/etc`. Lay out directories so that is
+  possible without a redesign.
+- Agent code is read-only at run time; state is in a separate writable location.
+- Agents do not hold the owner's model sign-in. The service user has its own. Longer term a
+  broker holds the model credential and agents call it over a local socket; `claude_call.py`
+  and `local_call.py` are the start of that, so they stay the single path for model calls.
+- The service user is in no privileged group.
+- Telemetry (OpenTelemetry GenAI spans, journald) stays on by default and stays in the harness,
+  not in each agent.
+
+## Known weaknesses of the sandbox today
+
+Stated plainly so nobody relies on more than is there. The sandbox unshares the mount and user
+namespaces only. Inside it: `/run` is visible, so sockets there are reachable; the system D-Bus
+socket is reachable; host processes are visible; there is no network isolation, so every
+localhost port is open to every agent; there is no seccomp filter. A fix for the first three has
+been tested and not yet applied; it is the confinement baseline on the roadmap. An agent that
+needs the user's systemd manager cannot have its own PID namespace.
+
+## Not verified; do not assume
+
+- That systemd's own confinement in a system unit (`ProtectSystem`, `PrivateNetwork`,
+  `IPAddressAllow`, `SystemCallFilter`) is sufficient for agents that drive a browser or run a
+  model CLI.
+- How network grants by hostname will work. systemd filters by IP address, so a small proxy is
+  likely needed.
+- The systemd version floor across Ubuntu 24.04 and 26.04.
+
+## Roadmap (orientation; build none of it unless the maintainer asks)
+
+Version numbers below are stages, not promises; the released version numbers have moved faster
+than this list.
+
+- Packaging, the service user, a PPA. Done.
+- Shared services: configurable notifications, approvals, the approval service. Done.
+- Confinement baseline: empty `/run`, more namespaces, agents off the owner's model sign-in,
+  read-only code.
+- Telemetry events for approval requests and decisions; the oversight framework.
+- The manifest and unit generation; the CLI and the probe read the manifest.
+- Network default deny with per-agent grants.
+- A model broker and budgets.
+- Ready for a second author: example agents, docs, lint, a written threat model.
+- 1.0: the manifest format frozen; tested on Ubuntu 24.04 and 26.04.
