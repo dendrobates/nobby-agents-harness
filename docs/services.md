@@ -1,6 +1,6 @@
 # Shared services: what one is and how one is added
 
-Status: proposal. Not decided, not built. For the maintainer's review.
+Status: decided by the maintainer 2026-11-15 (see "Decided"). Not built.
 
 ## The problem
 
@@ -196,27 +196,25 @@ writes none of that.
 
 ## What happens to what exists
 
-- **Notifications** stay in the agent's process, as decided. The notifier service that
-  `notifications.md` describes as a later direction would be built on this contract.
+- **Notifications** stay in the agent's process until the notifier is built on this contract.
+  `notifications.md` describes that service as a later direction; it is the first real service
+  here.
 - **Approvals** stay as they are. Agents ask through files, not a socket, and that works. The
   approval service keeps its unit and its folders.
 - **The model broker** on the roadmap would be a service under this contract.
 
-## Decisions for the maintainer
+## Decided, 2026-11-15
 
-1. **How an agent calls.** Recommended: a Unix socket under `/run`, granted by path. The
-   alternative is files in a shared folder, as approvals do.
-2. **How a service knows who is asking.** Recommended: one socket per agent. The alternative is
-   one socket and a name the agent states, which cannot be checked.
-3. **The wire format.** Recommended: one line of JSON each way, one request per connection.
-4. **One template unit and a launcher.** Recommended, so that a custom service is a declaration
-   and a program. The alternative is that every service ships its own unit.
-5. **Where grants are recorded.** Recommended: the unit line and the owner's `services.conf`,
-   with `check` comparing them, until the manifest exists.
-6. **The first service built on it.** Recommended: a small example service in `examples/`, to
-   prove the contract and to be copied, then the notifier. `approvals.md` decided that sending
-   mail is the first capability to move into a service; that would follow as the first service
-   that performs an action.
+1. An agent calls a service over a Unix socket under `/run`, granted by path.
+2. A service knows who is asking by the socket the request came on: one socket per agent.
+3. The wire format is one line of JSON each way, one request per connection.
+4. The harness ships one template unit and a launcher. A custom service is a declaration and a
+   program, and ships no unit.
+5. A grant is recorded in the agent's unit line and in the owner's `services.conf`, with `check`
+   comparing them, until the manifest exists.
+6. The first real service is the notifier, so that the first one tests the contract and nothing
+   else. Sending mail follows as the first service that performs an action, as `approvals.md`
+   decided.
 
 ## Build order
 
@@ -226,7 +224,7 @@ Each step stops for review.
    sockets in a temporary folder. No unit, nothing installed.
 2. The launcher, the template unit, `nobby-service`, `paths.service`, and the packaging.
 3. An example service in `examples/`, and a page for someone writing their own.
-4. The first real service.
+4. The notifier.
 
 ## Not verified
 
