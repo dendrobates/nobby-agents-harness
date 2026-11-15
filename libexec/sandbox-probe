@@ -26,7 +26,7 @@ done
     find "$top" -maxdepth 5 \( -name .venv -o -name .git -o -name __pycache__ -o -name node_modules \) -prune -o -print 2>/dev/null
   done
   find /run -maxdepth 2 -print 2>/dev/null
-} | sed "s#^$R#RUNTIME#" | sort -u | while read -r p; do
+} | sed "s#^$R#RUNTIME#" | LC_ALL=C sort -u | while read -r p; do
   q=${p/#RUNTIME/$R}
   a=-; [ -r "$q" ] && a=r; [ -w "$q" ] && a=${a}w
   t=f; [ -d "$q" ] && t=d; [ -L "$q" ] && t=l; [ -S "$q" ] && t=s
@@ -50,7 +50,7 @@ signins=$(for p in "${CLAUDE_CONFIG_DIR:-}" "${HOME:-}/.claude" "${HOME:-}/.clau
   a=r; [ -w "$p" ] && a=rw
   case "$(readlink -f "$p")" in /home/*) w=home;; *) w=not-home;; esac
   echo "signin $p $a $w"
-done | sort -u)
+done | LC_ALL=C sort -u)
 echo "${signins:-signin none}"
 
 # Code: writable when the folder, or anything in it, can be written by this user. -P keeps a
