@@ -33,8 +33,8 @@ service user's Claude sign-in. Nothing under `/home` or `/srv`, and nothing unde
 private items and the name server file. It sees only its own processes.
 
 It reaches Gmail, Claude and the local model over the network, which the sandbox does not limit.
-Not yet run on a real machine since `/run` became empty and the agent got its own process view:
-that Claude Code and Google's client library need nothing else is not proven.
+Claude Code and Google's client library each ran that way on a real machine on 2026-11-15, in
+separate agents, and needed nothing else.
 
 ## Setting it up
 
