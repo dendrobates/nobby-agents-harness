@@ -22,7 +22,7 @@ class Surface:
     def __init__(self): self.posted, self.settled, self.reminded, self.told, self.down, self.connected, self.n = [], [], [], [], False, True, 0
     def _up(self):
         if self.down: raise Down('the surface is away')
-    def show(self, req): self._up(); self.n += 1; self.posted.append((self.n, req['id'], req['detail'])); return {'channel': 'C1', 'ts': str(self.n)}
+    def show(self, req, people=()): self._up(); self.n += 1; self.posted.append((self.n, req['id'], req['detail'])); self.addressed = list(people); return {'channel': 'C1', 'ts': str(self.n)}
     def settle(self, ref, req, line): self._up(); self.settled.append((ref['ts'], req['detail'], line))
     def remind(self, ref, req, person): self._up(); self.reminded.append((ref['ts'], person))
     def tell(self, click, text): self._up(); self.told.append(text)
@@ -50,6 +50,9 @@ class Showing(Svc):
     def test_a_waiting_request_is_shown_once(self):
         self.ask(); self.svc.step(); self.svc.step()
         self.assertEqual(self.surface.posted, [(1, self.request()['id'], self.request()['detail'])])
+
+    def test_a_request_is_addressed_to_the_people_who_may_answer(self):
+        self.ask(); self.svc.step(); self.assertEqual(self.surface.addressed, ['U1'])
 
     def test_every_agents_waiting_request_is_shown(self):
         self.ask(); self.ask(agent='mailer', action='send-mail', key='m1'); self.svc.step()

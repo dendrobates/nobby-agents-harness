@@ -61,6 +61,10 @@ already use.
 
 One message per request, in one channel the owner chooses for approvals:
 
+- A first line that mentions the people who may answer. Slack alerts a phone for a mention
+  under its default settings. A plain message in a channel alerts nobody unless each person
+  changes that channel's setting on each device; the first three proof requests on 2026-11-14
+  arrived silently for that reason.
 - The summary as the headline.
 - The agent, the action, its effects, and when the request closes.
 - The detail in full: the exact text the agent would act on.

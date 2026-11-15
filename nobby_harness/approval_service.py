@@ -14,8 +14,8 @@ A click counts only when all of these hold:
      checked against this service's own record, never against what the click says.
   3. The request is still open, and what it asks is what the button was made for.
 
-A surface is one file in nobby_harness/surfaces: it shows a request, replaces it with its
-settled form, reminds, reads clicks. This file knows no surface by name.
+A surface is one file in nobby_harness/surfaces: it shows a request to the people who may answer,
+replaces it with its settled form, reminds, reads clicks. This file knows no surface by name.
 
 Settings: the private item "approval-<surface>" holds the surface's secrets; the plain file
 /etc/nobby-agents/approval-service.conf holds the rest:
@@ -95,7 +95,7 @@ class Service:
                 self.log(f'approval-service: {id[:8]} replaced by a new request'); rec = None; del self.shown[id]; self._save()
             if result.pending:
                 if rec is None:
-                    ref = self._surface('show a request', self.surface.show, req)
+                    ref = self._surface('show a request', self.surface.show, req, list(self.logins))
                     if not ref: return
                     self.shown[id] = {'hash': req['hash'], 'ref': ref, 'req': req, 'shown_at': int(now), 'reminded': False, 'settled': None, 'settled_at': None}
                     self._save(); self.log(f'approval-service: showed {id[:8]} ({req["agent"]} {req["action"]})')
