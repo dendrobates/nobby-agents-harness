@@ -1,0 +1,24 @@
+#!/bin/sh
+# Purge removes what this package created or owns, and nothing an agent package owns:
+# the usage logs, the service user's own files in its home (its model sign-in, caches), the
+# private items store, the record of approval requests and decisions, and the two roots if
+# nothing else is left in them. The owner's rules, /etc/nobby-agents/approvals.conf, are a file
+# the administrator made (nobby-approve setup), not a conffile, so purge leaves them.
+# The service users (nobby-agents, nobby-approvals) and the group nobby-approvers stay: Debian practice is never to remove a
+# system user or group, so that a reused id cannot inherit files.
+set -e
+
+if [ "$1" = "purge" ]; then
+    rm -rf /var/lib/nobby-agents/harness
+    if [ -d /var/lib/nobby-agents ]; then
+        find /var/lib/nobby-agents -mindepth 1 -maxdepth 1 -name '.*' -exec rm -rf {} +
+        rmdir --ignore-fail-on-non-empty /var/lib/nobby-agents
+    fi
+    rm -rf /var/lib/nobby-agents-harness
+    rm -rf /etc/nobby-agents/private
+    if [ -d /etc/nobby-agents ]; then
+        rmdir --ignore-fail-on-non-empty /etc/nobby-agents
+    fi
+fi
+
+#DEBHELPER#

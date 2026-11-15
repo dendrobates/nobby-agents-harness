@@ -1,0 +1,47 @@
+Source: nobby-agents-harness
+Section: admin
+Maintainer: Rick Clark <dendrocloud@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               dh-sequence-python3,
+               python3,
+Standards-Version: 4.7.3
+Homepage: https://github.com/dendrobates/nobby-agents-harness
+
+Package: python3-nobby-harness
+Architecture: all
+Section: python
+Depends: ${misc:Depends},
+         ${python3:Depends},
+Description: library for agents run under nobby-agents-harness
+ The Python library an agent imports when it runs under nobby-agents-harness:
+ model calls with a usage log and OpenTelemetry spans (claude_call,
+ local_call, otel), private items granted by the agent's unit (settings),
+ the locations of code, state and configuration (paths), and system prompts
+ built from a shipped template and an owner's file (prompt).
+ .
+ It uses only the Python standard library.
+
+Package: nobby-agents-harness
+Architecture: all
+Depends: adduser,
+         bubblewrap,
+         curl,
+         python3-nobby-harness (= ${binary:Version}),
+         python3-websocket,
+         systemd,
+         ${misc:Depends},
+Description: run AI agents as ordinary system services
+ A harness for unattended AI agents. An agent is a service: systemd
+ schedules it, hands it only the private items its unit grants, and limits
+ what it uses; bubblewrap limits what it can see; journald keeps its logs;
+ apt installs and updates it. This package adds what is specific to agents.
+ .
+ It provides the sandbox that gives each agent its own view of the file
+ system, a probe that prints that view, nobby-run-agent for running a
+ command exactly as an agent's unit would, and a notification helper. It
+ creates the nobby-agents service user and the state and configuration
+ roots that agent packages install into.
+ .
+ It also provides approvals: an agent asks before an action with an effect
+ outside itself, and the owner answers with nobby-approve or, through the
+ approval service (installed, not enabled), from Slack.

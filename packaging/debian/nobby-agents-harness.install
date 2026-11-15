@@ -1,0 +1,7 @@
+libexec/sandbox usr/libexec/nobby-agents-harness/
+libexec/sandbox-probe usr/libexec/nobby-agents-harness/
+libexec/notify.sh usr/libexec/nobby-agents-harness/
+bin/nobby-run-agent usr/bin/
+bin/nobby-approve usr/bin/
+libexec/approval-service usr/libexec/nobby-agents-harness/
+units/nobby-approval-service.service usr/lib/systemd/system/

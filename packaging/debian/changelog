@@ -1,0 +1,40 @@
+nobby-agents-harness (0.2.0-0ppa1) resolute; urgency=medium
+
+  * Approvals, first form. An agent asks before an action with an effect
+    outside itself (nobby_harness.approval); the owner's rules in
+    /etc/nobby-agents/approvals.conf answer or a person does, with the new
+    command nobby-approve (list, show, yes, no, setup, check).
+  * New system group nobby-approvers: its members and root may answer. It
+    starts empty and the service user is never a member.
+  * New root-owned folder /var/lib/nobby-agents-harness/approvals for
+    requests and decisions, apart from the agents' state.
+  * The approval service (nobby-approval-service.service, installed and not
+    enabled): shows waiting requests in Slack with Approve and Deny, over
+    Socket Mode, and records the answer. It runs as the new system user
+    nobby-approvals and needs python3-websocket. nobby-approve check
+    reports on it.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Sat, 14 Nov 2026 15:23:50 -0500
+
+nobby-agents-harness (0.1.1-0ppa1) resolute; urgency=medium
+
+  * Notifications are configurable. notify.sh keeps its interface and now
+    sends each alert to the channels the owner's settings route its priority
+    to: the private item "notify", with channels for ntfy, Slack and
+    Pushover, one file each in nobby_harness/channels. A unit that grants
+    only the older item "ntfy-url" behaves as before.
+  * notify.sh --check checks the settings and shows them with secrets
+    masked; notify.sh --test sends a labeled message through every
+    configured channel.
+  * nobby_harness.config: one loader for settings files.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Sat, 14 Nov 2026 12:30:49 -0500
+
+nobby-agents-harness (0.1.0-0ppa1) resolute; urgency=medium
+
+  * First packaging, for ppa:dendrobates/nobby-agents: the nobby_harness
+    library as python3-nobby-harness; the sandbox, the probe, notify.sh and
+    nobby-run-agent as nobby-agents-harness, which also creates the
+    nobby-agents service user and the state and configuration roots.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Thu, 12 Nov 2026 15:40:18 -0500
