@@ -3,21 +3,32 @@
 # Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
-#   sandbox [--ro PATH]... [--rw PATH]... [--hide PATH]... [--systemd] -- COMMAND [ARGS...]
+#   sandbox [--ro PATH]... [--rw PATH]... [--hide PATH]... [--systemd] [--host-pids] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
-# empty read-only folders: /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the harness
-# state and configuration roots ($NOBBY_AGENTS_STATE, $NOBBY_AGENTS_ETC) when they are set.
-# Only the listed paths are added back:
+# empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
+# harness state and configuration roots ($NOBBY_AGENTS_STATE, $NOBBY_AGENTS_ETC) when they are
+# set. Only the listed paths are added back:
 #   --ro PATH    visible, read-only
 #   --rw PATH    visible, writable
 #   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
+#   --host-pids  the agent sees every process on the machine, not only its own
 # Its private items ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
+# So does the name server file, when /etc/resolv.conf is a link to a file under /run: that one
+# file, read-only, not the folder it is in. Without it no hostname would resolve.
 # Options apply in order, so list a parent before what it adds back or hides.
 #
-# So one agent never sees another agent's state, tokens or configuration unless its unit says so.
+# The agent also gets its own PID, IPC, UTS and cgroup namespaces: it sees only the processes
+# in its own sandbox and shares no memory segments or message queues with the rest of the
+# machine. --host-pids keeps the machine's process view, and --systemd implies it, because an
+# agent that uses the user's systemd manager cannot have its own PID namespace. The network
+# namespace is shared: every localhost port is reachable.
+#
+# So one agent never sees another agent's state, tokens or configuration unless its unit says
+# so, and it reaches no socket under /run (the system D-Bus, journald, other daemons) unless its
+# unit adds that path back. What this does not prevent is in docs/confinement-baseline.md.
 #
 # Why bwrap: it needs no privilege, so the same file view applies in a system unit, a user unit
 # and a manual run. It does need unprivileged user namespaces; Ubuntu allows them to bwrap
@@ -25,13 +36,17 @@
 # Units call this in ExecStart; nobby-run-agent applies the same options to manual runs.
 set -euo pipefail
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-hide=(/home /srv)
+# /run comes first: the runtime folder and the private items are usually inside it.
+hide=(/run /home /srv)
+pids=own
 for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
   if [ -n "$d" ] && [ -d "$d" ]; then hide+=("$d"); fi
 done
 a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp --die-with-parent --new-session)
 for d in "${hide[@]}"; do a+=(--tmpfs "$d"); done
 if [ -n "${CREDENTIALS_DIRECTORY:-}" ]; then a+=(--ro-bind "$CREDENTIALS_DIRECTORY" "$CREDENTIALS_DIRECTORY"); fi
+ns=$(readlink -f /etc/resolv.conf 2>/dev/null || true)
+case "$ns" in /run/*) if [ -f "$ns" ]; then a+=(--ro-bind "$ns" "$ns"); fi;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --ro) a+=(--ro-bind "$2" "$2"); shift 2;;
@@ -39,11 +54,14 @@ while [ $# -gt 0 ]; do
     --hide) # an empty, unreadable folder or file (mode 000) over the original
       if [ -d "$2" ]; then a+=(--perms 0000 --tmpfs "$2" --remount-ro "$2")
       else exec {fd}</dev/null; a+=(--perms 0000 --ro-bind-data "$fd" "$2"); fi; shift 2;;
-    --systemd) a+=(--ro-bind "$R/bus" "$R/bus" --ro-bind "$R/systemd/private" "$R/systemd/private"); shift;;
+    --systemd) a+=(--ro-bind "$R/bus" "$R/bus" --ro-bind "$R/systemd/private" "$R/systemd/private"); pids=host; shift;;
+    --host-pids) pids=host; shift;;
     --) shift; break;;
     *) echo "sandbox: unknown option $1" >&2; exit 2;;
   esac
 done
 [ $# -gt 0 ] || { echo "sandbox: no command" >&2; exit 2; }
 for d in "${hide[@]}"; do a+=(--remount-ro "$d"); done
+a+=(--unshare-ipc --unshare-uts --unshare-cgroup-try)
+if [ "$pids" = own ]; then a+=(--unshare-pid); fi
 exec /usr/bin/bwrap "${a[@]}" -- "$@"

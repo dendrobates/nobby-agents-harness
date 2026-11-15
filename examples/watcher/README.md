@@ -31,9 +31,17 @@ Private item: `ntfy-url`, the address alerts are posted to (see `libexec/notify.
 
 ## What the unit grants
 
-Read-only: its configuration folder and the harness's usage logs. Writable: its own state
-folder. Nothing under `/home` or `/srv`, no other agent's state, no other private item. The
-failed-units check asks systemd over the system bus.
+Read-only: its configuration folder, the harness's usage logs and the system bus socket.
+Writable: its own state folder. Nothing under `/home` or `/srv`, no other agent's state, no
+other private item, and nothing else under `/run`.
+
+The failed-units check asks systemd over the system bus. `/run` is empty inside the sandbox, so
+the unit adds that one socket back. With the socket an agent can ask the system bus anything the
+service user is allowed to ask; leave the line out if `FAILED_UNITS` is off. Without it the
+check reports `unreadable` and alerts, it does not report that all is well.
+
+Run on a real machine on 2026-11-15: the socket alone is enough for `systemctl --failed` from
+inside the sandbox.
 
 ## Operating it
 
