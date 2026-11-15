@@ -1,7 +1,7 @@
 # The confinement baseline
 
-Status: decided by the maintainer 2026-11-15 (see "Decided"). Steps 1 to 4 of the build order
-are built. Step 5, the run on a real machine, is not done, and nothing is released.
+Status: decided by the maintainer 2026-11-15 (see "Decided"). Built, and run on a real machine
+the same day (see "Proven"). Not released.
 
 It covers the roadmap item of the same name in `direction.md`: an empty `/run`, more
 namespaces, agents off the owner's model sign-in, read-only code. Everything here is a change to
@@ -102,13 +102,13 @@ The probe is the proof for every point above, so it changed first. New lines:
   section 4.
 
 Run before and after the change, the two outputs differ in exactly what this note says is taken
-away.
+away. The order of the lines does not depend on the language setting of whoever runs it.
 
 ## What this does not prevent
 
 - **Localhost ports.** The network namespace is shared, so every service that listens on
   localhost is reachable by every agent: a local model endpoint, the telemetry collector, the
-  stub resolver, anything else.
+  stub resolver, a browser that takes remote control on a port, anything else.
 - **Abstract sockets.** They belong to the network namespace, not to `/run`. A daemon that
   listens on one is still reachable.
 - **System calls.** No seccomp filter.
@@ -118,6 +118,8 @@ away.
   `--rw` on the harness's usage logs can each change the other's lines.
 - **What a unit adds back.** An agent given the system bus socket, as the watcher example is,
   can ask the system bus anything the service user is allowed to ask.
+- **An agent its owner runs outside the sandbox.** The baseline applies to units that call
+  `libexec/sandbox`. A unit that does not is unchanged, and the probe shows that.
 
 ## Decided, 2026-11-15
 
@@ -141,7 +143,7 @@ Each step stops for review.
 4. The examples, `README.md` and the weaknesses section of `direction.md`, and the changelog.
    Built. The watcher example's unit adds back the system bus socket.
 5. On a real machine, outside this repository: the probe for each agent before and after, and
-   one real run of each agent. Not done.
+   one real run of each agent. Done on one machine.
 
 The probe's tests run it outside any sandbox, against folders made for the test. The sandbox's
 tests run the real sandbox with the probe as the command. Where bwrap cannot make a user
@@ -150,8 +152,8 @@ proven. It does not pass.
 
 ## Proven, 2026-11-15
 
-With bwrap 0.9.0 on Ubuntu 24.04, in a container with no AppArmor and no systemd, as root and as
-an unprivileged user:
+In a container, with bwrap 0.9.0 on Ubuntu 24.04, no AppArmor and no systemd, as root and as an
+unprivileged user:
 
 - Inside the sandbox `/run` holds only the folders that lead to the name server file, and
   nothing can be written there.
@@ -164,20 +166,33 @@ an unprivileged user:
 - `--host-pids` and `--systemd` give the host's process view, and `--host-pids` changes nothing
   else.
 
+On a real machine, with bwrap 0.11.1 on Ubuntu 26.04, AppArmor and systemd, a test build of this
+branch installed, and eight agents:
+
+- Every test file passes as an unprivileged user.
+- The probe before and after, for the seven agents that run under the sandbox: about 185
+  entries under `/run` are gone for each, the system bus is not reachable, and the agent sees 2
+  processes, the first bwrap. Nothing else changed. Sign-ins and code read the same before and
+  after: the service user's own sign-in or none, and code read-only.
+- A watcher whose unit adds back the system bus socket: `systemctl --failed` answers from inside
+  the sandbox, in the agent's own PID namespace.
+- One real run each. Claude Code completes a call, which also shows that a hostname resolves.
+  An agent that uses Google's client library runs clean. An agent reaches a browser on a
+  localhost port.
+- One agent failed in its real run for a reason outside the sandbox: a web session it depends
+  on was signed out. What it does after that point is not proven.
+- The eighth agent is a browser that its owner runs outside the sandbox. The probe showed no
+  change for it.
+- Found there and fixed: the order of the probe's lines depended on the language setting.
+
 ## Not verified
 
-- Anything under AppArmor, on a machine that runs systemd, or with a real system D-Bus socket.
-- That a hostname resolves from inside the sandbox. The file was checked, not a lookup.
-- That Claude Code, a browser or a Python agent with Google's client library runs unchanged in
-  its own PID and IPC namespaces with an empty `/run`.
-- That the system bus socket alone is enough for `systemctl --failed` from inside the sandbox,
-  which the watcher example needs.
+- A real machine with Ubuntu 24.04 and its AppArmor profile for bwrap. 24.04 was a container.
+- A browser run inside the sandbox.
 - That `--systemd` still lets an agent talk to a real user manager. It was tested with two empty
-  files standing in for the sockets.
+  files standing in for the sockets, and no agent on the real machine uses it.
+- `--host-pids` through `nobby-run-agent`. The other options passed through it as written.
 - Name resolution on a system where `/etc/resolv.conf` is not a link into `/run`, or where
   lookups go through a socket instead of the file.
-- That the bwrap in Ubuntu 26.04 accepts every option used.
 - Why an agent that uses the user's systemd manager cannot have its own PID namespace. This note
   takes it from `direction.md`.
-- That `nobby-run-agent` needs no change. It passes the sandbox's options through as written, so
-  none is expected.

@@ -97,7 +97,8 @@ Stated plainly so nobody relies on more than is there.
 Since the confinement baseline (`confinement-baseline.md`) the sandbox gives an agent an empty
 `/run` and its own PID, IPC, UTS and cgroup namespaces. The sockets under `/run`, the system
 D-Bus socket among them, and the host's processes are out of its reach unless its unit adds them
-back. That is tested with bwrap on Ubuntu 24.04 and not yet with real agents.
+back. That is tested with bwrap on Ubuntu 24.04 in a container, and with real agents on one
+machine with Ubuntu 26.04.
 
 Still open inside the sandbox:
 
@@ -125,9 +126,9 @@ than this list.
 - Packaging, the service user, a PPA. Done.
 - Shared services: configurable notifications, approvals, the approval service. Done.
 - Confinement baseline: empty `/run`, more namespaces, agents off the owner's model sign-in,
-  read-only code. Built, not yet run with real agents and not released. The sandbox hides the
-  owner's sign-in and the probe reports sign-ins and writable code; moving a machine's agents
-  onto the service user's sign-in is done on that machine.
+  read-only code. Built and run with real agents on one machine; not released. The sandbox hides
+  the owner's sign-in and the probe reports sign-ins and writable code; moving a machine's
+  agents onto the service user's sign-in is done on that machine.
 - Telemetry events for approval requests and decisions; the oversight framework.
 - The manifest and unit generation; the CLI and the probe read the manifest.
 - Network default deny with per-agent grants.

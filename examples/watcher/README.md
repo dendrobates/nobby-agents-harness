@@ -40,8 +40,8 @@ the unit adds that one socket back. With the socket an agent can ask the system 
 service user is allowed to ask; leave the line out if `FAILED_UNITS` is off. Without it the
 check reports `unreadable` and alerts, it does not report that all is well.
 
-Not yet run on a real machine since `/run` became empty: that the socket alone is enough for
-`systemctl --failed` from inside the sandbox is not proven.
+Run on a real machine on 2026-11-15: the socket alone is enough for `systemctl --failed` from
+inside the sandbox.
 
 ## Operating it
 
