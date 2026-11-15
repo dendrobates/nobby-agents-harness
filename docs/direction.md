@@ -126,9 +126,9 @@ than this list.
 - Packaging, the service user, a PPA. Done.
 - Shared services: configurable notifications, approvals, the approval service. Done.
 - Confinement baseline: empty `/run`, more namespaces, agents off the owner's model sign-in,
-  read-only code. Built and run with real agents on one machine; not released. The sandbox hides
-  the owner's sign-in and the probe reports sign-ins and writable code; moving a machine's
-  agents onto the service user's sign-in is done on that machine.
+  read-only code. Done in 0.3.0. The sandbox hides the owner's sign-in and the probe reports
+  sign-ins and writable code; moving a machine's agents onto the service user's sign-in is done
+  on that machine.
 - Telemetry events for approval requests and decisions; the oversight framework.
 - The manifest and unit generation; the CLI and the probe read the manifest.
 - Network default deny with per-agent grants.

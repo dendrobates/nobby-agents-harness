@@ -1,7 +1,7 @@
 # The confinement baseline
 
 Status: decided by the maintainer 2026-11-15 (see "Decided"). Built, and run on a real machine
-the same day (see "Proven"). Not released.
+the same day (see "Proven"). Released as 0.3.0 on 2026-11-15.
 
 It covers the roadmap item of the same name in `direction.md`: an empty `/run`, more
 namespaces, agents off the owner's model sign-in, read-only code. Everything here is a change to
@@ -184,6 +184,8 @@ branch installed, and eight agents:
 - The eighth agent is a browser that its owner runs outside the sandbox. The probe showed no
   change for it.
 - Found there and fixed: the order of the probe's lines depended on the language setting.
+- The release build of 0.3.0, installed over the test build: no unit changed state, and the
+  probe and the watcher gave the same results.
 
 ## Not verified
 
