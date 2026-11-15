@@ -6,18 +6,22 @@
 #   sandbox [--ro PATH]... [--rw PATH]... [--hide PATH]... [--systemd] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
-# empty read-only folders: /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the harness
-# state and configuration roots ($NOBBY_AGENTS_STATE, $NOBBY_AGENTS_ETC) when they are set.
-# Only the listed paths are added back:
+# empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
+# harness state and configuration roots ($NOBBY_AGENTS_STATE, $NOBBY_AGENTS_ETC) when they are
+# set. Only the listed paths are added back:
 #   --ro PATH    visible, read-only
 #   --rw PATH    visible, writable
 #   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
 # Its private items ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
+# So does the name server file, when /etc/resolv.conf is a link to a file under /run: that one
+# file, read-only, not the folder it is in. Without it no hostname would resolve.
 # Options apply in order, so list a parent before what it adds back or hides.
 #
-# So one agent never sees another agent's state, tokens or configuration unless its unit says so.
+# So one agent never sees another agent's state, tokens or configuration unless its unit says
+# so, and it reaches no socket under /run (the system D-Bus, journald, other daemons) unless its
+# unit adds that path back. What this does not prevent is in docs/confinement-baseline.md.
 #
 # Why bwrap: it needs no privilege, so the same file view applies in a system unit, a user unit
 # and a manual run. It does need unprivileged user namespaces; Ubuntu allows them to bwrap
@@ -25,13 +29,16 @@
 # Units call this in ExecStart; nobby-run-agent applies the same options to manual runs.
 set -euo pipefail
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-hide=(/home /srv)
+# /run comes first: the runtime folder and the private items are usually inside it.
+hide=(/run /home /srv)
 for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
   if [ -n "$d" ] && [ -d "$d" ]; then hide+=("$d"); fi
 done
 a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp --die-with-parent --new-session)
 for d in "${hide[@]}"; do a+=(--tmpfs "$d"); done
 if [ -n "${CREDENTIALS_DIRECTORY:-}" ]; then a+=(--ro-bind "$CREDENTIALS_DIRECTORY" "$CREDENTIALS_DIRECTORY"); fi
+ns=$(readlink -f /etc/resolv.conf 2>/dev/null || true)
+case "$ns" in /run/*) if [ -f "$ns" ]; then a+=(--ro-bind "$ns" "$ns"); fi;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --ro) a+=(--ro-bind "$2" "$2"); shift 2;;
