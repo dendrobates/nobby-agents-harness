@@ -5,17 +5,28 @@
 # Run it the way the agent runs:
 #   nobby-run-agent AGENT -- /usr/libexec/nobby-agents-harness/sandbox-probe
 # Prints one line per path under /home, /srv, the runtime folder and the harness state and
-# configuration roots (depth 5, skipping .venv, .git and caches): type, r/w access, path.
+# configuration roots (depth 5, skipping .venv, .git and caches), and under /run (depth 2):
+# type, r/w access, path.
 # Then the user, the security label, the private items granted, and whether the system is
-# writable. Two sandboxes give an agent the same view when their probe output is the same.
+# writable. Then what docs/confinement-baseline.md asks for:
+#   system-bus reachable | not reachable   the system D-Bus socket is there and writable, or not
+#   processes N pid1 NAME                   how many processes are visible, and the first one's name
+#   signin PATH r|rw home|not-home          each Claude sign-in that can be read; "signin none"
+#   code read-only|CODE WRITABLE|absent PATH   the agent code root and the harness library
+# Two sandboxes give an agent the same view when their probe output is the same.
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+# Counted before anything else is started, so the probe's own helpers are not in the number.
+procs=(/proc/[0-9]*); [ -e "${procs[0]}" ] || procs=()
+pid1=; read -r pid1 2>/dev/null </proc/1/comm
 tops=(/home /srv)
 for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
   if [ -n "$d" ] && [ -d "$d" ]; then tops+=("$d"); fi
 done
-for top in "${tops[@]}"; do
-  find "$top" -maxdepth 5 \( -name .venv -o -name .git -o -name __pycache__ -o -name node_modules \) -prune -o -print 2>/dev/null
-done | sed "s#^$R#RUNTIME#" | sort | while read -r p; do
+{ for top in "${tops[@]}"; do
+    find "$top" -maxdepth 5 \( -name .venv -o -name .git -o -name __pycache__ -o -name node_modules \) -prune -o -print 2>/dev/null
+  done
+  find /run -maxdepth 2 -print 2>/dev/null
+} | sed "s#^$R#RUNTIME#" | sort -u | while read -r p; do
   q=${p/#RUNTIME/$R}
   a=-; [ -r "$q" ] && a=r; [ -w "$q" ] && a=${a}w
   t=f; [ -d "$q" ] && t=d; [ -L "$q" ] && t=l; [ -S "$q" ] && t=s
@@ -27,3 +38,26 @@ echo "credentials $(ls "${CREDENTIALS_DIRECTORY:-/nonexistent}" 2>/dev/null | tr
 touch /tmp/.probe 2>/dev/null && echo "tmp writable" || echo "tmp not writable"; rm -f /tmp/.probe
 touch /etc/.probe 2>/dev/null && { echo "SYSTEM WRITABLE"; rm -f /etc/.probe; } || echo "system read-only"
 touch /var/tmp/.probe 2>/dev/null && echo "var-tmp writable" || echo "var-tmp not writable"; rm -f /var/tmp/.probe
+
+b=/run/dbus/system_bus_socket
+if [ -S "$b" ] && [ -w "$b" ]; then echo "system-bus reachable"; else echo "system-bus not reachable"; fi
+echo "processes ${#procs[@]} pid1 ${pid1:-unknown}"
+
+# Claude sign-ins: this user's, the one CLAUDE_CONFIG_DIR names, and any under /home.
+signins=$(for p in "${CLAUDE_CONFIG_DIR:-}" "${HOME:-}/.claude" "${HOME:-}/.claude.json" /home/*/.claude /home/*/.claude.json; do
+  case "$p" in ''|/.claude|/.claude.json) continue;; esac
+  [ -r "$p" ] || continue
+  a=r; [ -w "$p" ] && a=rw
+  case "$(readlink -f "$p")" in /home/*) w=home;; *) w=not-home;; esac
+  echo "signin $p $a $w"
+done | sort -u)
+echo "${signins:-signin none}"
+
+# Code: writable when the folder, or anything in it, can be written by this user. -P keeps a
+# file in the current folder from standing in for the library.
+lib=$(python3 -P -c 'import os, nobby_harness; print(os.path.dirname(os.path.abspath(nobby_harness.__file__)))' 2>/dev/null)
+for d in "${NOBBY_AGENTS_CODE:-/usr/share/nobby-agents}" "${lib:-nobby_harness}"; do
+  if [ ! -d "$d" ]; then echo "code absent $d"
+  elif [ -n "$(find "$d" -writable -print -quit 2>/dev/null)" ]; then echo "CODE WRITABLE $d"
+  else echo "code read-only $d"; fi
+done
