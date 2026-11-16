@@ -23,7 +23,10 @@ A service:
         ...
         return {'id': message_id}
 
-    service.serve({'send': send}, settings=SETTINGS)
+    service.run({'send': send}, settings=SETTINGS)
+
+run() is serve() for a program: settings that are wrong end it with one line and exit status 2,
+which tells systemd that starting it again would not help.
 
 serve() makes one socket per agent the owner listed for this service, and the agent's name a
 function receives is the name of the folder the request's socket is in. It is never a name the
@@ -59,10 +62,15 @@ Requests are answered one at a time. A function that runs longer than the limit 
 `timeout`; it is not stopped, it is left to finish on its own.
 
 Who can connect: a socket is made with mode 0660 in a folder with mode 0750, both owned by the
-service's user. With NOBBY_SERVICE_CALLERS set to a group, both are given to that group, so its
-members can connect. Unset, only the service's own user can.
+service's user. The service never gives them to a group itself. Under its unit
+(nobby-service@.service) root prepares the service's socket folder before it starts, with the
+group nobby-callers and the set-group-id bit, so every folder and socket made inside belongs to
+that group, and its members, the agents' user, can connect. The service's own user is not a
+member, so a service cannot connect to another service's sockets. Each folder is made in one
+step with its mode: a later chmod by a user outside the group would drop the bit. Run any other
+way, only the service's own user can connect.
 """
-import grp, json, os, re, selectors, socket, sys, threading
+import json, os, re, selectors, socket, sys, threading
 from . import config, paths
 from .approval import EFFECTS
 
@@ -249,8 +257,6 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
                                  f'the service answers {", ".join(sorted(functions)) or "nothing"}')
     mine = _settings(decl, settings or {})
     agents, root = served(name), paths.service('run', name)
-    group = os.environ.get('NOBBY_SERVICE_CALLERS')
-    gid = grp.getgrnam(group).gr_gid if group else -1
     os.makedirs(root, mode=0o755, exist_ok=True)
     for old in os.listdir(root):                 # an agent the owner no longer lists loses its socket
         try: os.unlink(os.path.join(root, old, SOCKET))
@@ -261,14 +267,8 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
     sel, listening = selectors.DefaultSelector(), []
     try:
         for agent in agents:
-            folder = os.path.join(root, agent); path = os.path.join(folder, SOCKET)
-            if len(path.encode()) > 100: raise config.ConfigError(f'{path} is too long for a socket: shorten the name of the service or the agent')
-            os.makedirs(folder, exist_ok=True); os.chmod(folder, 0o750)
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s, path = _listen(root, agent)
             listening.append((s, path))
-            s.bind(path); os.chmod(path, 0o660)
-            if gid != -1: os.chown(folder, -1, gid); os.chown(path, -1, gid)
-            s.listen(16); s.setblocking(False)
             sel.register(s, selectors.EVENT_READ, agent)
         if ready: ready.set()
         while not (stop and stop.is_set()):
@@ -282,6 +282,47 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
             s.close()
             try: os.unlink(path)
             except OSError: pass
+
+def _listen(root, agent):
+    """Make one agent's folder and socket under `root` -> (the listening socket, its path).
+    The folder is made in one step with its mode and the socket is bound under a umask, with no
+    chmod and no chown after: see "Who can connect" at the top."""
+    folder = os.path.join(root, agent); path = os.path.join(folder, SOCKET)
+    if len(path.encode()) > 100: raise config.ConfigError(f'{path} is too long for a socket: shorten the name of the service or the agent')
+    old = os.umask(0)
+    try:
+        try: os.mkdir(folder, 0o750)
+        except FileExistsError: pass        # kept from the last run, so a running agent still sees it
+        os.umask(0o117)                     # the socket is 0660 from the moment it exists
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try: s.bind(path)
+        except OSError: s.close(); raise
+    finally: os.umask(old)
+    s.listen(16); s.setblocking(False)
+    return s, path
+
+def run(functions, settings=None, **more):
+    """serve(), for a service's program: what is wrong with a declaration or with settings is
+    said in one line and ends the program with exit status 2."""
+    try: serve(functions, settings=settings, **more)
+    except config.ConfigError as e:
+        print(f'service: {e}', file=sys.stderr); sys.exit(2)
+
+def launch(argv):
+    """libexec/run-service NAME: start the program the declaration of NAME names, with
+    NOBBY_SERVICE set to NAME. Returns an exit status only when it could not start it: 2."""
+    if len(argv) != 1:
+        print('usage: run-service NAME', file=sys.stderr); return 2
+    try: decl = declaration(argv[0])
+    except config.ConfigError as e:
+        print(f'run-service: {e}', file=sys.stderr); return 2
+    program = decl['exec']
+    if not (os.path.isfile(program) and os.access(program, os.X_OK)):
+        print(f'run-service: {decl["source"]} [service]: "exec" names {program}, which is not a program that can be run', file=sys.stderr); return 2
+    os.environ['NOBBY_SERVICE'] = decl['name']
+    try: os.execv(program, [program])
+    except OSError as e:
+        print(f'run-service: {program} could not be started ({e.strerror})', file=sys.stderr); return 2
 
 def _one(conn, name, agent, functions, settings, limit):
     """Read one request from one agent and answer it."""
