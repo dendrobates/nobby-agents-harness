@@ -42,8 +42,8 @@ class Cli(Base):
     def sockets(self, agent, name='echo'):
         return os.path.join(self.tmp.name, 'run', name, agent)
 
-    def unit(self, *grants):
-        return 'ExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n' + ''.join(f'    --ro {g} \\\n' for g in grants) + '    -- /usr/bin/true\n'
+    def unit(self, *grants, how='--ro-try'):
+        return 'ExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n' + ''.join(f'    {how} {g} \\\n' for g in grants) + '    -- /usr/bin/true\n'
 
 class List(Cli):
     def test_nothing_declared(self):
@@ -100,7 +100,7 @@ class Setup(Cli):
     def test_it_prints_the_line_each_listed_agents_unit_needs(self):
         self.declare(); self.owner('[echo]\nagents = scheduler gmail\n')
         self.assertEqual(self.run_cli('setup', 'echo'), 0)
-        for agent in ('scheduler', 'gmail'): self.assertIn(f'      --ro {self.sockets(agent)} \\\n', self.out.getvalue())
+        for agent in ('scheduler', 'gmail'): self.assertIn(f'      --ro-try {self.sockets(agent)} \\\n', self.out.getvalue())
 
     def test_with_no_agent_listed_it_says_where_to_list_them(self):
         self.declare(); self.assertEqual(self.run_cli('setup', 'echo'), 0)
@@ -180,8 +180,13 @@ class Check(Cli):
 
     def test_an_agent_listed_with_no_unit_or_no_line_in_its_unit(self):
         self.in_order(); self.owner('[echo]\nagents = scheduler gmail watcher\n'); self.units['gmail'] = self.unit('/etc/nobby-agents/gmail')
-        self.wrong(f'echo: gmail is listed, and its unit does not have the line --ro {self.sockets("gmail")}',
+        self.wrong(f'echo: gmail is listed, and its unit does not have the line --ro-try {self.sockets("gmail")}',
                    'echo: watcher is listed, and there is no unit agent-watcher.service to give it the socket')
+
+    def test_a_unit_that_adds_the_socket_folder_back_with_ro_is_wrong_and_the_reason_is_said(self):
+        self.in_order(); self.units['scheduler'] = self.unit(self.sockets('scheduler'), how='--ro')
+        self.wrong('echo: the unit of scheduler adds its socket folder back with --ro; while the service is not running the agent cannot start at all. '
+                   f'Use --ro-try {self.sockets("scheduler")}')
 
     def test_a_unit_with_the_line_for_an_agent_the_owner_does_not_list(self):
         self.in_order(); self.units['gmail'] = self.unit(self.sockets('gmail'))
