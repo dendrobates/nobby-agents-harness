@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Tests of nobby_harness/service.py: declarations, the owner's file, and calls between an agent
-and a service (docs/services.md).
+"""Tests of nobby_harness/service.py and libexec/run-service: declarations, the owner's file,
+calls between an agent and a service, and starting a service's program (docs/services.md).
 
 A service here is serve() running in a thread of this process, on sockets in a temporary folder.
-So these prove the library. They prove nothing about a service's unit, its user, the sandbox or
-who may connect on a real machine. Nothing leaves this machine. Run: python3 tests/test_service.py
+So these prove the library and the launcher. They prove nothing about a service's unit or the
+sandbox. Who may connect is tested with three made-up users, and only when run as root; as
+anyone else that group of tests is skipped and says so. Nothing leaves this machine.
+Run: python3 tests/test_service.py
 """
-import contextlib, io, json, os, socket, stat, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -257,11 +259,13 @@ class Starting(Running):
         self.assertEqual(stat.S_IMODE(os.stat(self.sock()).st_mode), 0o660)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.sock())).st_mode), 0o750)
 
-    def test_the_callers_group_is_given_the_socket_and_its_folder(self):
-        import grp
-        group = grp.getgrgid(os.getgid()).gr_name
-        self.env('NOBBY_SERVICE_CALLERS', group); self.start(ECHO)
-        self.assertEqual((os.stat(self.sock()).st_gid, os.stat(os.path.dirname(self.sock())).st_gid), (os.getgid(), os.getgid()))
+    def test_a_folder_kept_from_the_last_run_is_used_again_not_made_again(self):
+        self.start(ECHO)
+        before = os.stat(os.path.dirname(self.sock())).st_ino
+        self.stop.set(); self.thread.join(5)
+        self.start(ECHO)
+        self.assertEqual(os.stat(os.path.dirname(self.sock())).st_ino, before)
+        self.assertTrue(service.call('echo', 'echo').ok)
 
     def test_an_agent_the_owner_no_longer_lists_loses_its_socket_at_the_next_start(self):
         self.start(ECHO, agents='scheduler gmail')
@@ -311,6 +315,123 @@ class Settings(Running):
             self.assertIn(says, got); self.assertNotIn(SECRET, got)
 
     fails = Starting.fails
+
+    def test_run_ends_a_program_with_status_2_and_one_line_when_its_settings_are_wrong(self):
+        self.put('etc', 'echo.conf', f'[echo]\nhost = h\npassword = {SECRET}\n')
+        self.declare(self.WITH); self.owner('[echo]\nagents = scheduler\n')
+        with self.assertRaises(SystemExit) as e: service.run(self.SHOW, settings=self.ACCEPTS, name='echo', stop=threading.Event())
+        self.assertEqual(e.exception.code, 2)
+        said = self.log.getvalue()
+        self.assertTrue(said.startswith('service: ') and said.count('\n') == 1, said); self.assertNotIn(SECRET, said)
+
+SERVICE_USER, AGENT_USER, OTHER_USER, CALLERS = 61001, 61002, 61003, 61009
+CHILD = """import os, socket, sys, time
+sys.path.insert(0, sys.argv[1])
+from nobby_harness import service
+s, path = service._listen(sys.argv[2], 'scheduler')
+print('listening', flush=True)
+s.setblocking(True); s.settimeout(float(sys.argv[3]))
+try:
+    while True:
+        c, _ = s.accept(); c.sendall(b'ok\\n'); c.close()
+except socket.timeout: pass
+"""
+CONNECT = """import socket, sys
+s = socket.socket(socket.AF_UNIX)
+try: s.connect(sys.argv[1]); print('connected' if s.recv(8) else 'nothing')
+except OSError as e: print('refused')
+"""
+
+@unittest.skipUnless(os.geteuid() == 0, 'not run as root: who may connect to a socket in a folder root prepared is not proven here')
+class WhoMayConnect(unittest.TestCase):
+    """The service's socket folder as its unit prepares it: made by root, owned by the service's
+    user, given to the callers group with the set-group-id bit. The service's user is not in
+    that group. The users and the group are numbers nobody on this machine has."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='svc'); self.addCleanup(shutil.rmtree, self.tmp)
+        os.chmod(self.tmp, 0o755)
+        shutil.copytree(os.path.join(HERE, '..', 'nobby_harness'), os.path.join(self.tmp, 'lib', 'nobby_harness'), ignore=shutil.ignore_patterns('__pycache__'))
+        for d, _, files in os.walk(os.path.join(self.tmp, 'lib')):
+            os.chmod(d, 0o755)
+            for f in files: os.chmod(os.path.join(d, f), 0o644)
+        self.root = os.path.join(self.tmp, 'echo'); os.mkdir(self.root)
+        os.chown(self.root, SERVICE_USER, CALLERS); os.chmod(self.root, 0o2750)
+        self.folder = os.path.join(self.root, 'scheduler'); self.sock = os.path.join(self.folder, 'socket')
+
+    def service(self, seconds=3):
+        p = subprocess.Popen([sys.executable, '-c', CHILD, os.path.join(self.tmp, 'lib'), self.root, str(seconds)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, user=SERVICE_USER, group=SERVICE_USER, extra_groups=[], env={'PATH': os.environ.get('PATH', '/usr/bin:/bin')}, cwd='/')
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
+        self.assertEqual(p.stdout.readline(), 'listening\n', p.stderr.read() if p.poll() is not None else '')
+        return p
+
+    def connect(self, user, groups):
+        r = subprocess.run([sys.executable, '-c', CONNECT, self.sock], capture_output=True, text=True, user=user, group=user, extra_groups=groups, cwd='/', timeout=30)
+        return r.stdout.strip()
+
+    def test_the_folder_and_the_socket_belong_to_the_callers_group_though_the_service_is_not_in_it(self):
+        self.service()
+        f, s = os.stat(self.folder), os.stat(self.sock)
+        self.assertEqual((f.st_uid, f.st_gid, stat.S_IMODE(f.st_mode)), (SERVICE_USER, CALLERS, 0o2750))
+        self.assertEqual((s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)), (SERVICE_USER, CALLERS, 0o660))
+
+    def test_a_member_of_the_callers_group_connects(self):
+        self.service()
+        self.assertEqual(self.connect(AGENT_USER, [CALLERS]), 'connected')
+
+    def test_a_user_outside_the_group_is_refused_and_so_is_another_service(self):
+        self.service()
+        self.assertEqual(self.connect(OTHER_USER, []), 'refused')
+        self.assertEqual(self.connect(AGENT_USER, []), 'refused')
+
+    def test_a_folder_kept_from_the_last_run_still_gives_the_new_socket_to_the_group(self):
+        first = self.service(seconds=0.5); first.wait(10)
+        os.unlink(self.sock)                      # serve() removes a socket left behind before it listens again
+        self.service()
+        self.assertEqual(os.stat(self.sock).st_gid, CALLERS)
+        self.assertEqual(self.connect(AGENT_USER, [CALLERS]), 'connected')
+
+class Launcher(Base):
+    """libexec/run-service itself, started the way its unit starts it."""
+    SH = os.path.join(HERE, '..', 'libexec', 'run-service')
+
+    def program(self, text='#!/bin/sh\necho "started as $NOBBY_SERVICE with $# arguments"\n', mode=0o755):
+        path = os.path.join(self.tmp.name, 'serve'); self.put('', 'serve', text); os.chmod(path, mode)
+        return path
+
+    def sh(self, *argv):
+        env = {**os.environ, 'PYTHONPATH': os.path.join(HERE, '..')}
+        return subprocess.run([self.SH, *argv], env=env, cwd=self.tmp.name, capture_output=True, text=True, timeout=30)
+
+    def test_it_is_executable(self):
+        self.assertTrue(os.access(self.SH, os.X_OK))
+
+    def test_it_starts_the_program_the_declaration_names_and_tells_it_which_service_it_is(self):
+        self.declare(DECLARATION.replace('/usr/lib/example/serve', self.program()))
+        r = self.sh('echo')
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, 'started as echo with 0 arguments\n', ''))
+
+    def test_the_programs_own_exit_status_is_the_launchers(self):
+        self.declare(DECLARATION.replace('/usr/lib/example/serve', self.program('#!/bin/sh\nexit 7\n')))
+        self.assertEqual(self.sh('echo').returncode, 7)
+
+    def test_what_cannot_be_started_is_exit_2_and_one_line(self):
+        self.assertEqual((self.sh('echo').returncode, self.sh('echo').stderr), (2, 'run-service: no service named "echo" is declared\n'))
+        self.declare(DECLARATION.replace('leaves-machine', 'explodes'))
+        r = self.sh('echo'); self.assertEqual(r.returncode, 2); self.assertIn('which is not an effect', r.stderr); self.assertEqual(r.stderr.count('\n'), 1)
+        self.declare()
+        r = self.sh('echo'); self.assertEqual(r.returncode, 2); self.assertIn('which is not a program that can be run', r.stderr)
+        self.declare(DECLARATION.replace('/usr/lib/example/serve', self.program(mode=0o644)))
+        r = self.sh('echo'); self.assertEqual(r.returncode, 2); self.assertIn('which is not a program that can be run', r.stderr)
+
+    def test_usage(self):
+        for argv in ((), ('echo', 'extra')):
+            r = self.sh(*argv); self.assertEqual((r.returncode, r.stderr), (2, 'usage: run-service NAME\n'))
+
+    def test_a_file_in_the_current_folder_cannot_stand_in_for_the_library(self):
+        self.put('', 'nobby_harness.py', 'raise SystemExit("the wrong module was imported")\n')
+        self.declare(DECLARATION.replace('/usr/lib/example/serve', self.program()))
+        self.assertEqual(self.sh('echo').returncode, 0)
 
 if __name__ == '__main__':
     unittest.main()
