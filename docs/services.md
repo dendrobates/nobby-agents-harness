@@ -1,6 +1,6 @@
 # Shared services: what one is and how one is added
 
-Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Steps 1 and 2a of
+Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Steps 1 and 2 of
 the build order are built. No service has run under its unit, and nothing is released.
 
 ## The problem
@@ -58,7 +58,8 @@ Three things, all found by the service's name:
     send = reaches-outside cannot-undo
     draft = leaves-machine
 
-- The file's name is the service's name: `mail-send.conf` declares `mail-send`.
+- The file's name is the service's name: `mail-send.conf` declares `mail-send`. A name holds at
+  most 22 characters, because the service's user is named after it and a user name holds 32.
 - `exec` is the program to run. `private` names the one private item its unit is granted.
   `settings` names its plain settings file under `/etc/nobby-agents`, if it has one. A setting
   the service declares secret is accepted only in the private item.
@@ -186,17 +187,20 @@ spans for model calls only.
 ## Commands for a person
 
     nobby-service list
-    nobby-service check
     nobby-service setup <name>
-
-Not built.
+    nobby-service check
 
 - `list` shows each declared service, whether it is running, and which agents it serves.
-- `setup`, run by root, makes the service's user and state folder, checks the declaration,
-  writes the drop-in that grants the private item, and prints the line each agent's unit needs.
-  A package that ships a service runs it from its own install script.
-- `check` finds what is wrong: a declaration that does not read, a missing user, an agent listed
-  without its unit line or the reverse, a service that listens on a network port.
+- `setup`, run by root, checks the declaration, makes the service's user, writes the drop-in
+  that grants the private item, reloads systemd, and prints what is left for the owner: the
+  private item to make, the agents to list, the line each listed agent's unit needs, and the
+  command that starts the service. It starts and enables nothing. A package that ships a
+  service runs it from its own install script.
+- `check` lists everything that is wrong: a declaration that does not read, a service with no
+  user, a private item that is not granted or does not exist, an agent listed without its unit
+  line or the reverse, a unit that adds back another agent's socket folder or all of them, and
+  the agents' user missing from `nobby-callers`. It does not yet look for a service that also
+  listens on a network port.
 
 ## What the harness guarantees about a service, and what it does not
 
@@ -216,8 +220,8 @@ Not built.
 - **An agent outside its sandbox.** All agents share a user. Outside the sandbox any of them
   could connect to any agent's socket. The separation is the sandbox, not the account.
 - **A service that listens on localhost.** Every localhost port is open to every agent. The
-  contract is a socket under `/run`; `check` reports a service that also listens on a port, and
-  cannot stop one.
+  contract is a socket under `/run`. Nothing stops a service from also listening on a port, and
+  `check` does not look for one yet.
 - **A service that ignores the owner's rules.** A service holds the means to act. The helper can
   require an approval on record before an operation runs, and a service written without the
   helper may not.
@@ -263,9 +267,11 @@ Each step stops for review.
 2. In two parts.
    - 2a. The launcher, the template unit, the group and the packaging. Built. The unit has not
      been run.
-   - 2b. `nobby-service`: `list`, `check` and `setup`. Not built. Until it is, nothing makes a
-     service's user, so no service can start under the template.
-3. An example service in `examples/`, and a page for someone writing their own.
+   - 2b. `nobby-service`: `list`, `setup` and `check`. Built, and tested with stand-ins for the
+     machine: no real user has been made by it. The check for a service that listens on a
+     network port is left for a step of its own.
+3. An example service in `examples/`, and a page for someone writing their own. The first start
+   of a service under the template, on a real machine, is done with this one.
 4. The notifier.
 
 ## Proven
@@ -273,7 +279,7 @@ Each step stops for review.
 In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11-16:
 
 - The library's tests, as root and as an unprivileged user. On a real machine with Ubuntu 26.04
-  the tests of step 1 pass against the repository's own modules.
+  the tests of steps 1 and 2a pass against the repository's own modules.
 - Through the real sandbox with bwrap: an agent whose unit adds back its own socket folder
   read-only reaches the service, and the service is given that agent's name. The same agent
   cannot reach another agent's socket. An agent granted nothing is answered `unavailable`. A
@@ -281,6 +287,7 @@ In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11
 - With a socket folder prepared the way the template prepares it and a service user outside the
   group: the folders and sockets the service makes belong to the group, a member of the group
   connects, and a user outside it, another service's among them, is refused.
+- What `nobby-service` decides and prints, with stand-ins for the machine.
 
 ## Not verified
 
@@ -289,6 +296,8 @@ In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11
   systemd does to the ownership of a kept runtime folder at the next start. The unit gives the
   whole folder back to the group on every start because of that last one.
 - A service started through the launcher by systemd, as its own user, under the confinement.
+- `nobby-service setup` on a real machine: the user it makes, and that its drop-in gives the
+  unit the private item.
 - The package's install script on a real machine: the new group and the agents' user in it.
 - Anything under AppArmor.
 - A service written in a language other than Python.
