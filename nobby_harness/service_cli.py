@@ -27,7 +27,8 @@ def user(name): return PREFIX + name
 def unit(name): return f'nobby-service@{name}.service'
 def dropin(name): return os.path.join(DROPINS, unit(name) + '.d', DROPIN)
 def item(private): return paths.etc('private', private)
-def grant(name, agent): return '--ro ' + paths.service('run', name, agent)
+def grant(name, agent): return '--ro-try ' + paths.service('run', name, agent)
+def strict(name, agent): return '--ro ' + paths.service('run', name, agent)
 
 # ---- what this machine has. Tests replace these; nothing else here asks the machine.
 
@@ -174,6 +175,8 @@ def check(out):
         root = paths.service('run', name)
         for agent in agents:
             if agent not in units: bad(f'{name}: {agent} is listed, and there is no unit agent-{agent}.service to give it the socket')
+            elif strict(name, agent) in units[agent]:
+                bad(f'{name}: the unit of {agent} adds its socket folder back with --ro; while the service is not running the agent cannot start at all. Use {grant(name, agent)}')
             elif grant(name, agent) not in units[agent]: bad(f'{name}: {agent} is listed, and its unit does not have the line {grant(name, agent)}')
         for agent, text in sorted(units.items()):
             for other in sorted(set(re.findall(re.escape(root) + r'/([a-z0-9_-]+)', text))):
