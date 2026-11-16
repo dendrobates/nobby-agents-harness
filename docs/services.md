@@ -1,8 +1,8 @@
 # Shared services: what one is and how one is added
 
-Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Steps 1 and 2 of
-the build order are built, and the files of step 3. No service has run under its unit, and
-nothing is released.
+Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Steps 1 to 3 of
+the build order are built, and the example service has run under its unit on a real machine
+(see "Proven"). Nothing is released.
 
 ## The problem
 
@@ -94,16 +94,21 @@ The harness ships one template unit, `nobby-service@.service`, and one launcher,
 ships no unit.
 
 The template gives every service the confinement the approval service has today: its own user, a
-read-only system, no home, write access to its own state folder only, and no new privileges. A
-service that needs more gets a drop-in from the owner, who then sees exactly what was widened.
+read-only system, no home, write access to its own state folder and its socket folder only, and
+no new privileges. A service that needs more gets a drop-in from the owner, who then sees
+exactly what was widened.
 
-Two things the template cannot do alone:
+Two things the template does in a way that is not the obvious one:
 
 - **The private item.** A template cannot read the name of the private item from the
   declaration. `nobby-service setup` writes a drop-in for the service with that one line.
-- **The socket folder.** systemd removes a unit's runtime folder when the unit stops. A running
-  agent has that folder added back into its sandbox and would then hold a folder that no longer
-  exists. The template keeps the folder.
+- **The socket folder.** It is not a folder systemd manages for the unit (`RuntimeDirectory=`).
+  Root makes it before the service starts, and the unit is given write access to that one path.
+  The first form of the template did use `RuntimeDirectory=`, and its first real start showed
+  two reasons not to. systemd sets the owner and mode of such a folder again each time it starts
+  a process of the unit, which undid the group root had just given it, so no agent could
+  connect. And systemd removes such a folder when the unit stops, while a running agent still
+  has it added back into its sandbox. Nothing removes the folder now until the machine restarts.
 
 ## How an agent calls a service
 
@@ -211,7 +216,8 @@ to copy.
   user, a private item that is not granted or does not exist, an agent listed without its unit
   line or the reverse, a unit that grants the folder with `--ro`, a unit that adds back another
   agent's socket folder or all of them, and the agents' user missing from `nobby-callers`. It
-  does not yet look for a service that also listens on a network port.
+  does not yet look for a service that also listens on a network port, and it does not look at
+  who owns a socket folder.
 
 ## What the harness guarantees about a service, and what it does not
 
@@ -281,45 +287,52 @@ Each step stops for review.
 1. `nobby_harness.service`: the declaration and its check, `call`, and `serve`, and
    `paths.service`. Tests with sockets in a temporary folder. Built.
 2. In two parts.
-   - 2a. The launcher, the template unit, the group and the packaging. Built. The unit has not
-     been run.
-   - 2b. `nobby-service`: `list`, `setup` and `check`. Built, and tested with stand-ins for the
-     machine: no real user has been made by it. The check for a service that listens on a
-     network port is left for a step of its own.
-3. An example service in `examples/`, and a page for someone writing their own. Both written,
-   with the sandbox's `--ro-try`. The first start of a service under the template, on a real
-   machine, is done with this example and is not done yet.
-4. The notifier.
+   - 2a. The launcher, the template unit, the group and the packaging. Built.
+   - 2b. `nobby-service`: `list`, `setup` and `check`. Built. The check for a service that
+     listens on a network port is left for a step of its own.
+3. An example service in `examples/`, and a page for someone writing their own, with the
+   sandbox's `--ro-try`. Built, and the example was started under the template on a real
+   machine. That start found the template's socket folder wrong, and it was corrected.
+4. The notifier. Not built.
 
 ## Proven
 
 In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11-16:
 
-- The library's tests, as root and as an unprivileged user. On a real machine with Ubuntu 26.04
-  the tests of steps 1 and 2 pass against the repository's own modules.
+- The tests of the library, the launcher, the sandbox and `nobby-service`, as root and as an
+  unprivileged user.
 - Through the real sandbox with bwrap: an agent whose unit adds back its own socket folder
   read-only reaches the service, and the service is given that agent's name. The same agent
   cannot reach another agent's socket. An agent granted nothing is answered `unavailable`. A
   running agent reaches the service again after the service restarts, when the folder is kept.
-- With a socket folder prepared the way the template prepares it and a service user outside the
-  group: the folders and sockets the service makes belong to the group, a member of the group
-  connects, and a user outside it, another service's among them, is refused.
-- What `nobby-service` decides and prints, with stand-ins for the machine.
-- The example, started through the launcher by hand as a user of its own, called by its agent
-  through the sandbox as another: both operations answer, with the agent's name, the greeting
-  from the plain file and the token from the private item seen. Before the service has ever
-  started, without the grant, and after the service stops, the agent runs and is answered
-  `unavailable`.
+- With a socket folder prepared by root and a service user outside the group: the folders and
+  sockets the service makes belong to the group, a member of the group connects, and a user
+  outside it, another service's among them, is refused.
+
+On a real machine, Ubuntu 26.04 with AppArmor and systemd, a test build of this branch
+installed, 2026-11-16:
+
+- Every test file passes as an unprivileged user.
+- The package's install script makes the group `nobby-callers` and adds the agents' user.
+- `nobby-service setup` makes the example service's user and writes its drop-in.
+  `nobby-service check` reads the machine's real agent units and finds the setup in agreement.
+- Before the service has ever started, the example agent runs under systemd and is answered
+  `unavailable`. That is `--ro-try` doing its job: the folder was not there.
+- The template starts the service as its own user under the confinement. Its socket folder and
+  socket belong to `nobby-callers`, and the service's user is not a member.
+- The example agent, in its sandbox, is answered by both operations: with its own name, which
+  it did not state, and with the token from the private item seen and not returned.
+- With the service stopped, the agent runs and is answered `unavailable`. With it started
+  again, the agent is answered, and the socket folder is the one from before.
 
 ## Not verified
 
-- The template unit. It has never been started. In particular: that systemd expands the
-  instance name in `User=`, that its two root-run lines prepare the folder as written, and what
-  systemd does to the ownership of a kept runtime folder at the next start. The unit gives the
-  whole folder back to the group on every start because of that last one.
-- A service started through the launcher by systemd, as its own user, under the confinement.
-- `nobby-service setup` on a real machine: the user it makes, and that its drop-in gives the
-  unit the private item.
-- The package's install script on a real machine: the new group and the agents' user in it.
-- Anything under AppArmor.
+- The template as it is in this repository, installed from a package. It was run as an
+  override with the same lines over the first form.
+- A machine restart: the socket folder is under `/run` and is gone until the service starts.
+  `--ro-try` covers that case and was seen to work with the folder absent, but no restart was
+  done.
+- A real machine with Ubuntu 24.04.
+- A service that holds a real secret or performs an action. The example does neither.
+- More than one agent and more than one service on a real machine.
 - A service written in a language other than Python.
