@@ -1,7 +1,8 @@
 # Shared services: what one is and how one is added
 
 Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Steps 1 and 2 of
-the build order are built. No service has run under its unit, and nothing is released.
+the build order are built, and the files of step 3. No service has run under its unit, and
+nothing is released.
 
 ## The problem
 
@@ -118,10 +119,17 @@ standard input. Not built.
 empty inside the sandbox. An agent reaches a service's socket only when its unit adds that one
 path back:
 
-    --ro /run/nobby-agents-harness/services/mail-send/scheduler
+    --ro-try /run/nobby-agents-harness/services/mail-send/scheduler
 
 Granting a service is then the same act as granting a file, in the same place, and the probe
 shows it.
+
+**The line is `--ro-try`, not `--ro`.** The folder is under `/run`, so it is not there after a
+boot until the service has started, or ever on a machine where the owner has not turned the
+service on. The sandbox refuses to start when a `--ro` path is missing, and the agent would not
+run at all. `--ro-try` adds the path back when it exists and nothing when it does not, so the
+agent runs and `call` answers `unavailable`. That is the fail-safe rule above. `--ro` keeps
+failing on a missing path, so that a mistyped grant of anything else is still seen.
 
 **Who is asking is known by which socket the request came on.** All agents run as one user, so
 the kernel cannot tell a service which agent connected. A stated name could be a lie. So a
@@ -184,6 +192,9 @@ One telemetry span per call (the service, the operation, the agent, the outcome,
 and a fixed error class, no content) is planned and not built: the telemetry module builds
 spans for model calls only.
 
+`writing-a-service.md` is the page for someone writing one, and `examples/echo-service/` is one
+to copy.
+
 ## Commands for a person
 
     nobby-service list
@@ -198,9 +209,9 @@ spans for model calls only.
   service runs it from its own install script.
 - `check` lists everything that is wrong: a declaration that does not read, a service with no
   user, a private item that is not granted or does not exist, an agent listed without its unit
-  line or the reverse, a unit that adds back another agent's socket folder or all of them, and
-  the agents' user missing from `nobby-callers`. It does not yet look for a service that also
-  listens on a network port.
+  line or the reverse, a unit that grants the folder with `--ro`, a unit that adds back another
+  agent's socket folder or all of them, and the agents' user missing from `nobby-callers`. It
+  does not yet look for a service that also listens on a network port.
 
 ## What the harness guarantees about a service, and what it does not
 
@@ -228,6 +239,9 @@ spans for model calls only.
 - **Every operation to a granted agent.** In this form an agent granted a service may ask for
   every operation it has. Grants per operation can follow.
 - **A flood.** The helper limits the size and time of one call, not how many an agent makes.
+- **A mistyped service grant going unseen at start.** `--ro-try` adds nothing for a path that is
+  not there, whether the service is off or the path is wrong. `nobby-service check` is what
+  catches the wrong path.
 
 ## What happens to what exists
 
@@ -257,6 +271,8 @@ spans for model calls only.
 
 7. No service's user joins the group agents connect through. Root prepares each service's socket
    folder for the group `nobby-callers`, whose only member is the agents' user.
+8. An agent's unit grants a service with a new sandbox option, `--ro-try`, which adds nothing
+   when the path is not there. `--ro` stays strict.
 
 ## Build order
 
@@ -270,8 +286,9 @@ Each step stops for review.
    - 2b. `nobby-service`: `list`, `setup` and `check`. Built, and tested with stand-ins for the
      machine: no real user has been made by it. The check for a service that listens on a
      network port is left for a step of its own.
-3. An example service in `examples/`, and a page for someone writing their own. The first start
-   of a service under the template, on a real machine, is done with this one.
+3. An example service in `examples/`, and a page for someone writing their own. Both written,
+   with the sandbox's `--ro-try`. The first start of a service under the template, on a real
+   machine, is done with this example and is not done yet.
 4. The notifier.
 
 ## Proven
@@ -279,7 +296,7 @@ Each step stops for review.
 In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11-16:
 
 - The library's tests, as root and as an unprivileged user. On a real machine with Ubuntu 26.04
-  the tests of steps 1 and 2a pass against the repository's own modules.
+  the tests of steps 1 and 2 pass against the repository's own modules.
 - Through the real sandbox with bwrap: an agent whose unit adds back its own socket folder
   read-only reaches the service, and the service is given that agent's name. The same agent
   cannot reach another agent's socket. An agent granted nothing is answered `unavailable`. A
@@ -288,6 +305,11 @@ In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11
   group: the folders and sockets the service makes belong to the group, a member of the group
   connects, and a user outside it, another service's among them, is refused.
 - What `nobby-service` decides and prints, with stand-ins for the machine.
+- The example, started through the launcher by hand as a user of its own, called by its agent
+  through the sandbox as another: both operations answer, with the agent's name, the greeting
+  from the plain file and the token from the private item seen. Before the service has ever
+  started, without the grant, and after the service stops, the agent runs and is answered
+  `unavailable`.
 
 ## Not verified
 
