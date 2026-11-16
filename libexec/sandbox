@@ -3,13 +3,17 @@
 # Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
-#   sandbox [--ro PATH]... [--rw PATH]... [--hide PATH]... [--systemd] [--host-pids] -- COMMAND [ARGS...]
+#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--hide PATH]... [--systemd] [--host-pids] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
 # empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
 # harness state and configuration roots ($NOBBY_AGENTS_STATE, $NOBBY_AGENTS_ETC) when they are
 # set. Only the listed paths are added back:
 #   --ro PATH    visible, read-only
+#   --ro-try PATH  the same when PATH exists, and nothing when it does not. For a shared service's
+#                socket folder, which is not there while the service has not been started: the
+#                agent then runs and finds the service unavailable. Every other option fails when
+#                its path is missing, so that a mistyped grant is seen.
 #   --rw PATH    visible, writable
 #   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
@@ -50,6 +54,7 @@ case "$ns" in /run/*) if [ -f "$ns" ]; then a+=(--ro-bind "$ns" "$ns"); fi;; esa
 while [ $# -gt 0 ]; do
   case "$1" in
     --ro) a+=(--ro-bind "$2" "$2"); shift 2;;
+    --ro-try) a+=(--ro-bind-try "$2" "$2"); shift 2;;
     --rw) a+=(--bind "$2" "$2"); shift 2;;
     --hide) # an empty, unreadable folder or file (mode 000) over the original
       if [ -d "$2" ]; then a+=(--perms 0000 --tmpfs "$2" --remount-ro "$2")
