@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -P
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""The example shared service. Read it beside docs/writing-a-service.md.
+
+It has two operations, and neither does anything outside the machine:
+
+  echo    answers with what it was sent and with the name of the agent that asked
+  hello   answers with a greeting from the service's settings, and says whether a token was set
+
+A service is a program that hands its functions to service.run(). run() makes one socket for
+each agent the owner listed, gives every call to the right function, and stops the program with
+one line when its settings are wrong. The agent's name comes from the socket the call arrived
+on, so a function can rely on it.
+"""
+from nobby_harness import service
+
+# What this service's own settings accept. `greeting` may be in the plain file
+# /etc/nobby-agents/echo.conf. `token` is declared secret, so it is accepted only in the private
+# item, and it is never sent back to an agent.
+SETTINGS = {'greeting': 'optional', 'token': 'optional secret'}
+
+def echo(agent, args, settings):
+    return {'agent': agent, 'args': args}
+
+def hello(agent, args, settings):
+    return {'text': f'{settings.get("greeting") or "Hello"}, {agent}', 'token_set': bool(settings.get('token'))}
+
+service.run({'echo': echo, 'hello': hello}, settings=SETTINGS)
