@@ -1,6 +1,7 @@
 # Shared services: what one is and how one is added
 
-Status: decided by the maintainer 2026-11-15 (see "Decided"). Not built.
+Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Steps 1 and 2a of
+the build order are built. No service has run under its unit, and nothing is released.
 
 ## The problem
 
@@ -59,13 +60,15 @@ Three things, all found by the service's name:
 
 - The file's name is the service's name: `mail-send.conf` declares `mail-send`.
 - `exec` is the program to run. `private` names the one private item its unit is granted.
-  `settings` names its plain settings file under `/etc/nobby-agents`, if it has one.
+  `settings` names its plain settings file under `/etc/nobby-agents`, if it has one. A setting
+  the service declares secret is accepted only in the private item.
 - `[ops]` lists what an agent may ask for, each with its effects in the words `approvals.md`
-  fixes. The service that performs an action declares what the action does. That is the
-  destination `approvals.md` names: the agent no longer declares the effect.
+  fixes. An operation with no effect outside the machine lists none. The service that performs
+  an action declares what the action does. That is the destination `approvals.md` names: the
+  agent no longer declares the effect.
 
-Everything else follows from the name, so nothing is declared twice and `paths.py` gains one
-function, `paths.service(name, ...)`, not an entry per service:
+Everything else follows from the name, so nothing is declared twice and `paths.py` has one
+function, `paths.service(kind, ...)`, not an entry per service:
 
 | What | Where |
 |---|---|
@@ -89,9 +92,16 @@ The harness ships one template unit, `nobby-service@.service`, and one launcher,
 ships no unit.
 
 The template gives every service the confinement the approval service has today: its own user, a
-read-only system, no home, write access to its own state folder only, no new privileges, and its
-one private item. A service that needs more gets a drop-in from the owner, who then sees exactly
-what was widened.
+read-only system, no home, write access to its own state folder only, and no new privileges. A
+service that needs more gets a drop-in from the owner, who then sees exactly what was widened.
+
+Two things the template cannot do alone:
+
+- **The private item.** A template cannot read the name of the private item from the
+  declaration. `nobby-service setup` writes a drop-in for the service with that one line.
+- **The socket folder.** systemd removes a unit's runtime folder when the unit stops. A running
+  agent has that folder added back into its sandbox and would then hold a folder that no longer
+  exists. The template keeps the folder.
 
 ## How an agent calls a service
 
@@ -101,7 +111,7 @@ what was widened.
     if r.ok: ...
 
 `libexec/call-service NAME OP` does the same for a shell agent, with the arguments as JSON on
-standard input.
+standard input. Not built.
 
 **The call goes over a Unix socket under `/run`.** Since the confinement baseline, `/run` is
 empty inside the sandbox. An agent reaches a service's socket only when its unit adds that one
@@ -116,7 +126,8 @@ shows it.
 the kernel cannot tell a service which agent connected. A stated name could be a lie. So a
 service listens on one socket per agent it serves, each in a folder named for the agent, and an
 agent's unit adds back only its own. This is the rule approvals already use: an agent can file a
-request only in its own folder, so the name it gives has to be its own.
+request only in its own folder, so the name it gives has to be its own. Inside its sandbox an
+agent sees one socket folder for a service, so `call` needs no name from it.
 
 **Which agents a service serves is the owner's file**, `/etc/nobby-agents/services.conf`:
 
@@ -127,6 +138,13 @@ The service makes a socket for each agent listed and for no other. An agent's gr
 two places, this file and its unit. `nobby-service check` reports any agent that has one without
 the other. The per-agent manifest on the roadmap will write both from one statement.
 
+**Who may connect.** A service runs as its own user and agents run as another, so they share one
+group, `nobby-callers`. Its only member is the agents' user. A socket is open to its owner and to
+that group and to nobody else. No service's user is a member: before a service starts, root
+gives the service's socket folder to the group and sets the bit that makes everything created
+inside belong to it. So a service cannot connect to another service's sockets and be taken for
+an agent.
+
 **The wire format is the contract.** One request and one reply per connection, each a single
 line of JSON:
 
@@ -134,7 +152,7 @@ line of JSON:
     {"ok": true, "result": {...}}
     {"ok": false, "error": "denied"}
 
-`error` is a fixed class, never a message that could hold a secret. A service may be written in
+`error` is a fixed word, never a message that could hold a secret. A service may be written in
 any language that can listen on a socket.
 
 ## Writing a service in Python
@@ -149,12 +167,21 @@ The harness offers a helper, so that a small service is one file, the way a chan
         ...
         return {'id': message_id}
 
-    service.serve({'send': send})
+    service.run({'send': send}, settings=SETTINGS)
 
-`service.serve` makes the sockets, reads and checks the settings, limits the size of a request
-and the time a call may take, and sends one telemetry span per call: the service, the operation,
-the agent, the outcome, the duration and a fixed error class. No content. The service's author
-writes none of that.
+`service.run` makes the sockets, reads and checks the settings, and limits the size of a request
+and the time a call may take. The functions must be exactly the operations the declaration
+lists. A function refuses with a word of its own (`service.Error('denied')`); any other failure
+reaches the agent as `failed`, and no message of an exception is sent to an agent or written to
+the log. Settings that are wrong end the program with one line and exit status 2, and the unit
+does not start it again.
+
+Two limits of this form: a service answers one request at a time, and a function that runs past
+its time limit is answered `timeout` to the agent but is not stopped.
+
+One telemetry span per call (the service, the operation, the agent, the outcome, the duration
+and a fixed error class, no content) is planned and not built: the telemetry module builds
+spans for model calls only.
 
 ## Commands for a person
 
@@ -162,10 +189,12 @@ writes none of that.
     nobby-service check
     nobby-service setup <name>
 
+Not built.
+
 - `list` shows each declared service, whether it is running, and which agents it serves.
-- `setup`, run by root, makes the service's user and state folder, checks the declaration and
-  prints the line each agent's unit needs. A package that ships a service runs it from its own
-  install script.
+- `setup`, run by root, makes the service's user and state folder, checks the declaration,
+  writes the drop-in that grants the private item, and prints the line each agent's unit needs.
+  A package that ships a service runs it from its own install script.
 - `check` finds what is wrong: a declaration that does not read, a missing user, an agent listed
   without its unit line or the reverse, a service that listens on a network port.
 
@@ -174,8 +203,10 @@ writes none of that.
 - A service cannot read an agent's state or another service's secret. It runs as its own user
   and is granted one private item.
 - An agent cannot read a service's state or secret.
-- A declaration may not name root or the agents' user, and may not take the name of a service a
-  package ships.
+- A service cannot connect to another service's sockets.
+- A declaration cannot name a user. A service's user follows from its name, so it is never root
+  and never the agents' user. A declaration cannot take the place of one a package ships: the
+  package's wins.
 - The harness does not review a service's code. Installing one trusts its author with the
   service's secret and with everything agents send it. That is the owner's decision, and it is
   made by turning the service on.
@@ -203,7 +234,9 @@ writes none of that.
   approval service keeps its unit and its folders.
 - **The model broker** on the roadmap would be a service under this contract.
 
-## Decided, 2026-11-15
+## Decided
+
+2026-11-15:
 
 1. An agent calls a service over a Unix socket under `/run`, granted by path.
 2. A service knows who is asking by the socket the request came on: one socket per agent.
@@ -216,23 +249,46 @@ writes none of that.
    else. Sending mail follows as the first service that performs an action, as `approvals.md`
    decided.
 
+2026-11-16:
+
+7. No service's user joins the group agents connect through. Root prepares each service's socket
+   folder for the group `nobby-callers`, whose only member is the agents' user.
+
 ## Build order
 
 Each step stops for review.
 
-1. `nobby_harness.service`: the declaration and its check, `call`, and `serve`. Tests with
-   sockets in a temporary folder. No unit, nothing installed.
-2. The launcher, the template unit, `nobby-service`, `paths.service`, and the packaging.
+1. `nobby_harness.service`: the declaration and its check, `call`, and `serve`, and
+   `paths.service`. Tests with sockets in a temporary folder. Built.
+2. In two parts.
+   - 2a. The launcher, the template unit, the group and the packaging. Built. The unit has not
+     been run.
+   - 2b. `nobby-service`: `list`, `check` and `setup`. Not built. Until it is, nothing makes a
+     service's user, so no service can start under the template.
 3. An example service in `examples/`, and a page for someone writing their own.
 4. The notifier.
 
+## Proven
+
+In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11-16:
+
+- The library's tests, as root and as an unprivileged user. On a real machine with Ubuntu 26.04
+  the tests of step 1 pass against the repository's own modules.
+- Through the real sandbox with bwrap: an agent whose unit adds back its own socket folder
+  read-only reaches the service, and the service is given that agent's name. The same agent
+  cannot reach another agent's socket. An agent granted nothing is answered `unavailable`. A
+  running agent reaches the service again after the service restarts, when the folder is kept.
+- With a socket folder prepared the way the template prepares it and a service user outside the
+  group: the folders and sockets the service makes belong to the group, a member of the group
+  connects, and a user outside it, another service's among them, is refused.
+
 ## Not verified
 
-- That systemd expands the instance name in `User=` and `LoadCredential=` of a template unit on
-  Ubuntu 24.04 and 26.04.
-- That an agent connects to a socket inside a folder its unit added back read-only. A socket
-  file added back read-only works: the watcher did it on a real machine on 2026-11-15. The
-  folder case was not run.
-- That an agent already running sees a new socket after the service restarts.
+- The template unit. It has never been started. In particular: that systemd expands the
+  instance name in `User=`, that its two root-run lines prepare the folder as written, and what
+  systemd does to the ownership of a kept runtime folder at the next start. The unit gives the
+  whole folder back to the group on every start because of that last one.
+- A service started through the launcher by systemd, as its own user, under the confinement.
+- The package's install script on a real machine: the new group and the agents' user in it.
 - Anything under AppArmor.
 - A service written in a language other than Python.

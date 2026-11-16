@@ -55,6 +55,9 @@ confirmed by the maintainer).
 - The confinement baseline is on for every agent: an empty `/run` and the agent's own PID, IPC,
   UTS and cgroup namespaces. An agent that needs something back says so in its unit. See
   `confinement-baseline.md`.
+- A shared service that runs outside the sandbox is a declaration and a program in a directory
+  the harness owns. Agents call it over a socket under `/run` that their unit adds back, one
+  socket per agent. See `services.md`.
 
 ## Design rules (direction accepted; not each rule signed off)
 
@@ -86,7 +89,8 @@ Raise a conflict with the maintainer; do not silently pick.
 - Agents do not hold the owner's model sign-in. The service user has its own. Longer term a
   broker holds the model credential and agents call it over a local socket; `claude_call.py`
   and `local_call.py` are the start of that, so they stay the single path for model calls.
-- The service user is in no privileged group.
+- The service user is in no privileged group. It is a member of `nobby-callers`, which grants
+  one thing: connecting to the sockets of shared services.
 - Telemetry (OpenTelemetry GenAI spans, journald) stays on by default and stays in the harness,
   not in each agent.
 
@@ -129,6 +133,8 @@ than this list.
   read-only code. Done in 0.3.0. The sandbox hides the owner's sign-in and the probe reports
   sign-ins and writable code; moving a machine's agents onto the service user's sign-in is done
   on that machine.
+- A contract for shared services, so that adding one is a declaration and a program
+  (`services.md`). Being built.
 - Telemetry events for approval requests and decisions; the oversight framework.
 - The manifest and unit generation; the CLI and the probe read the manifest.
 - Network default deny with per-agent grants.
