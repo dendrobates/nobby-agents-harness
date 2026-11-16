@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# One unit for every shared service (docs/services.md): nobby-service@NAME.service runs the
+# service declared as NAME. Installed, never enabled or started by the package: the owner sets a
+# service up (nobby-service setup NAME) and enables it.
+[Unit]
+Description=Shared service for agents: %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Its own user, made by nobby-service setup: never the agents' user, so no agent can read what
+# the service holds, and not a member of nobby-callers, so it cannot connect to another
+# service's sockets.
+User=nobby-svc-%i
+Group=nobby-svc-%i
+# Its sockets, one folder per agent the owner lists. Kept when the service stops: a running
+# agent has this folder added back into its sandbox, and must find the same folder when the
+# service is back.
+RuntimeDirectory=nobby-agents-harness/services/%i
+RuntimeDirectoryPreserve=yes
+# Root gives the socket folder, and what a previous run left in it, to the group the agents'
+# user is in, and sets the bit that makes everything created inside belong to that group. The
+# service itself never could: it is not a member. "+" runs these two lines as root.
+ExecStartPre=+/usr/bin/chgrp -hR nobby-callers /run/nobby-agents-harness/services/%i
+ExecStartPre=+/usr/bin/find /run/nobby-agents-harness/services/%i -type d -exec /usr/bin/chmod 2750 {} +
+# Its own state, which nothing else can read.
+StateDirectory=nobby-agents-harness/services/%i
+StateDirectoryMode=0700
+ExecStart=/usr/libexec/nobby-agents-harness/run-service %i
+Restart=on-failure
+RestartSec=30
+# Exit status 2 is "the declaration or the settings are wrong": starting again would not help.
+RestartPreventExitStatus=2
+# What it may touch: its sockets and its state. Its private item, when its declaration names
+# one, is granted by a drop-in that nobby-service setup writes; a template cannot read that name.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0027
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
