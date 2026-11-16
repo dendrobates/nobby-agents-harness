@@ -1,3 +1,29 @@
+nobby-agents-harness (0.4.0-0ppa1) resolute; urgency=medium
+
+  * A contract for shared services (docs/services.md). A service that runs
+    outside the sandbox is a declaration and a program: no unit of its own
+    and no change to the harness. Nothing changes for an agent until its
+    unit grants a service, and no service runs until the owner starts it.
+  * New template unit nobby-service@.service and its launcher run-service.
+    A service runs as its own user, nobby-svc-<name>, under the same
+    confinement as the approval service.
+  * New command nobby-service (list, setup, check). setup makes a service's
+    user and grants its private item, and starts nothing. check compares
+    the owner's /etc/nobby-agents/services.conf with the agents' units.
+  * New system group nobby-callers, for connecting to the sockets of shared
+    services. Its only member is the nobby-agents user. No service's user
+    is ever a member.
+  * New folders: /usr/share/nobby-agents-harness/services for declarations
+    and /var/lib/nobby-agents-harness/services for each service's state.
+  * nobby_harness.service: call, for an agent, and run, for a service
+    written in Python.
+  * The sandbox has a new option, --ro-try, which adds a path back when it
+    exists and nothing when it does not. --ro still fails on a missing
+    path. A unit grants a service's socket folder with --ro-try, so the
+    agent runs while the service is stopped and is answered "unavailable".
+
+ -- Rick Clark <dendrocloud@gmail.com>  Mon, 16 Nov 2026 18:45:00 -0500
+
 nobby-agents-harness (0.3.0-0ppa1) resolute; urgency=medium
 
   * The sandbox is closed further (docs/confinement-baseline.md). This
