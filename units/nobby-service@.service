@@ -14,16 +14,19 @@ Type=simple
 # service's sockets.
 User=nobby-svc-%i
 Group=nobby-svc-%i
-# Its sockets, one folder per agent the owner lists. Kept when the service stops: a running
-# agent has this folder added back into its sandbox, and must find the same folder when the
-# service is back.
-RuntimeDirectory=nobby-agents-harness/services/%i
-RuntimeDirectoryPreserve=yes
-# Root gives the socket folder, and what a previous run left in it, to the group the agents'
-# user is in, and sets the bit that makes everything created inside belong to that group. The
-# service itself never could: it is not a member. "+" runs these two lines as root.
+# Its sockets, one folder per agent the owner lists. Root makes the folder and gives it to the
+# group the agents' user is in, with the bit that makes everything created inside belong to that
+# group. The service itself never could: it is not a member. The two lines after it put right
+# anything an earlier run left. "+" runs these three lines as root.
+#
+# This is not a RuntimeDirectory= on purpose. systemd sets the owner and mode of a folder it
+# manages again each time it starts a process of the unit, which undid the group, and it removes
+# the folder when the unit stops. Nothing removes this one, so an agent that is running, and has
+# the folder added back into its sandbox, finds the same folder when the service is back.
+ExecStartPre=+/usr/bin/install -d -m 2750 -o nobby-svc-%i -g nobby-callers /run/nobby-agents-harness/services/%i
 ExecStartPre=+/usr/bin/chgrp -hR nobby-callers /run/nobby-agents-harness/services/%i
 ExecStartPre=+/usr/bin/find /run/nobby-agents-harness/services/%i -type d -exec /usr/bin/chmod 2750 {} +
+ReadWritePaths=/run/nobby-agents-harness/services/%i
 # Its own state, which nothing else can read.
 StateDirectory=nobby-agents-harness/services/%i
 StateDirectoryMode=0700
