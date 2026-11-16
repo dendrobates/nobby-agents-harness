@@ -134,7 +134,8 @@ than this list.
   sign-ins and writable code; moving a machine's agents onto the service user's sign-in is done
   on that machine.
 - A contract for shared services, so that adding one is a declaration and a program
-  (`services.md`). Being built.
+  (`services.md`). The contract, the template unit, `nobby-service` and an example are built
+  and have run on one machine. The first real service, the notifier, is not built.
 - Telemetry events for approval requests and decisions; the oversight framework.
 - The manifest and unit generation; the CLI and the probe read the manifest.
 - Network default deny with per-agent grants.
