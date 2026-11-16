@@ -324,11 +324,11 @@ installed, 2026-11-16:
   it did not state, and with the token from the private item seen and not returned.
 - With the service stopped, the agent runs and is answered `unavailable`. With it started
   again, the agent is answered, and the socket folder is the one from before.
+- The template as it is in this repository, installed from a package with no override: the
+  service starts, and the example agent is answered by both operations.
 
 ## Not verified
 
-- The template as it is in this repository, installed from a package. It was run as an
-  override with the same lines over the first form.
 - A machine restart: the socket folder is under `/run` and is gone until the service starts.
   `--ro-try` covers that case and was seen to work with the folder absent, but no restart was
   done.
