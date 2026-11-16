@@ -1,2 +1,3 @@
 debian/nobby-run-agent.1
 debian/nobby-approve.1
+debian/nobby-service.1
