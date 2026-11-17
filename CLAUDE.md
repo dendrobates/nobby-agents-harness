@@ -42,5 +42,6 @@ tokens, and any one owner's agents belong to that owner's own records, not here.
 ## Release
 
 `packaging/README.md`. In short: changelog entry, commit, tag, `RELEASE=1` build, install and
-test that build, read the maintainer scripts, then `packaging/release-ppa.sh`. An upload cannot
-be taken back, so the maintainer runs that last step.
+test that build, read the maintainer scripts, then `packaging/release-ppa.sh`, then the packages
+are attached to a release on the code host. An upload cannot be taken back, so the maintainer
+runs those last two steps.

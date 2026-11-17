@@ -41,6 +41,38 @@ enabled or started by the package.
 4. `PPA=ppa:<owner>/<name> KEY=<fingerprint> bash packaging/release-ppa.sh check`, then the
    same without `check`. It uploads only the build from step 2, only from the tag, and asks
    before it uploads. An upload cannot be taken back.
+5. Once the PPA has published the build, attach the packages from step 2 to a release on the
+   code host, made from the same tag (next section).
+
+## A second source for the packages
+
+A PPA is sometimes unreachable. An outage does not touch an installed harness, but it blocks an
+install or an upgrade. So each release also carries its packages on the code host, which depends
+on neither the PPA nor the machine that built them.
+
+The PPA stays the supported way to install. What is attached is the build from step 2, the one
+that was installed and tested in step 3, not the build the PPA made from the same source. The
+PPA's archive signature does not cover it, so the checksum file is signed with the release key.
+
+In the folder the release build is in:
+
+    sha256sum *_<version>_*.deb > SHA256SUMS
+    gpg --clearsign -u <fingerprint> SHA256SUMS
+    gh release create v<upstream version> --verify-tag --title "<upstream version>" \
+        --notes "Packages for Ubuntu. The PPA is the supported way to install." \
+        *_<version>_*.deb SHA256SUMS.asc
+
+`gh` is one way; the code host's web page does the same. `--verify-tag` refuses a tag that is
+not already pushed, so a release cannot be made from anything but the tag.
+
+To install from a release when the PPA cannot be reached: download the two packages and
+`SHA256SUMS.asc`, then
+
+    gpg --verify SHA256SUMS.asc && sha256sum -c SHA256SUMS.asc
+    sudo apt install ./python3-nobby-harness_*.deb ./nobby-agents-harness_*.deb
+
+Not proven yet: this section was written on 2026-11-17 and no release has been made this way.
+Remove this line after the first one.
 
 ## Rules for the maintainer scripts
 
