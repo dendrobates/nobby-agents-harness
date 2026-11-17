@@ -71,8 +71,11 @@ To install from a release when the PPA cannot be reached: download the two packa
     gpg --verify SHA256SUMS.asc && sha256sum -c SHA256SUMS.asc
     sudo apt install ./python3-nobby-harness_*.deb ./nobby-agents-harness_*.deb
 
-Not proven yet: this section was written on 2026-11-17 and no release has been made this way.
-Remove this line after the first one.
+`sha256sum -c` warns that the signature's lines are improperly formatted; that is expected, and
+it still fails on a package that does not match.
+
+First used for 0.3.0. Not proven yet: downloading the packages back from a release and
+installing from them.
 
 ## Rules for the maintainer scripts
 
