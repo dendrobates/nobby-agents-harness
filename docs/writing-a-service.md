@@ -65,7 +65,11 @@ In Python, with the harness's helper:
 - **One function per operation**, and exactly the operations the declaration lists. The service
   does not start if the two differ.
 - **`agent`** is the name of the agent that asked. It comes from the socket the call arrived on,
-  never from what the agent sent, so you can rely on it to decide what that agent may do.
+  never from what the agent sent. It is as strong as the agents' sandbox and no stronger: all
+  agents run as one user, so an agent's unit that does not use the sandbox, or that adds back
+  more than its own socket folder, can be taken for any agent. `nobby-service check` reports
+  such a unit. Decide what an agent may do by this name, and say in your documentation that
+  the answer depends on it.
 - **`args`** is what the agent sent: a dictionary. Treat it as untrusted input.
 - **`settings`** is your own settings, already checked against `SETTINGS`.
 - **What you return** is sent to the agent. It must be something JSON can hold.
@@ -100,7 +104,8 @@ exception's type in that line.
 - A request and a reply each hold at most 1 MiB.
 - A service answers one request at a time.
 - A function that runs longer than 60 seconds is answered `timeout` to the agent. It is not
-  stopped; it finishes on its own. Do not rely on a timeout to undo anything.
+  stopped; it finishes on its own. Do not rely on a timeout to undo anything. Until it has
+  finished, every other call is answered `busy`, so your functions never run two at a time.
 - Listen on nothing else. A port on localhost is open to every agent on the machine, whatever
   the owner listed.
 

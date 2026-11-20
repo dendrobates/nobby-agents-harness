@@ -11,7 +11,7 @@ It has two operations, and neither does anything outside the machine:
 A service is a program that hands its functions to service.run(). run() makes one socket for
 each agent the owner listed, gives every call to the right function, and stops the program with
 one line when its settings are wrong. The agent's name comes from the socket the call arrived
-on, so a function can rely on it.
+on, never from what the agent sent. It is as strong as the agents' sandbox.
 """
 from nobby_harness import service
 

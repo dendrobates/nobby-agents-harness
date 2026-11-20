@@ -16,7 +16,13 @@ nobby-agents-harness (0.4.0-0ppa1) resolute; urgency=medium
   * New folders: /usr/share/nobby-agents-harness/services for declarations
     and /var/lib/nobby-agents-harness/services for each service's state.
   * nobby_harness.service: call, for an agent, and run, for a service
-    written in Python.
+    written in Python. A call that runs past its time limit is answered
+    "timeout" and left to finish; until it has, every other call is
+    answered "busy" and nothing is run.
+  * nobby-service check also reports a unit that runs as the agents' user
+    without the sandbox, a unit that adds back a folder above a service's
+    own, and a private item that another unit or service also holds. It
+    reads a unit together with its drop-ins.
   * The sandbox has a new option, --ro-try, which adds a path back when it
     exists and nothing when it does not. --ro still fails on a missing
     path. A unit grants a service's socket folder with --ro-try, so the
