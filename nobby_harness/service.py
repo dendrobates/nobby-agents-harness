@@ -8,7 +8,7 @@ An agent:
 
     r = service.call('mail-send', 'send', {'to': address, 'body': text})
     if r.ok: use(r.result)
-    else:    give_up(r.error)        # a fixed word: unavailable, denied, timeout, failed, ...
+    else:    give_up(r.error)        # a fixed word: unavailable, denied, timeout, busy, failed, ...
 
 call() never waits longer than its timeout and never raises because a service is stopped, absent
 or not granted: that is `unavailable`, and the agent treats it as no.
@@ -59,7 +59,8 @@ On the wire: one connection, one request, one reply, each a single line of JSON.
     {"ok": true, "result": {...}}      or      {"ok": false, "error": "denied"}
 
 Requests are answered one at a time. A function that runs longer than the limit is answered
-`timeout`; it is not stopped, it is left to finish on its own.
+`timeout`; it is not stopped, it is left to finish on its own. Until it has finished, every
+other call is answered `busy` and nothing is run, so two calls never run together.
 
 Who can connect: a socket is made with mode 0660 in a folder with mode 0750, both owned by the
 service's user. The service never gives them to a group itself. Under its unit
@@ -226,7 +227,8 @@ def _answer(conn, record):
     except OSError: pass
 
 def _run(function, agent, args, settings, limit):
-    """Run one call -> the reply record. An exception's message never leaves this function."""
+    """Run one call -> (the reply record, the exception's type if it failed, the thread if it is
+    still running past the limit). An exception's message never leaves this function."""
     box = {}
     def work():
         try: box['reply'] = {'ok': True, 'result': function(agent, args, settings)}
@@ -237,8 +239,8 @@ def _run(function, agent, args, settings, limit):
             box['reply'], box['kind'] = {'ok': False, 'error': 'failed'}, type(e).__name__
     t = threading.Thread(target=work, daemon=True)
     t.start(); t.join(limit)
-    if t.is_alive(): return {'ok': False, 'error': 'timeout'}, None
-    return box['reply'], box.get('kind')
+    if t.is_alive(): return {'ok': False, 'error': 'timeout'}, None, t
+    return box['reply'], box.get('kind'), None
 
 def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
     """Answer agents' calls until stopped. Returns when `stop` (a threading.Event) is set.
@@ -264,7 +266,7 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
         if old not in agents:
             try: os.rmdir(os.path.join(root, old))
             except OSError: pass
-    sel, listening = selectors.DefaultSelector(), []
+    sel, listening, late = selectors.DefaultSelector(), [], []
     try:
         for agent in agents:
             s, path = _listen(root, agent)
@@ -275,7 +277,7 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
             for key, _ in sel.select(0.2):
                 try: conn, _ = key.fileobj.accept()
                 except OSError: continue
-                with conn: _one(conn, name, key.data, functions, mine, limit)
+                with conn: _one(conn, name, key.data, functions, mine, limit, late)
     finally:
         sel.close()
         for s, path in listening:
@@ -324,8 +326,9 @@ def launch(argv):
     except OSError as e:
         print(f'run-service: {program} could not be started ({e.strerror})', file=sys.stderr); return 2
 
-def _one(conn, name, agent, functions, settings, limit):
-    """Read one request from one agent and answer it."""
+def _one(conn, name, agent, functions, settings, limit, late):
+    """Read one request from one agent and answer it. `late` holds the thread of a call that ran
+    past its limit: while it is alive nothing else is run, and the agent is answered `busy`."""
     conn.settimeout(10)
     try: data = _line(conn)
     except OSError: return
@@ -339,7 +342,10 @@ def _one(conn, name, agent, functions, settings, limit):
         elif req['op'] not in functions: reply = {'ok': False, 'error': 'unknown_op'}
         else:
             op = req['op']
-            reply, kind = _run(functions[op], agent, req.get('args', {}), settings, limit)
+            if late and late[0].is_alive(): reply = {'ok': False, 'error': 'busy'}
+            else:
+                reply, kind, running = _run(functions[op], agent, req.get('args', {}), settings, limit)
+                late[:] = [running] if running else []
     if not reply['ok']:   # one line for the journal: who, what and a fixed word. Never an argument, never a message.
         print(f'service {name}: {agent} {op}: {reply["error"]}' + (f' ({kind})' if kind else ''), file=sys.stderr, flush=True)
     _answer(conn, reply)
