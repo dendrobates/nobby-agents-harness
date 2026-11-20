@@ -19,6 +19,7 @@ PREFIX, CALLERS, AGENTS_USER = 'nobby-svc-', 'nobby-callers', 'nobby-agents'
 LONGEST = 32 - len(PREFIX)             # a user name holds 32 characters
 DROPINS = '/etc/systemd/system'        # where setup writes a service's drop-in
 DROPIN = '10-private-item.conf'
+UNIT_DIRS = ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system')   # where units and their drop-ins are
 
 class Refused(Exception):
     """The command cannot do what was asked, and says why."""
@@ -50,18 +51,44 @@ def _active(unit_name):
     except (OSError, subprocess.SubprocessError): return False
 
 def _units():
-    """{agent: the text of its unit file} for every agent-*.service this machine has."""
+    """{agent: the text of its unit file and of every drop-in for it} for every agent-*.service
+    this machine has. A grant made in a drop-in counts the same as one in the unit file."""
     out = {}
     try:
         listed = subprocess.run(['systemctl', 'list-unit-files', 'agent-*.service', '--no-legend', '--plain'], capture_output=True, text=True, timeout=10).stdout
         for line in listed.splitlines():
             name = line.split()[0] if line.split() else ''
             if not (name.startswith('agent-') and name.endswith('.service')) or '@' in name: continue
-            path = subprocess.run(['systemctl', 'show', '-p', 'FragmentPath', '--value', name], capture_output=True, text=True, timeout=10).stdout.strip()
-            try:
-                with open(path) as f: out[name[len('agent-'):-len('.service')]] = f.read()
-            except OSError: pass
+            text = subprocess.run(['systemctl', 'cat', '--no-pager', name], capture_output=True, text=True, timeout=10).stdout
+            if text.strip(): out[name[len('agent-'):-len('.service')]] = text
     except (OSError, subprocess.SubprocessError): pass
+    return out
+
+def _loaders(private):
+    """The unit files and drop-ins on this machine that grant the private item `private`."""
+    out, line = [], re.compile(r'^LoadCredential(Encrypted)?=' + re.escape(private) + r':', re.M)
+    for top in UNIT_DIRS:
+        for folder, _, files in os.walk(top):
+            for name in files:
+                if not name.endswith(('.service', '.conf')): continue
+                path = os.path.join(folder, name)
+                try:
+                    with open(path) as f:
+                        if line.search(f.read()): out.append(path)
+                except OSError: pass
+    return sorted(set(out))
+
+def _shared(name, decl):
+    """Who else holds the private item this service's declaration names -> a list of words. A
+    service is meant to hold an item of its own: one that another unit also loads is a secret two
+    programs can read."""
+    private, out = decl['private'], []
+    for other in service.declared():
+        if other == name: continue
+        try:
+            if service.declaration(other)['private'] == private: out.append(f'the service {other}')
+        except config.ConfigError: pass
+    out += [p for p in _loaders(private) if p != dropin(name) and not p.startswith(os.path.join(DROPINS, 'nobby-service@'))]
     return out
 
 def _there(path):
@@ -126,6 +153,8 @@ def setup(name, out):
         with open(path + '.new', 'w') as f: f.write(_dropin_text(name, decl['private']))
         os.chmod(path + '.new', 0o644); os.replace(path + '.new', path)
         print(f'wrote {path}: the unit is granted the private item "{decl["private"]}"', file=out)
+        shared = _shared(name, decl)
+        if shared: print(f'NOTE: the private item "{decl["private"]}" is also held by {", ".join(shared)}. A service is meant to hold an item of its own.', file=out)
     elif os.path.exists(path):
         os.unlink(path); print(f'removed {path}: the declaration names no private item now', file=out)
     _do(['systemctl', 'daemon-reload'])
@@ -157,6 +186,9 @@ def check(out):
         if section not in names: bad(f'{paths.etc(service.OWNERS + ".conf")}: [{section}] is a service nobody declared')
     if not names: ok('no service is declared')
     units = _units() if names else {}
+    for agent, text in sorted(units.items()):      # the sandbox is what tells one agent from another
+        if re.search(rf'^User={AGENTS_USER}\s*$', text, re.M) and not re.search(r'^ExecStart=\S*/sandbox[\s\\]', text, re.M):
+            bad(f'the unit of {agent} runs as {AGENTS_USER} without the sandbox, so it can connect to every agent\'s socket of every service and be taken for that agent')
     for name in names:
         before = len(wrong)
         try: decl = _declaration(name)
@@ -169,6 +201,8 @@ def check(out):
         if decl['private']:
             if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the private item "{decl["private"]}" (sudo nobby-service setup {name})')
             if _there(item(decl['private'])) is False: bad(f'{name}: the private item {item(decl["private"])} does not exist')
+            shared = _shared(name, decl)
+            if shared: bad(f'{name}: the private item "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold an item of its own')
         elif written is not None: bad(f'{name}: {path} grants a private item the declaration no longer names (sudo nobby-service setup {name})')
         try: agents = service.served(name)
         except config.ConfigError as e: bad(str(e)); agents = []
@@ -182,7 +216,9 @@ def check(out):
             for other in sorted(set(re.findall(re.escape(root) + r'/([a-z0-9_-]+)', text))):
                 if other != agent: bad(f'{name}: the unit of {agent} adds back the socket folder of {other}; a service would take it for {other}')
                 elif agent not in agents: bad(f'{name}: the unit of {agent} has the socket line, and the owner\'s file does not list {agent}, so there is no socket')
-            if re.search(re.escape(root) + r'(?![/a-z0-9_-])', text): bad(f'{name}: the unit of {agent} adds back the whole folder {root}, every agent\'s socket')
+            for added in sorted(set(p.rstrip('/') or '/' for p in re.findall(r'--(?:ro|ro-try|rw)\s+(\S+)', text))):
+                if added == root: bad(f'{name}: the unit of {agent} adds back the whole folder {root}, every agent\'s socket')
+                elif root.startswith(added.rstrip('/') + '/'): bad(f'{name}: the unit of {agent} adds back {added}, which holds every agent\'s socket of {name}')
         if len(wrong) == before:
             ok(f'{name}: {"running" if _active(unit(name)) else "not running"}; serves ' + (', '.join(agents) or 'nobody yet') + '; its user, its drop-in and the agents\' units agree')
     print('nothing wrong found' if not wrong else f'{len(wrong)} thing(s) wrong', file=out)

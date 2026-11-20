@@ -15,6 +15,7 @@ from test_service import Base, DECLARATION, SECRET
 from nobby_harness import service_cli
 
 WITH_ITEM = DECLARATION.replace('[ops]', 'private = echo-secret\n[ops]')
+LOADERS = service_cli._loaders      # the real one; every test below runs with a stand-in
 
 class Cli(Base):
     """A machine in order: root at the keyboard, the callers group with the agents' user in it,
@@ -22,13 +23,13 @@ class Cli(Base):
     def setUp(self):
         super().setUp()
         self.users, self.member, self.running, self.units, self.did, self.fail = set(), True, set(), {}, [], None
-        self.root = True
+        self.root, self.loaders = True, []
         def do(argv):
             if self.fail and argv[0] == self.fail: raise service_cli.Refused(f'{argv[0]} failed: it said no')
             self.did.append(argv)
             if argv[0] == 'adduser': self.users.add(argv[-1])
         for name, stand_in in (('_user', lambda n: n in self.users), ('_in_group', lambda u, g: self.member), ('_active', lambda u: u in self.running),
-                               ('_units', lambda: dict(self.units)), ('_do', do), ('_root', lambda: self.root), ('DROPINS', self.make('systemd'))):
+                               ('_units', lambda: dict(self.units)), ('_loaders', lambda item: list(self.loaders)), ('_do', do), ('_root', lambda: self.root), ('DROPINS', self.make('systemd'))):
             self.addCleanup(setattr, service_cli, name, getattr(service_cli, name)); setattr(service_cli, name, stand_in)
         self.make('etc', 'private')
 
@@ -101,6 +102,13 @@ class Setup(Cli):
         self.declare(); self.owner('[echo]\nagents = scheduler gmail\n')
         self.assertEqual(self.run_cli('setup', 'echo'), 0)
         for agent in ('scheduler', 'gmail'): self.assertIn(f'      --ro-try {self.sockets(agent)} \\\n', self.out.getvalue())
+
+    def test_a_private_item_another_unit_also_holds_is_said_and_setup_goes_on(self):
+        self.declare(WITH_ITEM); self.loaders = ['/etc/systemd/system/agent-mail.service']
+        self.assertEqual(self.run_cli('setup', 'echo'), 0)
+        self.assertIn('NOTE: the private item "echo-secret" is also held by /etc/systemd/system/agent-mail.service', self.out.getvalue())
+        self.loaders = [self.dropin()]; self.assertEqual(self.run_cli('setup', 'echo'), 0)
+        self.assertNotIn('NOTE', self.out.getvalue(), "the service's own drop-in is not another holder")
 
     def test_with_no_agent_listed_it_says_where_to_list_them(self):
         self.declare(); self.assertEqual(self.run_cli('setup', 'echo'), 0)
@@ -198,6 +206,38 @@ class Check(Cli):
         self.units['watcher'] = self.unit(os.path.join(self.tmp.name, 'run', 'echo'))
         self.wrong('echo: the unit of gmail adds back the socket folder of scheduler; a service would take it for scheduler',
                    f"echo: the unit of watcher adds back the whole folder {os.path.join(self.tmp.name, 'run', 'echo')}, every agent's socket")
+
+    def test_a_unit_that_adds_back_a_folder_above_the_services_own(self):
+        self.in_order()
+        for above in (os.path.join(self.tmp.name, 'run'), self.tmp.name, '/'):
+            self.units['watcher'] = self.unit(above)
+            self.wrong(f"echo: the unit of watcher adds back {above}, which holds every agent's socket of echo")
+
+    def test_a_unit_that_runs_as_the_agents_user_without_the_sandbox(self):
+        self.in_order(); self.units['browser'] = '[Service]\nUser=nobby-agents\nExecStart=/usr/bin/browser --flag\n'
+        self.wrong("the unit of browser runs as nobby-agents without the sandbox, so it can connect to every agent's socket of every service and be taken for that agent")
+
+    def test_a_unit_that_runs_as_the_agents_user_in_the_sandbox_or_as_another_user_is_in_order(self):
+        self.in_order(); self.units['scheduler'] = '[Service]\nUser=nobby-agents\n' + self.units['scheduler']
+        self.units['other'] = '[Service]\nUser=someone-else\nExecStart=/usr/bin/true\n'
+        self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
+
+    def test_a_private_item_that_another_unit_or_another_service_also_holds(self):
+        self.in_order(); self.loaders = ['/usr/lib/systemd/system/nobby-approval-service.service', self.dropin()]
+        self.wrong('echo: the private item "echo-secret" is also held by /usr/lib/systemd/system/nobby-approval-service.service; a service is meant to hold an item of its own')
+        self.loaders = []; self.declare(WITH_ITEM, name='other', where='added'); self.users.add('nobby-svc-other'); self.run_cli('setup', 'other')
+        self.assertEqual(self.run_cli('check'), 1)
+        self.assertIn('WRONG  echo: the private item "echo-secret" is also held by the service other', self.out.getvalue())
+        self.assertIn('WRONG  other: the private item "echo-secret" is also held by the service echo', self.out.getvalue())
+
+    def test_the_units_and_drop_ins_that_grant_a_private_item_are_found(self):
+        top = self.make('units'); self.make('units', 'agent-mail.service.d')
+        self.addCleanup(setattr, service_cli, 'UNIT_DIRS', service_cli.UNIT_DIRS); service_cli.UNIT_DIRS = (top, os.path.join(top, 'absent'))
+        self.put('units', 'agent-mail.service', '[Service]\nLoadCredential=echo-secret:/etc/x\n')
+        self.put(os.path.join('units', 'agent-mail.service.d'), 'more.conf', '[Service]\nLoadCredentialEncrypted=echo-secret:/etc/x\n')
+        self.put('units', 'agent-other.service', '[Service]\nLoadCredential=echo-secret-2:/etc/x\n# LoadCredential=echo-secret:/etc/x\n')
+        self.put('units', 'notes.txt', 'LoadCredential=echo-secret:/etc/x\n')
+        self.assertEqual(LOADERS('echo-secret'), [os.path.join(top, 'agent-mail.service'), os.path.join(top, 'agent-mail.service.d', 'more.conf')])
 
     def test_the_owners_file_names_a_service_nobody_declared_or_does_not_read(self):
         self.in_order(); self.owner('[echo]\nagents = scheduler\n[gone]\nagents = scheduler\n')

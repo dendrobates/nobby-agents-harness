@@ -39,9 +39,11 @@ Looks for what is wrong and lists all of it: a declaration that does not
 read, a service with no user, a private item that is not granted or does
 not exist, an agent the owner lists whose unit lacks the socket line, a unit
 with the socket line for an agent the owner does not list, a unit that adds
-back another agent's socket folder, and the agents' user missing from the
-group
+back another agent's socket folder or a folder above it, a unit that runs as
+the agents' user without the sandbox, a private item that another unit or
+service also holds, and the agents' user missing from the group
 .BR nobby-callers .
+A unit is read together with its drop-ins.
 .SH WHO MAY CALL A SERVICE
 An agent the owner lists for the service in
 .IR /etc/nobby-agents/services.conf ,
