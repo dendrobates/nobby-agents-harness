@@ -8,7 +8,7 @@ sandbox. Who may connect is tested with three made-up users, and only when run a
 anyone else that group of tests is skipped and says so. Nothing leaves this machine.
 Run: python3 tests/test_service.py
 """
-import contextlib, io, json, os, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
+import contextlib, io, json, os, shutil, socket, stat, subprocess, sys, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -226,11 +226,19 @@ class Failures(Running):
             self.assertEqual(service.call('echo', 'echo', {'word': word}).error, 'failed', word)
         self.assertNotIn(SECRET, self.log.getvalue())
 
-    def test_a_function_that_takes_too_long_is_answered_timeout_and_the_next_call_is_answered(self):
-        slow = threading.Event(); self.addCleanup(slow.set)
-        self.start({'echo': lambda a, args, s: slow.wait(30), 'quiet': lambda a, args, s: 'still here'}, limit=0.3)
+    def test_a_function_that_takes_too_long_is_answered_timeout_and_nothing_else_runs_until_it_ends(self):
+        slow, ran = threading.Event(), []; self.addCleanup(slow.set)
+        self.start({'echo': lambda a, args, s: slow.wait(30), 'quiet': lambda a, args, s: ran.append(1) or 'still here'}, limit=0.3)
         self.assertEqual(service.call('echo', 'echo').error, 'timeout')
-        self.assertEqual(service.call('echo', 'quiet').result, 'still here')
+        self.assertEqual(service.call('echo', 'quiet').error, 'busy'); self.assertEqual(ran, [], 'two calls never run together')
+        self.assertEqual(service.call('echo', 'no-such-op').error, 'unknown_op', 'a request that runs nothing is still answered')
+        slow.set()
+        for _ in range(100):
+            r = service.call('echo', 'quiet')
+            if r.ok: break
+            time.sleep(0.05)
+        self.assertEqual((r.result, ran), ('still here', [1]))
+        self.assertIn('service echo: scheduler quiet: busy\n', self.log.getvalue())
 
     def test_an_agent_that_waits_longer_than_its_own_timeout_gets_timeout(self):
         slow = threading.Event(); self.addCleanup(slow.set)
