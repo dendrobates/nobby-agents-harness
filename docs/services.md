@@ -191,7 +191,9 @@ the log. Settings that are wrong end the program with one line and exit status 2
 does not start it again.
 
 Two limits of this form: a service answers one request at a time, and a function that runs past
-its time limit is answered `timeout` to the agent but is not stopped.
+its time limit is answered `timeout` to the agent but is not stopped. Until that function has
+finished, every other call is answered `busy` and nothing is run, so two calls never run
+together.
 
 One telemetry span per call (the service, the operation, the agent, the outcome, the duration
 and a fixed error class, no content) is planned and not built: the telemetry module builds
@@ -215,9 +217,12 @@ to copy.
 - `check` lists everything that is wrong: a declaration that does not read, a service with no
   user, a private item that is not granted or does not exist, an agent listed without its unit
   line or the reverse, a unit that grants the folder with `--ro`, a unit that adds back another
-  agent's socket folder or all of them, and the agents' user missing from `nobby-callers`. It
-  does not yet look for a service that also listens on a network port, and it does not look at
-  who owns a socket folder.
+  agent's socket folder, all of them, or any folder above them, a unit that runs as the agents'
+  user without the sandbox, a private item that another unit or service also holds, and the
+  agents' user missing from `nobby-callers`. It reads each agent's unit together with its
+  drop-ins. It does not yet look for a service that also listens on a network port, and it does
+  not look at who owns a socket folder, a service's program or the folder declarations are
+  added in.
 
 ## What the harness guarantees about a service, and what it does not
 
@@ -239,9 +244,10 @@ to copy.
 - **A service that listens on localhost.** Every localhost port is open to every agent. The
   contract is a socket under `/run`. Nothing stops a service from also listening on a port, and
   `check` does not look for one yet.
-- **A service that ignores the owner's rules.** A service holds the means to act. The helper can
-  require an approval on record before an operation runs, and a service written without the
-  helper may not.
+- **A service that ignores the owner's rules.** A service holds the means to act. Nothing here
+  checks an approval before an operation runs. The helper checks the effects a declaration
+  lists against the fixed list when the service starts, and does nothing with them when an
+  agent calls. A service that needs the owner's yes has to look for it itself.
 - **Every operation to a granted agent.** In this form an agent granted a service may ask for
   every operation it has. Grants per operation can follow.
 - **A flood.** The helper limits the size and time of one call, not how many an agent makes.
@@ -279,6 +285,11 @@ to copy.
    folder for the group `nobby-callers`, whose only member is the agents' user.
 8. An agent's unit grants a service with a new sandbox option, `--ro-try`, which adds nothing
    when the path is not there. `--ro` stays strict.
+
+2026-11-20:
+
+9. While a call that ran past its time limit is still running, every other call is answered
+   `busy` and nothing is run. A service's functions never run two at a time.
 
 ## Build order
 
