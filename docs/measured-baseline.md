@@ -1,7 +1,9 @@
 # A measured baseline: Stage 0
 
-Status: decided by the maintainer 2026-11-23. Steps 1 to 6 of the build order are built, and
-each change has run on a real machine (see "Proven"). Nothing is released.
+Status: decided by the maintainer 2026-11-23. Stage 0 is implemented and merged into `main`,
+and tagged `v0.5.0`: steps 1 to 6 of the build order are built, and each change has run on a
+real machine. "Proven" says what was shown in a container and what on a real machine; "Not
+verified" says what was not.
 
 Stage 0 changes what the harness can show about an agent, and closes one default that fails
 open. It adds no new control. After it, an owner can run one command per agent and see which
@@ -60,7 +62,10 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 | `listen ADDRESS PORT reachable` | A TCP listener the kernel lists for this network namespace, and a connection to it was accepted |
 | `listen ADDRESS PORT refused` | Listed, and the connection was refused |
 | `listen ADDRESS PORT no-answer` | Listed, and nothing came back within one second. When the connection failed at once with an error other than a refusal, the error's name follows: `no-answer EPERM`. What a denied address looks like is one of the things change 4 finds out. |
-| `abstract NAME` | An abstract Unix socket visible to the agent. Listed, not connected to. |
+| `listen none` | The kernel's TCP tables were read and hold no listener |
+| `listen not-measured TABLE` | A table under `/proc/net` could not be read, so what it holds is not known: `tcp`, `tcp6`, or the table that lists the machine's addresses (`fib_trie`, `if_inet6`) when a listener on the wildcard address needed it. `listen none` is then never printed, and what the other tables hold is still reported. |
+| `abstract NAME` | An abstract Unix socket visible to the agent. Listed, not connected to. `abstract none` when the table was read and holds none; `abstract not-measured` when it could not be read. |
+| `NETWORK DATA SUBSTITUTED: ...` | The `listen` and `abstract` lines were read from a folder a test supplied, not from the kernel. Printed first, and only then. |
 | `state-folders N: NAMES` | The folders directly under the state root that the agent can read: the root the unit's variable names, and the packaged one when it names none. A folder is named when the agent can read it or anything added back below it. |
 | `approval-requests N` | How many agents' approval request folders the agent can read |
 
@@ -78,14 +83,24 @@ New lines, after the ones it prints today. The lines it prints today do not chan
   baseline for a real machine is kept by its owner, outside this repository.
 - **For the tests.** `$NOBBY_PROBE_NET` names a folder the probe reads in place of
   `/proc/net`. A test writes there what the kernel is to be said to list, so it does not depend
-  on what happens to listen on the machine it runs on. It is not a setting for an owner.
+  on what happens to listen on the machine it runs on. It is not a setting for an owner. A run
+  that uses it prints `NETWORK DATA SUBSTITUTED` before anything it reports from that folder,
+  so its output cannot be taken for a measurement.
+- **Not read is not empty.** A table the probe could not read is reported as not measured, each
+  table on its own. A kernel without IPv6 has no IPv6 tables; their absence there is known to
+  mean none, and is the one case in which a missing table is not reported.
+- **The probe is a diagnostic.** It runs as the agent it reports on, and an agent could print
+  anything in its place. What it shows counts when the owner runs it, as `nobby-run-agent`
+  does, not when an agent says it ran.
 - **Proof.** Offline, against listeners the test opens itself on loopback addresses, with the
   kernel's list written by the test: a listener is `reachable`, a listed port nothing listens
   on is `refused`, a listener said to be on the wildcard address is tried on each address and
   each gets its own answer, and the listener receives nothing. One test reads the kernel's own
   list. Through the real sandbox: a listener and an abstract socket made outside are reported
   from inside. The folder lines are tested with folders the test makes. No test produces
-  `no-answer`: nothing offline drops a connection without answering.
+  `no-answer`: nothing offline drops a connection without answering. Tables that are empty,
+  missing, or unreadable one at a time are each tested, and so is the line a run on
+  substituted data prints.
 
 ### 3. The sandbox hides the roots when a unit does not name them
 
@@ -166,6 +181,9 @@ attempts, with what came back and what a working filter gives.
 5. The offline test of the closed default runs a copy of the sandbox script in which only
    bwrap's path is replaced. The sandbox gets no setting for bwrap's path, because that would
    be one more way to turn confinement off.
+6. A table the probe could not read is reported as not measured, never as empty. Failure to
+   observe something is not evidence that it is absent.
+7. A probe run on substituted data says so in its output.
 
 ## Build order
 
@@ -250,10 +268,19 @@ On the same real machine, 2026-11-23, with the changed sandbox installed:
 Before that run the test had run only against stand-ins for systemd, which showed that it
 reports a filter that works and one that does nothing correctly.
 
+In a container, Ubuntu 24.04, no systemd, no AppArmor and no IPv6, 2026-11-23, after the merge:
+
+- Decisions 6 and 7: every test passes as root and as an unprivileged user. Read from the
+  kernel, the probe prints what it printed before. The tests on a real machine were not run
+  again for this change.
+
 ## Not verified
 
 - The address filter on any machine but the one above, and on Ubuntu 24.04.
 - An IPv6 listener, and the address filter for IPv6 addresses.
+- That a missing IPv6 table is reported as not measured on a machine that has IPv6. The test
+  for it is skipped where there is no IPv6, as in the container.
+- Decisions 6 and 7 on a real machine.
 - A `no-answer` line from the probe itself. The root test produced the result with its own
   connection attempt, not through the probe.
 - That the order `systemctl cat` prints is the order systemd applies in every case. The root
