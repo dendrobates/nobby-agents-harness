@@ -61,7 +61,7 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 | `listen ADDRESS PORT refused` | Listed, and the connection was refused |
 | `listen ADDRESS PORT no-answer` | Listed, and nothing came back within one second. When the connection failed at once with an error other than a refusal, the error's name follows: `no-answer EPERM`. What a denied address looks like is one of the things change 4 finds out. |
 | `abstract NAME` | An abstract Unix socket visible to the agent. Listed, not connected to. |
-| `state-folders N: NAMES` | The folders directly under the packaged state root that the agent can read |
+| `state-folders N: NAMES` | The folders directly under the state root that the agent can read: the root the unit's variable names, and the packaged one when it names none. A folder is named when the agent can read it or anything added back below it. |
 | `approval-requests N` | How many agents' approval request folders the agent can read |
 
 - **How listeners are found.** From `/proc/net/tcp` and `/proc/net/tcp6`, the sockets in the
@@ -100,11 +100,12 @@ New lines, after the ones it prints today. The lines it prints today do not chan
   pending requests. The `approval-requests` line measures that gap; closing it changes how
   requests are filed and gets its own note. It does not make the sandbox refuse to run when a
   root is missing: a root that does not exist has nothing to hide.
-- **Proof.** On a machine with the package installed, as part of the root test: with both
-  variables unset, both roots are empty inside the sandbox. Offline it is harder, because the
-  two paths are fixed and no test may write to the real `/var/lib` or `/etc`. The offline test
-  checks the options the sandbox hands to bwrap, by running a copy of the sandbox script in
-  which only bwrap's path is replaced.
+- **Proof.** Two kinds of test, because the two paths are fixed and no test may write to the
+  real `/var/lib` or `/etc`. One checks the options the sandbox hands to bwrap, by running a
+  copy of the sandbox script in which only bwrap's path is replaced. The other looks from
+  inside the real sandbox. Where a packaged root is on the machine, both prove it is hidden
+  with neither variable set; where none is, they say so and prove it only for a root a
+  variable names.
 - **The threat model changes with it.** Two rows name this default as an exception: "An agent
   reaches only the files it was granted" and "A control that fails grants nothing". The commit
   that closes the default removes those two exceptions.
@@ -206,18 +207,31 @@ On a real machine, Ubuntu 26.04 with AppArmor and systemd, 2026-11-23:
   `nobby-run-agent` installed before this change shows nothing of the granted folder, and a
   probe run through the changed one shows it.
 
-Steps 4 to 6 are not built.
+- Step 3, with the sandbox as it was: the probe ran for each of nine agents and none printed
+  `not-measured`, so `/proc/net` reads inside the sandbox with AppArmor. Every agent got the
+  same answers from every local listener: nothing separates an agent from a local port. A unit
+  that names neither root, and a unit that does not use the sandbox, each saw every agent's
+  state folder. The seven units that name both roots saw only what their units add back. One
+  agent has an approval requests folder, and every agent could read it.
+- Before step 4: of those nine units, seven name both roots, one names neither and uses the
+  sandbox, and one names neither and does not use the sandbox. So the closed default changes
+  the view of one unit there.
+
+In a container with both packaged roots made by hand, 2026-11-23:
+
+- Step 4: with neither variable set, the sandbox as it was shows what is in both roots, and
+  the changed one shows both empty. A folder added back is visible and nothing else is. Every
+  test passes as root and as an unprivileged user.
+
+Steps 5 and 6 are not built.
 
 ## Not verified
 
 - That systemd's address filter applies to loopback traffic. Change 4 is the test.
 - What a denied connection looks like to the caller. The same test prints it.
-- That `/proc/net/tcp` and `/proc/net/unix` read the same inside the sandbox on a real machine
-  with AppArmor. The baseline run of step 3 shows it.
 - An IPv6 listener, and a `no-answer` result. Neither has been produced anywhere yet.
 - That the order `systemctl cat` prints is the order systemd applies in every case. The root
   test covers one drop-in, not every arrangement.
-- Which units on a real machine set neither variable. The two probe runs in steps 3 and 4
-  answer it.
+- The closed default on a real machine. The second probe run of step 4 shows it.
 - That the root test runs under Debian's package test runner. The plan is a run by hand as
   root.

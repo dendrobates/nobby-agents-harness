@@ -5,7 +5,8 @@
 # Run it the way the agent runs:
 #   nobby-run-agent AGENT -- /usr/libexec/nobby-agents-harness/sandbox-probe
 # Prints one line per path under /home, /srv, the runtime folder and the harness state and
-# configuration roots (depth 5, skipping .venv, .git and caches), and under /run (depth 2):
+# configuration roots, the packaged ones and any other the unit's variables name (depth 5,
+# skipping .venv, .git and caches), and under /run (depth 2):
 # type, r/w access, path.
 # Then the user, the security label, the private items granted, and whether the system is
 # writable. Then what docs/confinement-baseline.md asks for:
@@ -32,8 +33,11 @@ R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 procs=(/proc/[0-9]*); [ -e "${procs[0]}" ] || procs=()
 pid1=; read -r pid1 2>/dev/null </proc/1/comm
 tops=(/home /srv)
-for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
-  if [ -n "$d" ] && [ -d "$d" ]; then tops+=("$d"); fi
+# The same roots the sandbox hides: the packaged ones always, and any other a variable names.
+for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
+  d=${d%/}
+  new=1; for h in "${tops[@]}"; do if [ "$h" = "$d" ]; then new=0; fi; done
+  if [ -n "$d" ] && [ -d "$d" ] && [ "$new" = 1 ]; then tops+=("$d"); fi
 done
 { for top in "${tops[@]}"; do
     find "$top" -maxdepth 5 \( -name .venv -o -name .git -o -name __pycache__ -o -name node_modules \) -prune -o -print 2>/dev/null

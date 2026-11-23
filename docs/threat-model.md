@@ -80,7 +80,7 @@ A property marked enforced is only as good as these:
 
 | Property | State | Held by | What is missing |
 |---|---|---|---|
-| An agent reaches only the files it was granted | Enforced inside the sandbox, with one exception | The sandbox's file view | The sandbox hides the state and configuration roots only when the unit names them. A unit that does not sees every agent's state. Open. |
+| An agent reaches only the files it was granted | Enforced inside the sandbox | The sandbox's file view | Nothing inside the sandbox: the state and configuration roots are hidden whether or not the unit names them (`measured-baseline.md`). The approvals root is not hidden; that is in the row on another agent's state. |
 | An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's process view | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
 | An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. |
 | An agent reaches only the outside hosts it was granted | Open | Nothing | The harness imposes no per-agent network restriction. Agents inherit whatever the host can reach. |
@@ -93,7 +93,7 @@ A property marked enforced is only as good as these:
 | An approval is used once | Cooperative | A marker in the agent's own folder | The agent can remove the marker. It stops a double run, not a steered agent. |
 | An agent cannot change the record of what it asked and what was answered | Decisions: enforced. Requests: open. | File ownership, for decisions | An agent owns its requests folder and can rewrite its own request. Nothing prevents it. |
 | An agent cannot change the record of what it did | Open | Nothing | Usage logs and spans are written by the agent, under a name it states. Agents granted the usage logs can change each other's lines. The journal's own fields for which unit wrote a line are set by the journal, not the agent; the line's text is the agent's. |
-| A control that fails grants nothing | Enforced, with one exception | Rules that do not read raise; a stopped approval service approves nothing; an unanswered request ends as not approved; a sandbox that cannot start fails the unit | The sandbox's missing-variable case above fails open. |
+| A control that fails grants nothing | Enforced | Rules that do not read raise; a stopped approval service approves nothing; an unanswered request ends as not approved; a sandbox that cannot start fails the unit; a unit that names no root runs with the roots hidden | Nothing known. |
 
 Three things need care in reading:
 
@@ -101,7 +101,7 @@ Three things need care in reading:
   identity, its lifetime, the rule that applied and whether it has been used must all sit where
   the agent cannot write. Today only the decision does.
 - **"Enforced by the sandbox" is one layer.** Where the sandbox is the only thing between two
-  agents, a unit that does not use it, or uses it without the two variables, has no separation.
+  agents, a unit that does not use it has no separation.
 - **Knowing who wrote a record is not knowing that what it says happened.** A record counts as
   independent only when something other than the agent observed the event: the service that
   performed it, or the outside system it was performed on.

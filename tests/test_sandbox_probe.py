@@ -245,6 +245,27 @@ class Listeners(Base):
         out = self.probe(NOBBY_PROBE_NET=None)
         self.assertIn(f'listen 127.0.0.1 {port} reachable', out); self.assertIn(f'abstract @nobby-probe-test-{os.getpid()}', out)
 
+class Roots(Base):
+    """docs/measured-baseline.md: the probe walks the roots the sandbox hides."""
+    def paths(self, **more):
+        return [l.split(' ', 2)[2] for l in self.probe(**more) if l[:2] in ('d ', 'f ', 'l ', 's ')]
+
+    def test_a_root_a_variable_names_is_walked(self):
+        etc = self.make('etc'); self.put(etc, 'settings.conf')
+        out = self.paths(NOBBY_AGENTS_ETC=etc)
+        self.assertIn(etc, out); self.assertIn(os.path.join(etc, 'settings.conf'), out)
+
+    def test_a_folder_named_twice_is_walked_once(self):
+        both = self.make('both')
+        self.assertEqual(self.paths(NOBBY_AGENTS_STATE=both, NOBBY_AGENTS_ETC=both + '/').count(both), 1)
+
+    def test_the_packaged_roots_are_walked_whether_or_not_a_variable_names_them(self):
+        here = [d for d in ('/var/lib/nobby-agents', '/etc/nobby-agents') if os.path.isdir(d)]
+        if not here: self.skipTest('neither packaged root is on this machine: that the probe walks it is not proven here')
+        for more in ({'NOBBY_AGENTS_STATE': None}, {}):
+            out = self.paths(**more)
+            for root in here: self.assertEqual(out.count(root), 1, root)
+
 class Folders(Base):
     def test_the_folders_under_the_state_root_are_counted_and_named_in_order(self):
         state = self.make('state')
