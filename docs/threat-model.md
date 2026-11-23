@@ -1,0 +1,127 @@
+# The threat model
+
+Status: decided by the maintainer 2026-11-20. It describes `main` as it stands; the
+shared-service contract is noted where it changes an answer.
+
+## What this note is for
+
+Every design note here says what a thing does and what it does not prevent. This note says the
+same for the harness as a whole: who is trusted, what is assumed about an agent, and which of the
+properties an owner would expect are held by the kernel, which are held only by an agent's good
+behaviour, and which are not held at all.
+
+It decides nothing about how a gap is closed. Each gap gets its own note.
+
+## Who and what
+
+- **The administrator.** Whoever is root on the machine. The administrator controls unit files,
+  installed software, settings and rules. The other notes call this person the owner.
+- **An approver.** A person the administrator adds to the group that may answer approval
+  requests. An approver can answer a request from any agent and can change nothing else.
+- **The harness.** The packaged code, and what its install script and its setup commands make as
+  root.
+- **A shared service.** A program that holds a secret or the means to act, outside every agent,
+  as a user of its own. The approval service is the one on `main`.
+- **An agent.** A unit that runs the owner's or another author's code, part of whose decisions
+  are made by a model at run time.
+- **Outside parties.** Whoever wrote the text an agent reads, and the outside systems an agent
+  or a service talks to.
+
+## What is assumed about an agent
+
+An agent is not trusted.
+
+- **Any agent that reads outside text can be made to attempt anything its grants allow.** The
+  text it reads may be written to steer the model. This is an assumption to design against, not
+  a description of every agent.
+- **An agent also fails in ordinary ways.** It has defects, runs twice, dies half way, and makes
+  a wrong decision with nobody steering it.
+
+These are two different failures and a control may stop one and not the other. A rule an agent
+keeps because its code keeps it stops the ordinary error. It does not stop the steered agent.
+
+Nothing here depends on an agent following its own instructions.
+
+## Three words
+
+- **Enforced.** A boundary outside the agent's control prevents the prohibited operation,
+  including when the agent deliberately attempts it.
+- **Cooperative.** The agent's own code holds it. It holds against ordinary error only.
+- **Open.** Nothing holds it.
+
+## What must be trusted
+
+A property marked enforced is only as good as these:
+
+- The kernel and systemd.
+- Root, and every package installed on the machine, this one included.
+- bubblewrap, wherever the sandbox is what holds a property.
+- The owner's unit files and settings. A grant written there is given.
+- Each shared service's code, with that service's secret and with everything agents send it.
+- The login of every person who may answer an approval.
+- The surface an approval is answered from: the outside chat service, the application
+  registered there, and each approver's account on it. Whoever controls one of those can answer.
+- The model provider, which sees every prompt sent to it.
+- The model runtime an agent starts, with what that agent can reach and no more. It runs inside
+  the agent's sandbox, so it is not trusted with the rest of the machine.
+
+## Outside this model
+
+- Root or the kernel being compromised, and physical access to the machine.
+- An owner who grants too much. The harness supplies the means and does not judge a grant.
+- A package or a shared service written with bad intent.
+- Whether an agent's decision was a good one. Containment limits what a wrong decision can
+  reach; it does not make the decision right.
+- What an outside system does with an action it was correctly sent.
+- An agent using up what its unit's limits allow.
+- Timing and other side channels.
+
+## The properties, as they stand
+
+| Property | State | Held by | What is missing |
+|---|---|---|---|
+| An agent reaches only the files it was granted | Enforced inside the sandbox, with one exception | The sandbox's file view | The sandbox hides the state and configuration roots only when the unit names them. A unit that does not sees every agent's state. Open. |
+| An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's process view | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
+| An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. |
+| An agent reaches only the outside hosts it was granted | Open | Nothing | The harness imposes no per-agent network restriction. Agents inherit whatever the host can reach. |
+| An agent cannot read another agent's state or secrets | Enforced by the sandbox only | The sandbox's file view | All agents run as one user, so the kernel's file permissions separate nothing. Anything running outside the sandbox as that user, and anything it can be asked to do over a local port, is not separated at all. Approval requests are not separated even inside the sandbox: every agent's requests folder belongs to the shared user and the sandbox does not hide the approvals root, so any agent can read another agent's pending requests, the text of outgoing mail included. The shared model sign-in is writable by every agent that calls the model, so one agent can change the credential the others use; that does not enlarge what the credential permits. |
+| An agent cannot widen its own authority | Enforced, with one exception | Unit files and the private items store belong to root; units set no-new-privileges | Code that another unit runs, where a unit makes it writable to an agent: that agent gains the other unit's grants. The probe reports writable code; the sandbox does not refuse it. |
+| An agent cannot change its own code | Enforced where the code is under the read-only system view. Open where a unit makes it writable. | The sandbox's read-only view | Writable code gives the agent no new access. It changes what the agent attempts, and it lets one steering outlast the run. |
+| An agent cannot act on a protected operation without the control | Open | Nothing | An agent that holds a credential and the network can act without asking. Approvals on `main` are cooperative. This is enforced only where a shared service holds the credential and checks the decision itself. No such service exists yet. |
+| An agent cannot answer its own request | Enforced | Decisions are written under a folder root owns, by a group the agents' user is never in | Proven on a machine by `nobby-approve check`. No automated test runs as two users. |
+| An approval covers exactly what was approved | Cooperative | The hash in the decision, checked by the library the agent calls | The check runs in the agent. An agent can also move its request's closing time. Enforced only where the service that acts checks the hash over what it is about to do. |
+| An approval is used once | Cooperative | A marker in the agent's own folder | The agent can remove the marker. It stops a double run, not a steered agent. |
+| An agent cannot change the record of what it asked and what was answered | Decisions: enforced. Requests: open. | File ownership, for decisions | An agent owns its requests folder and can rewrite its own request. Nothing prevents it. |
+| An agent cannot change the record of what it did | Open | Nothing | Usage logs and spans are written by the agent, under a name it states. Agents granted the usage logs can change each other's lines. The journal's own fields for which unit wrote a line are set by the journal, not the agent; the line's text is the agent's. |
+| A control that fails grants nothing | Enforced, with one exception | Rules that do not read raise; a stopped approval service approves nothing; an unanswered request ends as not approved; a sandbox that cannot start fails the unit | The sandbox's missing-variable case above fails open. |
+
+Three things need care in reading:
+
+- **A hash of the content is not the whole approval.** For an approval to be enforced, its
+  identity, its lifetime, the rule that applied and whether it has been used must all sit where
+  the agent cannot write. Today only the decision does.
+- **"Enforced by the sandbox" is one layer.** Where the sandbox is the only thing between two
+  agents, a unit that does not use it, or uses it without the two variables, has no separation.
+- **Knowing who wrote a record is not knowing that what it says happened.** A record counts as
+  independent only when something other than the agent observed the event: the service that
+  performed it, or the outside system it was performed on.
+
+## With the shared-service contract
+
+Under the shared-service contract on `main` (`services.md`) a service runs as its own user and
+holds its own private item. That changes one row when a service that acts is built on it and
+checks the approval itself: the agent no longer holds the credential, so acting without the
+control stops being possible for that one capability. The contract as it stands does not do the
+second half. The library checks an operation's declared effects when the service starts and
+enforces no approval when it is called. It changes no other row. A service knows which agent is
+calling by which socket folder the request came on, and that separation is again the sandbox's,
+because agents share a user.
+
+## Not verified
+
+- Everything in the table is from reading the code and the units. Nothing has been run beyond
+  what `confinement-baseline.md` and `approvals.md` record as proven.
+- That a local service outside the sandbox can be used to read files across agents. It follows
+  from the layout and has not been tried.
+- Whether an agent outside its sandbox can read another running agent's private items.
+- Abstract sockets: which, if any, a real machine exposes.
