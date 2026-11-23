@@ -1,0 +1,100 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# address-filter: does systemd's IPAddressDeny= and IPAddressAllow= apply to traffic that never
+# leaves the machine? Later stages rest on it (docs/measured-baseline.md, change 4).
+#
+#   sudo packaging/debian/tests/address-filter
+#
+# It opens two listeners on loopback addresses, starts short transient units that try to
+# connect to them under different address rules, and says for each whether the result is the
+# one a working filter gives. For the last two cases it writes one unit and one drop-in under
+# /run/systemd/system, and removes them. It writes nowhere else and nothing leaves the machine.
+#
+# Exit status: 0 every case came out as a working filter gives it; 1 at least one did not;
+# 77 it could not run here, and then nothing was proven.
+set -u
+skip() { echo "SKIP: $1. Nothing was proven."; exit 77; }
+[ "$(id -u)" = 0 ] || skip "this needs root"
+[ -d /run/systemd/system ] || skip "systemd does not run this machine"
+[ -f /sys/fs/cgroup/cgroup.controllers ] || skip "no unified cgroup hierarchy, which the filter needs"
+for c in systemd-run systemctl python3; do command -v "$c" >/dev/null || skip "$c is not here"; done
+here=$(cd "$(dirname "$0")" && pwd)
+run_agent=$here/../../../bin/nobby-run-agent
+[ -x "$run_agent" ] || run_agent=$(command -v nobby-run-agent) || skip "nobby-run-agent is not here"
+
+A=127.0.0.2                  # the address the rules name
+B=127.0.0.1                  # another address of the same machine
+name=address-filter-test     # the unit of the last two cases: agent-$name.service
+unit=/run/systemd/system/agent-$name.service
+tmp=$(mktemp -d); listener=; wrote=
+cleanup() {
+  [ -n "$listener" ] && kill "$listener" 2>/dev/null
+  rm -rf "$tmp"
+  if [ -n "$wrote" ]; then rm -rf "$unit" "$unit.d"; systemctl daemon-reload; fi
+}
+trap cleanup EXIT
+
+# Two listeners: one on address A only, one on the wildcard address. They accept and close.
+python3 -c '
+import socket, sys
+one = socket.socket(); one.bind((sys.argv[1], 0)); one.listen(16)
+every = socket.socket(); every.bind(("0.0.0.0", 0)); every.listen(16)
+print(one.getsockname()[1], every.getsockname()[1], flush=True)
+import selectors
+sel = selectors.DefaultSelector()
+for s in (one, every): sel.register(s, selectors.EVENT_READ)
+while True:
+    for k, _ in sel.select(): k.fileobj.accept()[0].close()
+' "$A" > "$tmp/ports" &
+listener=$!
+for _ in $(seq 50); do [ -s "$tmp/ports" ] && break; sleep 0.1; done
+read -r P_ONE P_EVERY < "$tmp/ports" || skip "the listeners did not start"
+[ -n "${P_EVERY:-}" ] || skip "the listeners did not start"
+
+# One connection attempt -> one word: reachable, refused, no-answer, or "error NAME".
+connect='
+import errno, socket, sys
+s = socket.socket(); s.settimeout(3)
+try: s.connect((sys.argv[1], int(sys.argv[2]))); print("reachable")
+except socket.timeout: print("no-answer")
+except OSError as e: print("refused" if e.errno == errno.ECONNREFUSED else "error " + errno.errorcode.get(e.errno, str(e.errno)))
+'
+# try ADDRESS PORT [RULE...]: the attempt, in a transient unit with those rules.
+try() {
+  local addr=$1 port=$2; shift 2
+  local props=(); for r in "$@"; do props+=(-p "$r"); done
+  systemd-run --quiet --wait --pipe --collect "${props[@]}" -- /usr/bin/python3 -c "$connect" "$addr" "$port" 2>/dev/null || echo "not-run"
+}
+cases=0; wrong=0
+# expect reachable|blocked WHAT GOT
+expect() {
+  cases=$((cases + 1))
+  local got=$3 is=blocked
+  [ "$got" = reachable ] && is=reachable
+  [ "$got" = not-run ] && is=not-run
+  if [ "$is" = "$1" ]; then echo "ok     $cases. $2: $got"
+  else wrong=$((wrong + 1)); echo "WRONG  $cases. $2: $got, and a working filter gives $1"; fi
+}
+
+expect reachable "no rule, the listener on $A" "$(try $A "$P_ONE")"
+expect blocked   "$A denied, the listener on $A" "$(try $A "$P_ONE" IPAddressDeny=$A)"
+expect reachable "$A denied and allowed, the listener on $A" "$(try $A "$P_ONE" IPAddressDeny=$A IPAddressAllow=$A)"
+expect blocked   "$A denied, the wildcard listener through $A" "$(try $A "$P_EVERY" IPAddressDeny=$A)"
+expect reachable "$A denied, the wildcard listener through $B: the rule is on addresses, not ports" "$(try $B "$P_EVERY" IPAddressDeny=$A)"
+expect blocked   "localhost denied, the wildcard listener through $B" "$(try $B "$P_EVERY" IPAddressDeny=localhost)"
+expect reachable "localhost denied and $A allowed, the listener on $A" "$(try $A "$P_ONE" IPAddressDeny=localhost IPAddressAllow=$A)"
+expect blocked   "localhost denied and $A allowed, the wildcard listener through $B" "$(try $B "$P_EVERY" IPAddressDeny=localhost IPAddressAllow=$A)"
+
+# A manual run through nobby-run-agent, of a unit whose rule is only in a drop-in.
+wrote=1
+printf '[Unit]\nDescription=Made by the address-filter test; safe to remove\n[Service]\nType=oneshot\nExecStart=/bin/true\n' > "$unit"
+systemctl daemon-reload
+expect reachable "nobby-run-agent, the unit with no drop-in, the listener on $A" "$("$run_agent" "$name" -- /usr/bin/python3 -c "$connect" $A "$P_ONE" 2>/dev/null || echo not-run)"
+mkdir "$unit.d"; printf '[Service]\nIPAddressDeny=%s\n' "$A" > "$unit.d/deny.conf"
+systemctl daemon-reload
+expect blocked   "nobby-run-agent, $A denied in a drop-in, the listener on $A" "$("$run_agent" "$name" -- /usr/bin/python3 -c "$connect" $A "$P_ONE" 2>/dev/null || echo not-run)"
+
+echo "$((cases - wrong)) of $cases as a working filter gives them"
+if [ "$wrong" = 0 ]; then echo "systemd's address filter applies to loopback traffic on this machine"; exit 0; fi
+echo "it does not hold here as the later stages need it"; exit 1

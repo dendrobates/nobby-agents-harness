@@ -125,6 +125,11 @@ does not.
    the probe's `no-answer` line can be read correctly.
 5. A manual run through `nobby-run-agent`, of a unit whose deny line is in a drop-in, gets the
    same result as the unit itself.
+6. The form later stages plan to use: every loopback address denied and one allowed. The
+   allowed address is reached and another is not.
+
+The test is `packaging/debian/tests/address-filter`. It prints one line for each of ten
+attempts, with what came back and what a working filter gives.
 
 - **Where it lives.** `packaging/debian/tests/`, in the form Debian's package tests use, so it
   can also be run by hand as root.
@@ -223,7 +228,18 @@ In a container with both packaged roots made by hand, 2026-11-23:
   the changed one shows both empty. A folder added back is visible and nothing else is. Every
   test passes as root and as an unprivileged user.
 
-Steps 5 and 6 are not built.
+On the same real machine, 2026-11-23, with the changed sandbox installed:
+
+- Step 4: the unit that names neither root and uses the sandbox now sees both roots empty. It
+  had been able to read the model sign-in that every agent uses, which is under the state
+  root; it no longer can. The seven units that name both roots show no difference but the name
+  of the run's own folder for private items, which is new on every run. The unit that does not
+  use the sandbox is unchanged, as it must be: the probe now lists what it sees under both
+  roots, about 1,500 paths, which the probe could not show before.
+
+Step 5 is written. It has run only against stand-ins for systemd, which prove that it reports
+a filter that works and one that does nothing correctly, and that it removes what it writes.
+It proves nothing about systemd until it runs as root on a real machine. Step 6 is not built.
 
 ## Not verified
 
@@ -232,6 +248,5 @@ Steps 5 and 6 are not built.
 - An IPv6 listener, and a `no-answer` result. Neither has been produced anywhere yet.
 - That the order `systemctl cat` prints is the order systemd applies in every case. The root
   test covers one drop-in, not every arrangement.
-- The closed default on a real machine. The second probe run of step 4 shows it.
 - That the root test runs under Debian's package test runner. The plan is a run by hand as
   root.
