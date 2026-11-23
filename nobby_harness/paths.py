@@ -17,6 +17,14 @@ checkout, set the variables.
 
 A path under a root is the same wherever the root is: state('mail/state') is
 /var/lib/nobby-agents/mail/state unless NOBBY_AGENTS_STATE says otherwise.
+
+Shared services (docs/services.md) have four roots, and everything a service has is found under
+them by the service's name, so a new service adds no line here:
+
+  NOBBY_HARNESS_SERVICES        /usr/share/nobby-agents-harness/services        declarations a package ships
+  NOBBY_HARNESS_SERVICES_ADDED  /usr/local/share/nobby-agents-harness/services  declarations the owner added
+  NOBBY_HARNESS_SERVICES_RUN    /run/nobby-agents-harness/services              sockets: <name>/<agent>/socket
+  NOBBY_HARNESS_SERVICES_STATE  /var/lib/nobby-agents-harness/services          each service's own state: <name>/
 """
 import os
 
@@ -39,3 +47,12 @@ def approval_service(*p):
     return os.path.join(os.environ.get('NOBBY_HARNESS_APPROVAL_SERVICE') or '/var/lib/nobby-agents-harness/approval-service', *p)
 def harness_state(*p):
     return os.path.join(os.environ.get('NOBBY_HARNESS_STATE') or state('harness'), *p)
+
+_SERVICE = {'declared': ('NOBBY_HARNESS_SERVICES', '/usr/share/nobby-agents-harness/services'),
+            'added': ('NOBBY_HARNESS_SERVICES_ADDED', '/usr/local/share/nobby-agents-harness/services'),
+            'run': ('NOBBY_HARNESS_SERVICES_RUN', '/run/nobby-agents-harness/services'),
+            'state': ('NOBBY_HARNESS_SERVICES_STATE', '/var/lib/nobby-agents-harness/services')}
+def service(kind, *p):
+    """A path under one of the four service roots: service('run', 'mail-send', 'scheduler', 'socket')."""
+    var, packaged = _SERVICE[kind]
+    return os.path.join(os.environ.get(var) or packaged, *p)

@@ -1,0 +1,95 @@
+.TH NOBBY-SERVICE 1 "November 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-service \- see which shared services are declared, set one up, and look for what is wrong
+.SH SYNOPSIS
+.B nobby-service list
+.br
+.B nobby-service setup
+.I NAME
+.br
+.B nobby-service check
+.SH DESCRIPTION
+A shared service does something for agents that an agent should not hold the
+means to do itself. It runs outside the agents' sandbox, as a user of its
+own, and agents call it over a socket. A service is a declaration and a
+program; it ships no unit of its own.
+.B nobby-service
+is how the owner of a machine sees the services, prepares one to run, and
+checks that what is declared, what the owner lists and what the agents'
+units grant all agree.
+.TP
+.B list
+Each declared service: whether its unit is running, which agents the owner
+lists for it, and its summary.
+.TP
+.BI setup " NAME"
+Run as root. Checks the declaration of
+.IR NAME ,
+makes the service's own user
+.BI nobby-svc- NAME\fR,
+writes the line in
+.I /etc/tmpfiles.d
+that makes its socket folder now and at every boot, writes the drop-in that
+grants its unit the private item the declaration names, and reloads systemd. It then prints what is left for the owner: the
+private item to make, the agents to list, the line each listed agent's unit
+needs, and the command that starts the service.
+.B setup
+starts nothing and enables nothing. It may be run again at any time.
+.TP
+.B check
+Looks for what is wrong and lists all of it: a declaration that does not
+read, a service with no user, a service whose socket folder nothing makes
+at boot, a private item that is not granted or does
+not exist, an agent the owner lists whose unit lacks the socket line, a unit
+with the socket line for an agent the owner does not list, a unit that adds
+back another agent's socket folder or a folder above it, a unit that runs as
+the agents' user without the sandbox, a private item that another unit or
+service also holds, and the agents' user missing from the group
+.BR nobby-callers .
+A unit is read together with its drop-ins.
+.SH WHO MAY CALL A SERVICE
+An agent the owner lists for the service in
+.IR /etc/nobby-agents/services.conf ,
+and whose unit adds back that agent's own socket folder into its sandbox.
+Both are needed. A service knows which agent is asking by the socket the
+request came on, never by a name the agent states.
+.PP
+The user the agents run as is a member of the group
+.BR nobby-callers ,
+which grants one thing: connecting to these sockets. No service's own user
+is a member, so a service cannot call another service as if it were an
+agent.
+.SH FILES
+.TP
+.I /usr/share/nobby-agents-harness/services/NAME.conf
+A declaration shipped by a package.
+.TP
+.I /usr/local/share/nobby-agents-harness/services/NAME.conf
+A declaration the owner added. A package's declaration of the same name
+wins.
+.TP
+.I /etc/nobby-agents/services.conf
+The owner's list: for each service, the agents it serves. With no line for a
+service, it serves nobody.
+.TP
+.I /etc/nobby-agents/private/ITEM
+A service's private item, readable by root only. Its unit is granted it;
+no agent is.
+.TP
+.I /etc/tmpfiles.d/nobby-service-NAME.conf
+Written by
+.BR "nobby-service setup" .
+It makes the service's socket folder at every boot.
+.TP
+.I /run/nobby-agents-harness/services/NAME/AGENT/socket
+The socket one agent calls the service on.
+.TP
+.I /var/lib/nobby-agents-harness/services/NAME
+The service's own state.
+.SH EXIT STATUS
+0 when done, 1 when not done or when
+.B check
+found something wrong, 2 when the arguments are wrong.
+.SH SEE ALSO
+.BR nobby-run-agent (1),
+.BR nobby-approve (1)

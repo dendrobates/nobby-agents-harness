@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# One unit for every shared service (docs/services.md): nobby-service@NAME.service runs the
+# service declared as NAME. Installed, never enabled or started by the package: the owner sets a
+# service up (nobby-service setup NAME) and enables it.
+[Unit]
+Description=Shared service for agents: %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Its own user, made by nobby-service setup: never the agents' user, so no agent can read what
+# the service holds, and not a member of nobby-callers, so it cannot connect to another
+# service's sockets.
+User=nobby-svc-%i
+Group=nobby-svc-%i
+# Its sockets, one folder per agent the owner lists, under a folder that belongs to this user and
+# to the group the agents' user is in, with the bit that makes everything created inside belong
+# to that group. The service itself never could give it to that group: it is not a member.
+# systemd-tmpfiles makes the folder, at boot and when nobby-service setup is run, from the line
+# setup writes in /etc/tmpfiles.d. The unit does not make it. A line of the unit that made it,
+# even one run as root, could not: systemd builds the unit's view of the file system first, and
+# that fails when a path named here is not there. Found on the first start after a restart.
+#
+# This is not a RuntimeDirectory= on purpose. systemd sets the owner and mode of a folder it
+# manages again each time it starts a process of the unit, which undid the group, and it removes
+# the folder when the unit stops. Nothing removes this one, so an agent that is running, and has
+# the folder added back into its sandbox, finds the same folder when the service is back.
+ReadWritePaths=/run/nobby-agents-harness/services/%i
+# Its own state, which nothing else can read.
+StateDirectory=nobby-agents-harness/services/%i
+StateDirectoryMode=0700
+ExecStart=/usr/libexec/nobby-agents-harness/run-service %i
+Restart=on-failure
+RestartSec=30
+# Exit status 2 is "the declaration or the settings are wrong": starting again would not help.
+RestartPreventExitStatus=2
+# What it may touch: its sockets and its state. Its private item, when its declaration names
+# one, is granted by a drop-in that nobby-service setup writes; a template cannot read that name.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0027
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

@@ -36,14 +36,17 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
 ## Layout
 
 - `nobby_harness/` the Python library agents import
-- `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`, `approval-service`
-- `units/` the harness's own unit: the approval service
-- `bin/` commands for a person: `nobby-run-agent`, `nobby-approve`
+- `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`, `approval-service`,
+  `run-service`
+- `units/` the harness's own units: the approval service, and one template for every shared
+  service
+- `bin/` commands for a person: `nobby-run-agent`, `nobby-approve`, `nobby-service`
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
   and digest pair
 - `docs/` design notes; `docs/direction.md` is what the project is for and what is decided; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` and
   `docs/approval-service.md` are decided and being built; `docs/notifications.md` is the design of the alerts;
-  `docs/confinement-baseline.md` is decided, built and released in 0.3.0
+  `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
+  decided and being built
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

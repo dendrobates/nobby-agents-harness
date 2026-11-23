@@ -82,6 +82,25 @@ class Run(Base):
         self.assertIn(one, got)
         self.assertEqual([p for p in got if not (p == one or p.startswith(one + '/'))], kept())
 
+    def test_a_grant_that_names_a_path_that_is_not_there_stops_the_agent_from_starting(self):
+        r = self.sandbox('--ro', '/run/no-such-folder-for-this-test', '--', '/bin/echo', 'started')
+        self.assertNotEqual(r.returncode, 0); self.assertEqual(r.stdout, '')
+
+    def test_ro_try_adds_nothing_when_the_path_is_not_there_and_the_agent_still_runs(self):
+        r = self.sandbox('--ro-try', '/run/no-such-folder-for-this-test', '--', '/bin/echo', 'started')
+        self.assertEqual((r.returncode, r.stdout), (0, 'started\n'))
+        self.assertEqual(self.under_run('--ro-try', '/run/no-such-folder-for-this-test'), kept())
+
+    def test_ro_try_adds_back_a_path_that_is_there_read_only(self):
+        there = sorted(d for d in os.listdir('/run') if os.path.isdir(f'/run/{d}') and os.access(f'/run/{d}', os.R_OK | os.X_OK))
+        there = [d for d in there if f'/run/{d}' not in kept()]
+        if not there:
+            self.skipTest('no readable folder under /run on this machine: --ro-try on a path that exists is not proven')
+        one = f'/run/{there[0]}'
+        self.assertIn(one, self.under_run('--ro-try', one))
+        r = self.sandbox('--ro-try', one, '--', '/bin/sh', '-c', f'touch {one}/made-by-the-agent')
+        self.assertNotEqual(r.returncode, 0)
+
     def test_private_items_kept_under_run_stay_visible(self):
         top = writable_under_run()
         if not top:

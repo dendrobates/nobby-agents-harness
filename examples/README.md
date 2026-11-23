@@ -1,11 +1,13 @@
 # Example agents
 
-Two small agents that show what the harness is for. Read them before writing your own.
+Two small agents that show what the harness is for, and one example shared service. Read them
+before writing your own.
 
 | Example | What it shows |
 |---|---|
 | `watcher/` | The smallest useful agent: a shell script, no model, one private item, a timer. Everything it may see is in its unit file. |
 | `gmail/` | Two agents that work together: a triage agent that calls a local model and Claude and holds a mail token, and a digest agent that reads only the first one's decision log. |
+| `echo-service/` | A shared service: a declaration and a twenty-line program that runs outside the sandbox as its own user, and an agent that calls it. See `docs/writing-a-service.md`. |
 
 What every example has in common:
 
@@ -42,6 +44,8 @@ state and configuration roots):
    `nobby-run-agent <agent> -- /usr/libexec/nobby-agents-harness/sandbox-probe`
 6. Run it once by hand (`systemctl start agent-<agent>.service`), read its journal, then enable
    its timer.
+
+The example service has steps of its own, in `echo-service/README.md`.
 
 An agent meant for other people would be its own package that installs under `/usr/share` and
 `/usr/lib/systemd/system`; `/usr/local` and `/etc/systemd/system` are where an administrator

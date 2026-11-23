@@ -5,3 +5,6 @@ bin/nobby-run-agent usr/bin/
 bin/nobby-approve usr/bin/
 libexec/approval-service usr/libexec/nobby-agents-harness/
 units/nobby-approval-service.service usr/lib/systemd/system/
+libexec/run-service usr/libexec/nobby-agents-harness/
+units/nobby-service@.service usr/lib/systemd/system/
+bin/nobby-service usr/bin/
