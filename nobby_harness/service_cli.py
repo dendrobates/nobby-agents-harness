@@ -5,7 +5,7 @@ up, and looks for what is wrong. What a service is, is in service.py; this file 
 and prints. Design: docs/services.md.
 
     nobby-service list                  the declared services, whether each runs, and for whom
-    nobby-service setup NAME            make the service's user and its drop-in (root)
+    nobby-service setup NAME            make the service's user, socket folder and drop-in (root)
     nobby-service check                 look for what is wrong with the setup
 
 setup starts nothing and enables nothing. Exit status: 0 done, 1 not done or check found
@@ -19,6 +19,7 @@ PREFIX, CALLERS, AGENTS_USER = 'nobby-svc-', 'nobby-callers', 'nobby-agents'
 LONGEST = 32 - len(PREFIX)             # a user name holds 32 characters
 DROPINS = '/etc/systemd/system'        # where setup writes a service's drop-in
 DROPIN = '10-private-item.conf'
+TMPFILES = '/etc/tmpfiles.d'           # where setup writes the line that makes a service's socket folder
 UNIT_DIRS = ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system')   # where units and their drop-ins are
 
 class Refused(Exception):
@@ -28,6 +29,7 @@ def user(name): return PREFIX + name
 def unit(name): return f'nobby-service@{name}.service'
 def dropin(name): return os.path.join(DROPINS, unit(name) + '.d', DROPIN)
 def item(private): return paths.etc('private', private)
+def tmpfile(name): return os.path.join(TMPFILES, f'nobby-service-{name}.conf')
 def grant(name, agent): return '--ro-try ' + paths.service('run', name, agent)
 def strict(name, agent): return '--ro ' + paths.service('run', name, agent)
 
@@ -134,9 +136,15 @@ def _dropin_text(name, private):
             f'# it again, so a change made here is lost: change the declaration.\n'
             f'[Service]\nLoadCredential={private}:{item(private)}\n')
 
+def _tmpfile_text(name):
+    return (f'# Written by nobby-service setup {name}. The socket folder of the shared service {name}: its\n'
+            f'# own user, the group agents connect through, and the bit that gives that group to what is\n'
+            f'# made inside. /run is empty after a boot; systemd-tmpfiles makes the folder again.\n'
+            f'd {paths.service("run", name)} 2750 {user(name)} {CALLERS} -\n')
+
 def setup(name, out):
-    """Make what the service needs before its unit can start: its user, and the drop-in that
-    grants it the private item its declaration names. Starts and enables nothing."""
+    """Make what the service needs before its unit can start: its user, its socket folder, and
+    the drop-in that grants it the private item its declaration names. Starts and enables nothing."""
     decl = _declaration(name)
     if not _root(): raise Refused('setup makes a user and writes a unit drop-in: run it with sudo')
     if _in_group(AGENTS_USER, CALLERS) is None:
@@ -147,6 +155,12 @@ def setup(name, out):
         _do(['adduser', '--system', '--group', '--quiet', '--home', paths.service('state', name), '--no-create-home',
              '--shell', '/usr/sbin/nologin', '--comment', f'nobby-agents shared service {name}', login])
         print(f'made user {login}', file=out)
+    lines = tmpfile(name)
+    os.makedirs(os.path.dirname(lines), mode=0o755, exist_ok=True)
+    with open(lines + '.new', 'w') as f: f.write(_tmpfile_text(name))
+    os.chmod(lines + '.new', 0o644); os.replace(lines + '.new', lines)
+    _do(['systemd-tmpfiles', '--create', lines])
+    print(f'wrote {lines}: its socket folder {paths.service("run", name)} is made now and at every boot', file=out)
     path = dropin(name)
     if decl['private']:
         os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
@@ -193,7 +207,11 @@ def check(out):
         before = len(wrong)
         try: decl = _declaration(name)
         except config.ConfigError as e: bad(str(e)); continue
+        try:
+            with open(tmpfile(name)) as f: lines = f.read()
+        except OSError: lines = None
         if not _user(user(name)): bad(f'{name}: there is no user {user(name)} (sudo nobby-service setup {name})')
+        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not make its socket folder, so the service cannot start after a boot (sudo nobby-service setup {name})')
         path = dropin(name)
         try:
             with open(path) as f: written = f.read()

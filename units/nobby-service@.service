@@ -14,18 +14,18 @@ Type=simple
 # service's sockets.
 User=nobby-svc-%i
 Group=nobby-svc-%i
-# Its sockets, one folder per agent the owner lists. Root makes the folder and gives it to the
-# group the agents' user is in, with the bit that makes everything created inside belong to that
-# group. The service itself never could: it is not a member. The two lines after it put right
-# anything an earlier run left. "+" runs these three lines as root.
+# Its sockets, one folder per agent the owner lists, under a folder that belongs to this user and
+# to the group the agents' user is in, with the bit that makes everything created inside belong
+# to that group. The service itself never could give it to that group: it is not a member.
+# systemd-tmpfiles makes the folder, at boot and when nobby-service setup is run, from the line
+# setup writes in /etc/tmpfiles.d. The unit does not make it. A line of the unit that made it,
+# even one run as root, could not: systemd builds the unit's view of the file system first, and
+# that fails when a path named here is not there. Found on the first start after a restart.
 #
 # This is not a RuntimeDirectory= on purpose. systemd sets the owner and mode of a folder it
 # manages again each time it starts a process of the unit, which undid the group, and it removes
 # the folder when the unit stops. Nothing removes this one, so an agent that is running, and has
 # the folder added back into its sandbox, finds the same folder when the service is back.
-ExecStartPre=+/usr/bin/install -d -m 2750 -o nobby-svc-%i -g nobby-callers /run/nobby-agents-harness/services/%i
-ExecStartPre=+/usr/bin/chgrp -hR nobby-callers /run/nobby-agents-harness/services/%i
-ExecStartPre=+/usr/bin/find /run/nobby-agents-harness/services/%i -type d -exec /usr/bin/chmod 2750 {} +
 ReadWritePaths=/run/nobby-agents-harness/services/%i
 # Its own state, which nothing else can read.
 StateDirectory=nobby-agents-harness/services/%i
