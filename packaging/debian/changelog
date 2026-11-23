@@ -1,3 +1,28 @@
+nobby-agents-harness (0.5.0-0ppa1) resolute; urgency=medium
+
+  * The sandbox hides the state and configuration roots, /var/lib/nobby-agents
+    and /etc/nobby-agents, whether or not a unit names them
+    (docs/measured-baseline.md). This changes what a unit that set neither
+    NOBBY_AGENTS_STATE nor NOBBY_AGENTS_ETC can see, from its next run after
+    the upgrade: both roots are empty for it. Run sandbox-probe for each agent
+    before and after, and add back in the agent's unit what it needs. A unit
+    that sets both is not affected.
+  * nobby-run-agent reads a unit together with its drop-ins, so a manual run
+    gets a grant or a limit that exists only in a drop-in.
+  * sandbox-probe also reports each local TCP listener and whether the agent
+    reaches it, the abstract sockets it sees, the state folders it can read
+    and how many agents' approval request folders it can read. To find what a
+    listener answers it opens a connection and closes it. It sends nothing and
+    connects to no address but the machine's own.
+  * New notes: docs/threat-model.md says what is enforced, what holds only by
+    an agent's good behaviour and what is open. docs/measured-baseline.md is
+    the design of the changes above and what a real machine showed.
+  * A package test, address-filter, shows whether systemd's IPAddressDeny and
+    IPAddressAllow apply to loopback traffic. It needs root and a running
+    systemd.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Mon, 23 Nov 2026 14:00:00 -0500
+
 nobby-agents-harness (0.4.0-0ppa1) resolute; urgency=medium
 
   * A contract for shared services (docs/services.md). A service that runs

@@ -1,7 +1,7 @@
 # A measured baseline: Stage 0
 
-Status: decided by the maintainer 2026-11-23. Nothing is built yet. The build goes in the steps
-under "Build order" and stops after each.
+Status: decided by the maintainer 2026-11-23. Steps 1 to 6 of the build order are built, and
+each change has run on a real machine (see "Proven"). Nothing is released.
 
 Stage 0 changes what the harness can show about an agent, and closes one default that fails
 open. It adds no new control. After it, an owner can run one command per agent and see which
@@ -237,15 +237,25 @@ On the same real machine, 2026-11-23, with the changed sandbox installed:
   use the sandbox is unchanged, as it must be: the probe now lists what it sees under both
   roots, about 1,500 paths, which the probe could not show before.
 
-Step 5 is written. It has run only against stand-ins for systemd, which prove that it reports
-a filter that works and one that does nothing correctly, and that it removes what it writes.
-It proves nothing about systemd until it runs as root on a real machine. Step 6 is not built.
+- Step 5: the root test ran as root and all ten attempts came out as a working filter gives
+  them. A denied loopback address is not reached, on a listener bound to it and on one bound
+  to the wildcard address. An allow line for an address overrides a deny line that covers it,
+  in the form later stages plan: every loopback address denied and one allowed. With one
+  address denied, a listener on the wildcard address is still reached through another address:
+  the filter is on addresses, not ports. A manual run through `nobby-run-agent` gets the unit's
+  answer when the rule is only in a drop-in. A denied connection comes back to the caller as
+  no answer, not as an error, so a `no-answer` line of the probe is what a denied address
+  looks like. The test left nothing behind.
+
+Before that run the test had run only against stand-ins for systemd, which showed that it
+reports a filter that works and one that does nothing correctly.
 
 ## Not verified
 
-- That systemd's address filter applies to loopback traffic. Change 4 is the test.
-- What a denied connection looks like to the caller. The same test prints it.
-- An IPv6 listener, and a `no-answer` result. Neither has been produced anywhere yet.
+- The address filter on any machine but the one above, and on Ubuntu 24.04.
+- An IPv6 listener, and the address filter for IPv6 addresses.
+- A `no-answer` line from the probe itself. The root test produced the result with its own
+  connection attempt, not through the probe.
 - That the order `systemctl cat` prints is the order systemd applies in every case. The root
   test covers one drop-in, not every arrangement.
 - That the root test runs under Debian's package test runner. The plan is a run by hand as

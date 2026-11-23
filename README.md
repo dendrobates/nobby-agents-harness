@@ -46,7 +46,9 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
 - `docs/` design notes; `docs/direction.md` is what the project is for and what is decided; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` and
   `docs/approval-service.md` are decided and being built; `docs/notifications.md` is the design of the alerts;
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
-  decided and being built
+  decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
+  holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
+  decided and built
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`
