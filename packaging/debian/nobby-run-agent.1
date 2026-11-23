@@ -19,8 +19,11 @@ command tried by hand sees exactly what the scheduled run sees.
 .PP
 Run it as root for a system unit and as the unit's owner for a user unit.
 .PP
-The settings are read from the unit file itself. A setting that exists only
-in a drop-in is not applied.
+The settings are read from the unit file together with its drop-ins, in the
+order systemd applies them, as
+.B systemctl cat
+prints them. A setting or a sandbox grant that exists only in a drop-in is
+applied. An empty assignment in a drop-in clears what came before it.
 .SH EXAMPLES
 Print what the agent
 .B mail
