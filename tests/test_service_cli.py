@@ -29,7 +29,7 @@ class Cli(Base):
             self.did.append(argv)
             if argv[0] == 'adduser': self.users.add(argv[-1])
         for name, stand_in in (('_user', lambda n: n in self.users), ('_in_group', lambda u, g: self.member), ('_active', lambda u: u in self.running),
-                               ('_units', lambda: dict(self.units)), ('_loaders', lambda item: list(self.loaders)), ('_do', do), ('_root', lambda: self.root), ('DROPINS', self.make('systemd'))):
+                               ('_units', lambda: dict(self.units)), ('_loaders', lambda item: list(self.loaders)), ('_do', do), ('_root', lambda: self.root), ('DROPINS', self.make('systemd')), ('TMPFILES', self.make('tmpfiles'))):
             self.addCleanup(setattr, service_cli, name, getattr(service_cli, name)); setattr(service_cli, name, stand_in)
         self.make('etc', 'private')
 
@@ -39,6 +39,9 @@ class Cli(Base):
 
     def dropin(self, name='echo'):
         return os.path.join(self.tmp.name, 'systemd', f'nobby-service@{name}.service.d', '10-private-item.conf')
+
+    def tmpfile(self, name='echo'):
+        return os.path.join(self.tmp.name, 'tmpfiles', f'nobby-service-{name}.conf')
 
     def sockets(self, agent, name='echo'):
         return os.path.join(self.tmp.name, 'run', name, agent)
@@ -73,6 +76,18 @@ class Setup(Cli):
         self.assertEqual([d for d in self.did if d[0] == 'systemctl'], [['systemctl', 'daemon-reload']])
         self.assertIn('made user nobby-svc-echo', self.out.getvalue())
         self.assertIn('start it: systemctl enable --now nobby-service@echo.service', self.out.getvalue())
+
+    def test_it_writes_the_line_that_makes_the_socket_folder_and_has_it_made_at_once(self):
+        self.declare()
+        self.assertEqual(self.run_cli('setup', 'echo'), 0, self.err.getvalue())
+        with open(self.tmpfile()) as f: text = f.read()
+        folder = os.path.join(self.tmp.name, 'run', 'echo')
+        self.assertEqual([l for l in text.splitlines() if not l.startswith('#')], [f'd {folder} 2750 nobby-svc-echo nobby-callers -'])
+        self.assertEqual(stat.S_IMODE(os.stat(self.tmpfile()).st_mode), 0o644)
+        self.assertIn(['systemd-tmpfiles', '--create', self.tmpfile()], self.did)
+        self.assertLess(self.did.index([d for d in self.did if d[0] == 'adduser'][0]), self.did.index(['systemd-tmpfiles', '--create', self.tmpfile()]),
+                        'the user is made first: the line names it')
+        self.assertIn(f'wrote {self.tmpfile()}: its socket folder {folder} is made now and at every boot', self.out.getvalue())
 
     def test_a_user_that_is_there_already_is_left_alone(self):
         self.declare(); self.users.add('nobby-svc-echo')
@@ -140,7 +155,7 @@ class Setup(Cli):
         self.declare(WITH_ITEM); self.fail = 'adduser'
         self.assertEqual(self.run_cli('setup', 'echo'), 1)
         self.assertEqual(self.err.getvalue(), 'nobby-service: adduser failed: it said no\n')
-        self.assertEqual(self.did, []); self.assertFalse(os.path.exists(self.dropin()))
+        self.assertEqual(self.did, []); self.assertFalse(os.path.exists(self.dropin())); self.assertFalse(os.path.exists(self.tmpfile()))
 
 class Check(Cli):
     def in_order(self):
@@ -172,6 +187,13 @@ class Check(Cli):
     def test_a_service_with_no_user(self):
         self.in_order(); self.users.clear()
         self.wrong('echo: there is no user nobby-svc-echo (sudo nobby-service setup echo)')
+
+    def test_a_service_whose_socket_folder_nothing_makes_at_boot(self):
+        self.in_order(); os.unlink(self.tmpfile())
+        self.wrong(f'echo: {self.tmpfile()} does not make its socket folder, so the service cannot start after a boot (sudo nobby-service setup echo)')
+        with open(self.tmpfile(), 'w') as f: f.write('d /run/somewhere-else 0755 root root -\n')
+        self.wrong(f'echo: {self.tmpfile()} does not make its socket folder')
+        self.run_cli('setup', 'echo'); self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
 
     def test_a_private_item_that_is_not_granted_or_does_not_exist(self):
         self.in_order(); os.unlink(self.dropin()); os.unlink(os.path.join(self.tmp.name, 'etc', 'private', 'echo-secret'))
