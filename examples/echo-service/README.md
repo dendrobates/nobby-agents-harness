@@ -84,6 +84,7 @@ As root, with the `nobby-agents-harness` package installed.
     systemctl disable --now nobby-service@echo.service
     rm -r /usr/local/lib/nobby-agents-harness/services/echo /usr/local/share/nobby-agents-harness/services/echo.conf
     rm -r /etc/systemd/system/nobby-service@echo.service.d /etc/systemd/system/agent-echo-caller.service
+    rm /etc/tmpfiles.d/nobby-service-echo.conf
     rm -r /usr/local/share/nobby-agents/echo-caller /etc/nobby-agents/private/echo
     systemctl daemon-reload
 

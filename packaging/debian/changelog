@@ -10,6 +10,10 @@ nobby-agents-harness (0.4.0-0ppa1) resolute; urgency=medium
   * New command nobby-service (list, setup, check). setup makes a service's
     user and grants its private item, and starts nothing. check compares
     the owner's /etc/nobby-agents/services.conf with the agents' units.
+  * A service's socket folder under /run is made by systemd-tmpfiles, at
+    boot and by nobby-service setup, from a line setup writes in
+    /etc/tmpfiles.d. The package's own tmpfiles.d file makes the folder
+    above it.
   * New system group nobby-callers, for connecting to the sockets of shared
     services. Its only member is the nobby-agents user. No service's user
     is ever a member.

@@ -27,8 +27,10 @@ Run as root. Checks the declaration of
 .IR NAME ,
 makes the service's own user
 .BI nobby-svc- NAME\fR,
-writes the drop-in that grants its unit the private item the declaration
-names, and reloads systemd. It then prints what is left for the owner: the
+writes the line in
+.I /etc/tmpfiles.d
+that makes its socket folder now and at every boot, writes the drop-in that
+grants its unit the private item the declaration names, and reloads systemd. It then prints what is left for the owner: the
 private item to make, the agents to list, the line each listed agent's unit
 needs, and the command that starts the service.
 .B setup
@@ -36,7 +38,8 @@ starts nothing and enables nothing. It may be run again at any time.
 .TP
 .B check
 Looks for what is wrong and lists all of it: a declaration that does not
-read, a service with no user, a private item that is not granted or does
+read, a service with no user, a service whose socket folder nothing makes
+at boot, a private item that is not granted or does
 not exist, an agent the owner lists whose unit lacks the socket line, a unit
 with the socket line for an agent the owner does not list, a unit that adds
 back another agent's socket folder or a folder above it, a unit that runs as
@@ -72,6 +75,11 @@ service, it serves nobody.
 .I /etc/nobby-agents/private/ITEM
 A service's private item, readable by root only. Its unit is granted it;
 no agent is.
+.TP
+.I /etc/tmpfiles.d/nobby-service-NAME.conf
+Written by
+.BR "nobby-service setup" .
+It makes the service's socket folder at every boot.
 .TP
 .I /run/nobby-agents-harness/services/NAME/AGENT/socket
 The socket one agent calls the service on.
