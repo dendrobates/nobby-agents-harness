@@ -71,6 +71,9 @@ As root, with the `nobby-agents-harness` package installed.
    The journal shows two lines: what `echo` answered, with `'agent': 'echo-caller'`, and what
    `hello` answered, with `'token_set': True`.
 
+   Wait a moment between starting the service and starting the agent. The service makes its
+   socket after it starts, and an agent that calls before then is answered `unavailable`.
+
 ## Seeing the grant matter
 
 - Stop the service (`systemctl stop nobby-service@echo.service`) and start the agent again. It

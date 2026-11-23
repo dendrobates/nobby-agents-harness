@@ -252,6 +252,10 @@ to copy.
 - **A service that listens on localhost.** Every localhost port is open to every agent. The
   contract is a socket under `/run`. Nothing stops a service from also listening on a port, and
   `check` does not look for one yet.
+- **A call while the service is starting.** A service makes its sockets after it starts. An
+  agent that calls in that moment, or in the 30 seconds before a service that failed is started
+  again, is answered `unavailable`. It fails safe, and nothing here closes that window. Closing
+  it means systemd owning the sockets, which is to be decided together with a user per agent.
 - **A service that ignores the owner's rules.** A service holds the means to act. Nothing here
   checks an approval before an operation runs. The helper checks the effects a declaration
   lists against the fixed list when the service starts, and does nothing with them when an
@@ -351,12 +355,17 @@ installed, 2026-11-16:
 - The template as it is in this repository, installed from a package with no override: the
   service starts, and the example agent is answered by both operations.
 
+On the same machine, 2026-11-23, a test build with the socket folder made by `systemd-tmpfiles`:
+
+- The form before it failed here: on the first start after a restart of the machine, the unit
+  could not start, because the folder was gone and the unit could not make it. `--ro-try` did
+  its part: the agent ran and was answered `unavailable`.
+- With this form, after a restart of the machine: the socket folder is there, with the
+  service's user, the group `nobby-callers` and the bit that gives that group to what is made
+  inside. The enabled unit starts on its own. The example agent is answered by both operations.
+
 ## Not verified
 
-- A machine restart with the socket folder made by `systemd-tmpfiles`. The form before it
-  failed there: on 2026-11-23, on the first start after a restart, the unit could not start
-  because the folder was gone and the unit could not make it. `--ro-try` did its part: the
-  agent ran and was answered `unavailable`.
 - A real machine with Ubuntu 24.04.
 - A service that holds a real secret or performs an action. The example does neither.
 - More than one agent and more than one service on a real machine.
