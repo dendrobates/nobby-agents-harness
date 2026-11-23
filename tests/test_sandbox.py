@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Tests of libexec/sandbox: what an agent can reach under /run, and which processes and
-namespaces it has (docs/confinement-baseline.md).
+"""Tests of libexec/sandbox: what an agent can reach under /run, which processes and
+namespaces it has (docs/confinement-baseline.md), and which roots are hidden whether or not a
+unit names them (docs/measured-baseline.md).
 
 These run the real sandbox, with bwrap, on this machine, and look from inside with
 libexec/sandbox-probe. Where bwrap cannot run, every test is skipped and nothing is proven. A
 test that needs something this machine does not have is skipped and says what was not proven.
 Nothing leaves this machine. Run: python3 tests/test_sandbox.py
 """
-import os, re, shutil, subprocess, tempfile, unittest
+import os, re, shutil, socket, subprocess, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..'))
@@ -196,6 +197,104 @@ class Usage(Base):
     def test_no_command_is_exit_2(self):
         r = self.sandbox('--')
         self.assertEqual((r.returncode, r.stderr), (2, 'sandbox: no command\n'))
+
+PACKAGED = ('/var/lib/nobby-agents', '/etc/nobby-agents')
+HERE_PACKAGED = [d for d in PACKAGED if os.path.isdir(d)]
+NO_PACKAGED = 'neither packaged root is on this machine: that it is hidden is not proven here'
+
+def seen_from_outside(root):
+    """Whether this user can see something in the folder, so that its absence inside means something."""
+    try: return bool(os.listdir(root))
+    except OSError: return False
+
+class RootsHandedToBwrap(unittest.TestCase):
+    """Which folders the sandbox asks bwrap to hide. The script that runs is a copy in which only
+    bwrap's path is replaced, by a stand-in that prints what it was given: the two packaged
+    paths are fixed, and no test may write to the real ones. So these prove what the sandbox
+    asks for, not that bwrap does it; RootsInside does that where bwrap runs."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        with open(SANDBOX) as f: text = f.read()
+        self.assertEqual(text.count('/usr/bin/bwrap'), 1, 'the copy replaces one path')
+        stand, self.copy = os.path.join(self.tmp.name, 'bwrap'), os.path.join(self.tmp.name, 'sandbox')
+        with open(stand, 'w') as f: f.write('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        with open(self.copy, 'w') as f: f.write(text.replace('/usr/bin/bwrap', stand))
+        os.chmod(stand, 0o755); os.chmod(self.copy, 0o755)
+        self.env = {k: v for k, v in os.environ.items() if k not in ('NOBBY_AGENTS_STATE', 'NOBBY_AGENTS_ETC', 'CREDENTIALS_DIRECTORY')}
+        self.env['XDG_RUNTIME_DIR'] = self.make('runtime')
+
+    def make(self, name):
+        d = os.path.join(self.tmp.name, name); os.mkdir(d); return d
+
+    def asked(self, **env):
+        """-> (the folders bwrap is asked to hide, the ones it is asked to make read-only after)."""
+        r = subprocess.run([self.copy, '--', '/bin/true'], env={**self.env, **env}, capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        words = r.stdout.split('\n')
+        return [words[i + 1] for i, w in enumerate(words) if w == '--tmpfs'], [words[i + 1] for i, w in enumerate(words) if w == '--remount-ro']
+
+    @unittest.skipUnless(HERE_PACKAGED, NO_PACKAGED)
+    def test_with_neither_variable_set_the_packaged_roots_are_hidden(self):
+        hidden, read_only = self.asked()
+        for root in HERE_PACKAGED: self.assertIn(root, hidden); self.assertIn(root, read_only)
+
+    def test_a_root_a_variable_names_is_hidden(self):
+        state, etc = self.make('state'), self.make('etc')
+        hidden, read_only = self.asked(NOBBY_AGENTS_STATE=state, NOBBY_AGENTS_ETC=etc)
+        for root in (state, etc): self.assertIn(root, hidden); self.assertIn(root, read_only)
+
+    @unittest.skipUnless(HERE_PACKAGED, NO_PACKAGED)
+    def test_naming_another_root_does_not_open_the_packaged_one(self):
+        hidden, _ = self.asked(NOBBY_AGENTS_STATE=self.make('state'), NOBBY_AGENTS_ETC=self.make('etc'))
+        for root in HERE_PACKAGED: self.assertIn(root, hidden)
+
+    def test_a_folder_named_twice_is_hidden_once(self):
+        both = self.make('both')
+        hidden, _ = self.asked(NOBBY_AGENTS_STATE=both, NOBBY_AGENTS_ETC=both + '/')
+        self.assertEqual(hidden.count(both), 1); self.assertNotIn(both + '/', hidden)
+
+    @unittest.skipUnless(HERE_PACKAGED, NO_PACKAGED)
+    def test_a_variable_that_names_the_packaged_root_hides_it_once(self):
+        hidden, _ = self.asked(NOBBY_AGENTS_STATE=HERE_PACKAGED[0])
+        self.assertEqual(hidden.count(HERE_PACKAGED[0]), 1)
+
+    def test_a_named_root_that_is_not_there_is_not_asked_for(self):
+        gone = os.path.join(self.tmp.name, 'gone')
+        self.assertNotIn(gone, self.asked(NOBBY_AGENTS_STATE=gone)[0])
+
+class RootsInside(Base):
+    """The same, through the real sandbox."""
+    def below(self, root, *options):
+        return [l.split(' ', 2)[2] for l in self.probe(*options) if l.split(' ', 2)[2:] and l.split(' ', 2)[2].startswith(root + '/') and l[:2] in ('d ', 'f ', 'l ', 's ')]
+
+    def test_a_unit_that_names_neither_root_sees_nothing_in_the_packaged_ones(self):
+        roots = [d for d in HERE_PACKAGED if seen_from_outside(d)]
+        if not roots: self.skipTest('no packaged root this user can see into is on this machine: that it is empty inside is not proven here')
+        for root in roots: self.assertEqual(self.below(root), [], root)
+
+    def test_a_root_a_variable_names_is_empty_inside_but_for_what_is_added_back(self):
+        state = os.path.join(self.tmp.name, 'state')
+        for agent in ('mine', 'theirs'):
+            os.makedirs(os.path.join(state, agent))
+            with open(os.path.join(state, agent, 'token'), 'w') as f: f.write('x')
+        self.env['NOBBY_AGENTS_STATE'] = state
+        self.assertEqual(self.below(state), [])
+        self.assertEqual(self.below(state, '--ro', os.path.join(state, 'mine')), [os.path.join(state, 'mine'), os.path.join(state, 'mine', 'token')])
+
+class LocalListeners(Base):
+    """docs/measured-baseline.md: what the probe reports about the network from inside."""
+    def test_a_listener_outside_the_sandbox_is_reachable_from_inside_and_the_probe_says_so(self):
+        s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(4); self.addCleanup(s.close); port = s.getsockname()[1]
+        a = socket.socket(socket.AF_UNIX); a.bind('\0nobby-sandbox-test-' + str(os.getpid())); a.listen(1); self.addCleanup(a.close)
+        out = self.probe()
+        self.assertIn(f'listen 127.0.0.1 {port} reachable', out, 'the network namespace is shared: nothing stops this')
+        self.assertIn(f'abstract @nobby-sandbox-test-{os.getpid()}', out)
+
+    def test_the_folder_lines_show_only_what_was_added_back(self):
+        state = os.path.join(self.tmp.name, 'state'); os.makedirs(os.path.join(state, 'mine')); os.makedirs(os.path.join(state, 'theirs'))
+        self.env['NOBBY_AGENTS_STATE'] = state
+        out = self.probe('--ro', os.path.join(state, 'mine'))
+        self.assertIn('state-folders 1: mine', out)
 
 if __name__ == '__main__':
     unittest.main()

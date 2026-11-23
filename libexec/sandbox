@@ -7,8 +7,10 @@
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
 # empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
-# harness state and configuration roots ($NOBBY_AGENTS_STATE, $NOBBY_AGENTS_ETC) when they are
-# set. Only the listed paths are added back:
+# harness state and configuration roots. The roots are the packaged ones, /var/lib/nobby-agents
+# and /etc/nobby-agents, whether or not the unit names them, and any other folder that
+# $NOBBY_AGENTS_STATE or $NOBBY_AGENTS_ETC names (docs/measured-baseline.md). Only the listed
+# paths are added back:
 #   --ro PATH    visible, read-only
 #   --ro-try PATH  the same when PATH exists, and nothing when it does not. For a shared service's
 #                socket folder, which is not there while the service has not been started: the
@@ -43,8 +45,11 @@ R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # /run comes first: the runtime folder and the private items are usually inside it.
 hide=(/run /home /srv)
 pids=own
-for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
-  if [ -n "$d" ] && [ -d "$d" ]; then hide+=("$d"); fi
+# The packaged roots are hidden always: a unit that names neither still runs closed.
+for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
+  d=${d%/}
+  new=1; for h in "${hide[@]}"; do if [ "$h" = "$d" ]; then new=0; fi; done
+  if [ -n "$d" ] && [ -d "$d" ] && [ "$new" = 1 ]; then hide+=("$d"); fi
 done
 a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp --die-with-parent --new-session)
 for d in "${hide[@]}"; do a+=(--tmpfs "$d"); done

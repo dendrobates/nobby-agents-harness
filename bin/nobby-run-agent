@@ -8,10 +8,10 @@
 #   nobby-run-agent mail -- /usr/bin/python3 triage.py --dry-run
 #   nobby-run-agent mail -- /usr/libexec/nobby-agents-harness/sandbox-probe
 # Run it as root for a system unit, and as the unit's owner for a user unit.
-# It reads the unit file itself, not drop-ins: a setting that only exists in a drop-in is not
-# applied to the manual run.
+# It reads the unit file together with its drop-ins, in the order systemd applies them: a
+# setting or a sandbox grant that exists only in a drop-in is applied to the manual run.
 set -euo pipefail
-if [ $# -lt 3 ] || [ "$2" != "--" ]; then sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
+if [ $# -lt 3 ] || [ "$2" != "--" ]; then sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
 name="agent-$1.service"; shift 2
 if [ "$(id -u)" = 0 ]; then
   scope=(--system); rt=/run; home=/root
@@ -22,17 +22,39 @@ else
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
   rt=$XDG_RUNTIME_DIR
 fi
-unit=$(systemctl "${scope[@]}" show -p FragmentPath --value "$name")
-if [ -z "$unit" ] || [ ! -f "$unit" ]; then echo "nobby-run-agent: no unit $name" >&2; exit 2; fi
-props=(); sandbox=()
+# The unit file and then every drop-in, as systemd reads them (docs/measured-baseline.md).
+text=$(systemctl "${scope[@]}" cat --no-pager "$name" 2>/dev/null) || text=
+if [ -z "$text" ]; then echo "nobby-run-agent: no unit $name" >&2; exit 2; fi
+kept=(); sandbox=(); in=0
 while IFS= read -r line; do
+  # Only [Service], in every file. A section ends at the next section, never at a comment.
+  case "$line" in '['*) if [ "$line" = "[Service]" ]; then in=1; else in=0; fi; continue;; esac
+  [ "$in" = 1 ] || continue
+  case "$line" in ''|'#'*|';'*) continue;; esac
+  key=${line%%=*}
+  [ "$key" != "$line" ] || continue
   line="${line//%h/$home}"; line="${line//%t/$rt}"
-  # The sandbox: the options given to .../sandbox in ExecStart (everything up to " -- ").
-  case "$line" in ExecStart=*/sandbox\ *) read -ra w <<<"${line#ExecStart=}"
-    for x in "${w[@]}"; do sandbox+=("$x"); [ "$x" = "--" ] && break; done;; esac
-  # Everything else in [Service] except how it starts and stops: user, credentials, working
-  # directory, environment, limits. So a manual run sees what the scheduled run sees.
-  case "$line" in ''|'#'*|'['*|Exec*|Type=*|Restart*|Timeout*) ;; *) props+=(-p "$line");; esac
-done < <(sed -n '/^\[Service\]/,/^\[/p' "$unit" | sed -e ':a' -e '/\\$/N; s/\\\n *//; ta')
+  # An empty assignment clears what came before it, as it does for systemd: "ExecStart=" in a
+  # drop-in, before the line that replaces it.
+  if [ -z "${line#*=}" ]; then
+    if [ "$key" = ExecStart ]; then sandbox=(); fi
+    was=("${kept[@]}"); kept=()
+    for p in "${was[@]}"; do if [ "${p%%=*}" != "$key" ]; then kept+=("$p"); fi; done
+    continue
+  fi
+  case "$key" in
+    # The sandbox: the options given to .../sandbox in the last ExecStart (everything up to
+    # " -- "). An ExecStart that does not use the sandbox leaves none, as the unit runs.
+    ExecStart) sandbox=()
+      case "$line" in ExecStart=*/sandbox\ *) read -ra w <<<"${line#ExecStart=}"
+        for x in "${w[@]}"; do sandbox+=("$x"); [ "$x" = "--" ] && break; done;; esac;;
+    # How it starts and stops is not copied.
+    Exec*|Type|Restart*|Timeout*) ;;
+    # Everything else in [Service]: user, credentials, working directory, environment, limits.
+    # In order, so a later line wins where one value is kept and adds where a list is kept.
+    *) kept+=("$line");;
+  esac
+done < <(printf '%s\n' "$text" | sed -e ':a' -e '/\\$/N; s/\\\n *//; ta')
+props=(); for p in "${kept[@]}"; do props+=(-p "$p"); done
 # sh -c lets relative commands resolve inside the unit's working directory.
 exec systemd-run "${scope[@]}" --wait --pipe --collect --quiet "${props[@]}" -- /bin/sh -c 'exec "$@"' sh "${sandbox[@]}" "$@"

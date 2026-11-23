@@ -5,7 +5,8 @@
 # Run it the way the agent runs:
 #   nobby-run-agent AGENT -- /usr/libexec/nobby-agents-harness/sandbox-probe
 # Prints one line per path under /home, /srv, the runtime folder and the harness state and
-# configuration roots (depth 5, skipping .venv, .git and caches), and under /run (depth 2):
+# configuration roots, the packaged ones and any other the unit's variables name (depth 5,
+# skipping .venv, .git and caches), and under /run (depth 2):
 # type, r/w access, path.
 # Then the user, the security label, the private items granted, and whether the system is
 # writable. Then what docs/confinement-baseline.md asks for:
@@ -13,14 +14,30 @@
 #   processes N pid1 NAME                   how many processes are visible, and the first one's name
 #   signin PATH r|rw home|not-home          each Claude sign-in that can be read; "signin none"
 #   code read-only|CODE WRITABLE|absent PATH   the agent code root and the harness library
+# Then what docs/measured-baseline.md asks for:
+#   listen ADDRESS PORT reachable|refused|no-answer [ERROR]
+#                                           each TCP listener the kernel lists for this network
+#                                           namespace, and what a connection to it came to. One on
+#                                           the wildcard address is tried on each of the machine's
+#                                           own addresses. no-answer is nothing within a second, or
+#                                           the error named. "listen none" when there is none.
+#   abstract NAME                           each abstract Unix socket; "abstract none"
+#   state-folders N[: NAMES]                the folders directly under the state root that can be
+#                                           read. An agent that sees only its own shows its own.
+#   approval-requests N                     how many agents' approval request folders can be read
+# To find what a listener answers, the probe opens a connection and closes it. It sends nothing
+# and connects to no address but this machine's own.
 # Two sandboxes give an agent the same view when their probe output is the same.
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # Counted before anything else is started, so the probe's own helpers are not in the number.
 procs=(/proc/[0-9]*); [ -e "${procs[0]}" ] || procs=()
 pid1=; read -r pid1 2>/dev/null </proc/1/comm
 tops=(/home /srv)
-for d in "$R" "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
-  if [ -n "$d" ] && [ -d "$d" ]; then tops+=("$d"); fi
+# The same roots the sandbox hides: the packaged ones always, and any other a variable names.
+for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
+  d=${d%/}
+  new=1; for h in "${tops[@]}"; do if [ "$h" = "$d" ]; then new=0; fi; done
+  if [ -n "$d" ] && [ -d "$d" ] && [ "$new" = 1 ]; then tops+=("$d"); fi
 done
 { for top in "${tops[@]}"; do
     find "$top" -maxdepth 5 \( -name .venv -o -name .git -o -name __pycache__ -o -name node_modules \) -prune -o -print 2>/dev/null
@@ -61,3 +78,80 @@ for d in "${NOBBY_AGENTS_CODE:-/usr/share/nobby-agents}" "${lib:-nobby_harness}"
   elif [ -n "$(find "$d" -writable -print -quit 2>/dev/null)" ]; then echo "CODE WRITABLE $d"
   else echo "code read-only $d"; fi
 done
+
+# Local listeners and abstract sockets, from what the kernel lists for this network namespace.
+# $NOBBY_PROBE_NET names a folder to read in place of /proc/net; it is for the tests.
+NET="${NOBBY_PROBE_NET:-/proc/net}" python3 -P - <<'PY' 2>/dev/null || { echo "listen not-measured"; echo "abstract not-measured"; }
+import errno, os, selectors, socket, time
+net = os.environ['NET']
+def lines(name):
+    try:
+        with open(os.path.join(net, name)) as f: return f.read().splitlines()
+    except OSError: return []
+def v6(h):      # the kernel prints an IPv6 address as four words, each in this machine's byte order
+    b = bytes.fromhex(h); return socket.inet_ntop(socket.AF_INET6, b''.join(b[i:i + 4][::-1] for i in range(0, 16, 4)))
+# This machine's own addresses: where a listener on the wildcard address answers.
+own4, own6, prev = [], {}, ''
+for l in lines('fib_trie'):
+    if '/32 host LOCAL' in l and prev.split(): own4.append(prev.split()[-1])
+    prev = l
+own4 = sorted(set(own4)) or ['127.0.0.1']
+for l in lines('if_inet6'):
+    f = l.split()
+    if len(f) >= 4: own6[socket.inet_ntop(socket.AF_INET6, bytes.fromhex(f[0]))] = int(f[1], 16) if f[3] == '20' else 0
+targets = {}    # (the address tried, the port) -> (family, what to connect to)
+def four(a, port): targets[(a, port)] = (socket.AF_INET, (a, port))
+def six(a, port): targets[(a, port)] = (socket.AF_INET6, (a, port, 0, own6.get(a, 0)))
+for name in ('tcp', 'tcp6'):
+    for l in lines(name):
+        f = l.split()
+        if len(f) < 4 or f[3] != '0A': continue        # 0A is listening
+        try:
+            h, port = f[1].rsplit(':', 1); port = int(port, 16)
+            a = socket.inet_ntoa(bytes.fromhex(h)[::-1]) if name == 'tcp' else v6(h)
+        except (ValueError, OSError): continue
+        if a == '0.0.0.0':
+            for o in own4: four(o, port)
+        elif a == '::':                                # it may answer IPv4 as well: both are tried
+            for o in sorted(own6) or ['::1']: six(o, port)
+            for o in own4: targets.setdefault((o, port), (socket.AF_INET, (o, port)))
+        elif a.startswith('::ffff:') and '.' in a: four(a[7:], port)
+        elif name == 'tcp': four(a, port)
+        else: six(a, port)
+def word(e):
+    if e == 0: return 'reachable'
+    if e == errno.ECONNREFUSED: return 'refused'
+    return 'no-answer ' + errno.errorcode.get(e, str(e))
+found, waiting, sel = {}, {}, selectors.DefaultSelector()
+for key, (family, where) in targets.items():
+    try:
+        s = socket.socket(family, socket.SOCK_STREAM); s.setblocking(False)
+    except OSError as x:
+        found[key] = word(x.errno or errno.EIO); continue
+    e = s.connect_ex(where)
+    if e == errno.EINPROGRESS: waiting[s] = key; sel.register(s, selectors.EVENT_WRITE)
+    else: found[key] = word(e); s.close()
+end = time.monotonic() + 1
+while waiting and time.monotonic() < end:
+    for k, _ in sel.select(max(0, end - time.monotonic())):
+        s = k.fileobj; found[waiting.pop(s)] = word(s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR))
+        sel.unregister(s); s.close()
+for s, key in waiting.items(): found[key] = 'no-answer'; s.close()
+out = [f'listen {a} {port} {found[(a, port)]}' for a, port in sorted(found)] or ['listen none']
+names = sorted({l.split(None, 7)[7] for l in lines('unix') if len(l.split(None, 7)) == 8 and l.split(None, 7)[7].startswith('@')})
+out += [f'abstract {n}' for n in names] or ['abstract none']
+print('\n'.join(out))
+PY
+
+# Other agents' folders: what the state root and the approvals root show of them.
+sroot=${NOBBY_AGENTS_STATE:-/var/lib/nobby-agents}
+names=$(for d in "$sroot"/*/; do
+  if [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ]; then basename "$d"; fi
+done | LC_ALL=C sort | tr '\n' ' ')
+n=$(echo $names | wc -w)
+if [ "$n" -gt 0 ]; then echo "state-folders $n: ${names% }"; else echo "state-folders 0"; fi
+aroot=${NOBBY_HARNESS_APPROVALS:-/var/lib/nobby-agents-harness/approvals}
+n=0; for d in "$aroot"/*/requests; do
+  if [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ]; then n=$((n + 1)); fi
+done
+echo "approval-requests $n"

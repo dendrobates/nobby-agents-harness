@@ -58,6 +58,8 @@ confirmed by the maintainer).
 - A shared service that runs outside the sandbox is a declaration and a program in a directory
   the harness owns. Agents call it over a socket under `/run` that their unit adds back, one
   socket per agent. See `services.md`.
+- The sandbox hides the state and configuration roots whether or not a unit names them. A unit
+  adds back what its agent needs. See `measured-baseline.md`.
 
 ## Design rules (direction accepted; not each rule signed off)
 
@@ -96,7 +98,9 @@ Raise a conflict with the maintainer; do not silently pick.
 
 ## Known weaknesses of the sandbox today
 
-Stated plainly so nobody relies on more than is there.
+Stated plainly so nobody relies on more than is there. `threat-model.md` is the full statement:
+for each property an owner would expect, whether it is enforced, held only by an agent's good
+behaviour, or open.
 
 Since the confinement baseline (`confinement-baseline.md`) the sandbox gives an agent an empty
 `/run` and its own PID, IPC, UTS and cgroup namespaces. The sockets under `/run`, the system
@@ -107,7 +111,9 @@ machine with Ubuntu 26.04.
 Still open inside the sandbox:
 
 - There is no network isolation. Every localhost port and every abstract socket is open to
-  every agent.
+  every agent. The probe lists what each agent reaches (`measured-baseline.md`). systemd's
+  address filter has been shown to apply to loopback traffic on one machine; nothing uses it
+  yet.
 - There is no seccomp filter.
 - Every agent that calls Claude can read and change the service user's sign-in.
 - An agent that needs the user's systemd manager cannot have its own PID namespace, so
@@ -140,5 +146,6 @@ than this list.
 - The manifest and unit generation; the CLI and the probe read the manifest.
 - Network default deny with per-agent grants.
 - A model broker and budgets.
-- Ready for a second author: example agents, docs, lint, a written threat model.
+- Ready for a second author: example agents, docs, lint, a written threat model. The threat
+  model is written (`threat-model.md`).
 - 1.0: the manifest format frozen; tested on Ubuntu 24.04 and 26.04.
