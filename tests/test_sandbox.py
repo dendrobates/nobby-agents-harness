@@ -7,7 +7,7 @@ libexec/sandbox-probe. Where bwrap cannot run, every test is skipped and nothing
 test that needs something this machine does not have is skipped and says what was not proven.
 Nothing leaves this machine. Run: python3 tests/test_sandbox.py
 """
-import os, re, shutil, subprocess, tempfile, unittest
+import os, re, shutil, socket, subprocess, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..'))
@@ -196,6 +196,21 @@ class Usage(Base):
     def test_no_command_is_exit_2(self):
         r = self.sandbox('--')
         self.assertEqual((r.returncode, r.stderr), (2, 'sandbox: no command\n'))
+
+class LocalListeners(Base):
+    """docs/measured-baseline.md: what the probe reports about the network from inside."""
+    def test_a_listener_outside_the_sandbox_is_reachable_from_inside_and_the_probe_says_so(self):
+        s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(4); self.addCleanup(s.close); port = s.getsockname()[1]
+        a = socket.socket(socket.AF_UNIX); a.bind('\0nobby-sandbox-test-' + str(os.getpid())); a.listen(1); self.addCleanup(a.close)
+        out = self.probe()
+        self.assertIn(f'listen 127.0.0.1 {port} reachable', out, 'the network namespace is shared: nothing stops this')
+        self.assertIn(f'abstract @nobby-sandbox-test-{os.getpid()}', out)
+
+    def test_the_folder_lines_show_only_what_was_added_back(self):
+        state = os.path.join(self.tmp.name, 'state'); os.makedirs(os.path.join(state, 'mine')); os.makedirs(os.path.join(state, 'theirs'))
+        self.env['NOBBY_AGENTS_STATE'] = state
+        out = self.probe('--ro', os.path.join(state, 'mine'))
+        self.assertIn('state-folders 1: mine', out)
 
 if __name__ == '__main__':
     unittest.main()

@@ -59,7 +59,7 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 |---|---|
 | `listen ADDRESS PORT reachable` | A TCP listener the kernel lists for this network namespace, and a connection to it was accepted |
 | `listen ADDRESS PORT refused` | Listed, and the connection was refused |
-| `listen ADDRESS PORT no-answer` | Listed, and nothing came back within one second. What a denied address looks like is one of the things change 4 finds out. |
+| `listen ADDRESS PORT no-answer` | Listed, and nothing came back within one second. When the connection failed at once with an error other than a refusal, the error's name follows: `no-answer EPERM`. What a denied address looks like is one of the things change 4 finds out. |
 | `abstract NAME` | An abstract Unix socket visible to the agent. Listed, not connected to. |
 | `state-folders N: NAMES` | The folders directly under the packaged state root that the agent can read |
 | `approval-requests N` | How many agents' approval request folders the agent can read |
@@ -76,10 +76,16 @@ New lines, after the ones it prints today. The lines it prints today do not chan
   between two runs makes two outputs differ.
 - **The output stays on the machine.** It holds the machine's addresses and port numbers. The
   baseline for a real machine is kept by its owner, outside this repository.
-- **Proof.** Offline, against listeners the test opens itself on loopback addresses: an open
-  port is `reachable`, a closed one is not listed, a listener closed between listing and
-  connecting is `refused`. Through the real sandbox, the same. The folder lines are tested with
-  folders the test makes.
+- **For the tests.** `$NOBBY_PROBE_NET` names a folder the probe reads in place of
+  `/proc/net`. A test writes there what the kernel is to be said to list, so it does not depend
+  on what happens to listen on the machine it runs on. It is not a setting for an owner.
+- **Proof.** Offline, against listeners the test opens itself on loopback addresses, with the
+  kernel's list written by the test: a listener is `reachable`, a listed port nothing listens
+  on is `refused`, a listener said to be on the wildcard address is tried on each address and
+  each gets its own answer, and the listener receives nothing. One test reads the kernel's own
+  list. Through the real sandbox: a listener and an abstract socket made outside are reported
+  from inside. The folder lines are tested with folders the test makes. No test produces
+  `no-answer`: nothing offline drops a connection without answering.
 
 ### 3. The sandbox hides the roots when a unit does not name them
 
@@ -190,14 +196,25 @@ In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-23, through th
   loopback address and an abstract socket made outside the sandbox, and connects to that
   listener. So the probe can find listeners with no new dependency.
 
-Nothing else. No step is built.
+- Step 2: every test of `nobby-run-agent`, as root and as an unprivileged user.
+- Step 3: every test of the probe's new lines, as root and as an unprivileged user, the IPv6
+  one excepted: the container has no IPv6.
+
+On a real machine, Ubuntu 26.04 with AppArmor and systemd, 2026-11-23:
+
+- Step 2: for a unit whose sandbox grant exists only in a drop-in, a probe run through the
+  `nobby-run-agent` installed before this change shows nothing of the granted folder, and a
+  probe run through the changed one shows it.
+
+Steps 4 to 6 are not built.
 
 ## Not verified
 
 - That systemd's address filter applies to loopback traffic. Change 4 is the test.
 - What a denied connection looks like to the caller. The same test prints it.
 - That `/proc/net/tcp` and `/proc/net/unix` read the same inside the sandbox on a real machine
-  with AppArmor.
+  with AppArmor. The baseline run of step 3 shows it.
+- An IPv6 listener, and a `no-answer` result. Neither has been produced anywhere yet.
 - That the order `systemctl cat` prints is the order systemd applies in every case. The root
   test covers one drop-in, not every arrangement.
 - Which units on a real machine set neither variable. The two probe runs in steps 3 and 4
