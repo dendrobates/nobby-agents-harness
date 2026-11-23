@@ -102,13 +102,19 @@ Two things the template does in a way that is not the obvious one:
 
 - **The private item.** A template cannot read the name of the private item from the
   declaration. `nobby-service setup` writes a drop-in for the service with that one line.
-- **The socket folder.** It is not a folder systemd manages for the unit (`RuntimeDirectory=`).
-  Root makes it before the service starts, and the unit is given write access to that one path.
-  The first form of the template did use `RuntimeDirectory=`, and its first real start showed
-  two reasons not to. systemd sets the owner and mode of such a folder again each time it starts
-  a process of the unit, which undid the group root had just given it, so no agent could
-  connect. And systemd removes such a folder when the unit stops, while a running agent still
-  has it added back into its sandbox. Nothing removes the folder now until the machine restarts.
+- **The socket folder.** It is not a folder systemd manages for the unit (`RuntimeDirectory=`),
+  and the unit does not make it. `systemd-tmpfiles` makes it, at boot and when
+  `nobby-service setup` is run, from one line that `setup` writes in `/etc/tmpfiles.d`; the unit
+  is given write access to that one path. The package's own `tmpfiles.d` file makes the folder
+  above it. Two forms came before this one, and each failed on a real machine. The first used
+  `RuntimeDirectory=`. systemd sets the owner and mode of such a folder again each time it
+  starts a process of the unit, which undid the group it had been given, so no agent could
+  connect; and systemd removes such a folder when the unit stops, while a running agent still
+  has it added back into its sandbox. The second had the unit make the folder itself, in a line
+  run as root before the service. After a restart of the machine the folder was gone and that
+  line never ran: systemd builds the unit's view of the file system before it runs any line of
+  the unit, and that fails when a path the unit names is not there. Nothing removes the folder
+  now until the machine restarts, and then it is made again before any unit starts.
 
 ## How an agent calls a service
 
@@ -209,13 +215,15 @@ to copy.
     nobby-service check
 
 - `list` shows each declared service, whether it is running, and which agents it serves.
-- `setup`, run by root, checks the declaration, makes the service's user, writes the drop-in
-  that grants the private item, reloads systemd, and prints what is left for the owner: the
+- `setup`, run by root, checks the declaration, makes the service's user, writes the line that
+  makes its socket folder and has the folder made, writes the drop-in that grants the private
+  item, reloads systemd, and prints what is left for the owner: the
   private item to make, the agents to list, the line each listed agent's unit needs, and the
   command that starts the service. It starts and enables nothing. A package that ships a
   service runs it from its own install script.
 - `check` lists everything that is wrong: a declaration that does not read, a service with no
-  user, a private item that is not granted or does not exist, an agent listed without its unit
+  user, a service whose socket folder nothing makes at boot, a private item that is not granted
+  or does not exist, an agent listed without its unit
   line or the reverse, a unit that grants the folder with `--ro`, a unit that adds back another
   agent's socket folder, all of them, or any folder above them, a unit that runs as the agents'
   user without the sandbox, a private item that another unit or service also holds, and the
@@ -291,6 +299,11 @@ to copy.
 9. While a call that ran past its time limit is still running, every other call is answered
    `busy` and nothing is run. A service's functions never run two at a time.
 
+2026-11-23:
+
+10. A service's socket folder is made by `systemd-tmpfiles`, from a line `nobby-service setup`
+    writes, not by the service's unit. A service set up before this needs `setup` run once more.
+
 ## Build order
 
 Each step stops for review.
@@ -340,9 +353,10 @@ installed, 2026-11-16:
 
 ## Not verified
 
-- A machine restart: the socket folder is under `/run` and is gone until the service starts.
-  `--ro-try` covers that case and was seen to work with the folder absent, but no restart was
-  done.
+- A machine restart with the socket folder made by `systemd-tmpfiles`. The form before it
+  failed there: on 2026-11-23, on the first start after a restart, the unit could not start
+  because the folder was gone and the unit could not make it. `--ro-try` did its part: the
+  agent ran and was answered `unavailable`.
 - A real machine with Ubuntu 24.04.
 - A service that holds a real secret or performs an action. The example does neither.
 - More than one agent and more than one service on a real machine.

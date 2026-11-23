@@ -131,8 +131,9 @@ Your service runs nowhere until the owner of a machine does this:
 
     sudo nobby-service setup mail-send
 
-It makes the service's user, grants its unit the private item, and prints the rest: the private
-item to make, the agents to list in `services.conf`, the line each agent's unit needs, and
+It makes the service's user and its socket folder, grants its unit the private item, and prints
+the rest: the private item to make, the agents to list in `services.conf`, the line each agent's
+unit needs, and
 
     sudo systemctl enable --now nobby-service@mail-send.service
 
