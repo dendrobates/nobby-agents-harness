@@ -20,13 +20,23 @@
 #                                           namespace, and what a connection to it came to. One on
 #                                           the wildcard address is tried on each of the machine's
 #                                           own addresses. no-answer is nothing within a second, or
-#                                           the error named. "listen none" when there is none.
-#   abstract NAME                           each abstract Unix socket; "abstract none"
+#                                           the error named. "listen none" when the kernel's
+#                                           tables were read and hold no listener.
+#   listen not-measured TABLE               a table under /proc/net that could not be read: tcp,
+#                                           tcp6, or the one that lists the machine's addresses
+#                                           (fib_trie, if_inet6) when a listener on the wildcard
+#                                           address needed it. What it holds is not known, and
+#                                           "listen none" is then never printed.
+#   abstract NAME                           each abstract Unix socket; "abstract none" when the
+#                                           table was read and holds none; "abstract not-measured"
+#                                           when it could not be read
 #   state-folders N[: NAMES]                the folders directly under the state root that can be
 #                                           read. An agent that sees only its own shows its own.
 #   approval-requests N                     how many agents' approval request folders can be read
 # To find what a listener answers, the probe opens a connection and closes it. It sends nothing
 # and connects to no address but this machine's own.
+# $NOBBY_PROBE_NET, for the tests, names a folder to read in place of /proc/net. The probe then
+# prints NETWORK DATA SUBSTITUTED first, so such a run is never taken for a measurement.
 # Two sandboxes give an agent the same view when their probe output is the same.
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # Counted before anything else is started, so the probe's own helpers are not in the number.
@@ -80,30 +90,45 @@ for d in "${NOBBY_AGENTS_CODE:-/usr/share/nobby-agents}" "${lib:-nobby_harness}"
 done
 
 # Local listeners and abstract sockets, from what the kernel lists for this network namespace.
-# $NOBBY_PROBE_NET names a folder to read in place of /proc/net; it is for the tests.
+# $NOBBY_PROBE_NET names a folder to read in place of /proc/net; it is for the tests, and a run
+# that uses it says so.
+if [ -n "${NOBBY_PROBE_NET:-}" ]; then
+  echo "NETWORK DATA SUBSTITUTED: the listen and abstract lines are read from $NOBBY_PROBE_NET, not from the kernel"
+fi
 NET="${NOBBY_PROBE_NET:-/proc/net}" python3 -P - <<'PY' 2>/dev/null || { echo "listen not-measured"; echo "abstract not-measured"; }
 import errno, os, selectors, socket, time
 net = os.environ['NET']
 def lines(name):
+    """The lines of one table, or None when it could not be read: that is not the same as empty."""
     try:
         with open(os.path.join(net, name)) as f: return f.read().splitlines()
-    except OSError: return []
+    except OSError: return None
+def no_ipv6():
+    try: socket.socket(socket.AF_INET6).close(); return False
+    except OSError as e: return e.errno == errno.EAFNOSUPPORT
+table = {name: lines(name) for name in ('tcp', 'tcp6', 'unix', 'fib_trie', 'if_inet6')}
+# A kernel without IPv6 has no IPv6 tables. Their absence is then known to mean none.
+for name in ('tcp6', 'if_inet6'):
+    if table[name] is None and not os.path.lexists(os.path.join(net, name)) and no_ipv6(): table[name] = []
+unread = [name for name in ('tcp', 'tcp6') if table[name] is None]
 def v6(h):      # the kernel prints an IPv6 address as four words, each in this machine's byte order
     b = bytes.fromhex(h); return socket.inet_ntop(socket.AF_INET6, b''.join(b[i:i + 4][::-1] for i in range(0, 16, 4)))
 # This machine's own addresses: where a listener on the wildcard address answers.
 own4, own6, prev = [], {}, ''
-for l in lines('fib_trie'):
+for l in table['fib_trie'] or []:
     if '/32 host LOCAL' in l and prev.split(): own4.append(prev.split()[-1])
     prev = l
 own4 = sorted(set(own4)) or ['127.0.0.1']
-for l in lines('if_inet6'):
+for l in table['if_inet6'] or []:
     f = l.split()
     if len(f) >= 4: own6[socket.inet_ntop(socket.AF_INET6, bytes.fromhex(f[0]))] = int(f[1], 16) if f[3] == '20' else 0
 targets = {}    # (the address tried, the port) -> (family, what to connect to)
 def four(a, port): targets[(a, port)] = (socket.AF_INET, (a, port))
 def six(a, port): targets[(a, port)] = (socket.AF_INET6, (a, port, 0, own6.get(a, 0)))
+def needs(name):    # a listener on the wildcard address is tried on the addresses this table lists
+    if table[name] is None and name not in unread: unread.append(name)
 for name in ('tcp', 'tcp6'):
-    for l in lines(name):
+    for l in table[name] or []:
         f = l.split()
         if len(f) < 4 or f[3] != '0A': continue        # 0A is listening
         try:
@@ -111,8 +136,10 @@ for name in ('tcp', 'tcp6'):
             a = socket.inet_ntoa(bytes.fromhex(h)[::-1]) if name == 'tcp' else v6(h)
         except (ValueError, OSError): continue
         if a == '0.0.0.0':
+            needs('fib_trie')
             for o in own4: four(o, port)
         elif a == '::':                                # it may answer IPv4 as well: both are tried
+            needs('fib_trie'); needs('if_inet6')
             for o in sorted(own6) or ['::1']: six(o, port)
             for o in own4: targets.setdefault((o, port), (socket.AF_INET, (o, port)))
         elif a.startswith('::ffff:') and '.' in a: four(a[7:], port)
@@ -137,9 +164,15 @@ while waiting and time.monotonic() < end:
         s = k.fileobj; found[waiting.pop(s)] = word(s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR))
         sel.unregister(s); s.close()
 for s, key in waiting.items(): found[key] = 'no-answer'; s.close()
-out = [f'listen {a} {port} {found[(a, port)]}' for a, port in sorted(found)] or ['listen none']
-names = sorted({l.split(None, 7)[7] for l in lines('unix') if len(l.split(None, 7)) == 8 and l.split(None, 7)[7].startswith('@')})
-out += [f'abstract {n}' for n in names] or ['abstract none']
+# "none" is said only of a table that was read. One that was not is named, and what the others
+# hold is still reported.
+out = [f'listen {a} {port} {found[(a, port)]}' for a, port in sorted(found)]
+if not out and not unread: out = ['listen none']
+out += [f'listen not-measured {name}' for name in unread]
+if table['unix'] is None: out.append('abstract not-measured')
+else:
+    names = sorted({l.split(None, 7)[7] for l in table['unix'] if len(l.split(None, 7)) == 8 and l.split(None, 7)[7].startswith('@')})
+    out += [f'abstract {n}' for n in names] or ['abstract none']
 print('\n'.join(out))
 PY
 

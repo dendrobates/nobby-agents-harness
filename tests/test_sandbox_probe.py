@@ -6,8 +6,9 @@ The probe is run as it is, outside any sandbox, against folders made for the tes
 prove what the probe prints. They prove nothing about the sandbox. The listeners the probe
 connects to are ones a test opened on a loopback address, and what the kernel lists is a file
 the test wrote; one test reads the kernel's own list, and then the probe connects to whatever
-listens on this machine. No "no-answer" result is produced here: nothing offline drops a
-connection without answering. Nothing leaves this machine.
+listens on this machine. A table that cannot be read is a folder put where the file would be.
+No "no-answer" result is produced here: nothing offline drops a connection without answering.
+Nothing leaves this machine.
 Run: python3 tests/test_sandbox_probe.py
 """
 import glob, os, re, socket, stat, subprocess, tempfile, threading, unittest
@@ -16,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..'))
 PROBE = os.path.join(REPO, 'libexec', 'sandbox-probe')
 ROOT = os.geteuid() == 0
+TABLES = ('tcp', 'tcp6', 'unix', 'fib_trie', 'if_inet6')      # what the probe reads under /proc/net
 AS_ROOT = 'run as root: root can write everywhere, so read-only is not proven here'
 
 class Base(unittest.TestCase):
@@ -41,9 +43,14 @@ class Base(unittest.TestCase):
 
     def probe(self, **more):
         env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'NOBBY_AGENTS_STATE', 'NOBBY_AGENTS_ETC', 'CREDENTIALS_DIRECTORY')}
-        # An empty folder stands in for /proc/net, so no test but the one that says so connects
-        # to what happens to listen on this machine.
-        env.update({'HOME': self.home, 'NOBBY_AGENTS_CODE': self.code, 'PYTHONPATH': REPO, 'NOBBY_PROBE_NET': self.make('net'),
+        # A folder of empty tables stands in for /proc/net, so no test but the one that says so
+        # connects to what happens to listen on this machine. Empty and read is "none"; a table
+        # that is not there is "not-measured", so every table is made unless a test removed it.
+        net = os.path.join(self.tmp.name, 'net')
+        if not os.path.isdir(net):
+            os.mkdir(net)
+            for table in TABLES: self.put(net, table)
+        env.update({'HOME': self.home, 'NOBBY_AGENTS_CODE': self.code, 'PYTHONPATH': REPO, 'NOBBY_PROBE_NET': net,
                     'NOBBY_AGENTS_STATE': self.make('state'), 'NOBBY_HARNESS_APPROVALS': self.make('approvals'),
                     'XDG_RUNTIME_DIR': self.make('runtime')}, **more)
         env = {k: v for k, v in env.items() if v is not None}
@@ -154,11 +161,17 @@ def ipv6_here():
         s = socket.socket(socket.AF_INET6); s.bind(('::1', 0)); s.close(); return True
     except OSError: return False
 
-class Listeners(Base):
+class Net(Base):
+    """What the tests below share: tables a test writes, and listeners it opens."""
     HEAD = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
 
     def setUp(self):
         super().setUp(); self.net = self.make('net')
+        for table in TABLES: self.put(self.net, table)
+
+    def unreadable(self, table):
+        """A folder where the table would be: opening it fails, whoever runs the test."""
+        os.unlink(os.path.join(self.net, table)); os.mkdir(os.path.join(self.net, table))
 
     def listener(self, address='127.0.0.1', family=socket.AF_INET):
         s = socket.socket(family); s.bind((address, 0)); s.listen(4); self.addCleanup(s.close)
@@ -174,6 +187,7 @@ class Listeners(Base):
         self.put(self.net, 'fib_trie', 'Local:\n' + ''.join(f'           |-- {a}\n              /32 host LOCAL\n' for a in addresses)
                  + '           |-- 127.0.0.0\n              /8 host LOCAL\n           |-- 127.255.255.255\n              /32 link BROADCAST\n')
 
+class Listeners(Net):
     def test_with_nothing_listed_it_says_none(self):
         self.assertEqual(self.lines('listen'), ['listen none']); self.assertEqual(self.lines('abstract'), ['abstract none'])
 
@@ -244,6 +258,75 @@ class Listeners(Base):
         a = socket.socket(socket.AF_UNIX); a.bind('\0nobby-probe-test-' + str(os.getpid())); a.listen(1); self.addCleanup(a.close)
         out = self.probe(NOBBY_PROBE_NET=None)
         self.assertIn(f'listen 127.0.0.1 {port} reachable', out); self.assertIn(f'abstract @nobby-probe-test-{os.getpid()}', out)
+        self.assertEqual([l for l in out if 'SUBSTITUTED' in l], [], 'a run that reads the kernel does not say its data is substituted')
+
+class NotMeasured(Net):
+    """A table that could not be read is not an empty table: what it holds is not known."""
+    def test_tables_that_were_read_and_are_empty_are_none(self):
+        self.listed(); self.put(self.net, 'unix', 'Num       RefCount Protocol Flags    Type St Inode Path\n')
+        self.assertEqual(self.lines('listen'), ['listen none']); self.assertEqual(self.lines('abstract'), ['abstract none'])
+
+    def test_a_tcp_table_that_cannot_be_read_is_not_measured_and_none_is_not_said(self):
+        self.unreadable('tcp')
+        self.assertEqual(self.lines('listen'), ['listen not-measured tcp']); self.assertEqual(self.lines('abstract'), ['abstract none'])
+
+    def test_what_one_table_holds_is_still_reported_when_the_other_cannot_be_read(self):
+        _, port = self.listener(); self.listed(kernel_line('127.0.0.1', port)); self.unreadable('tcp6')
+        self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable', 'listen not-measured tcp6'])
+        self.unreadable('tcp'); os.rmdir(os.path.join(self.net, 'tcp6'))
+        self.listed(kernel_line('::ffff:127.0.0.1', port, six=True), name='tcp6')
+        self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable', 'listen not-measured tcp'])
+
+    def test_neither_tcp_table_can_be_read(self):
+        self.unreadable('tcp'); self.unreadable('tcp6')
+        self.assertEqual(self.lines('listen'), ['listen not-measured tcp', 'listen not-measured tcp6'])
+
+    def test_the_abstract_table_fails_on_its_own(self):
+        _, port = self.listener(); self.listed(kernel_line('127.0.0.1', port)); self.unreadable('unix')
+        self.assertEqual(self.lines('abstract'), ['abstract not-measured'])
+        self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable'])
+
+    def test_abstract_sockets_are_still_listed_when_a_tcp_table_cannot_be_read(self):
+        self.put(self.net, 'unix', '0000000000000000: 00000002 00000000 00010000 0001 01 100 @zebra\n'); self.unreadable('tcp')
+        self.assertEqual(self.lines('abstract'), ['abstract @zebra']); self.assertEqual(self.lines('listen'), ['listen not-measured tcp'])
+
+    def test_a_wildcard_listener_with_no_list_of_the_machines_addresses_is_tried_on_loopback_and_the_gap_is_said(self):
+        _, port = self.listener('0.0.0.0'); self.listed(kernel_line('0.0.0.0', port)); self.unreadable('fib_trie')
+        self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable', 'listen not-measured fib_trie'])
+
+    def test_the_list_of_addresses_is_not_missed_when_no_listener_needs_it(self):
+        _, port = self.listener(); self.listed(kernel_line('127.0.0.1', port)); self.unreadable('fib_trie'); self.unreadable('if_inet6')
+        self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable'])
+
+    def test_an_ipv6_wildcard_listener_with_no_list_of_ipv6_addresses(self):
+        self.listed(kernel_line('::', self.closed_port(), six=True), name='tcp6'); self.unreadable('if_inet6')
+        self.assertIn('listen not-measured if_inet6', self.lines('listen')); self.assertNotIn('listen none', self.lines('listen'))
+
+    def test_a_table_that_is_not_there_is_not_measured(self):
+        os.unlink(os.path.join(self.net, 'tcp')); os.unlink(os.path.join(self.net, 'unix'))
+        self.assertEqual(self.lines('listen'), ['listen not-measured tcp']); self.assertEqual(self.lines('abstract'), ['abstract not-measured'])
+
+    @unittest.skipUnless(ipv6_here(), 'no IPv6 on this machine: that a missing IPv6 table is not measured where IPv6 exists is not proven here')
+    def test_where_the_kernel_has_ipv6_a_missing_ipv6_table_is_not_measured(self):
+        os.unlink(os.path.join(self.net, 'tcp6'))
+        self.assertEqual(self.lines('listen'), ['listen not-measured tcp6'])
+
+    @unittest.skipIf(ipv6_here(), 'this machine has IPv6: that a kernel without it is known to have no IPv6 listener is not proven here')
+    def test_where_the_kernel_has_no_ipv6_a_missing_ipv6_table_means_none(self):
+        os.unlink(os.path.join(self.net, 'tcp6')); os.unlink(os.path.join(self.net, 'if_inet6'))
+        self.assertEqual(self.lines('listen'), ['listen none'])
+
+class Substituted(Net):
+    """A run on data a test supplied must never be taken for a measurement of the kernel."""
+    def test_a_run_on_substituted_data_says_so_once_before_what_it_reports_and_names_the_folder(self):
+        _, port = self.listener(); self.listed(kernel_line('127.0.0.1', port))
+        out = self.probe(); said = [l for l in out if l.startswith('NETWORK DATA SUBSTITUTED')]
+        self.assertEqual(said, [f'NETWORK DATA SUBSTITUTED: the listen and abstract lines are read from {self.net}, not from the kernel'])
+        self.assertLess(out.index(said[0]), out.index(f'listen 127.0.0.1 {port} reachable'))
+
+    def test_the_lines_it_printed_before_are_the_same_words(self):
+        _, port = self.listener(); self.listed(kernel_line('127.0.0.1', port))
+        self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable']); self.assertEqual(self.lines('abstract'), ['abstract none'])
 
 class Roots(Base):
     """docs/measured-baseline.md: the probe walks the roots the sandbox hides."""
