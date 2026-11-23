@@ -63,8 +63,8 @@ Requests are answered one at a time. A function that runs longer than the limit 
 other call is answered `busy` and nothing is run, so two calls never run together.
 
 Who can connect: a socket is made with mode 0660 in a folder with mode 0750, both owned by the
-service's user. The service never gives them to a group itself. Under its unit
-(nobby-service@.service) root prepares the service's socket folder before it starts, with the
+service's user. The service never gives them to a group itself. For its unit
+(nobby-service@.service) systemd-tmpfiles makes the service's socket folder, with the
 group nobby-callers and the set-group-id bit, so every folder and socket made inside belongs to
 that group, and its members, the agents' user, can connect. The service's own user is not a
 member, so a service cannot connect to another service's sockets. Each folder is made in one
