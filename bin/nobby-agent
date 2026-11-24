@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]
 # nobby-agent run NAME
-# nobby-agent see NAME
+# nobby-agent see NAME [--all]
 #
 # Make a new agent that already runs, run it again, and see what it can reach:
 #   sudo nobby-agent new digest

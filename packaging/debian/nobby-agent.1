@@ -14,6 +14,7 @@ nobby-agent \- make a new agent that already runs, run it, and see what it can r
 .br
 .B nobby-agent see
 .I NAME
+.RB [ \-\-all ]
 .SH DESCRIPTION
 .TP
 .BI new " NAME"
@@ -49,7 +50,11 @@ and then says its exit status and how long it took. It is
 .TP
 .BI see " NAME"
 Prints what the agent's sandbox lets it see and reach: the probe, started the
-way the unit starts the agent.
+way the unit starts the agent. The folders, the private items and the other
+lines are the probe's own. The local listeners and the abstract sockets, which
+a machine can have a hundred of, are counted on one line each.
+.B \-\-all
+prints every line.
 .PP
 Run all three as root. A starter is a folder holding one file, in
 .IR /usr/share/nobby-agents-harness/starters .

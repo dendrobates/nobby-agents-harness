@@ -1,3 +1,13 @@
+nobby-agents-harness (0.6.1-0ppa1) UNRELEASED; urgency=medium
+
+  * nobby-agent see counts the local listeners and the abstract sockets,
+    one line each, and prints the folders, the private items and every
+    other line of the probe as before. On a machine with many listeners
+    the lines about an agent's own grants were followed by a hundred
+    others. --all prints every line.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Tue, 24 Nov 2026 18:00:00 -0500
+
 nobby-agents-harness (0.6.0-0ppa1) resolute; urgency=medium
 
   * Model access (docs/model-access.md). A model service is one file in

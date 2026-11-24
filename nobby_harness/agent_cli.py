@@ -5,7 +5,7 @@ can reach (docs/new-agent.md).
 
     nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]    make an agent, and run it once
     nobby-agent run NAME                                  run it now, the way its unit does
-    nobby-agent see NAME                                  what its sandbox lets it see and reach
+    nobby-agent see NAME [--all]                          what its sandbox lets it see and reach
 
 new makes an agent's code, its unit, a timer that is not enabled, and its settings folder, and
 runs it once. The agent it makes works as it is: confined by the sandbox, recording telemetry,
@@ -15,6 +15,11 @@ already is replaced: a name that is taken is refused.
 
 run and see start the agent in a transient unit with the settings of its own, through
 nobby-run-agent: run starts its own command and shows its output, see starts the probe.
+
+see prints the probe's lines as they are, but for two kinds a machine can have a hundred of:
+the local listeners and the abstract sockets are counted, one line each. An agent can reach
+them all until the network is restricted, so the list says little about one agent's grants.
+--all prints every line.
 
 Run all three as root. Exit status: for new with a run, and for run and see, the agent's own;
 1 when something could not be made; 2 when the command line is wrong.
@@ -89,13 +94,33 @@ def _author():
     except (KeyError, ValueError): return None
     return (uid, gid) if uid and os.geteuid() == 0 else None
 
-def _run_agent(name, *command):
-    """Start the agent through nobby-run-agent, with its output here -> (exit status, seconds)."""
+def _run_agent(name, *command, capture=False):
+    """Start the agent through nobby-run-agent -> (exit status, seconds), with its output here;
+    or, with capture, (exit status, what it printed)."""
     tool = shutil.which('nobby-run-agent') or '/usr/bin/nobby-run-agent'
     start = time.time()
-    try: status = subprocess.run([tool, name] + (['--', *command] if command else [])).returncode
+    try: r = subprocess.run([tool, name] + (['--', *command] if command else []), stdout=subprocess.PIPE if capture else None, text=True)
     except OSError as e: raise Refused(f'nobby-run-agent could not be run ({e.strerror})') from None
-    return status, time.time() - start
+    return (r.returncode, r.stdout) if capture else (r.returncode, time.time() - start)
+
+def summary(text, name):
+    """The probe's output for a person: every line as it is, but the local listeners and the
+    abstract sockets counted, each kind on one line where its first line was. A line that says
+    there are none, or that a table was not measured, is kept."""
+    listeners, ports, sockets, out = {}, set(), 0, []
+    for line in text.splitlines():
+        w = line.split()
+        if len(w) >= 4 and w[0] == 'listen':            # listen ADDRESS PORT reachable|refused|no-answer [ERROR]
+            if not listeners: out.append(None)
+            listeners[w[3]] = listeners.get(w[3], 0) + 1; ports.add(w[2])
+        elif len(w) == 2 and w[0] == 'abstract' and w[1] not in ('none', 'not-measured'):
+            if not sockets: out.append(False)
+            sockets += 1
+        else: out.append(line)
+    counts = ', '.join(f'{n} {state}' for state, n in sorted(listeners.items(), key=lambda kv: (kv[0] != 'reachable', kv[0])))
+    more = f'nobby-agent see {name} --all lists them'
+    return '\n'.join(f'listen {counts}, on {len(ports)} ports of this machine; {more}' if line is None
+                     else f'abstract {sockets} sockets visible; {more}' if line is False else line for line in out) + ('\n' if out else '')
 
 def new(name, kind, asked, run, out):
     def say(text=''): print(text, file=out, flush=True)
@@ -153,9 +178,17 @@ def main(argv, out=None, err=None):
     if len(argv) < 2: return usage()
     cmd, rest = argv[0], argv[1:]
     try:
-        if cmd in ('run', 'see'):
+        if cmd == 'see':
+            whole = '--all' in rest
+            rest = [w for w in rest if w != '--all']
             if len(rest) != 1 or not NAME.match(rest[0]): return usage()
-            if cmd == 'see': return _run_agent(rest[0], os.path.join(LIBEXEC, 'sandbox-probe'))[0]
+            probe = os.path.join(LIBEXEC, 'sandbox-probe')
+            if whole: return _run_agent(rest[0], probe)[0]
+            status, text = _run_agent(rest[0], probe, capture=True)
+            out.write(summary(text, rest[0])); out.flush()
+            return status
+        if cmd == 'run':
+            if len(rest) != 1 or not NAME.match(rest[0]): return usage()
             status, seconds = _run_agent(rest[0])
             print(f'status {status}, {seconds:.1f} seconds', file=out)
             return status

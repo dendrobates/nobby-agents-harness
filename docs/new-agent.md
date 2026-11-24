@@ -58,7 +58,16 @@ digest`, which now runs the unit's own command when none is given.
 
     sudo nobby-agent see digest
 
-prints what the sandbox lets the agent see and reach: the probe, started the same way.
+prints what the sandbox lets the agent see and reach: the probe, started the same way. Every
+line is the probe's own, but for two kinds a machine can have a hundred of. The local listeners
+and the abstract sockets are counted, one line each:
+
+    listen 103 reachable, 4 no-answer, on 24 ports of this machine; nobby-agent see digest --all lists them
+    abstract 30 sockets visible; nobby-agent see digest --all lists them
+
+An agent reaches them all until the network is restricted, so the list says little about one
+agent's grants, and it buried the folders and grants that do. `--all` prints every line. Not
+yet released.
 
 ## What it does not do
 
@@ -93,8 +102,8 @@ showed the agent its settings folder and one model service's file read-only, its
 writable, no private item, no sign-in, its code read-only, and every local listener reachable,
 which is the open network `threat-model.md` describes.
 
-That run showed one thing to put right: `see` prints the probe whole, and on a machine with
-many listeners the folders and grants are followed by a hundred lines of them.
+That run showed one thing to put right, since done: `see` printed the probe whole, and on a
+machine with many listeners the folders and grants were followed by a hundred lines of them.
 
 Not verified:
 

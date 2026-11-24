@@ -143,7 +143,7 @@ class Refused(Base):
 
     def test_a_name_no_unit_could_have_and_a_wrong_command_line_are_2(self):
         for argv in (['new', 'Digest'], ['new', '../x'], ['new', '-x'], ['new'], ['new', 'a', 'b'], ['new', 'a', '--model'], ['run'],
-                     ['run', 'a', 'b'], ['see', '../x'], ['remove', 'a'], []):
+                     ['run', 'a', 'b'], ['run', 'a', '--all'], ['see', '../x'], ['see', '--all'], ['see', 'a', '--every'], ['remove', 'a'], []):
             self.assertEqual(self.agent(*argv)[0], 2, argv)
         self.assertEqual((os.listdir(self.units), os.listdir(self.code)), ([], []))
 
@@ -166,9 +166,39 @@ class RunAndSee(Base):
         status, out, _ = self.agent('run', 'digest')
         self.assertEqual((status, self.lines(self.ran)), (3, ['digest'])); self.assertRegex(out, r'^status 3, \d+\.\d seconds\n$')
 
+    PROBE = ['d r /etc/nobby-agents', 'd r /etc/nobby-agents/digest', 'd rw /var/lib/nobby-agents/digest', 'user nobby-agents groups nobby-agents',
+             'credentials', 'system-bus not reachable', 'code read-only /usr/local/share/nobby-agents',
+             'listen 127.0.0.1 22 reachable', 'listen 127.0.0.1 3389 no-answer', 'listen ::1 22 reachable', 'listen 127.0.0.1 8080 reachable',
+             'listen 127.0.0.1 81 refused', 'abstract @one', 'abstract @two', 'state-folders 1: digest', 'approval-requests 0']
+
+    def probe(self, lines, status=0):
+        body = ''.join(f'echo "{l}"\n' for l in lines)
+        self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\n{body}exit {status}\n')
+
     def test_see_starts_the_probe_the_way_the_unit_would_run_it(self):
+        self.probe(self.PROBE)
         status, _, _ = self.agent('see', 'digest')
         self.assertEqual((status, self.lines(self.ran)), (0, ['digest -- /usr/libexec/nobby-agents-harness/sandbox-probe']))
+
+    def test_see_prints_the_folders_and_grants_as_they_are_and_counts_the_listeners_and_sockets(self):
+        self.probe(self.PROBE)
+        _, out, _ = self.agent('see', 'digest')
+        self.assertEqual(out.splitlines(), self.PROBE[:7] + [
+            'listen 3 reachable, 1 no-answer, 1 refused, on 4 ports of this machine; nobby-agent see digest --all lists them',
+            'abstract 2 sockets visible; nobby-agent see digest --all lists them'] + self.PROBE[14:])
+
+    def test_see_keeps_a_line_that_says_there_are_none_or_that_a_table_was_not_measured_and_any_it_does_not_know(self):
+        lines = ['NETWORK DATA SUBSTITUTED: x', 'd r /run', 'listen none', 'listen not-measured tcp6', 'abstract not-measured', 'a new line']
+        self.probe(lines)
+        self.assertEqual(self.agent('see', 'digest')[1].splitlines(), lines)
+
+    def test_see_all_prints_every_line_and_the_status_is_the_probes_either_way(self):
+        self.probe(self.PROBE, status=4)
+        self.assertEqual(self.agent('see', 'digest')[0], 4)
+        env = dict(os.environ, PYTHONPATH=REPO)
+        r = subprocess.run([sys.executable, '-c', 'import sys; from nobby_harness import agent_cli; sys.exit(agent_cli.main(sys.argv[1:]))',
+                            'see', '--all', 'digest'], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout.splitlines()), (4, self.PROBE))
 
 class TheAgentItMakes(Base):
     """The starters, run here as plain programs: outside a sandbox and with no model service."""
