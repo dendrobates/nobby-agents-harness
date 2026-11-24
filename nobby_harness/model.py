@@ -25,18 +25,26 @@ model  the model asked when a call names none. The administrator's choice.
 [request]  settings sent with every request to this service, as written: whatever its model
        needs or the administrator wants. A whole number, a decimal number, true and false are
        sent as such, anything else as text.
-[env]  extra variables for an agent whose client reads the usual ones differently. Read here so
-       that a file is checked whole; used when a unit names the service to the sandbox.
+[headers]  headers sent with every request, as written, in place of the form's own of the same
+       name. {key} in a value stands for the key. For a service that wants another version of
+       its form, or reads the key from another header.
+[env]  extra variables for an agent whose client reads the usual ones differently. A name is
+       written in lower case and set in upper case. In a value, {url}, {key} and {model} stand
+       for the service's own. Set when a unit names the service to the sandbox.
 
 Nothing here knows a model: no name, no limit, no price.
 
 ask() sends instructions and text and returns text. Without `input` the first argument is the
 whole question. Which service: the one named, else $NOBBY_MODEL, else the only one there is.
 
-In an agent the unit grants two things: the folder of service files, read-only, and the key.
+In an agent the unit names the service to the sandbox and grants the key:
 
-    ExecStart=.../sandbox --ro /etc/nobby-agents/models ... -- COMMAND
+    ExecStart=.../sandbox --model hosted ... -- COMMAND
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
+
+The sandbox then adds that service's file back, so ask() finds it, and gives the agent's command
+the variables environment() below works out, so a client the agent already has finds the
+service too, with no change to the agent.
 
 At a terminal the key is read from the private items store, which only root can read.
 
@@ -50,7 +58,7 @@ import importlib, json, os, pkgutil, re, socket, time, urllib.error, urllib.requ
 from . import config, forms, otel, paths
 
 ACCEPTS = {'service': {'form': 'required', 'url': 'required', 'key': 'optional', 'model': 'optional'},
-           'request': {'*': 'optional'}, 'env': {'*': 'optional'}}
+           'request': {'*': 'optional'}, 'headers': {'*': 'optional'}, 'env': {'*': 'optional'}}
 FORM = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 DETAIL = 300        # the most characters of a service's own error message that are shown
 
@@ -79,7 +87,8 @@ def _value(text):
     return text
 
 def service(name):
-    """One service's file, checked -> {name, source, form, module, url, key, model, request, env}."""
+    """One service's file, checked -> {name, source, form, module, url, key, model, request,
+    headers, env}."""
     source = os.path.join(folder(), f'{name}.conf')
     if not config.NAME.match(name or '') or not os.path.isfile(source):
         there = names()
@@ -108,16 +117,20 @@ def service(name):
         if need not in request:
             raise Error('bad_settings', f'{source}: the form {s["form"]} takes no request without "{need}". Add it under [request].')
     return {'name': name, 'source': source, 'form': s['form'], 'module': module, 'url': s['url'], 'key': s.get('key') or None,
-            'model': s.get('model') or None, 'request': request, 'env': dict(sections.get('env', {}))}
+            'model': s.get('model') or None, 'request': request, 'headers': dict(sections.get('headers', {})),
+            'env': dict(sections.get('env', {}))}
 
-def key(svc):
-    """The service's key, or None when it has none. Read from this run's private items, else from
-    the private items store."""
+def key(svc, granted_only=False):
+    """The service's key, or None when it has none.
+
+    In a run that has private items (a unit's run), only from those: an item the unit did not
+    grant does not exist for the agent, whoever it runs as. Otherwise, at a terminal, from the
+    private items store, which only root can read. granted_only: never from the store."""
     item = svc['key']
     if not item: return None
     store = paths.etc('private', item)
     d = os.environ.get('CREDENTIALS_DIRECTORY')
-    for path in ([os.path.join(d, item)] if d else []) + [store]:
+    for path in ([os.path.join(d, item)] if d else [] if granted_only else [store]):
         try:
             with open(path) as f: value = f.read().strip()
         except OSError: continue
@@ -135,6 +148,62 @@ def chosen(name=None):
     if not there: raise Error('no_service', f'There is no model service. A service is a file {folder()}/<name>.conf.')
     raise Error('no_service', f'This call names no model service and there are {len(there)}: {", ".join(there)}. '
                               'Name one, or set NOBBY_MODEL in the unit.')
+
+VARIABLE = re.compile(r'[A-Z_][A-Z0-9_]*\Z')
+
+def environment(names, environ=None):
+    """What `sandbox --model NAME...` gives an agent's command -> ({variable: value}, [the
+    services' files]). Raises Error when a service is wrong or its key cannot be read.
+
+    Every service, under its own name: NOBBY_MODEL_<NAME>_URL, _FORM, _MODEL when the file has
+    one, _KEY when the service has one. <NAME> is the service's name in upper case, with _ for
+    anything that is not a letter or a digit.
+    The first service of each form also gives the two variables that form's official clients
+    read, its ENV: the address and the key. A service without a key gives the word "none" for
+    the key, because a client refuses to start without one. A variable the unit already set is
+    left as the unit set it.
+    Then what each file has under [env], which is the administrator's own word and wins.
+    NOBBY_MODEL is the first service named, unless the unit set it."""
+    environ = os.environ if environ is None else environ
+    out, files, forms_seen = {}, [], set()
+    for name in names:
+        svc = service(name)
+        secret = key(svc, granted_only=True)    # what the unit granted, and nothing the sandbox could read besides
+        prefix = 'NOBBY_MODEL_' + re.sub(r'[^A-Z0-9]', '_', name.upper())
+        if prefix + '_URL' in out:
+            raise Error('bad_settings', f'The model service "{name}" would have the same variables as another one named here.')
+        files.append(svc['source'])
+        out.update({prefix + '_URL': svc['url'], prefix + '_FORM': svc['form']})
+        if svc['model']: out[prefix + '_MODEL'] = svc['model']
+        if secret: out[prefix + '_KEY'] = secret
+        usual = getattr(svc['module'], 'ENV', {})
+        if svc['form'] not in forms_seen:
+            forms_seen.add(svc['form'])
+            for what, value in (('url', svc['url']), ('key', secret or 'none')):
+                if usual.get(what) and usual[what] not in environ: out[usual[what]] = value
+        for k, value in svc['env'].items():
+            variable = re.sub(r'[^A-Z0-9]', '_', k.upper())
+            if not VARIABLE.match(variable):
+                raise Error('bad_settings', f'{svc["source"]} [env]: "{k}" cannot be the name of a variable')
+            out[variable] = value.replace('{url}', svc['url']).replace('{key}', secret or '').replace('{model}', svc['model'] or '')
+    if names and 'NOBBY_MODEL' not in environ: out['NOBBY_MODEL'] = names[0]
+    return out, files
+
+def for_sandbox(names, out=None, err=None):
+    """environment() for libexec/sandbox, which is a shell script: each variable as
+    E<name>=<value> and each file as F<path>, every one ended by a zero byte, on standard output.
+    -> 0, or 3 with the reason on standard error; 3 so that the sandbox can tell it from Python
+    failing to start or to find this library. Values go by a pipe and never on a command line,
+    where another process could read a key."""
+    import sys
+    try: variables, files = environment(names)
+    except Error as e:
+        print(f'sandbox: --model: {e}', file=err or sys.stderr)
+        return 3
+    out = out or sys.stdout.buffer
+    for k, v in variables.items(): out.write(f'E{k}={v}'.encode() + b'\0')
+    for f in files: out.write(f'F{f}'.encode() + b'\0')
+    return 0
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect is refused: following one would send the key to an address the file does not name."""
@@ -157,21 +226,23 @@ def send(svc, address, body=None, timeout=300, secret=None):
     """One request to a service -> the reply, parsed. A GET when there is no body. Raises Error."""
     name = svc['name']
     secret = key(svc) if secret is None else secret
-    headers = dict(svc['module'].headers(secret))
+    headers = {k.lower(): v for k, v in svc['module'].headers(secret).items()}
+    headers.update({k.lower(): v.replace('{key}', secret or '') for k, v in svc['headers'].items()})
     data = None
     if body is not None:
-        data, headers['Content-Type'] = json.dumps(body).encode(), 'application/json'
+        data, headers['content-type'] = json.dumps(body).encode(), 'application/json'
     try:
         with _open(urllib.request.Request(address, data=data, headers=headers), timeout=timeout) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            raise Error('refused', f'The model service "{name}" refused the key ({e.code}). Check the private item "{svc["key"]}".'
-                        if svc['key'] else f'The model service "{name}" refused the request ({e.code}): it wants a key, and {svc["source"]} names none.')
-        if 300 <= e.code < 400:
-            raise Error('redirect', f'The model service "{name}" answered with a redirect ({e.code}), which is not followed. '
-                                    f'Check "url" in {svc["source"]}.')
-        raise Error(f'http_{e.code}', f'The model service "{name}" answered {e.code}.{_detail(e, secret)}')
+        with e:
+            if e.code in (401, 403):
+                raise Error('refused', f'The model service "{name}" refused the key ({e.code}). Check the private item "{svc["key"]}".'
+                            if svc['key'] else f'The model service "{name}" refused the request ({e.code}): it wants a key, and {svc["source"]} names none.')
+            if 300 <= e.code < 400:
+                raise Error('redirect', f'The model service "{name}" answered with a redirect ({e.code}), which is not followed. '
+                                        f'Check "url" in {svc["source"]}.')
+            raise Error(f'http_{e.code}', f'The model service "{name}" answered {e.code}.{_detail(e, secret)}')
     except Exception as e:
         reason = getattr(e, 'reason', e)
         if isinstance(reason, (TimeoutError, socket.timeout)):

@@ -19,7 +19,7 @@ uses those means and adds only what is specific to agents.
 | What an agent can see | bubblewrap, through `libexec/sandbox` |
 | Logs | journald |
 | Model calls, with usage logs and traces | `nobby_harness.claude_call`, `nobby_harness.local_call`, `nobby_harness.otel` |
-| A model reached with no address and no key in the agent's code | `nobby_harness.model`, `nobby-model`, one file per service in `/etc/nobby-agents/models`, one file per request form in `nobby_harness/forms/` |
+| A model reached with no address and no key in the agent's code, by the client the agent already has or by one line of the library | `sandbox --model`, `nobby_harness.model`, `nobby-model`, one file per service in `/etc/nobby-agents/models`, one file per request form in `nobby_harness/forms/` |
 | Alerts to the owner, on the channels the owner chooses | `libexec/notify.sh`, `nobby_harness.notify`, one file per channel in `nobby_harness/channels/` |
 | Settings files, one format and one loader | `nobby_harness.config` |
 | Where code, state and configuration live | `nobby_harness.paths` |
@@ -50,7 +50,7 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md` is decided, and the first of its three parts is built
+  decided and built; `docs/model-access.md` is decided, and the first two of its three parts are built
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

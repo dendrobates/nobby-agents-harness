@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Tests of model access (docs/model-access.md): the service files, the two request forms,
-model.ask and the command nobby-model.
+model.ask, the command nobby-model, and what `sandbox --model` gives an agent's command.
 
 The model services are stand-ins started here on 127.0.0.1, and the configuration root is a
 folder made here. Nothing leaves this machine, and nothing here shows that a real service takes
-these requests. Run: python3 tests/test_model.py
+these requests. The last group runs the real sandbox, with bwrap; where bwrap cannot run it is
+skipped and nothing about the sandbox is proven. Run: python3 tests/test_model.py
 """
 import http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 
@@ -16,6 +17,11 @@ sys.path.insert(0, REPO)
 from nobby_harness import forms, model, model_cli, otel
 
 COMMAND = os.path.join(REPO, 'bin', 'nobby-model')
+SANDBOX = os.path.join(REPO, 'libexec', 'sandbox')
+
+def bwrap_runs():
+    try: return subprocess.run(['/usr/bin/bwrap', '--ro-bind', '/', '/', 'true'], capture_output=True, timeout=30).returncode == 0
+    except OSError: return False
 KEY = 'sk-test-0123456789'
 OPENAI = {'model': 'served-name', 'choices': [{'message': {'role': 'assistant', 'content': 'four'}, 'finish_reason': 'stop'}],
           'usage': {'prompt_tokens': 11, 'completion_tokens': 2}}
@@ -107,8 +113,8 @@ class Ask(Base):
         s = self.anthropic()
         self.assertEqual(model.ask('Add these.', input=b'2 and 2'), 'four')
         r, = s.seen
-        self.assertEqual((r['path'], r['headers']['x-api-key'], r['headers']['anthropic-version']), ('/v1/messages', KEY, '2023-06-01'))
-        self.assertNotIn('authorization', r['headers'])
+        self.assertEqual((r['path'], r['headers']['authorization'], r['headers']['anthropic-version']), ('/v1/messages', f'Bearer {KEY}', '2026-10-21'))
+        self.assertNotIn('x-api-key', r['headers'])
         self.assertEqual(r['body'], {'model': 'some-model', 'max_tokens': 4096, 'system': 'Add these.',
                                      'messages': [{'role': 'user', 'content': '2 and 2'}]})
 
@@ -124,6 +130,12 @@ class Ask(Base):
         model.ask('hello')
         body = s.seen[0]['body']
         self.assertEqual((body['temperature'], body['max_completion_tokens'], body['stream'], body['reasoning_effort']), (0.2, 900, False, 'low'))
+
+    def test_what_the_file_has_under_headers_replaces_the_forms_own_and_may_carry_the_key(self):
+        s = self.anthropic(more='[request]\nmax_tokens = 9\n[headers]\nAnthropic-Version = 2023-06-01\nx-api-key = {key}\n'.lower())
+        model.ask('hello')
+        h = s.seen[0]['headers']
+        self.assertEqual((h['anthropic-version'], h['x-api-key'], h['content-type']), ('2023-06-01', KEY, 'application/json'))
 
     def test_a_call_that_names_a_model_asks_that_one_and_no_file_has_to_know_it(self):
         s = self.openai()
@@ -168,13 +180,19 @@ class TheKey(Base):
         self.assertIn(f'LoadCredential=model-other:{ETC}/private/model-other', m)
         self.assertEqual(s.seen, [])
 
-    def test_the_key_granted_to_this_run_is_used_before_the_store(self):
+    def test_in_a_units_run_the_key_is_the_one_the_unit_granted(self):
         s = self.openai()
         d = tempfile.mkdtemp(dir=ETC)
         with open(os.path.join(d, 'model-hosted'), 'w') as f: f.write('granted-key\n')
         os.environ['CREDENTIALS_DIRECTORY'] = d
         model.ask('hello')
         self.assertEqual(s.seen[0]['headers']['authorization'], 'Bearer granted-key')
+
+    def test_in_a_units_run_a_key_the_unit_did_not_grant_is_not_taken_from_the_store(self):
+        s = self.openai()
+        os.environ['CREDENTIALS_DIRECTORY'] = tempfile.mkdtemp(dir=ETC)
+        self.assertIn('LoadCredential=model-hosted:', self.fails('no_key', 'hello'))
+        self.assertEqual(s.seen, [])
 
     def test_an_empty_key_is_said_to_be_empty(self):
         self.openai(); self.write_item('model-hosted', '')
@@ -344,6 +362,143 @@ class TheCommand(Base):
         r = subprocess.run([COMMAND, 'ask', '--input', '-', 'Sum.'], input='2 and 2', env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, 'four\n', ''))
         self.assertEqual(s.seen[0]['body']['messages'][1], {'role': 'user', 'content': '2 and 2'})
+
+class WhatTheSandboxGives(Base):
+    """model.environment: the variables `sandbox --model` sets, worked out here with no sandbox."""
+    def files(self):
+        d = tempfile.mkdtemp(dir=ETC)
+        with open(os.path.join(d, 'model-hosted'), 'w') as f: f.write(KEY + '\n')
+        os.environ['CREDENTIALS_DIRECTORY'] = d
+        self.write('local', '[service]\nform = openai-chat\nurl = http://127.0.0.1:8080/v1\nmodel = small\n')
+        self.write('hosted', '[service]\nform = openai-chat\nurl = https://api.example.com/v1\nkey = model-hosted\nmodel = large\n')
+        self.write('other.one', '[service]\nform = anthropic-messages\nurl = https://other.example.com\nkey = model-hosted\n[request]\nmax_tokens = 9\n')
+
+    def test_every_service_gets_variables_under_its_own_name_and_a_key_only_when_it_has_one(self):
+        self.files()
+        e, files = model.environment(['local', 'hosted', 'other.one'], {})
+        self.assertEqual((e['NOBBY_MODEL_LOCAL_URL'], e['NOBBY_MODEL_LOCAL_FORM'], e['NOBBY_MODEL_LOCAL_MODEL']),
+                         ('http://127.0.0.1:8080/v1', 'openai-chat', 'small'))
+        self.assertNotIn('NOBBY_MODEL_LOCAL_KEY', e)
+        self.assertEqual((e['NOBBY_MODEL_HOSTED_KEY'], e['NOBBY_MODEL_OTHER_ONE_URL']), (KEY, 'https://other.example.com'))
+        self.assertNotIn('NOBBY_MODEL_OTHER_ONE_MODEL', e)
+        self.assertEqual(files, [os.path.join(ETC, 'models', n + '.conf') for n in ('local', 'hosted', 'other.one')])
+
+    def test_the_first_service_of_each_form_gets_the_variables_that_forms_clients_read(self):
+        self.files()
+        e, _ = model.environment(['hosted', 'local', 'other.one'], {})
+        self.assertEqual((e['OPENAI_BASE_URL'], e['OPENAI_API_KEY']), ('https://api.example.com/v1', KEY))
+        self.assertEqual((e['ANTHROPIC_BASE_URL'], e['ANTHROPIC_API_KEY'], e['NOBBY_MODEL']), ('https://other.example.com', KEY, 'hosted'))
+
+    def test_a_service_without_a_key_gives_the_word_none_because_a_client_will_not_start_without_one(self):
+        self.files()
+        e, _ = model.environment(['local'], {})
+        self.assertEqual((e['OPENAI_BASE_URL'], e['OPENAI_API_KEY']), ('http://127.0.0.1:8080/v1', 'none'))
+
+    def test_a_variable_the_unit_already_set_is_left_as_the_unit_set_it(self):
+        self.files()
+        e, _ = model.environment(['hosted'], {'OPENAI_BASE_URL': 'http://set-by-the-unit', 'NOBBY_MODEL': 'local'})
+        self.assertNotIn('OPENAI_BASE_URL', e); self.assertNotIn('NOBBY_MODEL', e)
+        self.assertEqual(e['OPENAI_API_KEY'], KEY)
+
+    def test_what_the_file_has_under_env_is_set_in_upper_case_with_the_services_own_values_filled_in(self):
+        self.files()
+        self.write('hosted', '[service]\nform = anthropic-messages\nurl = https://api.example.com\nkey = model-hosted\nmodel = large\n'
+                             '[request]\nmax_tokens = 9\n[env]\nanthropic_base_url = {url}/v1\nanthropic_auth_token = {key}\nmy-model = {model}\n')
+        e, _ = model.environment(['hosted'], {})
+        self.assertEqual((e['ANTHROPIC_BASE_URL'], e['ANTHROPIC_AUTH_TOKEN'], e['MY_MODEL']), ('https://api.example.com/v1', KEY, 'large'))
+
+    def test_a_key_is_only_ever_the_one_the_unit_granted_never_one_the_sandbox_could_read_from_the_store(self):
+        self.files(); os.environ.pop('CREDENTIALS_DIRECTORY')
+        with self.assertRaises(model.Error) as c: model.environment(['hosted'], {})
+        self.assertEqual(c.exception.type, 'no_key')
+
+    def test_a_wrong_file_a_missing_key_or_a_name_no_variable_can_have_gives_nothing(self):
+        self.files()
+        self.write('nokey', '[service]\nform = openai-chat\nurl = http://127.0.0.1:9\nkey = model-none\n')
+        self.write('badenv', '[service]\nform = openai-chat\nurl = http://127.0.0.1:9\n[env]\n9lives = x\n')
+        for names, type in ((['local', 'nowhere'], 'no_service'), (['nokey'], 'no_key'), (['badenv'], 'bad_settings'), (['local', 'local'], 'bad_settings')):
+            with self.assertRaises(model.Error) as c: model.environment(names, {})
+            self.assertEqual(c.exception.type, type, names)
+
+    def test_for_the_sandbox_they_go_out_ended_by_zero_bytes_and_a_failure_is_a_line_and_status_3(self):
+        self.files()
+        out, err = io.BytesIO(), io.StringIO()
+        self.assertEqual(model.for_sandbox(['local'], out, err), 0)
+        pieces = out.getvalue().split(b'\0')
+        self.assertIn(b'ENOBBY_MODEL_LOCAL_URL=http://127.0.0.1:8080/v1', pieces)
+        self.assertIn(('F' + os.path.join(ETC, 'models', 'local.conf')).encode(), pieces)
+        out = io.BytesIO()
+        self.assertEqual(model.for_sandbox(['nowhere'], out, err), 3)
+        self.assertEqual(out.getvalue(), b''); self.assertIn('sandbox: --model: No model service named "nowhere"', err.getvalue())
+
+@unittest.skipUnless(bwrap_runs() and os.path.exists('/usr/bin/python3'), 'bwrap cannot run here: nothing about sandbox --model is proven')
+class InTheSandbox(Base):
+    """The real sandbox, as a unit would run it: the configuration root named and so hidden, the
+    key granted as a private item of the run, and --model naming the service."""
+    INSIDE = ("import json, os, sys\n"
+              "from nobby_harness import model\n"
+              "etc = os.environ['NOBBY_AGENTS_ETC']\n"
+              "seen = {d: sorted(os.listdir(os.path.join(etc, d))) if os.path.isdir(os.path.join(etc, d)) else None for d in ('models', 'private')}\n"
+              "try: answer = model.ask('hello')\n"
+              "except model.Error as e: answer = 'ERROR ' + e.type\n"
+              "print(json.dumps({'env': {k: v for k, v in os.environ.items() if 'MODEL' in k or k.startswith('OPENAI')}, 'seen': seen, 'answer': answer}))\n")
+
+    def sandbox(self, *options, grant=True):
+        # Beside the configuration root, not in it: the sandbox hides that root and all it holds.
+        granted, runtime = tempfile.mkdtemp(prefix='nobby-model-granted-'), tempfile.mkdtemp(prefix='nobby-model-runtime-')
+        self.addCleanup(shutil.rmtree, granted, True); self.addCleanup(shutil.rmtree, runtime, True)
+        if grant:
+            with open(os.path.join(granted, 'model-hosted'), 'w') as f: f.write(KEY + '\n')
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('OPENAI', 'ANTHROPIC', 'NOBBY_MODEL'))}
+        env.update(PYTHONPATH=REPO, NOBBY_AGENTS_ETC=ETC, CREDENTIALS_DIRECTORY=granted, NOBBY_OTEL='off',
+                   XDG_RUNTIME_DIR=runtime)
+        return subprocess.run([SANDBOX, '--ro', REPO, *options, '--', '/usr/bin/python3', '-P', '-c', self.INSIDE],
+                              env=env, capture_output=True, text=True, timeout=120)
+
+    def test_model_gives_the_command_the_variables_and_that_services_file_and_nothing_else_of_the_root(self):
+        s = self.openai(); self.openai('another', key=None)
+        r = self.sandbox('--model', 'hosted')
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        got = json.loads(r.stdout)
+        self.assertEqual(got['seen'], {'models': ['hosted.conf'], 'private': None})
+        self.assertEqual(got['env'], {'NOBBY_MODEL': 'hosted', 'NOBBY_MODEL_HOSTED_URL': s.url + '/v1', 'NOBBY_MODEL_HOSTED_FORM': 'openai-chat',
+                                      'NOBBY_MODEL_HOSTED_MODEL': 'some-model', 'NOBBY_MODEL_HOSTED_KEY': KEY,
+                                      'OPENAI_BASE_URL': s.url + '/v1', 'OPENAI_API_KEY': KEY})
+
+    def test_model_ask_works_inside_with_nothing_else_added_back(self):
+        s = self.openai()
+        r = self.sandbox('--model', 'hosted')
+        self.assertEqual(json.loads(r.stdout)['answer'], 'four', r.stderr)
+        self.assertEqual(s.seen[0]['headers']['authorization'], f'Bearer {KEY}')
+
+    def test_without_model_the_agent_has_no_service_and_no_variables(self):
+        self.openai()
+        got = json.loads(self.sandbox().stdout)
+        self.assertEqual((got['env'], got['seen']['models'], got['answer']), ({}, None, 'ERROR no_service'))
+
+    def test_the_agent_does_not_start_when_the_service_is_not_there_or_its_key_was_not_granted(self):
+        self.openai()
+        r = self.sandbox('--model', 'nowhere')
+        self.assertEqual((r.returncode, r.stdout), (1, '')); self.assertIn('sandbox: --model: No model service named "nowhere"', r.stderr)
+        self.assertEqual(r.stderr.count('\n'), 1, r.stderr)        # the reason, and nothing from the shell
+        r = self.sandbox('--model', 'hosted', grant=False)
+        self.assertEqual((r.returncode, r.stdout), (1, '')); self.assertIn('LoadCredential=model-hosted:', r.stderr)
+        self.assertEqual(r.stderr.count('\n'), 1, r.stderr); self.assertNotIn(KEY, r.stderr)
+
+    def test_without_the_library_the_agent_does_not_start_and_is_told_what_is_missing(self):
+        self.openai()
+        env = {'PATH': os.environ['PATH'], 'NOBBY_AGENTS_ETC': ETC, 'PYTHONNOUSERSITE': '1'}
+        found = subprocess.run(['/usr/bin/python3', '-P', '-c', 'import nobby_harness'], env=env, capture_output=True)
+        if found.returncode == 0: self.skipTest('the library is installed on this machine, so its absence cannot be shown')
+        r = subprocess.run([SANDBOX, '--model', 'hosted', '--', '/bin/echo', 'started'], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (1, '')); self.assertIn('needs /usr/bin/python3 and the nobby_harness library', r.stderr)
+
+    def test_the_key_is_on_no_command_line(self):
+        self.openai()
+        inside = "import os\nfor p in os.listdir('/proc'):\n    if p.isdigit(): print(open(f'/proc/{p}/cmdline').read().replace(chr(0), ' '))\n"
+        self.INSIDE = inside
+        r = self.sandbox('--host-pids', '--model', 'hosted')
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn('bwrap', r.stdout); self.assertNotIn(KEY, r.stdout)
 
 if __name__ == '__main__':
     try: unittest.main()

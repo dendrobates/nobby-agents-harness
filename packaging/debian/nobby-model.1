@@ -65,7 +65,15 @@ A service's file:
 is the name of a private item, never the key, and is left out for a service
 that has none. What is under
 .B [request]
-is sent with every request, as written. The forms are
+is sent with every request, as written. Two more sections are optional:
+.B [headers]
+are sent in place of the form's own of the same name, for a service that wants
+another version of its form or reads the key from another header, and
+.B [env]
+sets extra variables for an agent whose client reads the usual ones
+differently. In both,
+.B {key}
+stands for the key. The forms are
 .B openai-chat
 and
 .BR anthropic-messages ;
@@ -73,16 +81,21 @@ the second takes no request without
 .BR max_tokens .
 The package names no model.
 .PP
-A key is a private item. In an agent the unit grants it and adds the folder of
-service files back, read-only:
+A key is a private item. In an agent the unit names the service to the sandbox
+and grants the key:
 .PP
 .nf
-    ExecStart=.../sandbox \-\-ro /etc/nobby-agents/models ... \-\- COMMAND
+    ExecStart=.../sandbox \-\-model hosted ... \-\- COMMAND
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
 .fi
 .PP
-At a terminal only root can read the store of private items, so a service with
-a key is asked as root.
+The sandbox adds that service's file back, and gives the command the variables
+the official clients of the service's form read (OPENAI_BASE_URL and
+OPENAI_API_KEY, or ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY), and
+NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL for each service. So an agent
+that has its own client needs no change. In a unit's run the key is the one the
+unit granted and no other. At a terminal only root can read the store of
+private items, so a service with a key is asked as root.
 .PP
 Each
 .B ask
@@ -92,7 +105,8 @@ went wrong. Neither the text nor the answer is recorded.
 .SH ENVIRONMENT
 .TP
 .B NOBBY_MODEL
-The service to ask when none is named. A unit sets it.
+The service to ask when none is named. The sandbox sets it to the first service
+the unit names, unless the unit set it.
 .TP
 .B NOBBY_AGENT
 The agent's name, sent with the telemetry record.

@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
-#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--hide PATH]... [--systemd] [--host-pids] -- COMMAND [ARGS...]
+#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
 # empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
@@ -18,6 +18,13 @@
 #                its path is missing, so that a mistyped grant is seen.
 #   --rw PATH    visible, writable
 #   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
+#   --model NAME a model service the agent may ask (docs/model-access.md). Its file,
+#                /etc/nobby-agents/models/NAME.conf, is added back read-only, that one file, and
+#                the command gets the variables a client reads to find the service: the usual
+#                ones of the service's form, and NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL.
+#                So an agent's own client works unchanged, and so do nobby_harness.model and
+#                nobby-model. The unit grants the service's key as a private item. The agent
+#                does not start when the service's file is wrong or its key was not granted.
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
 #   --host-pids  the agent sees every process on the machine, not only its own
@@ -45,6 +52,7 @@ R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # /run comes first: the runtime folder and the private items are usually inside it.
 hide=(/run /home /srv)
 pids=own
+models=()
 # The packaged roots are hidden always: a unit that names neither still runs closed.
 for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
   d=${d%/}
@@ -61,6 +69,7 @@ while [ $# -gt 0 ]; do
     --ro) a+=(--ro-bind "$2" "$2"); shift 2;;
     --ro-try) a+=(--ro-bind-try "$2" "$2"); shift 2;;
     --rw) a+=(--bind "$2" "$2"); shift 2;;
+    --model) models+=("$2"); shift 2;;
     --hide) # an empty, unreadable folder or file (mode 000) over the original
       if [ -d "$2" ]; then a+=(--perms 0000 --tmpfs "$2" --remount-ro "$2")
       else exec {fd}</dev/null; a+=(--perms 0000 --ro-bind-data "$fd" "$2"); fi; shift 2;;
@@ -71,6 +80,22 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ $# -gt 0 ] || { echo "sandbox: no command" >&2; exit 2; }
+if [ ${#models[@]} -gt 0 ]; then
+  # The library reads the services' files and the keys, so that there is one reader of settings.
+  # What it finds comes back on a pipe, each piece ended by a zero byte, and the last piece is
+  # its exit status. A key is exported here and is never on a command line.
+  mapfile -d '' -t got < <(/usr/bin/python3 -P -c 'import sys
+from nobby_harness import model
+sys.exit(model.for_sandbox(sys.argv[1:]))' "${models[@]}" && s=0 || s=$?; printf 'S%s\0' "$s")
+  if [ "${got[-1]}" != S0 ]; then
+    # 3: the library said what is wrong. Anything else: Python or the library is not there.
+    [ "${got[-1]}" = S3 ] || echo "sandbox: --model needs /usr/bin/python3 and the nobby_harness library" >&2
+    exit 1
+  fi
+  for g in "${got[@]}"; do
+    case "$g" in E*) export "${g#E}";; F*) a+=(--ro-bind "${g#F}" "${g#F}");; esac
+  done
+fi
 for d in "${hide[@]}"; do a+=(--remount-ro "$d"); done
 a+=(--unshare-ipc --unshare-uts --unshare-cgroup-try)
 if [ "$pids" = own ]; then a+=(--unshare-pid); fi

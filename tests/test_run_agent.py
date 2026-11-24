@@ -93,6 +93,12 @@ class TheUnitAlone(Base):
         self.assertEqual(words, [SANDBOX, '--ro', '/etc/nobby-agents/mail', '--rw', '/var/lib/nobby-agents/mail', '--',
                                  '/usr/bin/python3', 'triage.py', '--dry-run'])
 
+    def test_a_model_service_the_unit_names_to_the_sandbox_is_named_in_a_manual_run_too(self):
+        unit = UNIT.replace('    --ro /etc/nobby-agents/mail \\\n', '    --model hosted \\\n    --ro /etc/nobby-agents/mail \\\n')
+        self.assertIn('--model hosted', unit)
+        _, words = self.would_run(unit, '/bin/true')
+        self.assertEqual(words[:3], [SANDBOX, '--model', 'hosted'])
+
     def test_nothing_from_unit_or_install_is_passed(self):
         props, _ = self.would_run(UNIT)
         for p in props:

@@ -10,16 +10,24 @@
     max_tokens = 4096
 
 The url is the one the form's official clients take as their base: it has no /v1, and the form
-adds /v1/messages. The key is sent in the x-api-key header. The form takes no request without
-max_tokens, and the right number depends on the model, so the administrator writes it under
-[request]; nothing here supplies one.
+adds /v1/messages. The form takes no request without max_tokens, and the right number depends on
+the model, so the administrator writes it under [request]; nothing here supplies one.
+
+Every request carries a version of the form, and the key as a bearer token. Both are what the
+form's own documentation and its official clients gave on 2026-11-24. The version decides what
+a request may hold, so a service that wants another one, or a gateway that reads the key from
+the older x-api-key header, says so in its file:
+
+    [headers]
+    anthropic-version = 2023-06-01
+    x-api-key = {key}
 """
 ENV = {'url': 'ANTHROPIC_BASE_URL', 'key': 'ANTHROPIC_API_KEY'}
 REQUIRED = ('max_tokens',)
-VERSION = '2023-06-01'      # the form's own version header; every request must carry one
+VERSION = '2026-10-21'      # sent unless the service's file gives another under [headers]
 
 def headers(key):
-    return {'anthropic-version': VERSION, **({'x-api-key': key} if key else {})}
+    return {'anthropic-version': VERSION, **({'Authorization': f'Bearer {key}'} if key else {})}
 
 def ask(url, model, instructions, text, request):
     body = {**request, 'model': model, 'messages': [{'role': 'user', 'content': instructions if text is None else text}]}

@@ -1,8 +1,9 @@
 # Model access
 
-Decided by the maintainer 2026-11-24. Part 1 of three is built: service files, the two forms,
-`nobby-model list` and `ask`, and `model.ask`. The sandbox option and `nobby-model setup` are
-not. Each heading below says which part it belongs to.
+Decided by the maintainer 2026-11-24. Parts 1 and 2 of three are built: service files, the two
+forms, `nobby-model list` and `ask`, `model.ask`, and the sandbox option that lets an agent's
+own client work unchanged. `nobby-model setup` is not. Each heading below says which part it
+belongs to.
 
 How an agent reaches a model with no address and no key in its code, and how the person who runs
 the machine sets that up. Written as what each person types and what they get.
@@ -64,34 +65,57 @@ There are two forms, `openai-chat` and `anthropic-messages`, one file each in
 `nobby_harness/forms/`. A service that speaks neither needs a new file there, and no other
 change. `anthropic-messages` takes no request without `max_tokens`, and the right number depends
 on the model, so it is written under `[request]`; a file without it is refused before anything
-is sent. An optional `[env]` section sets extra variables for a client that reads the usual ones
-differently; it is read and checked now and used by part 2.
+is sent.
+
+Two optional sections, for a service or a client that differs from the usual:
+
+    [headers]
+    anthropic-version = 2023-06-01
+    x-api-key = {key}
+
+    [env]
+    anthropic_auth_token = {key}
+
+`[headers]` are sent with every request in place of the form's own of the same name. A form has
+a version, and the version decides what a request may hold: `anthropic-messages` sends the
+version that was current on 2026-11-24 and the key as a bearer token, which is what that form's
+documentation and official client gave on that day. A service that is to stay on another
+version, or a gateway that reads the key from the older header, says so here. `[env]` sets extra
+variables for an agent whose client reads the usual ones differently; a name is written in lower
+case and set in upper case. In both, `{key}` stands for the key, and in `[env]` `{url}` and
+`{model}` stand for the service's own.
 
 ## What an agent's unit says
 
-Today (part 1), for an agent that uses `model.ask` or `nobby-model ask`: the folder of service
-files added back read-only, and the key.
-
-    ExecStart=/usr/libexec/nobby-agents-harness/sandbox --ro /etc/nobby-agents/models ... -- COMMAND
-    LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
-    Environment=NOBBY_MODEL=hosted
-
-`NOBBY_MODEL` is needed only when there is more than one service and the agent names none.
-
-Not built (part 2), and what lets an agent's own client work unchanged:
+Built (part 2). Two lines: the service named to the sandbox, and its key granted.
 
     ExecStart=/usr/libexec/nobby-agents-harness/sandbox --model hosted ... -- COMMAND
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
 
-The sandbox then gives the agent's command the variables the official clients of that form
-already read: `OPENAI_BASE_URL` and `OPENAI_API_KEY`, or `ANTHROPIC_BASE_URL` and
-`ANTHROPIC_API_KEY`. `--model` may be given more than once. Every service also gets variables
-under its own name (`NOBBY_MODEL_HOSTED_URL`, `_KEY`, `_FORM`, `_MODEL`); the usual variables of
-a form go to the first service of that form. `nobby-run-agent` does the same for a manual run.
+The sandbox then does two things for the agent's command.
+
+It adds that service's file back read-only, that one file and nothing else of the configuration
+root, so `model.ask` and `nobby-model ask` find the service.
+
+It sets the variables the official clients of the service's form already read: `OPENAI_BASE_URL`
+and `OPENAI_API_KEY`, or `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`. So an agent that has its
+own client finds the service with no change to the agent. `--model` may be given more than once.
+Every service also gets variables under its own name (`NOBBY_MODEL_HOSTED_URL`, `_KEY`, `_FORM`,
+`_MODEL`); the usual variables of a form go to the first service of that form, and `NOBBY_MODEL`
+names the first service. A service without a key gives the word `none` for the usual key
+variable, because a client refuses to start without one. A variable the unit set itself is left
+as the unit set it. What the file has under `[env]` is set last.
+
+The key the agent gets is the one the unit granted, and only that: the sandbox never takes a key
+from the store, whoever the unit runs as. The agent does not start when the service's file is
+wrong or its key was not granted. The key is exported to the command and is on no command line.
+
+`nobby-run-agent` passes `--model` on like every other sandbox option, so a manual run is the
+same. A unit that does not name a service gets no file and no variable.
 
 ## What an author writes
 
-An agent that has its own client changes nothing (part 2, not built):
+An agent that has its own client changes nothing (part 2, built):
 
     from openai import OpenAI
     client = OpenAI()        # the address and the key come from the unit
@@ -118,8 +142,8 @@ does not name.
 
 ## What it does not do
 
-- An agent can read the key it is granted: the key is in its environment. Keeping keys away from
-  agents needs a gateway.
+- An agent can read the key it is granted: the key is in its environment, and in the environment
+  of every command the agent starts. Keeping keys away from agents needs a gateway.
 - A call an agent makes with its own client is not recorded by the harness.
 - No names of your own for models beyond each service's one `model`, no usage across agents, no
   fallback to another model, no budgets, no caching. Those are a gateway's work. One is to be
@@ -129,7 +153,7 @@ does not name.
 ## Built in three parts, each usable when it lands
 
 1. Service files, the two forms, `nobby-model list` and `ask`, `model.ask`. Built.
-2. `sandbox --model` and the same in `nobby-run-agent`.
+2. `sandbox --model` and the same in `nobby-run-agent`. Built.
 3. `nobby-model setup`.
 
 ## Proven, and not
@@ -145,17 +169,39 @@ printed a model's answer, with and without `--input -`; a model the server does 
 answered with the server's own words and status 1; and `model.ask` gave an answer from inside
 the sandbox, with only the folder of service files added back.
 
-That run also found a fault, now fixed: `ask` read standard input whenever it was not a
-terminal, and so waited for ever under a caller that left standard input open. It is read only
-with `--input -`.
+On the same machine, for part 2: the sandbox run with `--model` gave its command the variables
+and that service's file alone; a request made with only the usual variables was answered by the
+model server; and `nobby-model ask`, naming no service, was answered too. Run by systemd as a
+transient user unit with a `LoadCredential` line, the command had the key the unit granted and
+was answered; the same unit without that line did not start, and said which line it needs.
+
+Shown apart from that machine, for part 2: the official Python clients, `openai` 3.59.0 and
+`anthropic` 2.13.0, made with no arguments in an environment holding the variables
+`model.environment` works out, sent their requests to a stand-in at the address in the service's
+file, with the key from the private item. The same run showed what the `anthropic` client sends
+today, a bearer token and version 2026-10-21, which is what the form here now sends. An earlier
+draft of the form sent the older key header and version.
+
+Proven by the tests, with the real sandbox where bwrap runs: what `--model` sets and adds back,
+that nothing is given without it, that the agent does not start on a missing service or a key
+that was not granted, that a key is never taken from the store for it, and that the key is on no
+command line.
+
+The first run on that machine also found a fault, now fixed: `ask` read standard input whenever
+it was not a terminal, and so waited for ever under a caller that left standard input open. It
+is read only with `--input -`.
 
 Not verified:
 
 - A service with a key, on a real machine: every run with a key was against a stand-in.
-- `anthropic-messages` against any real service.
+- `anthropic-messages` against any real service. What it sends follows that form's documentation
+  and its official client as they were on 2026-11-24.
 - Either form against a hosted service. The example files for hosted services have not been
   tried.
-- That the official clients read those four variables is taken from their documentation on
-  2026-11-24. Nothing here has run against one.
+- A system unit with `--model`, and the installed package: the runs were a user unit and by
+  hand, from a checkout.
+- What the sandbox says when the library is not installed: the one test of it is skipped on a
+  machine that has the library.
+- Clients in other languages, and other versions of the two Python clients.
 - Whether a given local server gives a list of its models. Where a service gives none, `setup`
   asks for the model's id.

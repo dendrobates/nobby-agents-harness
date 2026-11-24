@@ -8,7 +8,8 @@ form is a new file in this folder and no other change. Each file has:
 
     ENV       {'url': NAME, 'key': NAME}: the variables the form's official clients read
     REQUIRED  the request settings the form itself cannot do without, as a tuple of names
-    headers(key) -> {header: value}             what carries the key, and what every request needs
+    headers(key) -> {header: value}             what carries the key, and what every request needs;
+                                                the service's file may replace any under [headers]
     ask(url, model, instructions, text, request) -> (address, body)
                                                 the plainest request: instructions and text in
     answer(reply) -> (text, usage)              the text out of a reply, and what the service

@@ -117,6 +117,16 @@ enforces no approval when it is called. It changes no other row. A service knows
 calling by which socket folder the request came on, and that separation is again the sandbox's,
 because agents share a user.
 
+## With model access
+
+Model access (`model-access.md`) changes no row. An agent that a unit grants a model service
+holds that service's key: it is in the agent's environment, and in the environment of every
+command the agent starts, and the agent can use it for anything the key allows. The key is the
+one the unit granted and no other, the agent sees that service's file and no other, and a key
+is on no command line. An agent that is not granted a service gets nothing. That one agent
+cannot read another's key rests on the sandbox, as for every private item. Keeping a key away
+from the agent that uses it needs a gateway that holds it, which is not built.
+
 ## Not verified
 
 - Everything in the table is from reading the code and the units. Nothing has been run beyond

@@ -1,6 +1,6 @@
 nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
 
-  * Model access, the first of three parts (docs/model-access.md). A model
+  * Model access, the first two of three parts (docs/model-access.md). A model
     service is one file the administrator writes in /etc/nobby-agents/models:
     an address, the form of request the service takes, the name of the
     private item that holds its key, and the model to ask when none is named.
@@ -15,6 +15,13 @@ nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
     holds the key. A redirect is not followed.
   * Two request forms, openai-chat and anthropic-messages, one file each in
     nobby_harness/forms. A new form is a new file.
+  * The sandbox has a new option, --model NAME. It adds that service's file
+    back and gives the agent's command the variables the official clients
+    of the service's form read, and NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and
+    _MODEL. An agent that has its own client needs no change. The unit
+    grants the service's key as a private item; the agent does not start
+    when the file is wrong or the key was not granted. nobby-run-agent
+    passes the option on.
   * Nothing changes for an agent that runs today: claude_call and local_call
     are as they were.
 
