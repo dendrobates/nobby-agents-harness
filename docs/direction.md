@@ -128,24 +128,48 @@ Still open inside the sandbox:
   likely needed.
 - The systemd version floor across Ubuntu 24.04 and 26.04.
 
-## Roadmap (orientation; build none of it unless the maintainer asks)
+## What the harness is for, and where each part stands
 
-Version numbers below are stages, not promises; the released version numbers have moved faster
-than this list.
+A simple, easy to use harness. Four things it has to give its user. Work is chosen by which of
+the four it moves, not by a stage number.
 
-- Packaging, the service user, a PPA. Done.
-- Shared services: configurable notifications, approvals, the approval service. Done.
-- Confinement baseline: empty `/run`, more namespaces, agents off the owner's model sign-in,
-  read-only code. Done in 0.3.0. The sandbox hides the owner's sign-in and the probe reports
-  sign-ins and writable code; moving a machine's agents onto the service user's sign-in is done
-  on that machine.
-- A contract for shared services, so that adding one is a declaration and a program
-  (`services.md`). The contract, the template unit, `nobby-service` and an example are built
-  and have run on one machine. The first real service, the notifier, is not built.
-- Telemetry events for approval requests and decisions; the oversight framework.
-- The manifest and unit generation; the CLI and the probe read the manifest.
-- Network default deny with per-agent grants.
-- A model broker and budgets.
-- Ready for a second author: example agents, docs, lint, a written threat model. The threat
-  model is written (`threat-model.md`).
-- 1.0: the manifest format frozen; tested on Ubuntu 24.04 and 26.04.
+### 1. Shared services an agent can rely on
+
+An agent asks for a service and never learns how it is delivered.
+
+Built and released:
+
+- Telemetry. One line in Python (`otel.step`, `otel.note`), one command for anything else
+  (`nobby-telemetry`). The harness records its own parts without being asked.
+- Model calls, through the library, with usage and one record per call. Two providers today.
+- Alerts to a person, on the channels that person chooses.
+- Approvals. An agent asks before an action with an effect outside itself.
+- Settings and private items, one format and one loader.
+- A contract for adding a service: a declaration and a program, no change to the harness.
+
+To build, in this order:
+
+- Model access for any model, local or remote, with no sign-in held by an agent.
+- A service that acts for an agent, such as sending a message, behind an approval.
+
+### 2. Knowing what an agent has done
+
+One run of an agent is one trace, and the same id finds the run's journal. Released in 0.5.1.
+Shown on one machine, run from a checkout as a user unit. Not shown: a system unit, a run
+through the sandbox, Ubuntu 24.04.
+
+### 3. An easy way to write a new agent
+
+Not built. The aim: one command gives an author a working agent that is confined, scheduled and
+already recording telemetry, and the author edits it from there. This is next.
+
+### 4. Putting the harness on an agent that already exists
+
+Not built. Nobify: a one-time tool that proposes the unit and its grants for an existing agent,
+from facts its user states, for that user to review. It generates nothing at run time. It
+follows part 3 and reuses what part 3 produces.
+
+### After these
+
+Network restrictions per agent. systemd's address filter is shown to work for loopback traffic
+on one machine; nothing uses it yet.
