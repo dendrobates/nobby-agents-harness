@@ -8,6 +8,13 @@ nobby-agents-harness (0.5.1-0ppa1) UNRELEASED; urgency=medium
   * sandbox-probe: a run on data supplied through NOBBY_PROBE_NET, which is
     for the tests, prints NETWORK DATA SUBSTITUTED first. A run that reads
     the kernel prints what it printed before.
+  * An agent records what it is doing in one line. In Python,
+    nobby_harness.otel has step() and note(). From a shell script or any
+    other language, the new command nobby-telemetry does the same, and
+    "nobby-telemetry step NAME -- COMMAND" records a command's run and its
+    exit status. One run of a unit is one trace: under systemd the trace id
+    is now the run's invocation id. The agent's name comes from NOBBY_AGENT
+    in its unit.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 23 Nov 2026 14:30:00 -0500
 

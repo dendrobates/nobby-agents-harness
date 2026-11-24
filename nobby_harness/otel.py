@@ -1,6 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""One span per agent model call, sent to the OpenTelemetry Collector on this machine.
+"""What an agent did, as spans sent to the OpenTelemetry Collector on this machine.
+
+An agent says what it is doing in one line, and writes no other telemetry code:
+
+    from nobby_harness import otel
+
+    with otel.step('triage', messages=14) as s:     # how long the work took, and whether it raised
+        ...
+        s.set(kept=3)
+    otel.note('skipped', reason='nothing-new')      # one moment
+
+A shell script, or an agent in any other language, uses the command nobby-telemetry for the same
+two things (telemetry_cli.py). Model calls made through the library record themselves:
 
 claude_call.run() and local_call.chat() call span() right after they log, so every Claude call
 and every local-model call is one span in the OTLP backend, with agent, model, tokens, duration
@@ -27,8 +39,21 @@ No free text is sent. A failed call carries a fixed class in error.type (timeout
 bad_output, exit_<code>, http_<status>, ...), taken from the record's `error_type`. The record's
 `error` text can hold a child process's output and stays in the local usage log.
 
-Environment: AGENT_TRACE_ID (32 hex) joins an existing trace instead of starting one;
-NOBBY_OTEL=off disables sending. NOBBY_OTEL_ENDPOINT, or the standard OTEL_EXPORTER_OTLP_*
+A step is a span named as the agent named it, under the step it is inside or else under the
+run's root span. A step that raises carries the exception's class name in error.type, never its
+message. The values an agent gives are sent as it gave them: what goes in them is the author's
+choice. Text longer than TEXT characters is cut. The harness's own attributes win over a value
+of the same name.
+
+One run of a unit is one trace, with nothing to set up: systemd gives every process of a run the
+same INVOCATION_ID, and that is the trace id. So a Python agent and every nobby-telemetry command
+in the same run land in one trace, and the trace id finds the run's journal
+(journalctl _SYSTEMD_INVOCATION_ID=<id>). Outside systemd each process starts a trace of its own.
+
+Environment: NOBBY_AGENT names the agent on every step and note; a unit sets it once.
+AGENT_TRACE_ID (32 hex) joins an existing trace and wins over INVOCATION_ID. AGENT_PARENT_SPAN
+(16 hex) is the span this process's spans belong under; `nobby-telemetry step` sets both for the
+command it runs. NOBBY_OTEL=off disables sending. NOBBY_OTEL_ENDPOINT, or the standard OTEL_EXPORTER_OTLP_*
 endpoint variables, say where spans go (see _endpoint); NOBBY_OTEL_SERVICE or OTEL_SERVICE_NAME
 names the service (default `agents`). NOBBY_OTEL_CONTENT and NOBBY_OTEL_BODIES set what a
 `claude -p` child may export (see _content); the default is structure only.
@@ -78,11 +103,21 @@ def _content():
     return (os.environ.get('NOBBY_OTEL_CONTENT') or 'none').strip().lower(), os.environ.get('NOBBY_OTEL_BODIES')
 
 
+TEXT = 256                         # the most characters of a name or of a text value that are sent
+
+def _hex(value, length):
+    """value when it is `length` hex digits and not all zero, else None."""
+    value = (value or '').strip().lower()
+    return value if len(value) == length and not value.strip('0123456789abcdef') and value.strip('0') else None
+
 _off = os.environ.get('NOBBY_OTEL') == 'off'
-_trace_id = os.environ.get('AGENT_TRACE_ID') or secrets.token_hex(16)
+# The run's trace: one the caller names, else the id systemd gave this run of the unit, else new.
+_trace_id = os.environ.get('AGENT_TRACE_ID') or _hex(os.environ.get('INVOCATION_ID'), 32) or secrets.token_hex(16)
+_parent = _hex(os.environ.get('AGENT_PARENT_SPAN'), 16)    # the span this process belongs under, if any
 _root_id = secrets.token_hex(8)
 _root_start = time.time_ns()
-_root = {'agent': None, 'calls': 0, 'errors': 0, 'registered': False}
+_root = {'agent': os.environ.get('NOBBY_AGENT') or None, 'calls': 0, 'steps': 0, 'errors': 0, 'registered': False}
+_open = []                         # the steps of this process that have not ended, innermost last
 
 
 def _attr(key, value):
@@ -115,18 +150,19 @@ def _send(spans):
 
 
 def _root_span():
-    """The run's root span, sent at exit. Only sent if at least one call span was sent."""
-    if not _root['calls']:
+    """The run's root span, sent at exit. Only sent if a call, a step or a note was sent."""
+    if not (_root['calls'] or _root['steps']):
         return
     ok = _root['errors'] == 0
     agent = _root['agent']
     attrs = {'agent': agent, 'gen_ai.agent.name': agent, 'calls': _root['calls'],
-             'errors': _root['errors'], 'outcome': 'ok' if ok else 'error', 'ok': ok,
+             'steps': _root['steps'], 'errors': _root['errors'], 'outcome': 'ok' if ok else 'error', 'ok': ok,
              'call': 'agent.run', 'gen_ai.operation.name': 'invoke_agent',
              'gen_ai.conversation.id': _trace_id,
              'error.type': None if ok else 'error'}
     _send([{
-        'traceId': _trace_id, 'spanId': _root_id, 'name': f'invoke_agent {agent}' if agent else 'invoke_agent',
+        'traceId': _trace_id, 'spanId': _root_id, **({'parentSpanId': _parent} if _parent else {}),
+        'name': f'invoke_agent {agent}' if agent else 'invoke_agent',
         'kind': KIND_INTERNAL,
         'startTimeUnixNano': str(_root_start), 'endTimeUnixNano': str(time.time_ns()),
         'attributes': [_attr(k, v) for k, v in attrs.items() if v is not None],
@@ -183,6 +219,87 @@ def child_env(agent, span_id):
     return env
 
 
+def trace_id():
+    """The trace every span of this run belongs to."""
+    return _trace_id
+
+
+def _counted():
+    """Have the run's root span sent when this process ends."""
+    if not _root['registered']:
+        atexit.register(_root_span)
+        _root['registered'] = True
+
+
+def _emit(kind, name, start_ns, end_ns, values, ok=True, error=None, span_id=None, parent=None, root=True):
+    """Send one step or note. Never raises.
+
+    kind    'step' or 'note'.         values  the author's own attributes.
+    error   a fixed word for what went wrong, when not ok.
+    root    True for a span of this process's own run: it goes under `parent`, or else under the
+            run's root span, which is then sent when the process ends. False for the command
+            nobby-telemetry, which is not the run: its span goes under `parent` when there is
+            one, and no root is sent for it."""
+    try:
+        name = str(name)[:TEXT] or kind
+        error = None if ok else (str(error)[:TEXT] if error else 'error')
+        attrs = {str(k)[:TEXT]: (v[:TEXT] if isinstance(v, str) else v) for k, v in (values or {}).items()}
+        attrs.update({'agent': _root['agent'], 'gen_ai.agent.name': _root['agent'], 'gen_ai.conversation.id': _trace_id,
+                      'call': kind, kind: name, 'ok': ok, 'outcome': 'ok' if ok else 'error', 'error.type': error})
+        if root:
+            parent = parent or _root_id
+            _root['steps'] += 1
+            _root['errors'] += 0 if ok else 1
+            _counted()
+        _send([{
+            'traceId': _trace_id, 'spanId': span_id or secrets.token_hex(8), **({'parentSpanId': parent} if parent else {}),
+            'name': name, 'kind': KIND_INTERNAL,
+            'startTimeUnixNano': str(start_ns), 'endTimeUnixNano': str(end_ns),
+            'attributes': [_attr(k, v) for k, v in attrs.items() if v is not None],
+            'status': {} if ok else {'code': STATUS_ERROR, 'message': error}}])
+    except Exception:
+        pass
+
+
+class _Step:
+    """One piece of an agent's work, from `with` to the end of its block."""
+    def __init__(self, name, values):
+        self.name, self.values, self.id, self.parent, self.start = name, dict(values), secrets.token_hex(8), None, None
+
+    def set(self, **values):
+        """Add values once they are known, for example a count the work produced."""
+        self.values.update(values)
+        return self
+
+    def __enter__(self):
+        self.parent = _open[-1].id if _open else None
+        self.start = time.time_ns()
+        _open.append(self)
+        return self
+
+    def __exit__(self, kind, exc, tb):
+        if self in _open:
+            del _open[_open.index(self):]       # and any step inside it that never ended
+        # Leaving through sys.exit() with no status, or 0, is not a failure.
+        ok = kind is None or (issubclass(kind, SystemExit) and not getattr(exc, 'code', None))
+        _emit('step', self.name, self.start or time.time_ns(), time.time_ns(), self.values, ok=ok,
+              error=None if ok else kind.__name__, span_id=self.id, parent=self.parent)
+        return False                            # an exception goes on to the agent as it was
+
+
+def step(name, /, **values):
+    """A piece of the agent's work: `with otel.step('triage', messages=14) as s:`. Records how long
+    the block took and whether it raised, with the values given here and any added with s.set().
+    Steps may be inside steps. Never raises and never keeps an exception from the agent."""
+    return _Step(name, values)
+
+
+def note(name, /, **values):
+    """One moment in the agent's work: `otel.note('skipped', reason='nothing-new')`. Never raises."""
+    now = time.time_ns()
+    _emit('note', name, now, now, values, parent=_open[-1].id if _open else None)
+
+
 def span(name, start_ns, end_ns, rec, provider, span_id=None):
     """Send one finished call span. rec is the usage-log record the caller just wrote
     (keys: agent, model, ok, error_type, input_tokens, output_tokens, ...). span_id: pass the id
@@ -221,11 +338,9 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
             _root['agent'] = rec.get('agent')
         _root['calls'] += 1
         _root['errors'] += 0 if ok else 1
-        if not _root['registered']:
-            atexit.register(_root_span)
-            _root['registered'] = True
+        _counted()
         _send([{
-            'traceId': _trace_id, 'spanId': span_id or secrets.token_hex(8), 'parentSpanId': _root_id,
+            'traceId': _trace_id, 'spanId': span_id or secrets.token_hex(8), 'parentSpanId': _open[-1].id if _open else _root_id,
             'name': name, 'kind': KIND_CLIENT,
             'startTimeUnixNano': str(start_ns), 'endTimeUnixNano': str(end_ns),
             'attributes': [_attr(k, v) for k, v in attrs.items() if v is not None],

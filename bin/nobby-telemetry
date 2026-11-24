@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# nobby-telemetry note NAME [KEY=VALUE...]
+# nobby-telemetry step NAME [KEY=VALUE...] -- COMMAND [ARGS...]
+#
+# An agent that is a shell script, or is written in any language, says what it is doing:
+#   nobby-telemetry note skipped reason=nothing-new
+#   nobby-telemetry step fetch -- curl -s "$url"
+# note records one moment. step runs the command, records how long it ran and its exit status,
+# and exits with that status. A Python agent uses nobby_harness.otel for the same two things.
+#
+# The agent holds no address and no key: where telemetry goes, and the agent's name
+# (NOBBY_AGENT), come from its unit's environment. One run of a unit is one trace.
+#
+# This file is only the entry point; the command line is nobby_harness/telemetry_cli.py.
+# -P: do not look for modules in the current directory.
+exec /usr/bin/python3 -P -c 'import sys
+from nobby_harness import telemetry_cli
+sys.exit(telemetry_cli.main(sys.argv[1:]))' "$@"
