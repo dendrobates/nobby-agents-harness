@@ -1,4 +1,4 @@
-nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.6.0-0ppa1) resolute; urgency=medium
 
   * Model access (docs/model-access.md). A model service is one file in
     /etc/nobby-agents/models, written by nobby-model setup or by hand:
@@ -36,7 +36,7 @@ nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
   * Nothing changes for an agent that runs today: claude_call and local_call
     are as they were.
 
- -- Rick Clark <dendrocloud@gmail.com>  Tue, 24 Nov 2026 14:45:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Tue, 24 Nov 2026 16:36:49 -0500
 
 nobby-agents-harness (0.5.1-0ppa1) resolute; urgency=medium
 
