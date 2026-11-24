@@ -4,8 +4,8 @@
 # private items store, the record of approval requests and decisions, the state of every shared
 # service, and the two roots if nothing else is left in them. The owner's rules,
 # /etc/nobby-agents/approvals.conf, and the owner's list of which agents each service serves,
-# /etc/nobby-agents/services.conf, are files the administrator made, not conffiles, so purge
-# leaves them.
+# /etc/nobby-agents/services.conf, and the model services in /etc/nobby-agents/models are files
+# the administrator made, not conffiles, so purge leaves them.
 # The service users (nobby-agents, nobby-approvals, and each shared service's own) and the groups
 # nobby-approvers and nobby-callers stay: Debian practice is never to remove a system user or
 # group, so that a reused id cannot inherit files.
@@ -19,6 +19,10 @@ if [ "$1" = "purge" ]; then
     fi
     rm -rf /var/lib/nobby-agents-harness
     rm -rf /etc/nobby-agents/private
+    # The model services are files the administrator made: the folder goes only when it is empty.
+    if [ -d /etc/nobby-agents/models ]; then
+        rmdir --ignore-fail-on-non-empty /etc/nobby-agents/models
+    fi
     if [ -d /etc/nobby-agents ]; then
         rmdir --ignore-fail-on-non-empty /etc/nobby-agents
     fi

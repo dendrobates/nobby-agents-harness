@@ -1,3 +1,24 @@
+nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
+
+  * Model access, the first of three parts (docs/model-access.md). A model
+    service is one file the administrator writes in /etc/nobby-agents/models:
+    an address, the form of request the service takes, the name of the
+    private item that holds its key, and the model to ask when none is named.
+    The package makes that folder. It names no model anywhere.
+  * New command nobby-model. "list" shows each service and whether it
+    answers. "ask" asks a model and prints its answer; with something on
+    standard input the argument is the instructions.
+  * nobby_harness.model: ask() takes instructions and text and returns text,
+    for an agent written in Python. Each call is one telemetry record. A
+    failure has a fixed type and a message that says what to do and never
+    holds the key. A redirect is not followed.
+  * Two request forms, openai-chat and anthropic-messages, one file each in
+    nobby_harness/forms. A new form is a new file.
+  * Nothing changes for an agent that runs today: claude_call and local_call
+    are as they were.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Tue, 24 Nov 2026 14:45:00 -0500
+
 nobby-agents-harness (0.5.1-0ppa1) resolute; urgency=medium
 
   * sandbox-probe: a table under /proc/net that could not be read is reported

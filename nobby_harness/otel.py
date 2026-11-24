@@ -14,8 +14,9 @@ An agent says what it is doing in one line, and writes no other telemetry code:
 A shell script, or an agent in any other language, uses the command nobby-telemetry for the same
 two things (telemetry_cli.py). Model calls made through the library record themselves:
 
-claude_call.run() and local_call.chat() call span() right after they log, so every Claude call
-and every local-model call is one span in the OTLP backend, with agent, model, tokens, duration
+claude_call.run() and local_call.chat() call span() right after they log, and model.ask() calls it
+for every call it makes, so every Claude call, every local-model call and every call to a model
+service is one span in the OTLP backend, with agent, model, tokens, duration
 and outcome. One trace per agent run: each scheduled
 run is one process, so the trace id is made once at import and shared by every span in the
 process, and a root span `agent.run` is sent when the process exits normally, so the trace has
@@ -332,7 +333,8 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
                  'cache_read_tokens': rec.get('cache_read_tokens'), 'cache_create_tokens': rec.get('cache_create_tokens'),
                  'gen_ai.usage.cache_read.input_tokens': rec.get('cache_read_tokens'),
                  'gen_ai.usage.cache_creation.input_tokens': rec.get('cache_create_tokens'),
-                 'cached_tokens': rec.get('cached_tokens'), 'cost_usd': rec.get('cost_usd'), 'turns': rec.get('turns')}
+                 'cached_tokens': rec.get('cached_tokens'), 'cost_usd': rec.get('cost_usd'), 'turns': rec.get('turns'),
+                 'service': rec.get('service'), 'form': rec.get('form')}     # model.ask: which model service, which form
         name = f'chat {req_model}' if req_model else 'chat'
         if _root['agent'] is None:
             _root['agent'] = rec.get('agent')

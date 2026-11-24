@@ -19,6 +19,7 @@ uses those means and adds only what is specific to agents.
 | What an agent can see | bubblewrap, through `libexec/sandbox` |
 | Logs | journald |
 | Model calls, with usage logs and traces | `nobby_harness.claude_call`, `nobby_harness.local_call`, `nobby_harness.otel` |
+| A model reached with no address and no key in the agent's code | `nobby_harness.model`, `nobby-model`, one file per service in `/etc/nobby-agents/models`, one file per request form in `nobby_harness/forms/` |
 | Alerts to the owner, on the channels the owner chooses | `libexec/notify.sh`, `nobby_harness.notify`, one file per channel in `nobby_harness/channels/` |
 | Settings files, one format and one loader | `nobby_harness.config` |
 | Where code, state and configuration live | `nobby_harness.paths` |
@@ -40,15 +41,16 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
   `run-service`
 - `units/` the harness's own units: the approval service, and one template for every shared
   service
-- `bin/` commands for a person: `nobby-run-agent`, `nobby-approve`, `nobby-service`
+- `bin/` commands for a person: `nobby-run-agent`, `nobby-approve`, `nobby-service`, `nobby-model`; and one for an
+  agent, `nobby-telemetry`
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
-  and digest pair
+  and digest pair; an example shared service; and example model services in `examples/models/`
 - `docs/` design notes; `docs/direction.md` is what the project is for and what is decided; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` and
   `docs/approval-service.md` are decided and being built; `docs/notifications.md` is the design of the alerts;
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built
+  decided and built; `docs/model-access.md` is decided, and the first of its three parts is built
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

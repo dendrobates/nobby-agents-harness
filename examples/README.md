@@ -7,6 +7,7 @@ before writing your own.
 |---|---|
 | `watcher/` | The smallest useful agent: a shell script, no model, one private item, a timer. Everything it may see is in its unit file. |
 | `gmail/` | Two agents that work together: a triage agent that calls a local model and Claude and holds a mail token, and a digest agent that reads only the first one's decision log. |
+| `models/` | Three model services to copy and edit: a model server on this machine and two hosted ones. See `docs/model-access.md`. |
 | `echo-service/` | A shared service: a declaration and a twenty-line program that runs outside the sandbox as its own user, and an agent that calls it. See `docs/writing-a-service.md`. |
 
 What every example has in common:

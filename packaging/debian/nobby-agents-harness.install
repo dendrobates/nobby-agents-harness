@@ -9,3 +9,4 @@ libexec/run-service usr/libexec/nobby-agents-harness/
 units/nobby-service@.service usr/lib/systemd/system/
 bin/nobby-service usr/bin/
 bin/nobby-telemetry usr/bin/
+bin/nobby-model usr/bin/

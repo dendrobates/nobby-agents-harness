@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# nobby-model list [--no-check]
+# nobby-model ask [SERVICE] [--model ID] TEXT
+#
+# See the model services the administrator set up, and ask one:
+#   nobby-model list
+#   nobby-model ask hosted "hello"
+#   nobby-model ask "Summarise this." < mail.txt
+# A service is a file in /etc/nobby-agents/models (docs/model-access.md). An agent written in
+# Python uses nobby_harness.model for the same thing.
+#
+# This file is only the entry point; the command line is nobby_harness/model_cli.py.
+# -P: do not look for modules in the current directory.
+exec /usr/bin/python3 -P -c 'import sys
+from nobby_harness import model_cli
+sys.exit(model_cli.main(sys.argv[1:]))' "$@"

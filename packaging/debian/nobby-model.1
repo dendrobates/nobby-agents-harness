@@ -1,0 +1,112 @@
+.TH NOBBY-MODEL 1 "November 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-model \- see the model services there are, and ask one
+.SH SYNOPSIS
+.B nobby-model list
+.RB [ \-\-no\-check ]
+.br
+.B nobby-model ask
+.RI [ SERVICE ]
+.RB [ \-\-model
+.IR ID ]
+.I TEXT
+.SH DESCRIPTION
+A model service is a file the administrator wrote,
+.IR /etc/nobby-agents/models/ NAME .conf :
+an address, the form of request the service takes, the name of the private
+item that holds its key, and the model to ask when none is named. An agent
+asks a service and holds no address and no key in its code.
+.B nobby-model
+shows the services and asks one, at a terminal or in an agent that is a shell
+script. An agent written in Python uses
+.B nobby_harness.model
+for the same thing.
+.TP
+.B list
+One line for each service: its name, its address, its form, whether it
+answers, and its model. "answers" means the address replied and did not refuse
+the key. No model is asked anything, so it does not show that a model answers.
+The other words are "refused the key", "no answer", "redirects", "key not
+readable" and "key is empty". A file that is wrong is shown with what is wrong
+in it.
+.B \-\-no\-check
+sends nothing.
+.TP
+.BI ask " TEXT"
+Asks a model and prints its answer. With something on standard input,
+.I TEXT
+is the instructions and the input is the text they apply to. Without
+.I SERVICE
+it asks the service
+.B NOBBY_MODEL
+names, or the only one there is.
+.BI \-\-model " ID"
+asks another model of the same service, by the id the service knows it under.
+.PP
+A service's file:
+.PP
+.nf
+    [service]
+    form = openai-chat
+    url = https://api.example.com/v1
+    key = model-hosted
+    model = some-model
+
+    [request]
+    max_tokens = 4096
+.fi
+.PP
+.B key
+is the name of a private item, never the key, and is left out for a service
+that has none. What is under
+.B [request]
+is sent with every request, as written. The forms are
+.B openai-chat
+and
+.BR anthropic-messages ;
+the second takes no request without
+.BR max_tokens .
+The package names no model.
+.PP
+A key is a private item. In an agent the unit grants it and adds the folder of
+service files back, read-only:
+.PP
+.nf
+    ExecStart=.../sandbox \-\-ro /etc/nobby-agents/models ... \-\- COMMAND
+    LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
+.fi
+.PP
+At a terminal only root can read the store of private items, so a service with
+a key is asked as root.
+.PP
+Each
+.B ask
+is one telemetry record: the service, the form, the model, the tokens the
+service reports, how long it took and, for a failure, a fixed word for what
+went wrong. Neither the text nor the answer is recorded.
+.SH ENVIRONMENT
+.TP
+.B NOBBY_MODEL
+The service to ask when none is named. A unit sets it.
+.TP
+.B NOBBY_AGENT
+The agent's name, sent with the telemetry record.
+.TP
+.B NOBBY_AGENTS_ETC
+The configuration root, when it is not
+.IR /etc/nobby-agents .
+.SH EXIT STATUS
+0. 1 when a service did not answer or its settings are wrong; the reason is on
+standard error and never holds a key. For
+.BR list ,
+1 when any service is not "answers". 2 when the command line is wrong.
+.SH EXAMPLES
+.nf
+sudo nobby-model list
+sudo nobby-model ask hosted "hello"
+nobby-model ask "Summarise this." < mail.txt
+.fi
+.SH SEE ALSO
+.BR nobby-telemetry (1),
+.BR nobby-run-agent (1),
+.BR systemd.exec (5)

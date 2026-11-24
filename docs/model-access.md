@@ -1,6 +1,8 @@
 # Model access
 
-Proposal. Not decided. Nothing in it is built.
+Decided by the maintainer 2026-11-24. Part 1 of three is built: service files, the two forms,
+`nobby-model list` and `ask`, and `model.ask`. The sandbox option and `nobby-model setup` are
+not. Each heading below says which part it belongs to.
 
 How an agent reaches a model with no address and no key in its code, and how the person who runs
 the machine sets that up. Written as what each person types and what they get.
@@ -10,6 +12,9 @@ calls a model, with the client it already uses or with one line of the library.
 
 ## What the administrator types
 
+Not built (part 3). Until it is, a service's file is written by hand; `examples/models/` has
+three to copy.
+
     sudo nobby-model setup
 
 It asks which service: a model server on this machine, a hosted one, or another address. It asks
@@ -18,10 +23,16 @@ the list the service itself gives. It stores the key as a private item, writes t
 file, sends one request and prints the answer. A model server already listening on this machine
 is offered first. At the end it prints the two lines an agent's unit needs.
 
-    nobby-model list
+Built (part 1):
+
+    sudo nobby-model list
 
     local    http://127.0.0.1:8080/v1      openai-chat   answers     some-local-model
     hosted   https://api.example.com/v1    openai-chat   no answer   some-model
+
+"answers" means the address replied and did not refuse the key. No model is asked anything. The
+other words are "refused the key", "no answer", "redirects", "key not readable" and "key is
+empty". `sudo` because a key is a private item, and only root reads the store.
 
     sudo nobby-model ask hosted "hello"
 
@@ -38,17 +49,36 @@ model released today is tried today.
     key = model-hosted
     model = some-model
 
+    [request]
+    max_tokens = 4096
+
 `key` is the name of a private item, never the key. A service without a key has no `key` line.
 `model` is the administrator's choice and is theirs to change. There is no list of models. The
 package names no model, limit or price anywhere, so nothing in it goes out of date when a
 provider ships a new one.
 
+What is under `[request]` is sent with every request to the service, as written: whatever its
+model needs or the administrator wants. The harness does not read it.
+
 There are two forms, `openai-chat` and `anthropic-messages`, one file each in
 `nobby_harness/forms/`. A service that speaks neither needs a new file there, and no other
-change. An optional `[env]` section sets extra variables for a client that reads the usual ones
-differently.
+change. `anthropic-messages` takes no request without `max_tokens`, and the right number depends
+on the model, so it is written under `[request]`; a file without it is refused before anything
+is sent. An optional `[env]` section sets extra variables for a client that reads the usual ones
+differently; it is read and checked now and used by part 2.
 
 ## What an agent's unit says
+
+Today (part 1), for an agent that uses `model.ask` or `nobby-model ask`: the folder of service
+files added back read-only, and the key.
+
+    ExecStart=/usr/libexec/nobby-agents-harness/sandbox --ro /etc/nobby-agents/models ... -- COMMAND
+    LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
+    Environment=NOBBY_MODEL=hosted
+
+`NOBBY_MODEL` is needed only when there is more than one service and the agent names none.
+
+Not built (part 2), and what lets an agent's own client work unchanged:
 
     ExecStart=/usr/libexec/nobby-agents-harness/sandbox --model hosted ... -- COMMAND
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
@@ -61,24 +91,29 @@ a form go to the first service of that form. `nobby-run-agent` does the same for
 
 ## What an author writes
 
-An agent that has its own client changes nothing:
+An agent that has its own client changes nothing (part 2, not built):
 
     from openai import OpenAI
     client = OpenAI()        # the address and the key come from the unit
 
-A new agent can use one line:
+A new agent can use one line (part 1, built):
 
     from nobby_harness import model
     text = model.ask('Summarise this.', input=mail)
     text = model.ask('Sort this.', input=mail, service='local', model='another-model')
 
-A shell script uses `nobby-model ask "Summarise this." < mail.txt`, which inside an agent reads
-the same variables.
+A shell script uses `nobby-model ask "Summarise this." < mail.txt`.
 
-`ask` sends instructions and text and returns text. Each call is one telemetry record under the
-step the agent is in: service, model, the tokens the service reports, how long, and why it
-failed. A failure is one of a fixed set (no such service, no answer, timeout, refused, bad
-reply), and its message says what to do. It never holds the key.
+`ask` sends instructions and text and returns text. Without `input` the first argument is the
+whole question. Each call is one telemetry record under the step the agent is in: service, form,
+model, the tokens the service reports, how long, and for a failure its type. Neither the text
+nor the answer is recorded.
+
+A failure raises `model.Error`. Its type is one of a fixed set: `no_service`, `bad_settings`,
+`no_model`, `no_key`, `no_answer`, `timeout`, `refused`, `redirect`, `http_<status>`,
+`bad_reply`. Its message says what to do, and carries the service's own words for an error, cut
+short. It never holds the key. A redirect is not followed, so a key goes to no address the file
+does not name.
 
 ## What it does not do
 
@@ -92,12 +127,28 @@ reply), and its message says what to do. It never holds the key.
 
 ## Built in three parts, each usable when it lands
 
-1. Service files, the two forms, `nobby-model list` and `ask`, `model.ask`.
+1. Service files, the two forms, `nobby-model list` and `ask`, `model.ask`. Built.
 2. `sandbox --model` and the same in `nobby-run-agent`.
 3. `nobby-model setup`.
 
-## Not verified
+## Proven, and not
 
+Proven for part 1, by `tests/test_model.py`, against stand-ins for a model service started by
+the tests on the machine's own address: what each form sends and reads, which service a call
+means, every failure type, that a key is in no message and no telemetry record, that a redirect
+is not followed, and that a new form is a new file.
+
+Shown on one machine, from a checkout, 2026-11-24: `nobby-model list` reported "answers" for a
+model server running there that speaks `openai-chat`. No model was asked: none was loaded, and
+asking would have loaded one.
+
+Not verified:
+
+- `ask` against any real service, on a machine or hosted, and so what a real reply looks like to
+  either form.
+- `model.ask` from inside the sandbox, with the folder of service files added back.
+- Either form against a hosted service. The example files for hosted services have not been
+  tried.
 - That the official clients read those four variables is taken from their documentation on
   2026-11-24. Nothing here has run against one.
 - Whether a given local server gives a list of its models. Where a service gives none, `setup`
