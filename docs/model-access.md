@@ -2,7 +2,7 @@
 
 Decided by the maintainer 2026-11-24. All three parts are built: service files, the two forms,
 `nobby-model list` and `ask`, and `model.ask`; the sandbox option that lets an agent's own
-client work unchanged; and `nobby-model setup`. Not released.
+client work unchanged; and `nobby-model setup`. In 0.6.0.
 
 How an agent reaches a model with no address and no key in its code, and how the person who runs
 the machine sets that up. Written as what each person types and what they get.
@@ -198,6 +198,13 @@ asked for again, that a key is stored with a mode only its owner reads and is ne
 ending early writes nothing, that an existing service is replaced only on a yes, and that a
 request which is declined is not sent.
 
+On the same machine, with the 0.6.0 packages installed, as root: `setup`, typed at a terminal,
+offered the model server found there first, wrote the service's file, and `list` showed it
+answering. An agent made by `nobby-agent new`, whose unit names that service to the sandbox, was
+run as a transient system unit with the unit's settings, as the service user, and printed the
+model's answer. The probe run the same way showed, of the configuration root, the agent's own
+settings folder and that one service's file, and no private item.
+
 Shown apart from that machine, for part 2: the official Python clients, `openai` 3.59.0 and
 `anthropic` 2.13.0, made with no arguments in an environment holding the variables
 `model.environment` works out, sent their requests to a stand-in at the address in the service's
@@ -221,12 +228,12 @@ Not verified:
   and its official client as they were on 2026-11-24.
 - Either form against a hosted service. The example files for hosted services have not been
   tried.
-- A system unit with `--model`, and the installed package: the runs were a user unit and by
-  hand, from a checkout.
+- A unit with `--model` started by systemd itself, by `systemctl start` or a timer: the run as a
+  system unit was a transient one, made by `nobby-run-agent` from the unit's settings.
 - What the sandbox says when the library is not installed: the one test of it is skipped on a
   machine that has the library.
 - Clients in other languages, and other versions of the two Python clients.
-- `setup` with a real key, against a hosted service, and typed at a real terminal, where the key
-  is not shown as it is typed: the tests give its answers on a pipe.
+- `setup` with a real key or against a hosted service, and so that a key is not shown as it is
+  typed: the service set up at a terminal had no key.
 - Which ports model servers other than the one tried listen on. `setup` looks at four, and a
   server on another is reached through "another address".

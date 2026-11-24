@@ -29,11 +29,15 @@ uses those means and adds only what is specific to agents.
 
 ## Status
 
-Early. Version 0.1.0 is what runs its author's own agents: the library, the sandbox, the probe
-and `nobby-run-agent`, packaged for Ubuntu. Ubuntu comes first; nothing in the code is meant to
-be specific to it, and ports are welcome. Agents are still described by hand-written unit
-files. A web dashboard that came with the original code knew its author's agents by name; it
-was taken out on 2026-11-11 and would return as an add-on that agents describe themselves to.
+Early. It runs its author's own agents, and is packaged for Ubuntu and released through a PPA
+(`packaging/README.md`). `sudo nobby-agent new NAME` makes an agent that already runs, confined
+and recording what it does; `sudo nobby-model setup` sets up the model it asks. An agent's unit
+is a plain systemd unit file, written by `nobby-agent new` or by hand. Ubuntu comes first;
+nothing in the code is meant to be specific to it, and ports are welcome. What each part is for
+and where it stands is in `docs/direction.md`; what the sandbox does and does not prevent is in
+`docs/threat-model.md`. A web dashboard that came with the original code knew its author's
+agents by name; it was taken out on 2026-11-11 and would return as an add-on that agents
+describe themselves to.
 
 ## Layout
 
@@ -52,7 +56,7 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md` and `docs/new-agent.md` are decided and built, not released
+  decided and built; `docs/model-access.md` and `docs/new-agent.md` are decided and built, in 0.6.0
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

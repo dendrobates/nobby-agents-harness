@@ -1,6 +1,6 @@
 # A new agent that already runs
 
-Decided by the maintainer 2026-11-24. Built, not released.
+Decided by the maintainer 2026-11-24. Built, in 0.6.0.
 
 The slow part of writing an agent was never its own code. It was the unit: the user, the
 sandbox grants, the private items, the limits, the timer; then putting the code where the unit
@@ -86,9 +86,19 @@ Shown on one machine from a checkout, 2026-11-24, in folders made for the run an
 accepted the unit and the timer; and each starter, run by hand in the real sandbox with the
 grants its unit gives it, printed its line and the answer of a model server on that machine.
 
+Shown on the same machine with the 0.6.0 packages installed, as root through sudo: `new` made
+an agent and ran it once, and it printed its line and a model's answer. Its code belonged to the
+person who ran the command, who changed it without root, and `run` showed the change. `see`
+showed the agent its settings folder and one model service's file read-only, its state folder
+writable, no private item, no sign-in, its code read-only, and every local listener reachable,
+which is the open network `threat-model.md` describes.
+
+That run showed one thing to put right: `see` prints the probe whole, and on a machine with
+many listeners the folders and grants are followed by a hundred lines of them.
+
 Not verified:
 
-- `new`, `run` and `see` as root on a real machine, with the package installed: nothing here ran
-  as root or wrote under `/etc`.
-- That the code is the author's to edit after `sudo`: the tests do not run as root.
-- The timer.
+- The unit started by systemd itself, by `systemctl start` or by its timer: every run was a
+  transient unit made from the unit's settings.
+- `--shell` as root with the package installed.
+- An agent whose model service has a key.

@@ -144,7 +144,7 @@ Built and released:
 To build, in this order:
 
 - Model access for any model, local or remote, with no address and no key in an agent's code
-  (`model-access.md`). Built, not released: `nobby-model setup`, `list` and `ask`, `model.ask`,
+  (`model-access.md`). Built, in 0.6.0: `nobby-model setup`, `list` and `ask`, `model.ask`,
   and `sandbox --model`, which lets an agent's own client work unchanged. Keeping keys away from
   agents altogether needs a gateway, which is adopted later and not written here.
 - A service that acts for an agent, such as sending a message, behind an approval.
@@ -157,7 +157,7 @@ through the sandbox, Ubuntu 24.04.
 
 ### 3. An easy way to write a new agent
 
-Built, not released (`new-agent.md`). `nobby-agent new NAME` makes an agent that already runs:
+Built, in 0.6.0 (`new-agent.md`). `nobby-agent new NAME` makes an agent that already runs:
 confined, with a timer, recording telemetry, and asking a model when a model service is set up.
 Its author edits a running thing. `nobby-agent run` runs it again with its output on the
 terminal, and `nobby-agent see` prints what its sandbox lets it reach.
