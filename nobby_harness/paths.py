@@ -14,6 +14,7 @@ checkout, set the variables.
   NOBBY_HARNESS_CHANNELS  /usr/local/lib/nobby-agents-harness/channels   notification channels the owner added
   NOBBY_HARNESS_APPROVALS /var/lib/nobby-agents-harness/approvals        approval requests and decisions
   NOBBY_HARNESS_APPROVAL_SERVICE /var/lib/nobby-agents-harness/approval-service   what the approval service showed where
+  NOBBY_HARNESS_MODELS    /usr/share/nobby-agents-harness/models     templates `nobby-model setup` offers (read in model.py)
 
 A path under a root is the same wherever the root is: state('mail/state') is
 /var/lib/nobby-agents/mail/state unless NOBBY_AGENTS_STATE says otherwise.

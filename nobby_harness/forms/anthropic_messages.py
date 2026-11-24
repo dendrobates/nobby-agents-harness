@@ -46,3 +46,6 @@ def answer(reply):
 
 def check(url):
     return url.rstrip('/') + '/v1/models'
+
+def models(reply):
+    return [m['id'] for m in reply['data'] if isinstance(m, dict) and isinstance(m.get('id'), str)]

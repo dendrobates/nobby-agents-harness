@@ -144,10 +144,9 @@ Built and released:
 To build, in this order:
 
 - Model access for any model, local or remote, with no address and no key in an agent's code
-  (`model-access.md`). Two of three parts are built: service files, `nobby-model list` and
-  `ask`, `model.ask`, and `sandbox --model`, which lets an agent's own client work unchanged.
-  Keeping keys away from agents altogether needs a gateway, which is
-  adopted later and not written here.
+  (`model-access.md`). Built, not released: `nobby-model setup`, `list` and `ask`, `model.ask`,
+  and `sandbox --model`, which lets an agent's own client work unchanged. Keeping keys away from
+  agents altogether needs a gateway, which is adopted later and not written here.
 - A service that acts for an agent, such as sending a message, behind an approval.
 
 ### 2. Knowing what an agent has done

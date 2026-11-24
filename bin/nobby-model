@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
+# nobby-model setup
 # nobby-model list [--no-check]
 # nobby-model ask [SERVICE] [--model ID] [--input FILE] TEXT
 #
-# See the model services the administrator set up, and ask one:
+# Set up a model service, see the ones there are, and ask one:
+#   sudo nobby-model setup
 #   nobby-model list
 #   nobby-model ask hosted "hello"
 #   nobby-model ask --input mail.txt "Summarise this."

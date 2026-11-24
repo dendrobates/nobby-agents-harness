@@ -1,9 +1,8 @@
 # Model access
 
-Decided by the maintainer 2026-11-24. Parts 1 and 2 of three are built: service files, the two
-forms, `nobby-model list` and `ask`, `model.ask`, and the sandbox option that lets an agent's
-own client work unchanged. `nobby-model setup` is not. Each heading below says which part it
-belongs to.
+Decided by the maintainer 2026-11-24. All three parts are built: service files, the two forms,
+`nobby-model list` and `ask`, and `model.ask`; the sandbox option that lets an agent's own
+client work unchanged; and `nobby-model setup`. Not released.
 
 How an agent reaches a model with no address and no key in its code, and how the person who runs
 the machine sets that up. Written as what each person types and what they get.
@@ -13,18 +12,32 @@ calls a model, with the client it already uses or with one line of the library.
 
 ## What the administrator types
 
-Not built (part 3). Until it is, a service's file is written by hand; `examples/models/` has
-three to copy.
-
     sudo nobby-model setup
 
-It asks which service: a model server on this machine, a hosted one, or another address. It asks
-for the key if the service has one, and which model to use when an agent names none, chosen from
-the list the service itself gives. It stores the key as a private item, writes the service's
-file, sends one request and prints the answer. A model server already listening on this machine
-is offered first. At the end it prints the two lines an agent's unit needs.
+    Which model service?
+      1  the model server found on this machine at http://127.0.0.1:8080/v1
+      2  anthropic: Anthropic's API
+      3  openai: OpenAI's API
+      4  another address
+    Choice [1]:
 
-Built (part 1):
+It asks which service, a name for it, its address, its key if it has one, and which model to ask
+when an agent names none, chosen from the list the service itself gives. A model server found
+listening on this machine is offered first, so that pressing Enter sets it up. A key is tried at
+once and asked for again when the service refuses it. Then it stores the key as a private item
+only root can read, writes the service's file, sends one short request if allowed to, prints the
+answer, and prints the two lines an agent's unit needs.
+
+Nothing is written until every question about the service is answered. A service there is
+already is replaced only on a yes. A request that fails leaves the service set up and says how
+to try again.
+
+The choices after the first are templates: one file each, in the format of a service's file, in
+`/usr/share/nobby-agents-harness/models`. The package ships three, the ones in
+`examples/models/`. A template for another service is a new file there. A file written by hand
+in `/etc/nobby-agents/models` does all that `setup` does.
+
+Then:
 
     sudo nobby-model list
 
@@ -87,7 +100,7 @@ case and set in upper case. In both, `{key}` stands for the key, and in `[env]` 
 
 ## What an agent's unit says
 
-Built (part 2). Two lines: the service named to the sandbox, and its key granted.
+Two lines: the service named to the sandbox, and its key granted.
 
     ExecStart=/usr/libexec/nobby-agents-harness/sandbox --model hosted ... -- COMMAND
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
@@ -115,12 +128,12 @@ same. A unit that does not name a service gets no file and no variable.
 
 ## What an author writes
 
-An agent that has its own client changes nothing (part 2, built):
+An agent that has its own client changes nothing:
 
     from openai import OpenAI
     client = OpenAI()        # the address and the key come from the unit
 
-A new agent can use one line (part 1, built):
+A new agent can use one line:
 
     from nobby_harness import model
     text = model.ask('Summarise this.', input=mail)
@@ -154,7 +167,7 @@ does not name.
 
 1. Service files, the two forms, `nobby-model list` and `ask`, `model.ask`. Built.
 2. `sandbox --model` and the same in `nobby-run-agent`. Built.
-3. `nobby-model setup`.
+3. `nobby-model setup`. Built.
 
 ## Proven, and not
 
@@ -174,6 +187,16 @@ and that service's file alone; a request made with only the usual variables was 
 model server; and `nobby-model ask`, naming no service, was answered too. Run by systemd as a
 transient user unit with a `LoadCredential` line, the command had the key the unit granted and
 was answered; the same unit without that line did not start, and said which line it needs.
+
+On the same machine, for part 3: `setup`, given Enter at every question but the model, found
+the model server, listed the models it offers, wrote the file, sent one request and printed the
+model's answer; `list` then showed the service answering. Its answers came on a pipe, in a
+configuration folder made for the run.
+
+Proven for part 3 by the tests, against stand-ins: each kind of choice, that a refused key is
+asked for again, that a key is stored with a mode only its owner reads and is never shown, that
+ending early writes nothing, that an existing service is replaced only on a yes, and that a
+request which is declined is not sent.
 
 Shown apart from that machine, for part 2: the official Python clients, `openai` 3.59.0 and
 `anthropic` 2.13.0, made with no arguments in an environment holding the variables
@@ -203,5 +226,7 @@ Not verified:
 - What the sandbox says when the library is not installed: the one test of it is skipped on a
   machine that has the library.
 - Clients in other languages, and other versions of the two Python clients.
-- Whether a given local server gives a list of its models. Where a service gives none, `setup`
-  asks for the model's id.
+- `setup` with a real key, against a hosted service, and typed at a real terminal, where the key
+  is not shown as it is typed: the tests give its answers on a pipe.
+- Which ports model servers other than the one tried listen on. `setup` looks at four, and a
+  server on another is reached through "another address".

@@ -22,6 +22,7 @@ url    the service's address, as the form's official clients take it.
 key    the name of the private item that holds the key, never the key. Left out when the
        service has none.
 model  the model asked when a call names none. The administrator's choice.
+summary  a line about the service, for a person. `nobby-model setup` shows it for a template.
 [request]  settings sent with every request to this service, as written: whatever its model
        needs or the administrator wants. A whole number, a decimal number, true and false are
        sent as such, anything else as text.
@@ -57,7 +58,7 @@ never its message.
 import importlib, json, os, pkgutil, re, socket, time, urllib.error, urllib.request
 from . import config, forms, otel, paths
 
-ACCEPTS = {'service': {'form': 'required', 'url': 'required', 'key': 'optional', 'model': 'optional'},
+ACCEPTS = {'service': {'form': 'required', 'url': 'required', 'key': 'optional', 'model': 'optional', 'summary': 'optional'},
            'request': {'*': 'optional'}, 'headers': {'*': 'optional'}, 'env': {'*': 'optional'}}
 FORM = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 DETAIL = 300        # the most characters of a service's own error message that are shown
@@ -79,6 +80,38 @@ def names():
 
 def form_names():
     return sorted(m.name.replace('_', '-') for m in pkgutil.iter_modules(forms.__path__))
+
+def form(name, source='nobby-model'):
+    """A form's file, by the form's name. Raises Error when there is none."""
+    module = None
+    if FORM.match(name or ''):
+        try: module = importlib.import_module(f'{forms.__name__}.{name.replace("-", "_")}')
+        except ImportError: pass
+    if module is None:
+        raise Error('bad_settings', f'{source}: there is no form "{name}". There are: {", ".join(form_names())}.')
+    return module
+
+def sketch(name, form_name, url, headers=None):
+    """A service that has no file yet, for `nobby-model setup` to ask before it writes one: the
+    same shape service() gives, with no key item, no model and no request settings."""
+    return {'name': name, 'source': 'what was entered', 'form': form_name, 'module': form(form_name), 'url': url, 'key': None,
+            'model': None, 'request': {}, 'headers': dict(headers or {}), 'env': {}}
+
+def templates():
+    """Services `nobby-model setup` offers to start from -> {name: sections}. One file each, in the
+    format of a service's file, in $NOBBY_HARNESS_MODELS or /usr/share/nobby-agents-harness/models.
+    A new one is a new file. A file that does not read is left out."""
+    d = os.environ.get('NOBBY_HARNESS_MODELS') or '/usr/share/nobby-agents-harness/models'
+    out = {}
+    try: found = sorted(os.listdir(d))
+    except OSError: return out
+    for n in found:
+        if not n.endswith('.conf') or not config.NAME.match(n[:-5]): continue
+        try:
+            with open(os.path.join(d, n)) as f: sections = config.parse(f.read(), n)
+        except (OSError, config.ConfigError): continue
+        if sections.get('service', {}).get('form') and sections['service'].get('url'): out[n[:-5]] = sections
+    return out
 
 def _value(text):
     if text in ('true', 'false'): return text == 'true'
@@ -106,12 +139,7 @@ def service(name):
         raise Error('bad_settings', f'{source} [service]: "url" must begin with http:// or https://')
     if s.get('key') and not config.NAME.match(s['key']):
         raise Error('bad_settings', f'{source} [service]: "key" is the name of a private item, not the key itself')
-    module = None
-    if FORM.match(s['form']):
-        try: module = importlib.import_module(f'{forms.__name__}.{s["form"].replace("-", "_")}')
-        except ImportError: pass
-    if module is None:
-        raise Error('bad_settings', f'{source} [service]: there is no form "{s["form"]}". There are: {", ".join(form_names())}.')
+    module = form(s['form'], f'{source} [service]')
     request = {k: _value(v) for k, v in sections.get('request', {}).items()}
     for need in module.REQUIRED:
         if need not in request:

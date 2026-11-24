@@ -1,7 +1,9 @@
 .TH NOBBY-MODEL 1 "November 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-model \- see the model services there are, and ask one
+nobby-model \- set up a model service, see the ones there are, and ask one
 .SH SYNOPSIS
+.B nobby-model setup
+.br
 .B nobby-model list
 .RB [ \-\-no\-check ]
 .br
@@ -19,10 +21,23 @@ an address, the form of request the service takes, the name of the private
 item that holds its key, and the model to ask when none is named. An agent
 asks a service and holds no address and no key in its code.
 .B nobby-model
-shows the services and asks one, at a terminal or in an agent that is a shell
-script. An agent written in Python uses
+sets a service up, shows the services and asks one, at a terminal or in an
+agent that is a shell script. An agent written in Python uses
 .B nobby_harness.model
-for the same thing.
+to ask.
+.TP
+.B setup
+Sets up a service by questions: which service, a name for it, its address, its
+key, and the model to ask when an agent names none, chosen from the list the
+service itself gives. It offers first a model server it finds listening on
+this machine, then the templates in
+.IR /usr/share/nobby-agents-harness/models ,
+then any other address. A key is tried at once, and asked for again when the
+service refuses it. It then stores the key as a private item that only root
+can read, writes the service's file, sends one short request if allowed to,
+and prints the lines an agent's unit needs. Nothing is written until every
+question about the service is answered. Run it as root. A file written by hand
+does the same; see below.
 .TP
 .B list
 One line for each service: its name, its address, its form, whether it
@@ -121,6 +136,7 @@ standard error and never holds a key. For
 1 when any service is not "answers". 2 when the command line is wrong.
 .SH EXAMPLES
 .nf
+sudo nobby-model setup
 sudo nobby-model list
 sudo nobby-model ask hosted "hello"
 nobby-model ask \-\-input mail.txt "Summarise this."

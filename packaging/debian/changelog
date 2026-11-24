@@ -1,14 +1,18 @@
 nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
 
-  * Model access, the first two of three parts (docs/model-access.md). A model
-    service is one file the administrator writes in /etc/nobby-agents/models:
+  * Model access (docs/model-access.md). A model service is one file in
+    /etc/nobby-agents/models, written by nobby-model setup or by hand:
     an address, the form of request the service takes, the name of the
     private item that holds its key, and the model to ask when none is named.
     The package makes that folder. It names no model anywhere.
-  * New command nobby-model. "list" shows each service and whether it
-    answers. "ask" asks a model and prints its answer; with --input FILE
-    the argument is the instructions and the file is the text, and
-    --input - reads standard input.
+  * New command nobby-model. "setup" sets a service up by questions: it
+    offers a model server found on this machine, then the templates in
+    /usr/share/nobby-agents-harness/models, then any address; it tries the
+    key, lists the models the service offers, stores the key as a private
+    item, writes the file and prints the lines a unit needs. "list" shows
+    each service and whether it answers. "ask" asks a model and prints its
+    answer; with --input FILE the argument is the instructions and the file
+    is the text, and --input - reads standard input.
   * nobby_harness.model: ask() takes instructions and text and returns text,
     for an agent written in Python. Each call is one telemetry record. A
     failure has a fixed type and a message that says what to do and never

@@ -16,6 +16,8 @@ form is a new file in this folder and no other change. Each file has:
                                                 reports of its use: input_tokens, output_tokens,
                                                 response_model, finish_reasons, where it gives them
     check(url) -> address                       an address a GET may ask, to see the service is there
+    models(reply) -> [id]                       the models named in the reply to that GET, for
+                                                `nobby-model setup` to offer; [] when it names none
 
 A form knows no model: no name, no limit and no price. `request` is the settings the
 administrator wrote under [request] in the service's file; they go into the body as they are.

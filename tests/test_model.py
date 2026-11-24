@@ -12,6 +12,7 @@ import http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 ETC = tempfile.mkdtemp(prefix='nobby-model-test-')
 os.environ['NOBBY_AGENTS_ETC'] = ETC
+os.environ['NOBBY_HARNESS_MODELS'] = os.path.join(REPO, 'examples', 'models')
 for v in ('NOBBY_MODEL', 'NOBBY_AGENT', 'CREDENTIALS_DIRECTORY'): os.environ.pop(v, None)
 sys.path.insert(0, REPO)
 from nobby_harness import forms, model, model_cli, otel
@@ -30,7 +31,8 @@ ANTHROPIC = {'model': 'served-name', 'content': [{'type': 'text', 'text': 'four'
 
 class StandIn:
     """A model service on 127.0.0.1 that keeps what it is sent and answers as it is told to."""
-    def __init__(self, reply=None, status=200, raw=None, wait=0, location=None):
+    def __init__(self, reply=None, status=200, raw=None, wait=0, location=None, offers=None, accepts=None):
+        # offers: the models a GET is told of. accepts: the only key that is not answered 401.
         seen = self.seen = []
         class Handler(http.server.BaseHTTPRequestHandler):
             def answer(self):
@@ -38,9 +40,11 @@ class StandIn:
                 seen.append({'method': self.command, 'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()},
                              'body': json.loads(self.rfile.read(n)) if n else None})
                 time.sleep(wait)
-                body = raw if raw is not None else json.dumps(reply if reply is not None else {}).encode()
+                body, code = raw if raw is not None else json.dumps(reply if reply is not None else {}).encode(), status
+                if offers is not None and self.command == 'GET': body = json.dumps({'data': [{'id': i} for i in offers]}).encode()
+                if accepts is not None and self.headers.get('Authorization') != f'Bearer {accepts}': body, code = b'{}', 401
                 try:
-                    self.send_response(status)
+                    self.send_response(code)
                     if location: self.send_header('Location', location)
                     self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
                 except OSError: pass            # the caller gave up waiting
@@ -333,7 +337,7 @@ class TheCommand(Base):
     def test_a_failure_is_one_line_on_standard_error_and_status_1_and_a_wrong_command_line_is_2(self):
         status, out, err = self.run_main('ask', 'nowhere', 'hello')
         self.assertEqual((status, out), (1, '')); self.assertIn('nobby-model: No model service named "nowhere"', err)
-        for argv in ([], ['ask'], ['ask', 'a', 'b', 'c'], ['ask', '--stream', 'x'], ['list', 'x'], ['setup'],
+        for argv in ([], ['ask'], ['ask', 'a', 'b', 'c'], ['ask', '--stream', 'x'], ['list', 'x'], ['setup', 'x'], ['remove'],
                      ['ask', '--input'], ['ask', '--model=', 'x'], ['ask', '--input', 'a', '--input', 'b', 'x']):
             self.assertEqual(self.run_main(*argv)[0], 2, argv)
 
@@ -362,6 +366,108 @@ class TheCommand(Base):
         r = subprocess.run([COMMAND, 'ask', '--input', '-', 'Sum.'], input='2 and 2', env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, 'four\n', ''))
         self.assertEqual(s.seen[0]['body']['messages'][1], {'role': 'user', 'content': '2 and 2'})
+
+class Setup(Base):
+    """nobby-model setup, with the answers a person would type and a stand-in for the service."""
+    def setUp(self):
+        super().setUp()
+        self.ports, model_cli.LOCAL_PORTS = model_cli.LOCAL_PORTS, ()       # no test looks at this machine's own ports
+        self.addCleanup(setattr, model_cli, 'LOCAL_PORTS', self.ports)
+
+    def setup(self, *answers):
+        out, err = io.StringIO(), io.StringIO()
+        status = model_cli.main(['setup'], out=out, err=err, stdin=io.StringIO(''.join(a + '\n' for a in answers)))
+        return status, out.getvalue(), err.getvalue()
+
+    def choice(self, word):
+        """The number setup gives the choice whose line holds `word`."""
+        _, out, _ = self.setup()
+        return next(l.split()[0] for l in out.splitlines() if word in l)
+
+    def read(self, *p):
+        with open(os.path.join(ETC, *p)) as f: return f.read()
+
+    def test_a_server_found_on_this_machine_is_offered_first_and_pressing_enter_sets_it_up(self):
+        s = self.stand_in(OPENAI, offers=['small', 'large'])
+        model_cli.LOCAL_PORTS = (s.server.server_address[1],)
+        status, out, err = self.setup('', '', '', '2', '')
+        self.assertEqual((status, err), (0, ''))
+        self.assertIn(f'  1  the model server found on this machine at {s.url}/v1', out)
+        self.assertNotIn('Key', out)
+        text = self.read('models', 'local.conf')
+        self.assertIn(f'form = openai-chat\nurl = {s.url}/v1\nmodel = large\n', text); self.assertNotIn('key =', text)
+        self.assertIn('It answered: four', out)
+        self.assertIn('sandbox --model local ... -- COMMAND', out); self.assertNotIn('LoadCredential', out)
+        self.assertEqual(s.seen[-1]['body']['model'], 'large')
+        self.assertEqual(model_cli.main(['list'], out=io.StringIO(), err=io.StringIO()), 0)
+
+    def test_a_template_with_a_key_stores_the_key_as_a_private_item_only_root_reads_and_never_shows_it(self):
+        s = self.stand_in(OPENAI, offers=['a', 'b'], accepts='typed-key')
+        status, out, err = self.setup(self.choice('openai:'), 'hosted', s.url + '/v1', 'typed-key', 'b', 'y')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(self.read('private', 'model-hosted'), 'typed-key\n')
+        self.assertEqual(os.stat(os.path.join(ETC, 'private', 'model-hosted')).st_mode & 0o777, 0o600)
+        text = self.read('models', 'hosted.conf')
+        self.assertIn('key = model-hosted\nmodel = b\n', text); self.assertNotIn('typed-key', text + out)
+        self.assertIn(f'LoadCredential=model-hosted:{ETC}/private/model-hosted', out)
+        self.assertEqual(s.seen[-1]['headers']['authorization'], 'Bearer typed-key')
+
+    def test_a_key_the_service_refuses_is_asked_for_again_before_anything_is_written(self):
+        s = self.stand_in(OPENAI, offers=['a'], accepts='right-key')
+        status, out, _ = self.setup(self.choice('openai:'), 'hosted', s.url + '/v1', 'wrong-key', 'right-key', '1', 'n')
+        self.assertEqual(status, 0); self.assertIn('The service refused that key.', out)
+        self.assertEqual(self.read('private', 'model-hosted'), 'right-key\n')
+
+    def test_the_anthropic_template_asks_for_what_its_form_cannot_do_without(self):
+        s = self.stand_in(ANTHROPIC, offers=['m'])
+        status, out, _ = self.setup(self.choice('anthropic:'), '', s.url, 'k', '1', '4096', '')
+        self.assertEqual(status, 0, out)
+        self.assertIn('[request]\nmax_tokens = 4096\n', self.read('models', 'anthropic.conf'))
+        self.assertEqual((s.seen[-1]['path'], s.seen[-1]['body']['max_tokens']), ('/v1/messages', 4096))
+
+    def test_another_address_asks_its_form_and_takes_no_key_for_a_service_that_has_none(self):
+        s = self.stand_in(OPENAI, offers=[])
+        status, out, _ = self.setup(self.choice('another address'), 'mine', '', s.url + '/v1', '', 'typed-id', 'n')
+        self.assertEqual(status, 0, out)
+        self.assertIn(f'form = openai-chat\nurl = {s.url}/v1\nmodel = typed-id\n', self.read('models', 'mine.conf'))
+        self.assertFalse(os.path.exists(os.path.join(ETC, 'private', 'model-mine')))
+
+    def test_a_request_that_is_declined_is_not_sent(self):
+        s = self.stand_in(OPENAI, offers=['a'])
+        self.setup(self.choice('another address'), 'mine', '', s.url + '/v1', '', '1', 'n')
+        self.assertEqual([r['method'] for r in s.seen], ['GET'])
+
+    def test_a_service_there_is_already_is_replaced_only_on_a_yes(self):
+        s = self.stand_in(OPENAI, offers=['a'])
+        self.write('mine', '[service]\nform = openai-chat\nurl = http://127.0.0.1:9/v1\n')
+        status, out, _ = self.setup(self.choice('another address'), 'mine', '', 'other', '', s.url + '/v1', '', '1', 'n')
+        self.assertEqual(status, 0, out)
+        self.assertIn('127.0.0.1:9', self.read('models', 'mine.conf')); self.assertIn(s.url, self.read('models', 'other.conf'))
+
+    def test_ending_it_before_the_questions_are_answered_writes_nothing(self):
+        s = self.stand_in(OPENAI, offers=['a'], accepts='k')
+        status, out, err = self.setup(self.choice('openai:'), 'hosted', s.url + '/v1')
+        self.assertEqual(status, 1); self.assertIn('stopped', err)
+        self.assertEqual((os.listdir(os.path.join(ETC, 'models')), os.listdir(os.path.join(ETC, 'private'))), ([], ['model-hosted']))
+        self.assertEqual(self.read('private', 'model-hosted'), KEY + '\n')     # the one the test made, untouched
+
+    def test_a_service_that_gives_no_answer_is_set_up_only_on_a_yes(self):
+        gone = self.stand_in(); gone.close(); self.stand_ins.remove(gone)
+        status, out, err = self.setup(self.choice('another address'), 'mine', '', gone.url + '/v1', '', '')
+        self.assertEqual(status, 1); self.assertIn('gave no answer', out); self.assertEqual(os.listdir(os.path.join(ETC, 'models')), [])
+
+    def test_a_request_that_fails_leaves_the_service_set_up_and_says_how_to_try_again(self):
+        s = self.stand_in({'error': {'message': 'no such model'}}, status=404, offers=['a'])
+        status, out, _ = self.setup(self.choice('another address'), 'mine', '', s.url + '/v1', '', '1', 'y')
+        self.assertEqual(status, 1); self.assertIn('The request failed', out); self.assertIn('nobby-model ask mine "hello"', out)
+        self.assertTrue(os.path.exists(os.path.join(ETC, 'models', 'mine.conf')))
+
+    @unittest.skipIf(os.getuid() == 0, 'root can write anywhere, so being refused cannot be shown')
+    def test_without_leave_to_write_it_says_to_run_as_root_and_asks_nothing(self):
+        os.chmod(os.path.join(ETC, 'private'), 0o500)
+        try: status, out, err = self.setup()
+        finally: os.chmod(os.path.join(ETC, 'private'), 0o700)
+        self.assertEqual((status, out), (1, '')); self.assertIn('Run it as root', err)
 
 class WhatTheSandboxGives(Base):
     """model.environment: the variables `sandbox --model` sets, worked out here with no sandbox."""
@@ -441,7 +547,7 @@ class InTheSandbox(Base):
               "seen = {d: sorted(os.listdir(os.path.join(etc, d))) if os.path.isdir(os.path.join(etc, d)) else None for d in ('models', 'private')}\n"
               "try: answer = model.ask('hello')\n"
               "except model.Error as e: answer = 'ERROR ' + e.type\n"
-              "print(json.dumps({'env': {k: v for k, v in os.environ.items() if 'MODEL' in k or k.startswith('OPENAI')}, 'seen': seen, 'answer': answer}))\n")
+              "print(json.dumps({'env': {k: v for k, v in os.environ.items() if k.startswith(('NOBBY_MODEL', 'OPENAI', 'ANTHROPIC'))}, 'seen': seen, 'answer': answer}))\n")
 
     def sandbox(self, *options, grant=True):
         # Beside the configuration root, not in it: the sandbox hides that root and all it holds.
