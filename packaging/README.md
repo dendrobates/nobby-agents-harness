@@ -58,12 +58,14 @@ In the folder the release build is in:
 
     sha256sum *_<version>_*.deb > SHA256SUMS
     gpg --clearsign -u <fingerprint> SHA256SUMS
-    gh release create v<upstream version> --verify-tag --title "<upstream version>" \
+    gh release create v<upstream version> --repo <owner>/<name> --verify-tag \
+        --title "<upstream version>" \
         --notes "Packages for Ubuntu. The PPA is the supported way to install." \
         *_<version>_*.deb SHA256SUMS.asc
 
-`gh` is one way; the code host's web page does the same. `--verify-tag` refuses a tag that is
-not already pushed, so a release cannot be made from anything but the tag.
+`gh` is one way; the code host's web page does the same. `--repo` names the repository, because
+the folder the build is in is not a checkout and `gh` cannot tell from it. `--verify-tag` refuses
+a tag that is not already pushed, so a release cannot be made from anything but the tag.
 
 To install from a release when the PPA cannot be reached: download the two packages and
 `SHA256SUMS.asc`, then
