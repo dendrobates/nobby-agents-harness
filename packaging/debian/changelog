@@ -1,4 +1,4 @@
-nobby-agents-harness (0.5.1-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.5.1-0ppa1) resolute; urgency=medium
 
   * sandbox-probe: a table under /proc/net that could not be read is reported
     as not measured, each table on its own ("listen not-measured tcp",
@@ -16,7 +16,7 @@ nobby-agents-harness (0.5.1-0ppa1) UNRELEASED; urgency=medium
     is now the run's invocation id. The agent's name comes from NOBBY_AGENT
     in its unit.
 
- -- Rick Clark <dendrocloud@gmail.com>  Mon, 23 Nov 2026 14:30:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Tue, 24 Nov 2026 11:59:25 -0500
 
 nobby-agents-harness (0.5.0-0ppa1) resolute; urgency=medium
 
