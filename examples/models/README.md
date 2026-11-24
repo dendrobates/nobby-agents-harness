@@ -5,7 +5,7 @@ A model service is one file in `/etc/nobby-agents/models/`. These are three to c
 
 | File | Service | Tried against the real service |
 |---|---|---|
-| `local.conf` | a model server on this machine, chat completions form | see `docs/model-access.md` |
+| `local.conf` | a model server on this machine, chat completions form | yes, one server on one machine; see `docs/model-access.md` |
 | `openai.conf` | OpenAI's API | no |
 | `anthropic.conf` | Anthropic's API | no |
 

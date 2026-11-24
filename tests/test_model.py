@@ -308,21 +308,40 @@ class TheCommand(Base):
     def test_ask_prints_the_answer_and_takes_standard_input_as_the_text(self):
         s = self.openai()
         self.assertEqual(self.run_main('ask', 'hosted', 'hello'), (0, 'four\n', ''))
-        self.assertEqual(self.run_main('ask', '--model', 'other', 'Sum.', stdin='2 and 2')[:2], (0, 'four\n'))
+        self.assertEqual(self.run_main('ask', '--model', 'other', '--input', '-', 'Sum.', stdin='2 and 2')[:2], (0, 'four\n'))
         self.assertEqual(s.seen[1]['body'], {'model': 'other', 'messages': [{'role': 'system', 'content': 'Sum.'},
                                                                               {'role': 'user', 'content': '2 and 2'}]})
 
     def test_a_failure_is_one_line_on_standard_error_and_status_1_and_a_wrong_command_line_is_2(self):
         status, out, err = self.run_main('ask', 'nowhere', 'hello')
         self.assertEqual((status, out), (1, '')); self.assertIn('nobby-model: No model service named "nowhere"', err)
-        for argv in ([], ['ask'], ['ask', 'a', 'b', 'c'], ['ask', '--stream', 'x'], ['list', 'x'], ['setup']):
+        for argv in ([], ['ask'], ['ask', 'a', 'b', 'c'], ['ask', '--stream', 'x'], ['list', 'x'], ['setup'],
+                     ['ask', '--input'], ['ask', '--model=', 'x'], ['ask', '--input', 'a', '--input', 'b', 'x']):
             self.assertEqual(self.run_main(*argv)[0], 2, argv)
+
+    def test_ask_takes_its_text_from_a_file_and_says_so_when_the_file_cannot_be_read(self):
+        s = self.openai()
+        path = os.path.join(ETC, 'mail.txt')
+        with open(path, 'w') as f: f.write('2 and 2')
+        self.assertEqual(self.run_main('ask', f'--input={path}', 'Sum.')[:2], (0, 'four\n'))
+        self.assertEqual(s.seen[0]['body']['messages'][1], {'role': 'user', 'content': '2 and 2'})
+        status, out, err = self.run_main('ask', '--input', path + '.none', 'Sum.')
+        self.assertEqual((status, out, len(s.seen)), (1, '', 1)); self.assertIn('cannot be read', err)
+
+    def test_standard_input_is_read_only_when_asked_for_so_a_caller_that_leaves_it_open_does_not_hang_it(self):
+        s = self.openai()
+        class Open:
+            def read(self): raise AssertionError('standard input was read')
+            def isatty(self): return False
+        out = io.StringIO()
+        self.assertEqual(model_cli.main(['ask', 'hello'], out=out, err=io.StringIO(), stdin=Open()), 0)
+        self.assertEqual(s.seen[0]['body']['messages'], [{'role': 'user', 'content': 'hello'}])
 
     @unittest.skipUnless(os.path.exists('/usr/bin/python3'), 'the command runs /usr/bin/python3')
     def test_the_command_itself_as_a_shell_script_runs_it(self):
         s = self.openai()
         env = dict(os.environ, PYTHONPATH=REPO, NOBBY_AGENTS_ETC=ETC, NOBBY_OTEL='off')
-        r = subprocess.run([COMMAND, 'ask', 'Sum.'], input='2 and 2', env=env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([COMMAND, 'ask', '--input', '-', 'Sum.'], input='2 and 2', env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, 'four\n', ''))
         self.assertEqual(s.seen[0]['body']['messages'][1], {'role': 'user', 'content': '2 and 2'})
 

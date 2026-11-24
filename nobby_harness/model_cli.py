@@ -3,14 +3,16 @@
 """The command line of nobby-model: see the model services there are, and ask one.
 
     nobby-model list [--no-check]                         each service, and whether it answers
-    nobby-model ask [SERVICE] [--model ID] TEXT           ask a model and print its answer
+    nobby-model ask [SERVICE] [--model ID] [--input FILE] TEXT    ask a model and print its answer
 
 list shows each service's name, address, form, whether it answers, and the model it asks when
 none is named. "answers" means the address replied and did not refuse the key; no model is
 asked anything. --no-check sends nothing.
 
-ask prints the model's answer. With something on standard input, TEXT is the instructions and
-the input is the text they apply to. Without SERVICE it asks the service $NOBBY_MODEL names, or
+ask prints the model's answer. With --input, TEXT is the instructions and the file is the text
+they apply to; --input - reads standard input. Standard input is read only then: a command that
+read it whenever it was not a terminal would wait for ever under a caller that leaves it open.
+Without SERVICE it asks the service $NOBBY_MODEL names, or
 the only one there is. --model asks another model of the same service.
 
 A service's key is a private item. In an agent the unit grants it; at a terminal only root can
@@ -55,16 +57,23 @@ def main(argv, out=None, err=None, stdin=None):
         if rest not in ([], ['--no-check']): return usage()
         return 0 if listing(not rest, out) else 1
     if cmd == 'ask':
-        asked, words = None, []
+        given, words = {}, []
         while rest:
             word = rest.pop(0)
-            if word == '--model' and rest: asked = rest.pop(0)
-            elif word.startswith('--model='): asked = word.split('=', 1)[1]
+            name, eq, value = word.partition('=')
+            if name in ('--model', '--input') and name not in given and (eq or rest): given[name] = value if eq else rest.pop(0)
             elif word.startswith('--'): return usage()
             else: words.append(word)
-        if len(words) not in (1, 2) or not words[-1] or asked == '': return usage()
-        text = None if stdin.isatty() else stdin.read()
-        try: answer = model.ask(words[-1], input=text or None, service=words[0] if len(words) == 2 else None, model=asked)
+        if len(words) not in (1, 2) or not words[-1] or '' in given.values(): return usage()
+        text, source = None, given.get('--input')
+        if source == '-': text = stdin.read()
+        elif source:
+            try:
+                with open(source, errors='replace') as f: text = f.read()
+            except OSError as e:
+                print(f'nobby-model: {source}: cannot be read ({e.strerror})', file=err)
+                return 1
+        try: answer = model.ask(words[-1], input=text, service=words[0] if len(words) == 2 else None, model=given.get('--model'))
         except model.Error as e:
             print(f'nobby-model: {e}', file=err)
             return 1

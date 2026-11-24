@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # nobby-model list [--no-check]
-# nobby-model ask [SERVICE] [--model ID] TEXT
+# nobby-model ask [SERVICE] [--model ID] [--input FILE] TEXT
 #
 # See the model services the administrator set up, and ask one:
 #   nobby-model list
 #   nobby-model ask hosted "hello"
-#   nobby-model ask "Summarise this." < mail.txt
+#   nobby-model ask --input mail.txt "Summarise this."
 # A service is a file in /etc/nobby-agents/models (docs/model-access.md). An agent written in
 # Python uses nobby_harness.model for the same thing.
 #

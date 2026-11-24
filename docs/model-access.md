@@ -102,7 +102,8 @@ A new agent can use one line (part 1, built):
     text = model.ask('Summarise this.', input=mail)
     text = model.ask('Sort this.', input=mail, service='local', model='another-model')
 
-A shell script uses `nobby-model ask "Summarise this." < mail.txt`.
+A shell script uses `nobby-model ask --input mail.txt "Summarise this."`. `--input -` reads
+standard input, which is read only when asked for.
 
 `ask` sends instructions and text and returns text. Without `input` the first argument is the
 whole question. Each call is one telemetry record under the step the agent is in: service, form,
@@ -138,15 +139,20 @@ the tests on the machine's own address: what each form sends and reads, which se
 means, every failure type, that a key is in no message and no telemetry record, that a redirect
 is not followed, and that a new form is a new file.
 
-Shown on one machine, from a checkout, 2026-11-24: `nobby-model list` reported "answers" for a
-model server running there that speaks `openai-chat`. No model was asked: none was loaded, and
-asking would have loaded one.
+Shown on one machine, from a checkout, 2026-11-24, against a model server running there that
+speaks `openai-chat` and has no key: `nobby-model list` reported "answers"; `nobby-model ask`
+printed a model's answer, with and without `--input -`; a model the server does not have was
+answered with the server's own words and status 1; and `model.ask` gave an answer from inside
+the sandbox, with only the folder of service files added back.
+
+That run also found a fault, now fixed: `ask` read standard input whenever it was not a
+terminal, and so waited for ever under a caller that left standard input open. It is read only
+with `--input -`.
 
 Not verified:
 
-- `ask` against any real service, on a machine or hosted, and so what a real reply looks like to
-  either form.
-- `model.ask` from inside the sandbox, with the folder of service files added back.
+- A service with a key, on a real machine: every run with a key was against a stand-in.
+- `anthropic-messages` against any real service.
 - Either form against a hosted service. The example files for hosted services have not been
   tried.
 - That the official clients read those four variables is taken from their documentation on

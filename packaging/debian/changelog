@@ -6,8 +6,9 @@ nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
     private item that holds its key, and the model to ask when none is named.
     The package makes that folder. It names no model anywhere.
   * New command nobby-model. "list" shows each service and whether it
-    answers. "ask" asks a model and prints its answer; with something on
-    standard input the argument is the instructions.
+    answers. "ask" asks a model and prints its answer; with --input FILE
+    the argument is the instructions and the file is the text, and
+    --input - reads standard input.
   * nobby_harness.model: ask() takes instructions and text and returns text,
     for an agent written in Python. Each call is one telemetry record. A
     failure has a fixed type and a message that says what to do and never

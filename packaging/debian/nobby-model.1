@@ -9,6 +9,8 @@ nobby-model \- see the model services there are, and ask one
 .RI [ SERVICE ]
 .RB [ \-\-model
 .IR ID ]
+.RB [ \-\-input
+.IR FILE ]
 .I TEXT
 .SH DESCRIPTION
 A model service is a file the administrator wrote,
@@ -33,9 +35,12 @@ in it.
 sends nothing.
 .TP
 .BI ask " TEXT"
-Asks a model and prints its answer. With something on standard input,
+Asks a model and prints its answer. With
+.BI \-\-input " FILE"
 .I TEXT
-is the instructions and the input is the text they apply to. Without
+is the instructions and the file is the text they apply to;
+.B \-\-input \-
+reads standard input, which is read only then. Without
 .I SERVICE
 it asks the service
 .B NOBBY_MODEL
@@ -104,7 +109,8 @@ standard error and never holds a key. For
 .nf
 sudo nobby-model list
 sudo nobby-model ask hosted "hello"
-nobby-model ask "Summarise this." < mail.txt
+nobby-model ask \-\-input mail.txt "Summarise this."
+fetch-mail | nobby-model ask \-\-input \- "Summarise this."
 .fi
 .SH SEE ALSO
 .BR nobby-telemetry (1),
