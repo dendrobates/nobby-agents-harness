@@ -16,8 +16,8 @@ gap this fills.
 
 It is a platform with two halves:
 
-- **Containment.** The sandbox, per-unit grants, private items, the service user, and later a
-  manifest and network grants.
+- **Containment.** The sandbox, per-unit grants, private items, the service user, and later
+  network grants.
 - **Shared services for agents.** Model calls, telemetry, settings, notifications, approvals.
 
 The rule for every shared service: an agent asks for it and never learns how it is delivered. A
@@ -45,8 +45,6 @@ confirmed by the maintainer).
   has one job and one documented entry point; a new option never requires a change to an agent
   or a unit; an addition is a new file, not an edit to the core; one shared settings loader, not
   a parser per feature. First applied in `notifications.md`.
-- Oversight of agents is a general framework that applies to every agent, optional and modular,
-  with its complexity hidden from users who do not need it. See `oversight.md`.
 - No dashboard in the core. It may become an optional add-on.
 - bwrap is kept, beside systemd's own confinement.
 - The harness's shared services stay consistent with the direction of a declarative way to
@@ -68,9 +66,6 @@ Raise a conflict with the maintainer; do not silently pick.
 - systemd is the dependency, the security module is the plug-in. Every grant is enforced by
   systemd or the kernel first. AppArmor is a second layer on Ubuntu, never the only thing
   holding a grant. A port to a distribution without AppArmor then loses depth, not correctness.
-- Policy will move into a per-agent manifest that names grants (read this path, reach this
-  host, hold this private item, this schedule, these limits) and never names mechanisms (no
-  systemd directives, AppArmor rules or bwrap flags). Units get generated from it. Not built.
 - The probe (`sandbox-probe`) becomes the conformance test: a backend or a port is correct when
   the probe's output matches what the agent was granted.
 - Upstream source and packaging stay separate (`packaging/`). Standard install paths. No
@@ -82,15 +77,14 @@ Raise a conflict with the maintainer; do not silently pick.
 ## What this means for decisions now
 
 - Keep each agent's policy (file grants, private items, limits, schedule) in one place per agent
-  and in a regular form. A later tool has to read it and turn it into a manifest. No policy
-  hidden in wrapper scripts or scattered across drop-ins.
+  and in a regular form. A later tool has to read it. No policy hidden in wrapper scripts or
+  scattered across drop-ins.
 - A third-party agent will be a separate package that drops its definition into a directory the
   harness owns, with the administrator's overrides in `/etc`. Lay out directories so that is
   possible without a redesign.
 - Agent code is read-only at run time; state is in a separate writable location.
-- Agents do not hold the owner's model sign-in. The service user has its own. Longer term a
-  broker holds the model credential and agents call it over a local socket; `claude_call.py`
-  and `local_call.py` are the start of that, so they stay the single path for model calls.
+- Agents do not hold the owner's model sign-in. The service user has its own. `claude_call.py`
+  and `local_call.py` stay the single path for model calls.
 - The service user is in no privileged group. It is a member of `nobby-callers`, which grants
   one thing: connecting to the sockets of shared services.
 - Telemetry (OpenTelemetry GenAI spans, journald) stays on by default and stays in the harness,
