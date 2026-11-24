@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-# nobby-run-agent AGENT -- COMMAND [ARGS...]
+# nobby-run-agent AGENT [-- COMMAND [ARGS...]]
 #
 # Runs a command the way agent-AGENT.service runs: same user, working directory, private items
 # (LoadCredential lines), limits and sandbox, in a transient systemd unit. For manual test runs:
 #   nobby-run-agent mail -- /usr/bin/python3 triage.py --dry-run
 #   nobby-run-agent mail -- /usr/libexec/nobby-agents-harness/sandbox-probe
+#   nobby-run-agent mail          the unit's own command, now, with its output here
 # Run it as root for a system unit, and as the unit's owner for a user unit.
 # It reads the unit file together with its drop-ins, in the order systemd applies them: a
 # setting or a sandbox grant that exists only in a drop-in is applied to the manual run.
 set -euo pipefail
-if [ $# -lt 3 ] || [ "$2" != "--" ]; then sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
-name="agent-$1.service"; shift 2
+if [ $# -eq 1 ] && [ -n "$1" ] && [ "$1" != "--" ]; then name="agent-$1.service"; shift 1; own=1
+elif [ $# -ge 3 ] && [ "$2" = "--" ]; then name="agent-$1.service"; shift 2; own=0
+else sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
 if [ "$(id -u)" = 0 ]; then
   scope=(--system); rt=/run; home=/root
 else
@@ -25,7 +27,7 @@ fi
 # The unit file and then every drop-in, as systemd reads them (docs/measured-baseline.md).
 text=$(systemctl "${scope[@]}" cat --no-pager "$name" 2>/dev/null) || text=
 if [ -z "$text" ]; then echo "nobby-run-agent: no unit $name" >&2; exit 2; fi
-kept=(); sandbox=(); in=0
+kept=(); sandbox=(); mine=(); in=0
 while IFS= read -r line; do
   # Only [Service], in every file. A section ends at the next section, never at a comment.
   case "$line" in '['*) if [ "$line" = "[Service]" ]; then in=1; else in=0; fi; continue;; esac
@@ -37,7 +39,7 @@ while IFS= read -r line; do
   # An empty assignment clears what came before it, as it does for systemd: "ExecStart=" in a
   # drop-in, before the line that replaces it.
   if [ -z "${line#*=}" ]; then
-    if [ "$key" = ExecStart ]; then sandbox=(); fi
+    if [ "$key" = ExecStart ]; then sandbox=(); mine=(); fi
     was=("${kept[@]}"); kept=()
     for p in "${was[@]}"; do if [ "${p%%=*}" != "$key" ]; then kept+=("$p"); fi; done
     continue
@@ -45,9 +47,14 @@ while IFS= read -r line; do
   case "$key" in
     # The sandbox: the options given to .../sandbox in the last ExecStart (everything up to
     # " -- "). An ExecStart that does not use the sandbox leaves none, as the unit runs.
-    ExecStart) sandbox=()
-      case "$line" in ExecStart=*/sandbox\ *) read -ra w <<<"${line#ExecStart=}"
-        for x in "${w[@]}"; do sandbox+=("$x"); [ "$x" = "--" ] && break; done;; esac;;
+    # The unit's own command is what follows, split at spaces: it is run when none is given.
+    ExecStart) sandbox=(); mine=()
+      read -ra w <<<"${line#ExecStart=}"
+      case "$line" in ExecStart=*/sandbox\ *) past=0
+        for x in "${w[@]}"; do
+          if [ "$past" = 1 ]; then mine+=("$x"); else sandbox+=("$x"); [ "$x" != "--" ] || past=1; fi
+        done;;
+        *) mine=("${w[@]}");; esac;;
     # How it starts and stops is not copied.
     Exec*|Type|Restart*|Timeout*) ;;
     # Everything else in [Service]: user, credentials, working directory, environment, limits.
@@ -55,6 +62,10 @@ while IFS= read -r line; do
     *) kept+=("$line");;
   esac
 done < <(printf '%s\n' "$text" | sed -e ':a' -e '/\\$/N; s/\\\n *//; ta')
+if [ "$own" = 1 ]; then
+  if [ ${#mine[@]} -eq 0 ]; then echo "nobby-run-agent: $name has no command to run" >&2; exit 2; fi
+  set -- "${mine[@]}"
+fi
 props=(); for p in "${kept[@]}"; do props+=(-p "$p"); done
 # sh -c lets relative commands resolve inside the unit's working directory.
 exec systemd-run "${scope[@]}" --wait --pipe --collect --quiet "${props[@]}" -- /bin/sh -c 'exec "$@"' sh "${sandbox[@]}" "$@"

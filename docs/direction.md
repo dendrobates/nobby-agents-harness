@@ -157,14 +157,16 @@ through the sandbox, Ubuntu 24.04.
 
 ### 3. An easy way to write a new agent
 
-Not built. The aim: one command gives an author a working agent that is confined, scheduled and
-already recording telemetry, and the author edits it from there. This is next.
+Built, not released (`new-agent.md`). `nobby-agent new NAME` makes an agent that already runs:
+confined, with a timer, recording telemetry, and asking a model when a model service is set up.
+Its author edits a running thing. `nobby-agent run` runs it again with its output on the
+terminal, and `nobby-agent see` prints what its sandbox lets it reach.
 
 ### 4. Putting the harness on an agent that already exists
 
 Not built. Nobify: a one-time tool that proposes the unit and its grants for an existing agent,
 from facts its user states, for that user to review. It generates nothing at run time. It
-follows part 3 and reuses what part 3 produces.
+follows part 3 and reuses what part 3 produces. This is next.
 
 ### After these
 

@@ -4,9 +4,9 @@ nobby-run-agent \- run a command the way an agent's unit runs it
 .SH SYNOPSIS
 .B nobby-run-agent
 .I AGENT
-.B \-\-
+.RB [ \-\-
 .I COMMAND
-.RI [ ARGS ...]
+.RI [ ARGS ...]]
 .SH DESCRIPTION
 .B nobby-run-agent
 runs
@@ -15,7 +15,9 @@ in a transient systemd unit with the settings of
 .BI agent- AGENT .service :
 the same user, working directory, private items (LoadCredential lines),
 environment, limits and sandbox. It is meant for manual test runs, so that a
-command tried by hand sees exactly what the scheduled run sees.
+command tried by hand sees exactly what the scheduled run sees. With no
+.I COMMAND
+it runs the unit's own, the one in its ExecStart line, split at spaces.
 .PP
 Run it as root for a system unit and as the unit's owner for a user unit.
 .PP
@@ -32,10 +34,17 @@ can see and write:
 .RS
 .B nobby-run-agent mail \-\- /usr/libexec/nobby-agents-harness/sandbox-probe
 .RE
+.PP
+Run the agent now, with its output on the terminal:
+.PP
+.RS
+.B nobby-run-agent mail
+.RE
 .SH EXIT STATUS
 The exit status of
 .IR COMMAND ,
-or 2 when the arguments are wrong or the unit does not exist.
+or 2 when the arguments are wrong, the unit does not exist or it has no
+command.
 .SH SEE ALSO
 .BR systemd-run (1),
 .BR bwrap (1),

@@ -24,6 +24,7 @@ uses those means and adds only what is specific to agents.
 | Settings files, one format and one loader | `nobby_harness.config` |
 | Where code, state and configuration live | `nobby_harness.paths` |
 | Prompts built from a shipped template and an owner's file | `nobby_harness.prompt` |
+| A new agent that runs before its author writes anything | `nobby-agent new`, `run` and `see` |
 | Installation and updates | apt |
 
 ## Status
@@ -41,8 +42,9 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
   `run-service`
 - `units/` the harness's own units: the approval service, and one template for every shared
   service
-- `bin/` commands for a person: `nobby-run-agent`, `nobby-approve`, `nobby-service`, `nobby-model`; and one for an
-  agent, `nobby-telemetry`
+- `bin/` commands for a person: `nobby-agent`, `nobby-run-agent`, `nobby-approve`, `nobby-service`, `nobby-model`;
+  and one for an agent, `nobby-telemetry`
+- `starters/` the agents `nobby-agent new` begins from, one file each
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
   and digest pair; an example shared service; and example model services in `examples/models/`
 - `docs/` design notes; `docs/direction.md` is what the project is for and what is decided; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` and
@@ -50,7 +52,7 @@ was taken out on 2026-11-11 and would return as an add-on that agents describe t
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md` is decided and built, not released
+  decided and built; `docs/model-access.md` and `docs/new-agent.md` are decided and built, not released
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

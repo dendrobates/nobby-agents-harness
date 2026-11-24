@@ -1,0 +1,76 @@
+.TH NOBBY-AGENT 1 "November 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-agent \- make a new agent that already runs, run it, and see what it can reach
+.SH SYNOPSIS
+.B nobby-agent new
+.I NAME
+.RB [ \-\-shell ]
+.RB [ \-\-model
+.IR SERVICE ]
+.RB [ \-\-no\-run ]
+.br
+.B nobby-agent run
+.I NAME
+.br
+.B nobby-agent see
+.I NAME
+.SH DESCRIPTION
+.TP
+.BI new " NAME"
+Makes an agent and runs it once. It makes the agent's code, one file in
+.IR /usr/local/share/nobby-agents/ NAME ;
+its unit and a timer that is not enabled, in
+.IR /etc/systemd/system ;
+and its settings folder,
+.IR /etc/nobby-agents/ NAME .
+The agent works as it is: it runs as the service user, in the sandbox, with
+its settings read-only and its state folder writable; it records telemetry;
+and it asks a model when a model service is set up. The code belongs to the
+person who ran the command through sudo, so editing it needs no root, and the
+agent cannot write it. Every grant in the unit is one line, with the lines to
+add a folder, a private item or a model service there to copy.
+.IP
+.B \-\-shell
+makes a shell script in place of the Python one.
+.BI \-\-model " SERVICE"
+names the model service the agent asks; without it the first one that is set
+up is used, and with none set up the agent is made without one.
+.B \-\-no\-run
+starts nothing.
+.IP
+Nothing that is there already is replaced: a name that is taken, by code or by
+a unit, is refused.
+.TP
+.BI run " NAME"
+Runs the agent now, the way its unit does, with its output on the terminal,
+and then says its exit status and how long it took. It is
+.B nobby-run-agent
+.IR NAME .
+.TP
+.BI see " NAME"
+Prints what the agent's sandbox lets it see and reach: the probe, started the
+way the unit starts the agent.
+.PP
+Run all three as root. A starter is a folder holding one file, in
+.IR /usr/share/nobby-agents-harness/starters .
+.SH EXIT STATUS
+For
+.B new
+with a run, and for
+.B run
+and
+.BR see ,
+the agent's own. 1 when something could not be made. 2 when the command line
+is wrong.
+.SH EXAMPLES
+.nf
+sudo nobby-agent new digest
+sudo nobby-agent run digest
+sudo nobby-agent see digest
+sudo systemctl enable \-\-now agent-digest.timer
+.fi
+.SH SEE ALSO
+.BR nobby-run-agent (1),
+.BR nobby-model (1),
+.BR nobby-telemetry (1),
+.BR systemd.time (7)

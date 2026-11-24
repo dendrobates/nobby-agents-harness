@@ -26,6 +26,13 @@ nobby-agents-harness (0.6.0-0ppa1) UNRELEASED; urgency=medium
     grants the service's key as a private item; the agent does not start
     when the file is wrong or the key was not granted. nobby-run-agent
     passes the option on.
+  * New command nobby-agent (docs/new-agent.md). "new NAME" makes an agent
+    that already runs: its code, which belongs to the person who ran the
+    command, its unit, a timer that is not enabled and its settings folder;
+    then it runs the agent once. "run NAME" runs it again with its output
+    on the terminal. "see NAME" prints what its sandbox lets it reach.
+    Nothing that is there already is replaced.
+  * nobby-run-agent AGENT, with no command, runs the unit's own command.
   * Nothing changes for an agent that runs today: claude_call and local_call
     are as they were.
 

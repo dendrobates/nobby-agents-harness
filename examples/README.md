@@ -1,7 +1,8 @@
 # Example agents
 
-Two small agents that show what the harness is for, and one example shared service. Read them
-before writing your own.
+Two small agents that show what the harness is for, and one example shared service. To start an
+agent of your own, `sudo nobby-agent new NAME` makes one that already runs (`docs/new-agent.md`);
+these show what a finished one looks like.
 
 | Example | What it shows |
 |---|---|

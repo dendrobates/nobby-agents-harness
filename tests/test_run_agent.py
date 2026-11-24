@@ -152,6 +152,30 @@ class DropIns(Base):
         self.assertEqual(props[-1], 'MemoryMax=2G')
         for p in props: self.assertFalse(p.startswith(('After=', 'Alias=')), p)
 
+class TheUnitsOwnCommand(Base):
+    def own(self, unit):
+        r = self.run_agent('mail', unit=unit)
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        with open(self.ran) as f: words = f.read().split('\n')[:-1]
+        return words[words.index('--') + 5:]
+
+    def test_with_no_command_given_the_units_own_is_run_in_its_sandbox(self):
+        self.assertEqual(self.own(UNIT), [SANDBOX, '--ro', '/etc/nobby-agents/mail', '--rw', '/var/lib/nobby-agents/mail', '--',
+                                          '/usr/bin/python3', 'triage.py'])
+
+    def test_a_unit_without_the_sandbox_runs_its_own_command_without_it(self):
+        self.assertEqual(self.own('[Service]\nUser=nobby-agents\nExecStart=/usr/bin/python3 triage.py --once\n'),
+                         ['/usr/bin/python3', 'triage.py', '--once'])
+
+    def test_the_command_of_a_drop_in_that_replaces_execstart_is_the_one_run(self):
+        unit = UNIT + f'\n# /etc/systemd/system/agent-mail.service.d/x.conf\n[Service]\nExecStart=\nExecStart={SANDBOX} --ro /srv/x -- /bin/other now\n'
+        self.assertEqual(self.own(unit), [SANDBOX, '--ro', '/srv/x', '--', '/bin/other', 'now'])
+
+    def test_a_unit_with_no_command_is_exit_2_and_nothing_is_run(self):
+        r = self.run_agent('mail', unit='[Service]\nUser=nobby-agents\n')
+        self.assertEqual((r.returncode, r.stderr), (2, 'nobby-run-agent: agent-mail.service has no command to run\n'))
+        self.assertFalse(os.path.exists(self.ran))
+
 class Refused(Base):
     def test_a_unit_that_is_not_there_is_exit_2_and_nothing_is_run(self):
         r = self.run_agent('mail', '--', '/bin/true')
@@ -159,9 +183,9 @@ class Refused(Base):
         self.assertFalse(os.path.exists(self.ran))
 
     def test_wrong_arguments_are_exit_2_with_the_usage_and_nothing_is_asked(self):
-        for argv in ((), ('mail',), ('mail', '--'), ('mail', 'x', '/bin/true')):
+        for argv in ((), ('--',), ('',), ('mail', '--'), ('mail', 'x', '/bin/true'), ('mail', 'x')):
             r = self.run_agent(*argv, unit=UNIT)
-            self.assertEqual(r.returncode, 2, argv); self.assertIn('nobby-run-agent AGENT -- COMMAND', r.stdout)
+            self.assertEqual(r.returncode, 2, argv); self.assertIn('nobby-run-agent AGENT [-- COMMAND', r.stdout)
             self.assertIn('together with its drop-ins', r.stdout)
         self.assertFalse(os.path.exists(self.ran)); self.assertFalse(os.path.exists(self.asked))
 

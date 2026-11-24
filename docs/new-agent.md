@@ -1,0 +1,94 @@
+# A new agent that already runs
+
+Decided by the maintainer 2026-11-24. Built, not released.
+
+The slow part of writing an agent was never its own code. It was the unit: the user, the
+sandbox grants, the private items, the limits, the timer; then putting the code where the unit
+expects it, and finding out by trial what the sandbox lets it reach. `nobby-agent new` does that
+part, and leaves a working agent to change.
+
+## What its author types
+
+    sudo nobby-agent new digest
+
+    Made the agent "digest":
+      code      /usr/local/share/nobby-agents/digest/agent.py    yours to edit, no sudo
+      unit      /etc/systemd/system/agent-digest.service
+      timer     /etc/systemd/system/agent-digest.timer    not enabled
+      settings  /etc/nobby-agents/digest/
+      state     /var/lib/nobby-agents/digest/    made when it first runs
+      model     local    the service it asks
+
+    Ran it once, in its sandbox:
+    hello from digest
+    the model answered: ready
+    status 0, 5.6 seconds
+
+    Edit the code, then:    sudo nobby-agent run digest
+    See what it can reach:  sudo nobby-agent see digest
+    Schedule it:            sudo systemctl enable --now agent-digest.timer
+
+## What it makes
+
+- **The code**, one file. It runs as it is: it prints a line, asks a model when a model service
+  is granted, and records one step and one moment of telemetry. The file and its folder belong
+  to the person who ran the command, so editing needs no root. The agent reads it and cannot
+  write it. `--shell` makes a shell script in place of the Python one.
+- **The unit.** The agent runs as the service user, in the sandbox, and may see two folders
+  beyond the read-only system: its settings, read-only, and its state, which it may write.
+  Every grant is one line with a comment above it, and the lines to add a folder, a private item
+  or a model service are there to copy. It has a memory limit and a time limit.
+- **A timer**, hourly, not enabled. Its comments give the other forms.
+- **The settings folder.** Its state folder is made by systemd when it first runs.
+
+It asks the first model service that is set up, or the one `--model NAME` names, and its unit
+is granted that service's key. With no service set up the agent is made without one, and says
+how to add one. `--no-run` makes it and starts nothing.
+
+Nothing that is there already is replaced. A name that is taken, by code or by a unit, is
+refused, and what is there is not touched.
+
+## Running it again, and seeing what it reaches
+
+    sudo nobby-agent run digest
+
+runs the unit's own command now, in a transient unit with the unit's settings, with its output
+on the terminal, and then says its exit status and how long it took. It is `nobby-run-agent
+digest`, which now runs the unit's own command when none is given.
+
+    sudo nobby-agent see digest
+
+prints what the sandbox lets the agent see and reach: the probe, started the same way.
+
+## What it does not do
+
+- It does not say what an agent was refused. The sandbox hides a path by making it absent, so a
+  refusal looks like a missing file. `see` shows what is there.
+- It does not remove an agent, or package one for other people.
+- It does not put the harness on an agent that exists. That is the same work with that agent's
+  code in place of the starter's, and is not built.
+- It makes system units only, so it is run as root.
+
+## How it is extended
+
+A starter is a folder holding one file, in `/usr/share/nobby-agents-harness/starters`. The
+package ships two, `python` and `shell`. `@NAME@` in the file becomes the agent's name.
+
+## Proven, and not
+
+Proven by `tests/test_agent_cli.py` and `tests/test_run_agent.py`, with stand-ins for systemd:
+what `new` writes and with which modes, which model service and key the unit names, that a name
+that is taken changes nothing, what `run` and `see` start, and that both starters run as plain
+programs.
+
+Shown on one machine from a checkout, 2026-11-24, in folders made for the run and not as root:
+`new` made both kinds of agent with a model service named in the unit; `systemd-analyze verify`
+accepted the unit and the timer; and each starter, run by hand in the real sandbox with the
+grants its unit gives it, printed its line and the answer of a model server on that machine.
+
+Not verified:
+
+- `new`, `run` and `see` as root on a real machine, with the package installed: nothing here ran
+  as root or wrote under `/etc`.
+- That the code is the author's to edit after `sudo`: the tests do not run as root.
+- The timer.
