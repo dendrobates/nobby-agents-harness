@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-agent: make a new agent that already runs, run it, and see what it
-can reach (docs/new-agent.md).
+"""The command line of nobby-agent: make a new agent that already runs, run it, see what it can
+reach, and take it away again (docs/new-agent.md).
 
     nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]    make an agent, and run it once
     nobby-agent run NAME                                  run it now, the way its unit does
     nobby-agent see NAME [--all]                          what its sandbox lets it see and reach
+    nobby-agent remove NAME [--purge] [--yes]             take the agent away, after a yes
 
 new makes an agent's code, its unit, a timer that is not enabled, and its settings folder, and
 runs it once. The agent it makes works as it is: confined by the sandbox, recording telemetry,
@@ -21,14 +22,25 @@ the local listeners and the abstract sockets are counted, one line each. An agen
 them all until the network is restricted, so the list says little about one agent's grants.
 --all prints every line.
 
-Run all three as root. Exit status: for new with a run, and for run and see, the agent's own;
-1 when something could not be made; 2 when the command line is wrong.
+remove lists what it will take away and asks for a yes. It stops and disables the agent's
+timer, stops the agent, and removes its unit, its timer, any drop-ins of the unit and its code.
+Its settings and its state are left unless --purge is given. A model service and a private item
+are never touched: it names the private items the unit held, so that they can be dealt with.
+--yes asks nothing, for a script.
+
+Run them as root. Exit status: for new with a run, and for run and see, the agent's own; 1 when
+something could not be made, there is no such agent, or the answer was not yes; 2 when the
+command line is wrong.
 """
 import os, re, shutil, subprocess, sys, time
 from . import model, paths
 
 USAGE = __doc__.split('\n\n')[1]
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
+# Names the harness uses itself for folders under the configuration and state roots. An agent by
+# one of them would have the private items, the model services or the usage logs as its own
+# settings or state, and removing it with --purge would take them away.
+RESERVED = {'private', 'models', 'harness'}
 UNITS = '/etc/systemd/system'                   # where an administrator's own units go
 CODE = '/usr/local/share/nobby-agents'          # where an administrator's own agents go
 STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-harness/starters'
@@ -172,11 +184,56 @@ def new(name, kind, asked, run, out):
     say(f'Schedule it:            sudo systemctl enable --now agent-{name}.timer')
     return status
 
-def main(argv, out=None, err=None):
-    out, err = out or sys.stdout, err or sys.stderr
+def _systemctl(*argv):
+    """Ask systemd for something that may well not apply -> whether it was done. Never raises."""
+    try: return subprocess.run(['systemctl', *argv], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError): return False
+
+def remove(name, purge, sure, out, stdin):
+    def say(text=''): print(text, file=out, flush=True)
+    unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
+    dropins, code = unit + '.d', os.path.join(CODE, name)
+    kept = [(paths.etc(name), 'its settings'), (paths.state(name), 'its state')]
+    going = [(unit, 'its unit'), (timer, 'its timer'), (dropins, 'drop-ins of its unit'), (code, 'its code')] + (kept if purge else [])
+    going = [(p, what) for p, what in going if os.path.lexists(p)]
+    if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
+    for p, _ in going:
+        if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove takes things out of {os.path.dirname(p)}. Run it as root.')
+    # The private items the unit held, read before the unit goes.
+    held = []
+    try:
+        with open(unit) as f: held = [l.split('=', 1)[1].split(':', 1)[0].strip() for l in f if l.startswith('LoadCredential=')]
+    except OSError: pass
+
+    say(f'This removes the agent "{name}":')
+    for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
+    left = [(p, what) for p, what in kept if not purge and os.path.lexists(p)]
+    if left:
+        say('and leaves, unless --purge is given:')
+        for p, what in left: say(f'  {p}/    {what}')
+    if not sure:
+        out.write('Remove it? [y/N]: '); out.flush()
+        if not stdin.readline().strip().lower().startswith('y'):
+            say(); say('Nothing was removed.')
+            return 1
+    if os.path.lexists(timer): _systemctl('disable', '--now', f'agent-{name}.timer')
+    if os.path.lexists(unit): _systemctl('stop', f'agent-{name}.service')
+    for p, _ in going:
+        if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
+        else: os.unlink(p)            # a file, or a link: the link goes and what it points at stays
+    _systemctl('daemon-reload')
+    say(f'Removed the agent "{name}".')
+    if held: say(f'Its unit held these private items, which are left in {paths.etc("private")}: {", ".join(held)}.')
+    return 0
+
+def main(argv, out=None, err=None, stdin=None):
+    out, err, stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin
     def usage(): print(USAGE, file=err); return 2
     if len(argv) < 2: return usage()
     cmd, rest = argv[0], argv[1:]
+    def reserved(name):
+        print(f'nobby-agent: "{name}" is a name the harness uses for a folder of its own. Choose another.', file=err)
+        return 2
     try:
         if cmd == 'see':
             whole = '--all' in rest
@@ -187,6 +244,12 @@ def main(argv, out=None, err=None):
             status, text = _run_agent(rest[0], probe, capture=True)
             out.write(summary(text, rest[0])); out.flush()
             return status
+        if cmd == 'remove':
+            flags = [w for w in rest if w.startswith('-')]
+            rest = [w for w in rest if not w.startswith('-')]
+            if len(rest) != 1 or not NAME.match(rest[0]) or set(flags) - {'--purge', '--yes'}: return usage()
+            if rest[0] in RESERVED: return reserved(rest[0])
+            return remove(rest[0], '--purge' in flags, '--yes' in flags, out, stdin)
         if cmd == 'run':
             if len(rest) != 1 or not NAME.match(rest[0]): return usage()
             status, seconds = _run_agent(rest[0])
@@ -206,6 +269,7 @@ def main(argv, out=None, err=None):
             if not NAME.match(names[0]):
                 print('nobby-agent: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
                 return 2
+            if names[0] in RESERVED: return reserved(names[0])
             return new(names[0], kind, asked, run, out)
     except Refused as e:
         print(f'nobby-agent: {e}', file=err)

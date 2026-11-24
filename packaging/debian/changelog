@@ -5,6 +5,11 @@ nobby-agents-harness (0.6.1-0ppa1) UNRELEASED; urgency=medium
     other line of the probe as before. On a machine with many listeners
     the lines about an agent's own grants were followed by a hundred
     others. --all prints every line.
+  * nobby-agent remove NAME takes an agent away. It lists what it will
+    remove and asks for a yes; then it stops and disables the timer, stops
+    the agent, and removes the unit, the timer, the unit's drop-ins and the
+    code. The settings and the state stay unless --purge is given. A model
+    service and a private item are never touched. --yes asks nothing.
 
  -- Rick Clark <dendrocloud@gmail.com>  Tue, 24 Nov 2026 18:00:00 -0500
 

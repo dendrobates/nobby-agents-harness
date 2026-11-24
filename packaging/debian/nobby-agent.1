@@ -1,6 +1,6 @@
 .TH NOBBY-AGENT 1 "November 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-agent \- make a new agent that already runs, run it, and see what it can reach
+nobby-agent \- make a new agent that already runs, run it, see what it can reach, and remove it
 .SH SYNOPSIS
 .B nobby-agent new
 .I NAME
@@ -15,6 +15,11 @@ nobby-agent \- make a new agent that already runs, run it, and see what it can r
 .B nobby-agent see
 .I NAME
 .RB [ \-\-all ]
+.br
+.B nobby-agent remove
+.I NAME
+.RB [ \-\-purge ]
+.RB [ \-\-yes ]
 .SH DESCRIPTION
 .TP
 .BI new " NAME"
@@ -55,8 +60,19 @@ lines are the probe's own. The local listeners and the abstract sockets, which
 a machine can have a hundred of, are counted on one line each.
 .B \-\-all
 prints every line.
+.TP
+.BI remove " NAME"
+Takes the agent away. It lists what it will remove and asks for a yes. It
+then stops and disables the agent's timer, stops the agent, and removes its
+unit, its timer, any drop-ins of the unit and its code. Its settings and its
+state are left unless
+.B \-\-purge
+is given. A model service and a private item are never touched; the private
+items the unit held are named.
+.B \-\-yes
+asks nothing.
 .PP
-Run all three as root. A starter is a folder holding one file, in
+Run them as root. A starter is a folder holding one file, in
 .IR /usr/share/nobby-agents-harness/starters .
 .SH EXIT STATUS
 For
@@ -65,14 +81,17 @@ with a run, and for
 .B run
 and
 .BR see ,
-the agent's own. 1 when something could not be made. 2 when the command line
-is wrong.
+the agent's own. 1 when something could not be made, there is no such agent,
+or the answer to
+.B remove
+was not yes. 2 when the command line is wrong.
 .SH EXAMPLES
 .nf
 sudo nobby-agent new digest
 sudo nobby-agent run digest
 sudo nobby-agent see digest
 sudo systemctl enable \-\-now agent-digest.timer
+sudo nobby-agent remove digest
 .fi
 .SH SEE ALSO
 .BR nobby-run-agent (1),

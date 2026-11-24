@@ -69,11 +69,31 @@ An agent reaches them all until the network is restricted, so the list says litt
 agent's grants, and it buried the folders and grants that do. `--all` prints every line. Not
 yet released.
 
+## Taking it away
+
+    sudo nobby-agent remove digest
+
+    This removes the agent "digest":
+      /etc/systemd/system/agent-digest.service    its unit
+      /etc/systemd/system/agent-digest.timer    its timer
+      /usr/local/share/nobby-agents/digest/    its code
+    and leaves, unless --purge is given:
+      /etc/nobby-agents/digest/    its settings
+      /var/lib/nobby-agents/digest/    its state
+    Remove it? [y/N]:
+
+It lists what it will take away and removes nothing without a yes. On a yes it stops and
+disables the timer, stops the agent, removes the unit, the timer, any drop-ins of the unit and
+the code, and tells systemd. The settings and the state stay unless `--purge` is given. A model
+service and a private item are never touched; it names the private items the unit held, so that
+they can be dealt with. `--yes` asks nothing, for a script. Any agent whose unit is in
+`/etc/systemd/system` can be removed this way, whoever made it. Not yet released.
+
 ## What it does not do
 
 - It does not say what an agent was refused. The sandbox hides a path by making it absent, so a
   refusal looks like a missing file. `see` shows what is there.
-- It does not remove an agent, or package one for other people.
+- It does not package an agent for other people.
 - It does not put the harness on an agent that exists. That is the same work with that agent's
   code in place of the starter's, and is not built.
 - It makes system units only, so it is run as root.
