@@ -1,0 +1,148 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# packaging/release.sh: a whole release in one command. Run it yourself, in your own terminal,
+# as yourself; it asks for sudo where it needs it and for one yes before the upload.
+#
+#   bash packaging/release.sh          release the version at the top of the changelog
+#   bash packaging/release.sh check    run the tests and say what a release would do; change nothing
+#
+# What it does, in order, stopping at the first thing that fails:
+#   1. runs every test file
+#   2. marks the changelog entry for release if it is UNRELEASED, commits that, and tags
+#   3. builds the packages from the tag (build-deb.sh)
+#   4. installs that build on this machine
+#   5. as root, with the installed build: makes an agent, has systemd start it, runs it, looks at
+#      what it can reach, and removes it again
+#   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
+#   7. pushes the branch and the tag, and attaches the packages to a release on the code host
+# Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
+# taken back, so that the same version can be tried again once the fault is put right. The build
+# from step 4 stays installed. An upload cannot be taken back: Launchpad never lets a version be
+# used twice.
+#
+# Where it uploads, which key signs, and which repository gets the release are the maintainer's
+# own, and are in no file of this repository. They come from the environment or from
+#   ~/.config/nobby-agents-harness/release.conf      lines of NAME=value, read and never run
+#     PPA=ppa:<owner>/<name>
+#     KEY=<fingerprint of the key Launchpad knows>
+#     REPO=<owner>/<name>        optional; without it step 7 attaches nothing
+set -euo pipefail
+MODE=${1:-release}
+SRC=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+OUT=${OUT:-$(dirname "$SRC")/nobby-agents-harness-build}
+N=nobby-agents-harness
+C=packaging/debian/changelog
+step(){ printf '\n== %s\n' "$*"; }
+fail(){ echo "STOPPED: $*" >&2; exit 1; }
+CONF=${NOBBY_RELEASE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/nobby-agents-harness/release.conf}
+cfg(){ if [ -f "$CONF" ]; then sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -1 | sed 's/[[:space:]]*$//'; fi; }
+PPA=${PPA:-$(cfg PPA)}; KEY=${KEY:-$(cfg KEY)}; REPO=${REPO:-$(cfg REPO)}
+
+[ "$MODE" = release ] || [ "$MODE" = check ] || fail "the mode is check, or nothing"
+[ "$(id -u)" != 0 ] || fail "run it as yourself, not as root; it asks for sudo where it needs it"
+[ -n "$PPA" ] && [ -n "$KEY" ] || fail "set PPA and KEY, in the environment or in $CONF (the top of this file says how)"
+cd "$SRC"
+[ -z "$(git status --porcelain)" ] || fail "$SRC has uncommitted changes"
+BRANCH=$(git symbolic-ref --short -q HEAD) || fail "the checkout is on no branch"
+V=$(dpkg-parsechangelog -l "$C" -SVersion); U=${V%-*}; TAG="v$U"
+DIST=$(dpkg-parsechangelog -l "$C" -SDistribution)
+SERIES=$DIST
+if [ "$DIST" = UNRELEASED ]; then
+  SERIES=$(dpkg-parsechangelog -l "$C" -o1 -c1 -SDistribution 2>/dev/null) || SERIES=
+  [ -n "$SERIES" ] && [ "$SERIES" != UNRELEASED ] || fail "the changelog has no earlier entry to take the series from"
+fi
+if git rev-parse -q --verify "$TAG^{commit}" >/dev/null; then
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")" ] || fail "there is a tag $TAG already, on another commit: $U was released or tried. Open a new changelog entry."
+  HAVE_TAG=1
+else HAVE_TAG=0; fi
+DEBS=("$OUT/python3-nobby-harness_${V}_all.deb" "$OUT/${N}_${V}_all.deb")
+
+step "1/7 the tests"
+log=$(mktemp); trap 'rm -f "$log"' EXIT
+for t in tests/test_*.py; do
+  python3 "$t" > "$log" 2>&1 || { tail -25 "$log"; fail "$t"; }
+done
+echo "   ok every test file passes"
+
+if [ "$MODE" = check ]; then
+  step "what a release would do"
+  echo "   version     $V, tag $TAG$([ "$HAVE_TAG" = 1 ] && echo ' (there already, on this commit)')"
+  echo "   changelog   $([ "$DIST" = UNRELEASED ] && echo "UNRELEASED, to be marked for $SERIES and committed" || echo "marked for $DIST")"
+  echo "   branch      $BRANCH, at $(git log -1 --format=%h)"
+  echo "   upload to   $PPA, signed by the key ending ${KEY: -8}"
+  echo "   release on  ${REPO:-no repository is set, so nothing would be attached}"
+  echo "CHECK DONE. Nothing was changed."
+  exit 0
+fi
+
+MADE_TAG=0; UPLOADED=0
+finish(){
+  rm -f "$log"
+  if [ "$MADE_TAG" = 1 ] && [ "$UPLOADED" = 0 ]; then
+    git -C "$SRC" tag -d "$TAG" >/dev/null 2>&1 || true
+    echo "Nothing was uploaded and nothing was pushed. The tag $TAG was taken back, so $U can be tried again." >&2
+  fi
+}
+trap finish EXIT
+
+step "2/7 the changelog and the tag"
+if [ "$DIST" = UNRELEASED ]; then
+  sed -i "1s/) UNRELEASED;/) $SERIES;/" "$C"
+  line=$(grep -n '^ -- ' "$C" | head -1 | cut -d: -f1)
+  sed -i "${line}s/>  .*/>  $(date -R)/" "$C"
+  git commit -q -m "changelog: $U is for release" -m "Made by packaging/release.sh: the entry for $U goes from UNRELEASED to $SERIES, with today's date. Every test file passed first." "$C"
+  echo "   marked for $SERIES and committed"
+fi
+if [ "$HAVE_TAG" = 0 ]; then git tag "$TAG"; MADE_TAG=1; fi
+echo "   $TAG is $(git log -1 --format=%h)"
+
+step "3/7 the build"
+RELEASE=1 bash packaging/build-deb.sh > "$OUT.release.log" 2>&1 || { tail -30 "$OUT.release.log"; fail "the build (full log: $OUT.release.log)"; }
+for d in "${DEBS[@]}"; do [ -f "$d" ] || fail "the build left no $d"; done
+echo "   ok ${DEBS[*]##*/}"
+# The maintainer scripts run as root on every machine that installs this. Show what changed in
+# them since the release before, so that it is read before the upload.
+before=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+scripts=(packaging/debian/*.preinst packaging/debian/*.postinst packaging/debian/*.prerm packaging/debian/*.postrm)
+if [ -n "$before" ] && ! git diff --quiet "$before" "$TAG" -- "${scripts[@]}" 2>/dev/null; then
+  echo "   the maintainer scripts changed since $before:"
+  git --no-pager diff "$before" "$TAG" -- "${scripts[@]}" | grep -E '^[+-][^+-]' | sed 's/^/     /'
+else echo "   the maintainer scripts are as they were in ${before:-the first release}"; fi
+
+step "4/7 install the build on this machine (sudo)"
+sudo apt-get install -y --reinstall "${DEBS[@]}" > "$log" 2>&1 || { tail -25 "$log"; fail "the install"; }
+[ "$(dpkg-query -W -f='${Version}' "$N")" = "$V" ] || fail "$N $V is not what is installed"
+echo "   ok $N $V is installed"
+
+step "5/7 the installed build, as root: an agent is made, started by systemd, run, looked at and removed"
+a="release-check-$$"
+gone(){ sudo nobby-agent remove "$a" --purge --yes > /dev/null 2>&1 || true; }
+sudo nobby-agent new "$a" || { gone; fail "nobby-agent new"; }
+sudo systemctl start "agent-$a.service" || { sudo journalctl -u "agent-$a.service" -o cat -n 15 --no-pager || true; gone; fail "systemd could not start the agent's own unit"; }
+echo "   ok systemd started agent-$a.service; its last lines:"
+sudo journalctl -u "agent-$a.service" -o cat -n 3 --no-pager | sed 's/^/     /' || true
+sudo nobby-agent run "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent run"; }
+sudo nobby-agent see "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent see"; }
+echo "   ok run and see; see printed $(wc -l < "$log") lines"
+sudo nobby-agent remove "$a" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; fail "nobby-agent remove"; }
+for p in "/etc/systemd/system/agent-$a.service" "/etc/systemd/system/agent-$a.timer" "/usr/local/share/nobby-agents/$a" "/etc/nobby-agents/$a" "/var/lib/nobby-agents/$a"; do
+  ! sudo test -e "$p" || fail "nobby-agent remove --purge left $p"
+done
+echo "   ok removed, and nothing of it is left"
+
+step "6/7 sign and upload to $PPA"
+PPA=$PPA KEY=$KEY OUT=$OUT bash packaging/release-ppa.sh || fail "release-ppa.sh"
+[ -f "$OUT/${N}_${V}_source.ppa.upload" ] || fail "not uploaded"
+UPLOADED=1
+
+step "7/7 push, and the release on the code host"
+git push -q origin "$BRANCH" "$TAG" && echo "   ok pushed $BRANCH and $TAG" || echo "   COULD NOT PUSH: the upload is done; push $BRANCH and $TAG by hand"
+if [ -n "$REPO" ] && command -v gh >/dev/null; then
+  ( cd "$OUT" && sha256sum "${DEBS[@]##*/}" > SHA256SUMS && gpg --batch --yes --clearsign -u "$KEY" SHA256SUMS &&
+    gh release create "$TAG" --repo "$REPO" --verify-tag --title "$U" \
+       --notes "Packages for Ubuntu. The PPA is the supported way to install." "${DEBS[@]##*/}" SHA256SUMS.asc ) \
+    && echo "   ok the packages are attached to the release $TAG" \
+    || echo "   COULD NOT ATTACH the packages to a release on the code host. The upload is done; this can be done later."
+else echo "   no release on the code host: ${REPO:+gh is not installed}${REPO:-no repository is set}"; fi
+echo
+echo "RELEASED $N $V. The PPA builds and publishes it in its own time."

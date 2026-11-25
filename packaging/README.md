@@ -33,16 +33,50 @@ another). Nothing an earlier build left there is deleted; it is moved into `prev
 The packages install nothing that runs on its own: the approval service is installed and never
 enabled or started by the package.
 
+## When to release
+
+Releases are by feature. Decided by the maintainer, 2026-11-25. A release is cut when a feature
+is whole and usable, and its changelog entry says what the feature is for. A fix or a small
+change waits for the feature it belongs to, and does not get a release of its own unless leaving
+it out puts a user's data or keys at risk.
+
 ## Releasing to a PPA
 
-1. Add the changelog entry, commit, tag `v<upstream version>`, and check the tag out.
-2. `RELEASE=1 bash packaging/build-deb.sh`. It records the commit and the upstream tarball.
-3. Install those packages somewhere real and test them. Read every maintainer script.
-4. `PPA=ppa:<owner>/<name> KEY=<fingerprint> bash packaging/release-ppa.sh check`, then the
-   same without `check`. It uploads only the build from step 2, only from the tag, and asks
-   before it uploads. An upload cannot be taken back.
-5. Once the PPA has published the build, attach the packages from step 2 to a release on the
-   code host, made from the same tag (next section).
+One command, run by the maintainer, as themselves:
+
+    bash packaging/release.sh
+
+It does a whole release in order and stops at the first thing that fails:
+
+1. Runs every test file.
+2. Marks the changelog entry for release if it is `UNRELEASED`, commits that, and tags
+   `v<upstream version>`.
+3. Builds the packages from the tag.
+4. Installs that build on this machine.
+5. As root, with the installed build: makes an agent, has systemd start it, runs it, looks at
+   what it can reach, and removes it again. This is the only test that runs as root from the
+   installed package, and every release gets it.
+6. Signs the source package and uploads it, after one typed yes. It shows what changed in the
+   maintainer scripts since the release before, so that they are read first.
+7. Pushes the branch and the tag, and attaches the packages to a release on the code host.
+
+Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is taken
+back, so that the same version can be tried again once the fault is put right; the build stays
+installed. An upload cannot be taken back: Launchpad never lets a version be used twice.
+
+`bash packaging/release.sh check` runs the tests and says what a release would do, and changes
+nothing.
+
+Where it uploads, which key signs and which repository gets the release are the maintainer's
+own and are in no file here. They come from the environment, or from
+`~/.config/nobby-agents-harness/release.conf`: lines `PPA=`, `KEY=` and, optionally, `REPO=`.
+
+The steps by hand, which is what the command runs: `RELEASE=1 bash packaging/build-deb.sh` from
+the tag; install and test; `PPA=ppa:<owner>/<name> KEY=<fingerprint> bash
+packaging/release-ppa.sh check`, then the same without `check`; then the next section.
+
+Proven: `release.sh check`, on one machine. Not proven: a release made with it. The first one
+will be 0.6.1.
 
 ## A second source for the packages
 
