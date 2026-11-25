@@ -1,4 +1,4 @@
-nobby-agents-harness (0.6.1-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.6.1-0ppa1) resolute; urgency=medium
 
   * nobby-agent see counts the local listeners and the abstract sockets,
     one line each, and prints the folders, the private items and every
@@ -11,7 +11,7 @@ nobby-agents-harness (0.6.1-0ppa1) UNRELEASED; urgency=medium
     code. The settings and the state stay unless --purge is given. A model
     service and a private item are never touched. --yes asks nothing.
 
- -- Rick Clark <dendrocloud@gmail.com>  Tue, 24 Nov 2026 18:00:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Wed, 25 Nov 2026 10:43:50 -0500
 
 nobby-agents-harness (0.6.0-0ppa1) resolute; urgency=medium
 
