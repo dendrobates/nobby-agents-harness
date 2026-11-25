@@ -1,4 +1,4 @@
-nobby-agents-harness (0.7.0-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.7.0-0ppa1) resolute; urgency=medium
 
   * nobby-agent adopt NAME -- COMMAND puts the harness on an agent that
     already exists (docs/existing-agent.md). It gives the agent a unit, with
@@ -10,7 +10,7 @@ nobby-agents-harness (0.7.0-0ppa1) UNRELEASED; urgency=medium
     client finds the model service through the unit. It shows the unit and
     asks before writing it; every fact can be given as an option.
 
- -- Rick Clark <dendrocloud@gmail.com>  Wed, 25 Nov 2026 11:15:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Wed, 25 Nov 2026 14:20:59 -0500
 
 nobby-agents-harness (0.6.1-0ppa1) resolute; urgency=medium
 
