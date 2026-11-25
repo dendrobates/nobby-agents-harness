@@ -24,7 +24,8 @@ uses those means and adds only what is specific to agents.
 | Settings files, one format and one loader | `nobby_harness.config` |
 | Where code, state and configuration live | `nobby_harness.paths` |
 | Prompts built from a shipped template and an owner's file | `nobby_harness.prompt` |
-| A new agent that runs before its author writes anything | `nobby-agent new`, `run` and `see` |
+| A new agent that runs before its author writes anything | `nobby-agent new`, `run`, `see` and `remove` |
+| The harness on an agent that already exists, unchanged | `nobby-agent adopt` |
 | Installation and updates | apt |
 
 ## Status
@@ -56,7 +57,8 @@ describe themselves to.
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md` and `docs/new-agent.md` are decided and built, in 0.6.0
+  decided and built; `docs/model-access.md` and `docs/new-agent.md` are decided, built and released; `docs/existing-agent.md` is
+  decided and built, for 0.7.0
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]
+# nobby-agent adopt NAME [OPTIONS] -- COMMAND [ARGS...]
 # nobby-agent run NAME
 # nobby-agent see NAME [--all]
 # nobby-agent remove NAME [--purge] [--yes]

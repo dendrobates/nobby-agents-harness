@@ -1,6 +1,6 @@
 .TH NOBBY-AGENT 1 "November 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-agent \- make a new agent that already runs, run it, see what it can reach, and remove it
+nobby-agent \- make an agent that already runs or adopt one that exists, run it, see what it reaches, remove it
 .SH SYNOPSIS
 .B nobby-agent new
 .I NAME
@@ -8,6 +8,13 @@ nobby-agent \- make a new agent that already runs, run it, see what it can reach
 .RB [ \-\-model
 .IR SERVICE ]
 .RB [ \-\-no\-run ]
+.br
+.B nobby-agent adopt
+.I NAME
+.RI [ OPTIONS ]
+.B \-\-
+.I COMMAND
+.RI [ ARGS ...]
 .br
 .B nobby-agent run
 .I NAME
@@ -46,6 +53,36 @@ starts nothing.
 .IP
 Nothing that is there already is replaced: a name that is taken, by code or by
 a unit, is refused.
+.TP
+.BI adopt " NAME " "\-\- " COMMAND
+Puts the harness on an agent that already exists.
+.I COMMAND
+is what starts it today, beginning with a full path. It gives the agent a unit,
+with the sandbox, a timer that is not enabled and a first run, and changes
+nothing in the agent. It looks at nothing and asks for facts: the folder its
+code is in; whether it runs as the person who ran the command, with its code
+left where it is, or as the service user, from a copy under
+.IR /usr/local/share/nobby-agents ;
+what else it reads and what it writes; the model service it asks; and how
+often its timer runs it. It shows the unit and asks before writing it. Each
+fact can be given as an option:
+.BI \-\-code " FOLDER" ,
+.B \-\-in\-place
+or
+.BR \-\-copy ,
+.BI \-\-ro " PATH"
+and
+.BI \-\-rw " PATH"
+(each may be given more than once),
+.BI \-\-model " SERVICE"
+or
+.BR \-\-no\-model ,
+.BI \-\-every " WHEN" .
+.B \-\-yes
+writes without asking, and
+.B \-\-no\-run
+starts nothing. The agent's own client finds the model service through the
+unit. What started the agent before is not taken away.
 .TP
 .BI run " NAME"
 Runs the agent now, the way its unit does, with its output on the terminal,
@@ -88,6 +125,7 @@ was not yes. 2 when the command line is wrong.
 .SH EXAMPLES
 .nf
 sudo nobby-agent new digest
+sudo nobby-agent adopt mailbot \-\- /usr/bin/python3 /home/someone/mailbot/run.py
 sudo nobby-agent run digest
 sudo nobby-agent see digest
 sudo systemctl enable \-\-now agent-digest.timer

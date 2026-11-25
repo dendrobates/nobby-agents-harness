@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-agent: make a new agent that already runs, run it, see what it can
-reach, and take it away again (docs/new-agent.md).
+"""The command line of nobby-agent: make a new agent that already runs, put the harness on one
+that exists, run it, see what it can reach, and take it away again (docs/new-agent.md,
+docs/existing-agent.md).
 
     nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]    make an agent, and run it once
+    nobby-agent adopt NAME [OPTIONS] -- COMMAND [ARGS...]  put the harness on an agent that exists
     nobby-agent run NAME                                  run it now, the way its unit does
     nobby-agent see NAME [--all]                          what its sandbox lets it see and reach
     nobby-agent remove NAME [--purge] [--yes]             take the agent away, after a yes
@@ -22,6 +24,20 @@ the local listeners and the abstract sockets are counted, one line each. An agen
 them all until the network is restricted, so the list says little about one agent's grants.
 --all prints every line.
 
+adopt takes an agent that already runs, by the command that starts it, and gives it a unit: the
+sandbox, a timer that is not enabled, and a first run. It looks at nothing; it asks for facts,
+and each can be given as an option in place of the question:
+    --code FOLDER   the folder its code is in
+    --in-place      run it as the person who ran this, with its code left where it is
+    --copy          run it as the service user, with its code copied under /usr/local
+    --ro PATH       a folder or file it reads, beside its code; may be given more than once
+    --rw PATH       one it writes; may be given more than once
+    --model SERVICE the model service it asks; --no-model for none
+    --every WHEN    how often its timer runs it, as systemd writes it: hourly, daily, Mon..Fri 08:00
+    --yes           write the unit without asking; --no-run starts nothing
+It shows the unit it would write and asks before writing it. It changes nothing in the agent
+and moves no secret of the agent's; its own client finds a model service through the unit.
+
 remove lists what it will take away and asks for a yes. It stops and disables the agent's
 timer, stops the agent, and removes its unit, its timer, any drop-ins of the unit and its code.
 Its settings and its state are left unless --purge is given. A model service and a private item
@@ -32,7 +48,7 @@ Run them as root. Exit status: for new with a run, and for run and see, the agen
 something could not be made, there is no such agent, or the answer was not yes; 2 when the
 command line is wrong.
 """
-import os, re, shutil, subprocess, sys, time
+import grp, os, pwd, re, shutil, subprocess, sys, time
 from . import model, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -59,24 +75,34 @@ def starter(kind):
     if len(files) != 1: raise Refused(f'there is no starter "{kind}" in {STARTERS}')
     return os.path.join(d, files[0]), files[0]
 
-def unit_text(name, command, service):
-    """The unit of a new agent. service: the model service it asks, as model.service() gives it,
-    or None."""
-    code, state, etc = os.path.join(CODE, name), paths.state(name), paths.etc(name)
-    lines = ['[Unit]', f'Description=Agent: {name}', '', '[Service]', 'Type=oneshot', f'User={USER}', f'Group={USER}',
-             '# The name its telemetry records carry.',
-             f'Environment=NOBBY_AGENT={name}',
-             f'Environment=NOBBY_AGENTS_CODE={CODE}', f'Environment=NOBBY_AGENTS_STATE={paths.STATE}', f'Environment=NOBBY_AGENTS_ETC={paths.ETC}',
-             '# The unit gets its own runtime folder, which the sandbox hides from the agent, and the one',
-             '# folder the agent may write. systemd makes both.',
-             f'RuntimeDirectory=nobby-agents/{name}', f'Environment=XDG_RUNTIME_DIR=/run/nobby-agents/{name}',
-             f'StateDirectory=nobby-agents/{name}',
-             '# What this agent may see beyond the read-only system, one line each. Add what it needs:',
-             '#   --ro PATH      a folder or a file it may read',
-             '#   --rw PATH      one it may write',
-             '#   --model NAME   a model service it may ask (nobby-model list)',
-             '# Its code is under /usr/local, which every agent can read and none can write.',
-             f'ExecStart={LIBEXEC}/sandbox \\', f'    --ro {etc} \\', f'    --rw {state} \\']
+def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None):
+    """The unit of an agent. service: the model service it asks, as model.service() gives it, or
+    None. grants: (option, path) pairs for the sandbox, in order; by default the agent's settings
+    read-only and its state writable. state: whether systemd makes it a state folder under the
+    harness's state root, which only the service user can reach. code_note: one line saying where
+    its code is and who can read it."""
+    state_folder, etc = paths.state(name), paths.etc(name)
+    if grants is None: grants = [('--ro', etc), ('--rw', state_folder)]
+    lines = ['[Unit]', f'Description=Agent: {name}', '', '[Service]', 'Type=oneshot', f'User={user}', f'Group={group}']
+    if workdir: lines.append(f'WorkingDirectory={workdir}')
+    lines += ['# The name its telemetry records carry.',
+              f'Environment=NOBBY_AGENT={name}',
+              f'Environment=NOBBY_AGENTS_CODE={CODE}', f'Environment=NOBBY_AGENTS_STATE={paths.STATE}', f'Environment=NOBBY_AGENTS_ETC={paths.ETC}']
+    if state:
+        lines += ['# The unit gets its own runtime folder, which the sandbox hides from the agent, and the one',
+                  '# folder the agent may write. systemd makes both.',
+                  f'RuntimeDirectory=nobby-agents/{name}', f'Environment=XDG_RUNTIME_DIR=/run/nobby-agents/{name}',
+                  f'StateDirectory=nobby-agents/{name}']
+    else:
+        lines += ['# The unit gets its own runtime folder, which the sandbox hides from the agent. systemd makes it.',
+                  f'RuntimeDirectory=nobby-agents/{name}', f'Environment=XDG_RUNTIME_DIR=/run/nobby-agents/{name}']
+    lines += ['# What this agent may see beyond the read-only system, one line each. Add what it needs:',
+              '#   --ro PATH      a folder or a file it may read',
+              '#   --rw PATH      one it may write',
+              '#   --model NAME   a model service it may ask (nobby-model list)',
+              code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
+              f'ExecStart={LIBEXEC}/sandbox \\']
+    lines += [f'    {option} {path} \\' for option, path in grants]
     if service: lines.append(f'    --model {service["name"]} \\')
     lines.append(f'    -- {command}')
     lines.append('# The private items this agent holds, one line each. An item is a file in')
@@ -87,11 +113,11 @@ def unit_text(name, command, service):
     lines += ['# What it may use.', 'MemoryMax=512M', 'TimeoutStartSec=600', 'NoNewPrivileges=yes', '']
     return '\n'.join(lines)
 
-def timer_text(name):
+def timer_text(name, every='hourly'):
     return '\n'.join(['[Unit]', f'Description=When the agent {name} runs', '', '[Timer]',
-                      '# Every hour. Other forms: OnCalendar=daily, OnCalendar=Mon..Fri 08:00, or',
+                      '# Other forms: OnCalendar=hourly, OnCalendar=daily, OnCalendar=Mon..Fri 08:00, or',
                       '# OnBootSec=2min with OnUnitActiveSec=15min for every 15 minutes. systemd.time(7).',
-                      'OnCalendar=hourly', '# A run missed while the machine was off is made up at the next start.',
+                      f'OnCalendar={every}', '# A run missed while the machine was off is made up at the next start.',
                       'Persistent=true', '', '[Install]', 'WantedBy=timers.target', ''])
 
 def _write(path, text, mode, owner=None):
@@ -184,6 +210,167 @@ def new(name, kind, asked, run, out):
     say(f'Schedule it:            sudo systemctl enable --now agent-{name}.timer')
     return status
 
+def _person():
+    """The person who ran this through sudo -> (login, group, (uid, gid)), or None."""
+    author = _author()
+    if not author: return None
+    try: return pwd.getpwuid(author[0]).pw_name, grp.getgrgid(author[1]).gr_name, author
+    except KeyError: return None
+
+def _hidden(path):
+    """Whether the sandbox hides this path unless a unit adds it back."""
+    roots = ['/home', '/srv', '/run', '/var/lib/nobby-agents', '/etc/nobby-agents', paths.STATE, paths.ETC]
+    return any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots)
+
+def _paths(text, what):
+    """'/a /b' -> ['/a', '/b'], each absolute and there. Raises ValueError saying which is not."""
+    found = []
+    for p in text.split():
+        p = p.rstrip('/') or '/'
+        if not os.path.isabs(p): raise ValueError(f'"{p}" does not begin with /')
+        if not os.path.lexists(p): raise ValueError(f'there is no {p}')
+        if p not in found: found.append(p)
+    return found
+
+def adopt(name, command, given, out, stdin):
+    def say(text=''): print(text, file=out, flush=True)
+    def ask(prompt, default=None):
+        out.write(f'{prompt} [{default}]: ' if default else f'{prompt}: '); out.flush()
+        line = stdin.readline()
+        if not line: raise Refused('there was no answer. Nothing was written.')
+        return line.strip() or default or ''
+    def asked(key, prompt, default, check):
+        """An option when it was given, else the answer to a question, asked again when it is wrong."""
+        if given.get(key) is not None or given.get('yes'):
+            # --yes with a fact not given: what pressing Enter at its question would have given.
+            try: return check(given[key] if given.get(key) is not None else default or '')
+            except ValueError as e: raise Refused(f'{e}. Nothing was written.') from None
+        for _ in range(3):
+            try: return check(ask(prompt, default))
+            except ValueError as e: say(f'  {e}')
+        raise Refused('there was no usable answer. Nothing was written.')
+
+    unit, timer, dest = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer'), os.path.join(CODE, name)
+    for path in (unit, timer, dest):
+        if os.path.lexists(path): raise Refused(f'there is an agent "{name}" already: {path}. Nothing was changed.')
+    if not os.path.isabs(command[0]): raise Refused(f'the command begins with a full path, such as /usr/bin/python3: "{command[0]}" does not.')
+    if not os.path.exists(command[0]): raise Refused(f'there is no {command[0]}.')
+    for word in command:
+        if not word or any(ch.isspace() for ch in word) or '"' in word or "'" in word or '\\' in word:
+            raise Refused('a word of the command holds a space or a quote, which a unit cannot carry as it is. Put the command in a small script and name that.')
+    try:
+        for d in (UNITS, CODE, paths.ETC): os.makedirs(d, 0o755, exist_ok=True)
+        if not all(os.access(d, os.W_OK) for d in (UNITS, CODE, paths.ETC)): raise PermissionError
+    except OSError: raise Refused(f'adopt writes in {UNITS}, {CODE} and {paths.ETC}. Run it as root.') from None
+
+    # 1. Where its code is: by default the folder of the last word of the command that is a file.
+    files = [w for w in command if os.path.isabs(w) and os.path.isfile(w)]
+    def folder(text):
+        found = _paths(text, 'code')
+        if len(found) != 1 or not os.path.isdir(found[0]): raise ValueError('that is not one folder')
+        return found[0]
+    code = asked('code', 'The folder its code is in', os.path.dirname(files[-1]) if files else None, folder)
+
+    # 2. Who it runs as, and whether its code stays where it is.
+    person = _person()
+    def how(text):
+        text = text.strip().lower()
+        if text in ('you', 'me', 'in-place', 'y'): 
+            if not person: raise ValueError('there is no person to run it as: this was not run through sudo. Give --copy.')
+            return False
+        if text in ('copy', 'c'): return True
+        raise ValueError('answer "you" or "copy"')
+    try:
+        if given.get('copy') is not None: copy = how('copy' if given['copy'] else 'you')
+        elif not person: copy = True
+        elif given.get('yes'): copy = False
+        else:
+            say(f'It can run as you ({person[0]}), with its code left where it is, or as the service user ({USER}),')
+            say(f'with its code copied to {dest}. Code that has a Python virtual environment has to stay where it is.')
+            copy = asked('how', 'Run it as "you" or "copy" it', 'you', how)
+    except ValueError as e: raise Refused(f'{e}. Nothing was written.') from None
+
+    # 3. What else it reads and what it writes.
+    ro = asked('ro', 'Other folders or files it reads, with spaces between (empty for none)', None, lambda t: _paths(t, 'reads'))
+    rw = asked('rw', 'Folders or files it writes, with spaces between (empty for none)', None, lambda t: _paths(t, 'writes'))
+
+    # 4. The model service it asks.
+    there = model.names()
+    def which(text):
+        text = text.strip()
+        if text in ('', 'none'): return None
+        try: return model.service(text)
+        except model.Error as e: raise ValueError(str(e)) from None
+    if given.get('model') is not None: service = asked('model', '', None, which)
+    elif there: service = asked('model', f'The model service it asks: {", ".join(there)}, or none', there[0], which)
+    else: service = None
+
+    # 5. How often.
+    def when(text):
+        text = ' '.join(text.split())
+        if not text or '\n' in text: raise ValueError('say when, as systemd writes it: hourly, daily, Mon..Fri 08:00')
+        return text
+    every = asked('every', 'How often its timer runs it, as systemd writes it', 'hourly', when)
+
+    etc = paths.etc(name)
+    if copy:
+        inside = lambda p: dest + p[len(code):] if p == code or p.startswith(code + '/') else p
+        command, ro, rw = [inside(w) for w in command], [inside(p) for p in ro], [inside(p) for p in rw]
+        grants = [('--ro', etc), ('--rw', paths.state(name))]
+        text = unit_text(name, ' '.join(command), service, grants + [('--ro', p) for p in ro if p != dest] + [('--rw', p) for p in rw],
+                         workdir=dest, code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
+    else:
+        grants = [('--ro', etc)] + ([('--ro', code)] if _hidden(code) else [])
+        text = unit_text(name, ' '.join(command), service, grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw],
+                         user=person[0], group=person[1], state=False, workdir=code,
+                         code_note=f'# Its code is where it was, {code}, and it runs as {person[0]}.\n'
+                                   '# /home, /srv and /run are empty for it but for what is added back here.')
+
+    say(); say(f'The unit it would have, {unit}:'); say()
+    for line in text.splitlines(): say(f'    {line}')
+    if not given.get('yes'):
+        say()
+        if not ask('Write it? [y/N]').lower().startswith('y'):
+            say(); say('Nothing was written.')
+            return 1
+    author = _author()
+    if copy:
+        shutil.copytree(code, dest, symlinks=True)
+        if author:
+            for root, dirs, names in os.walk(dest):
+                for n in [root] + [os.path.join(root, x) for x in names]: os.chown(n, *author, follow_symlinks=False)
+    os.makedirs(etc, 0o755, exist_ok=True)
+    _write(unit, text, 0o644)
+    _write(timer, timer_text(name, every), 0o644)
+    reloaded = _systemctl('daemon-reload')
+
+    say(); say(f'The agent "{name}" has a unit:')
+    say(f'  runs as   {USER if copy else person[0]}')
+    say(f'  code      {dest if copy else code}' + ('    a copy; the first one is not touched' if copy else '    where it was'))
+    say(f'  unit      {unit}')
+    say(f'  timer     {timer}    {every}, not enabled')
+    say(f'  model     {service["name"]}' if service else '  model     none')
+    if not reloaded:
+        say(); say(f'systemd could not be told of the new unit (systemctl daemon-reload). Do that, then: sudo nobby-agent run {name}')
+        return 1
+    status = 0
+    if given.get('run', True):
+        say(); say('Ran it once, in its sandbox:')
+        status, seconds = _run_agent(name)
+        say(f'status {status}, {seconds:.1f} seconds')
+        if status:
+            say(); say('A first run in the sandbox often fails on a folder or file nobody thought to grant.')
+            say(f'See what it can reach:  sudo nobby-agent see {name}')
+            say(f'Add a line to ExecStart in {unit} (--ro PATH or --rw PATH), then:')
+            say(f'                        sudo systemctl daemon-reload && sudo nobby-agent run {name}')
+            return status
+    say()
+    say(f'Run it again:           sudo nobby-agent run {name}')
+    say(f'See what it can reach:  sudo nobby-agent see {name}')
+    say(f'Schedule it:            sudo systemctl enable --now agent-{name}.timer')
+    say(f'What started it before, a cron line or another unit, is still there. Take that away once this one runs as it should.')
+    return status
+
 def _systemctl(*argv):
     """Ask systemd for something that may well not apply -> whether it was done. Never raises."""
     try: return subprocess.run(['systemctl', *argv], capture_output=True, timeout=60).returncode == 0
@@ -244,6 +431,30 @@ def main(argv, out=None, err=None, stdin=None):
             status, text = _run_agent(rest[0], probe, capture=True)
             out.write(summary(text, rest[0])); out.flush()
             return status
+        if cmd == 'adopt':
+            if '--' not in rest: return usage()
+            at = rest.index('--')
+            words, command, names = rest[:at], rest[at + 1:], []
+            given = {'ro': None, 'rw': None}
+            while words:
+                word = words.pop(0)
+                if word in ('--code', '--model', '--every', '--ro', '--rw') and words:
+                    value = words.pop(0)
+                    if word in ('--ro', '--rw'): given[word[2:]] = ((given[word[2:]] or '') + ' ' + value).strip()
+                    else: given[word[2:]] = value
+                elif word == '--no-model': given['model'] = 'none'
+                elif word == '--copy': given['copy'] = True
+                elif word == '--in-place': given['copy'] = False
+                elif word == '--yes': given['yes'] = True
+                elif word == '--no-run': given['run'] = False
+                elif word.startswith('-'): return usage()
+                else: names.append(word)
+            if len(names) != 1 or not command: return usage()
+            if not NAME.match(names[0]):
+                print('nobby-agent: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
+                return 2
+            if names[0] in RESERVED: return reserved(names[0])
+            return adopt(names[0], command, given, out, stdin)
         if cmd == 'remove':
             flags = [w for w in rest if w.startswith('-')]
             rest = [w for w in rest if not w.startswith('-')]

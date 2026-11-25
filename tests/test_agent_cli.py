@@ -284,6 +284,122 @@ class Remove(Base):
         finally: os.chmod(self.units, 0o700)
         self.assertEqual((status, out, self.there()), (1, '', [True] * 5)); self.assertIn('Run it as root', err)
 
+class Adopt(Base):
+    """An agent that exists: a program in a folder of its own, somewhere the sandbox hides."""
+    def setUp(self):
+        super().setUp()
+        self.proj = os.path.join(TOP, 'state', 'proj')          # under a root the sandbox hides, as /home is
+        os.makedirs(os.path.join(self.proj, 'data'))
+        self.run_py = os.path.join(self.proj, 'run.py')
+        with open(self.run_py, 'w') as f: f.write('print("mine")\n')
+        self.other = os.path.join(TOP, 'other'); os.makedirs(self.other)
+        self.person, agent_cli._person = agent_cli._person, lambda: ('someone', 'somegroup', None)
+        self.addCleanup(setattr, agent_cli, '_person', self.person)
+        self.command = ['--', '/usr/bin/python3', self.run_py, '--once']
+
+    def unit(self, name='bot'): return self.read(self.units, f'agent-{name}.service')
+    def made(self): return sorted(os.listdir(self.units)), sorted(os.listdir(self.code))
+
+    def test_left_where_it_is_it_runs_as_the_person_with_its_code_folder_added_back_and_no_state_of_the_harness(self):
+        status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, err), (0, ''))
+        u = self.unit()
+        for line in ('User=someone', 'Group=somegroup', f'WorkingDirectory={self.proj}', 'Environment=NOBBY_AGENT=bot',
+                     f'ExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n    --ro {ETC}/bot \\\n    --ro {self.proj} \\\n'
+                     f'    -- /usr/bin/python3 {self.run_py} --once'):
+            self.assertIn(line, u)
+        self.assertNotIn('StateDirectory', u)
+        self.assertEqual(self.made(), (['agent-bot.service', 'agent-bot.timer'], []))
+        self.assertEqual(self.read(self.run_py), 'print("mine")\n')
+
+    def test_copied_it_runs_as_the_service_user_from_the_copy_and_the_first_one_is_not_touched(self):
+        status, out, err = self.agent('adopt', 'bot', '--copy', '--rw', os.path.join(self.proj, 'data'), '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, err), (0, ''))
+        dest, u = os.path.join(self.code, 'bot'), self.unit()
+        self.assertEqual(self.read(dest, 'run.py'), 'print("mine")\n'); self.assertTrue(os.path.isfile(self.run_py))
+        for line in ('User=nobby-agents', 'StateDirectory=nobby-agents/bot', f'WorkingDirectory={dest}',
+                     f'    --rw {dest}/data \\\n    -- /usr/bin/python3 {dest}/run.py --once'):
+            self.assertIn(line, u)
+        self.assertNotIn(self.proj, u.split('ExecStart')[1])
+
+    def test_what_it_reads_comes_before_what_it_writes_and_its_code_folder_is_granted_once(self):
+        self.agent('adopt', 'bot', '--in-place', '--rw', os.path.join(self.proj, 'data'), '--ro', self.other, '--ro', self.proj,
+                   '--no-model', '--yes', '--no-run', *self.command)
+        grants = [l.strip().rstrip('\\').strip() for l in self.unit().splitlines() if l.startswith('    --')]
+        self.assertEqual(grants, [f'--ro {ETC}/bot', f'--ro {self.proj}', f'--ro {self.other}', f'--rw {self.proj}/data',
+                                  f'-- /usr/bin/python3 {self.run_py} --once'])
+
+    def test_code_the_sandbox_does_not_hide_needs_no_line_of_its_own(self):
+        with open(os.path.join(self.other, 'run.sh'), 'w') as f: f.write('#!/bin/sh\n')
+        self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', '--', '/bin/sh', os.path.join(self.other, 'run.sh'))
+        self.assertNotIn(f'--ro {self.other}', self.unit()); self.assertIn(f'WorkingDirectory={self.other}', self.unit())
+
+    def test_asked_by_questions_it_shows_the_unit_and_writes_nothing_without_a_yes(self):
+        answers = '\n'.join(['', 'you', self.other, os.path.join(self.proj, 'data'), 'daily', 'n']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
+        self.assertEqual((status, self.made()), (1, ([], [])))
+        self.assertIn(f'The folder its code is in [{self.proj}]', out); self.assertIn('    User=someone', out)
+        self.assertIn(f'    --rw {self.proj}/data', out); self.assertIn('Nothing was written.', out)
+
+    def test_on_a_yes_the_unit_and_a_timer_with_the_stated_time_are_written_and_the_agent_is_run_once(self):
+        answers = '\n'.join(['', 'copy', '', '', 'Mon..Fri 08:00', 'y']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
+        self.assertEqual((status, self.lines(self.ran), self.lines(self.asked)), (0, ['bot'], ['daemon-reload']))
+        self.assertIn('OnCalendar=Mon..Fri 08:00', self.read(self.units, 'agent-bot.timer')); self.assertIn('User=nobby-agents', self.unit())
+        self.assertIn('is still there', out)
+
+    def test_an_answer_that_names_something_that_is_not_there_is_asked_again(self):
+        answers = '\n'.join(['', 'you', '/nowhere/at/all', self.other, '', '', 'y']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
+        self.assertEqual(status, 0); self.assertIn('there is no /nowhere/at/all', out); self.assertIn(f'--ro {self.other}', self.unit())
+
+    def test_the_model_service_is_named_to_the_sandbox_and_its_key_granted_so_the_agents_own_client_finds_it(self):
+        self.service('hosted', key='model-hosted')
+        answers = '\n'.join(['', 'you', '', '', '', '', 'y']) + '\n'
+        self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
+        self.assertIn('    --model hosted \\\n', self.unit()); self.assertIn(f'LoadCredential=model-hosted:{ETC}/private/model-hosted', self.unit())
+
+    def test_no_model_names_none_and_a_service_that_is_not_there_is_refused(self):
+        self.service('hosted')
+        self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        self.assertNotIn('--model', self.unit().split('ExecStart')[1])
+        status, _, err = self.agent('adopt', 'bot2', '--in-place', '--model', 'nowhere', '--yes', '--no-run', *self.command)
+        self.assertEqual(status, 1); self.assertIn('No model service named "nowhere"', err); self.assertNotIn('agent-bot2.service', os.listdir(self.units))
+
+    def test_yes_alone_takes_what_pressing_enter_would_have_given(self):
+        self.service('local')
+        status, _, _ = self.agent('adopt', 'bot', '--yes', '--no-run', *self.command)
+        u = self.unit()
+        self.assertEqual(status, 0); self.assertIn('User=someone', u); self.assertIn('--model local', u)
+        self.assertIn('OnCalendar=hourly', self.read(self.units, 'agent-bot.timer'))
+
+    def test_a_first_run_that_fails_says_how_to_look_and_how_to_add_a_grant(self):
+        self.script('nobby-run-agent', 'exit 1\n')
+        status, out, _ = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', *self.command)
+        self.assertEqual(status, 1); self.assertIn('sudo nobby-agent see bot', out); self.assertIn('--ro PATH or --rw PATH', out)
+        self.assertTrue(os.path.isfile(os.path.join(self.units, 'agent-bot.service')))
+
+    def test_a_command_a_unit_cannot_carry_is_refused_and_nothing_is_written(self):
+        for command, word in ((['python3', self.run_py], 'full path'), (['/nowhere/python3'], 'there is no'),
+                              (['/usr/bin/python3', self.run_py, 'two words'], 'a space or a quote')):
+            status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', '--', *command)
+            self.assertEqual((status, self.made()), (1, ([], [])), command); self.assertIn(word, err)
+
+    def test_not_run_through_sudo_there_is_no_person_so_it_is_copied_and_in_place_is_refused(self):
+        agent_cli._person = lambda: None
+        status, _, err = self.agent('adopt', 'bot', '--in-place', '--yes', '--no-run', *self.command)
+        self.assertEqual(status, 1); self.assertIn('no person to run it as', err)
+        self.assertEqual(self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)[0], 0)
+        self.assertIn('User=nobby-agents', self.unit())
+
+    def test_a_name_that_is_taken_or_is_the_harnesss_own_and_a_wrong_command_line(self):
+        self.agent('new', 'digest', '--no-run')
+        self.assertEqual(self.agent('adopt', 'digest', '--yes', '--no-run', *self.command)[0], 1)
+        for argv in (['adopt', 'private', '--yes', *self.command], ['adopt', 'bot'], ['adopt', 'bot', '--'], ['adopt', '--yes', *self.command],
+                     ['adopt', 'bot', '--fast', *self.command], ['adopt', 'a', 'b', *self.command]):
+            self.assertEqual(self.agent(*argv)[0], 2, argv)
+        self.assertNotIn('agent-bot.service', os.listdir(self.units))
+
 class TheAgentItMakes(Base):
     """The starters, run here as plain programs: outside a sandbox and with no model service."""
     def made(self, *options):

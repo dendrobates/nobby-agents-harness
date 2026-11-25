@@ -127,7 +127,8 @@ Still open inside the sandbox:
 0.7.0. The feature it is to hold, chosen by the maintainer on 2026-11-25. It is released when
 that is done.
 
-- Putting the harness on an agent that already exists. Not built.
+- Putting the harness on an agent that already exists: `nobby-agent adopt`
+  (`existing-agent.md`). Built. Not yet run as root on a real machine.
 
 The maintainer chose one more for it: taking an agent away and seeing what it reaches at a
 glance (`nobby-agent remove`, a readable `nobby-agent see`, and the names of the harness's own
@@ -175,9 +176,10 @@ terminal, and `nobby-agent see` prints what its sandbox lets it reach.
 
 ### 4. Putting the harness on an agent that already exists
 
-Not built. Nobify: a one-time tool that proposes the unit and its grants for an existing agent,
-from facts its user states, for that user to review. It generates nothing at run time. It
-follows part 3 and reuses what part 3 produces. This is next.
+Built, for 0.7.0 (`existing-agent.md`). `nobby-agent adopt NAME -- COMMAND` gives an agent that
+already runs a unit: the sandbox, a timer, a model service its own client finds, and a first
+run. It asks its owner for facts and looks at nothing, shows the unit before writing it, and
+changes nothing in the agent.
 
 ### After these
 
