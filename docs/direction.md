@@ -122,6 +122,17 @@ Still open inside the sandbox:
   likely needed.
 - The systemd version floor across Ubuntu 24.04 and 26.04.
 
+## The next release
+
+0.7.0. The feature it is to hold, chosen by the maintainer on 2026-11-25. It is released when
+that is done.
+
+- Putting the harness on an agent that already exists. Not built.
+
+The maintainer chose one more for it: taking an agent away and seeing what it reaches at a
+glance (`nobby-agent remove`, a readable `nobby-agent see`, and the names of the harness's own
+folders refused as agent names). That was done and went out on the same day as 0.6.1.
+
 ## What the harness is for, and where each part stands
 
 A simple, easy to use harness. Four things it has to give its user. Work is chosen by which of

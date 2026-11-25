@@ -41,8 +41,10 @@ tokens, and any one owner's agents belong to that owner's own records, not here.
 
 ## Release
 
-`packaging/README.md`. Releases are by feature: one is cut when a feature is whole and usable.
-The changelog entry is written with the work and left `UNRELEASED`. The maintainer then runs one
-command, `bash packaging/release.sh`: it tests, tags, builds, installs the build, checks it as
-root, and uploads after one typed yes. An upload cannot be taken back, so only the maintainer
-runs it.
+`packaging/README.md`. Releases are by feature, and the maintainer chooses the features: the
+ones a release is to hold are listed in `docs/direction.md` under "The next release", and it is
+made when all of them are done. Do not propose a release for work that merely happens to be
+ready. The changelog entry is written with the work and left `UNRELEASED`. The maintainer then
+runs one command, `bash packaging/release.sh`: it tests, tags, builds, installs the build,
+checks it as root, and uploads after one typed yes. An upload cannot be taken back, so only the
+maintainer runs it.

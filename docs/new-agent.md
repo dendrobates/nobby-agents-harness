@@ -1,6 +1,7 @@
 # A new agent that already runs
 
-Decided by the maintainer 2026-11-24. Built, in 0.6.0.
+Decided by the maintainer 2026-11-24. Built: `new`, `run` and `see` in 0.6.0, `remove` and the
+shorter `see` in 0.6.1.
 
 The slow part of writing an agent was never its own code. It was the unit: the user, the
 sandbox grants, the private items, the limits, the timer; then putting the code where the unit
@@ -66,8 +67,7 @@ and the abstract sockets are counted, one line each:
     abstract 30 sockets visible; nobby-agent see digest --all lists them
 
 An agent reaches them all until the network is restricted, so the list says little about one
-agent's grants, and it buried the folders and grants that do. `--all` prints every line. Not
-yet released.
+agent's grants, and it buried the folders and grants that do. `--all` prints every line.
 
 ## Taking it away
 
@@ -87,7 +87,7 @@ disables the timer, stops the agent, removes the unit, the timer, any drop-ins o
 the code, and tells systemd. The settings and the state stay unless `--purge` is given. A model
 service and a private item are never touched; it names the private items the unit held, so that
 they can be dealt with. `--yes` asks nothing, for a script. Any agent whose unit is in
-`/etc/systemd/system` can be removed this way, whoever made it. Not yet released.
+`/etc/systemd/system` can be removed this way, whoever made it.
 
 ## What it does not do
 
@@ -125,9 +125,13 @@ which is the open network `threat-model.md` describes.
 That run showed one thing to put right, since done: `see` printed the probe whole, and on a
 machine with many listeners the folders and grants were followed by a hundred lines of them.
 
+Shown on the same machine by the release of 0.6.1, as root from the installed package: an agent
+was made, systemd started the agent's own unit, it was run and looked at, and
+`remove --purge --yes` took it away and left nothing of it. Every release repeats this.
+
 Not verified:
 
-- The unit started by systemd itself, by `systemctl start` or by its timer: every run was a
-  transient unit made from the unit's settings.
+- The unit started by its timer.
+- `remove` answered at a terminal, without `--yes`.
 - `--shell` as root with the package installed.
 - An agent whose model service has a key.

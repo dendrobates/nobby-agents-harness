@@ -35,10 +35,13 @@ enabled or started by the package.
 
 ## When to release
 
-Releases are by feature. Decided by the maintainer, 2026-11-25. A release is cut when a feature
-is whole and usable, and its changelog entry says what the feature is for. A fix or a small
-change waits for the feature it belongs to, and does not get a release of its own unless leaving
-it out puts a user's data or keys at risk.
+Releases are by feature, and the maintainer chooses the features. Decided by the maintainer,
+2026-11-25. First the maintainer says which features a release is to hold; `docs/direction.md`
+lists them under "The next release", with whether each is done. Only the maintainer adds one
+there or takes one away. The release is made when every one of them is done, and not before.
+
+Work that is finished and was not chosen waits on the main branch, unreleased, with its lines in
+the changelog. Nothing is released on its own because it happens to be ready.
 
 ## Releasing to a PPA
 
@@ -75,8 +78,10 @@ The steps by hand, which is what the command runs: `RELEASE=1 bash packaging/bui
 the tag; install and test; `PPA=ppa:<owner>/<name> KEY=<fingerprint> bash
 packaging/release-ppa.sh check`, then the same without `check`; then the next section.
 
-Proven: `release.sh check`, on one machine. Not proven: a release made with it. The first one
-will be 0.6.1.
+Proven on one machine: 0.6.1 was released with it, 2026-11-25. It ran the tests, marked the
+changelog, tagged, built, installed the build, checked it as root, uploaded after the yes and
+pushed. Not proven: the last step. The packages of 0.6.1 were signed and were not attached to a
+release on the code host, and why is not yet known.
 
 ## A second source for the packages
 
