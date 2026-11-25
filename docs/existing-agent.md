@@ -1,6 +1,6 @@
 # Putting the harness on an agent that already exists
 
-Decided by the maintainer 2026-11-25. Built, for 0.7.0. Not released.
+Decided by the maintainer 2026-11-25. Built, in 0.7.0.
 
 Someone has an agent that runs: a script, or a Python project with a virtual environment, in a
 folder of their own, started by cron or by hand, with its own client for a model. `nobby-agent
@@ -92,9 +92,15 @@ installed sandbox, was answered by a model server on that machine through the mo
 unit names; the file it keeps was there on the second run; and of `/home` it saw only the way to
 its own folder.
 
+Shown on the same machine by the release of 0.7.0, as root from the installed package: an agent
+under the home folder was adopted in place, ran as its owner, was started by systemd from its
+own unit, and kept its file between the two runs; adopted as a copy, it ran as the service user
+from the copy, and the copy belonged to its owner; both were removed, and the folder the agent
+was in to begin with was not touched. Every release repeats this.
+
 Not verified:
 
-- `adopt` as root on a real machine, either way, and so that a unit which runs as its owner is
-  accepted by systemd and reaches what it is granted.
 - An agent with a real Python virtual environment, and one whose client is an official one.
-- The copy belonging to its owner after `sudo`.
+- `adopt` answered by questions at a terminal as root: the release gives it its facts as
+  options.
+- An adopted agent with a model service: the release adopts one that asks no model.

@@ -163,7 +163,8 @@ UPLOADED=1
 step "7/7 push, and the release on the code host"
 git push -q origin "$BRANCH" "$TAG" && echo "   ok pushed $BRANCH and $TAG" || echo "   COULD NOT PUSH: the upload is done; push $BRANCH and $TAG by hand"
 if [ -n "$REPO" ] && command -v gh >/dev/null; then
-  ( cd "$OUT" && sha256sum "${DEBS[@]##*/}" > SHA256SUMS && gpg --batch --yes --clearsign -u "$KEY" SHA256SUMS &&
+  # No --batch: a key kept on a hardware token asks for its PIN, and --batch forbids the asking.
+  ( cd "$OUT" && sha256sum "${DEBS[@]##*/}" > SHA256SUMS && gpg --yes --clearsign -u "$KEY" SHA256SUMS &&
     gh release create "$TAG" --repo "$REPO" --verify-tag --title "$U" \
        --notes "Packages for Ubuntu. The PPA is the supported way to install." "${DEBS[@]##*/}" SHA256SUMS.asc ) \
     && echo "   ok the packages are attached to the release $TAG" \

@@ -124,15 +124,11 @@ Still open inside the sandbox:
 
 ## The next release
 
-0.7.0. The feature it is to hold, chosen by the maintainer on 2026-11-25. It is released when
-that is done.
+Nothing is chosen for it yet. The maintainer says which features it is to hold.
 
-- Putting the harness on an agent that already exists: `nobby-agent adopt`
-  (`existing-agent.md`). Built. Not yet run as root on a real machine.
-
-The maintainer chose one more for it: taking an agent away and seeing what it reaches at a
-glance (`nobby-agent remove`, a readable `nobby-agent see`, and the names of the harness's own
-folders refused as agent names). That was done and went out on the same day as 0.6.1.
+The last one, 0.7.0, held the feature the maintainer chose on 2026-11-25: putting the harness on
+an agent that already exists, `nobby-agent adopt` (`existing-agent.md`). The other he chose with
+it, taking an agent away and seeing what it reaches at a glance, went out the same day as 0.6.1.
 
 ## What the harness is for, and where each part stands
 
@@ -176,7 +172,7 @@ terminal, and `nobby-agent see` prints what its sandbox lets it reach.
 
 ### 4. Putting the harness on an agent that already exists
 
-Built, for 0.7.0 (`existing-agent.md`). `nobby-agent adopt NAME -- COMMAND` gives an agent that
+Built, in 0.7.0 (`existing-agent.md`). `nobby-agent adopt NAME -- COMMAND` gives an agent that
 already runs a unit: the sandbox, a timer, a model service its own client finds, and a first
 run. It asks its owner for facts and looks at nothing, shows the unit before writing it, and
 changes nothing in the agent.

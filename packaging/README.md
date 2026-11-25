@@ -79,10 +79,11 @@ The steps by hand, which is what the command runs: `RELEASE=1 bash packaging/bui
 the tag; install and test; `PPA=ppa:<owner>/<name> KEY=<fingerprint> bash
 packaging/release-ppa.sh check`, then the same without `check`; then the next section.
 
-Proven on one machine: 0.6.1 was released with it, 2026-11-25. It ran the tests, marked the
-changelog, tagged, built, installed the build, checked it as root, uploaded after the yes and
-pushed. Not proven: the last step. The packages of 0.6.1 were signed and were not attached to a
-release on the code host, and why is not yet known.
+Proven on one machine: 0.6.1 and 0.7.0 were released with it, 2026-11-25. Each time it ran the
+tests, marked the changelog, tagged, built, installed the build, checked it as root, uploaded
+after the yes and pushed. Not proven: the last step. Both times the packages were not attached
+to a release on the code host: the checksums were signed with `gpg --batch`, which forbids a key
+on a hardware token to ask for its PIN. `--batch` is gone; the step has not run since.
 
 ## A second source for the packages
 
