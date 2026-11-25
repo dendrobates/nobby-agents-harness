@@ -322,6 +322,13 @@ class Adopt(Base):
             self.assertIn(line, u)
         self.assertNotIn(self.proj, u.split('ExecStart')[1])
 
+    def test_a_copy_is_made_readable_to_the_service_users_group_and_closed_to_everyone_else(self):
+        os.chmod(self.proj, 0o700); os.chmod(self.run_py, 0o600)
+        tool = os.path.join(self.proj, 'tool'); open(tool, 'w').close(); os.chmod(tool, 0o755)
+        agent_cli._share(self.proj, None, os.getgid())
+        modes = [os.stat(p).st_mode & 0o777 for p in (self.proj, self.run_py, tool, os.path.join(self.proj, 'data'))]
+        self.assertEqual(modes, [0o750, 0o640, 0o750, 0o750])
+
     def test_what_it_reads_comes_before_what_it_writes_and_its_code_folder_is_granted_once(self):
         self.agent('adopt', 'bot', '--in-place', '--rw', os.path.join(self.proj, 'data'), '--ro', self.other, '--ro', self.proj,
                    '--no-model', '--yes', '--no-run', *self.command)

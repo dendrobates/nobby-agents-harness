@@ -37,9 +37,10 @@ for any fact not given, what pressing Enter would have. `--no-run` starts nothin
   way for code that cannot be moved, such as a Python virtual environment, whose paths are fixed
   when it is made.
 - **As the service user, from a copy.** Its code folder is copied to
-  `/usr/local/share/nobby-agents/NAME`, which belongs to its owner, and the command and the
-  grants are rewritten to the copy. It gets a state folder as a new agent does. The first folder
-  is not touched.
+  `/usr/local/share/nobby-agents/NAME`, and the command and the grants are rewritten to the
+  copy. The copy belongs to its owner, who can edit it; the service user's group can read it;
+  no one else can, whatever the folder it came from allowed. It gets a state folder as a new
+  agent does. The first folder is not touched.
 
 Either way the sandbox applies, and so does everything `threat-model.md` says of it.
 

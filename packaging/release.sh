@@ -12,7 +12,8 @@
 #   3. builds the packages from the tag (build-deb.sh)
 #   4. installs that build on this machine
 #   5. as root, with the installed build: makes an agent, has systemd start it, runs it, looks at
-#      what it can reach, and removes it again
+#      what it can reach, and removes it again; then adopts an agent that exists, both ways it
+#      can run, and removes those too
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
 #   7. pushes the branch and the tag, and attaches the packages to a release on the code host
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
@@ -129,6 +130,30 @@ for p in "/etc/systemd/system/agent-$a.service" "/etc/systemd/system/agent-$a.ti
   ! sudo test -e "$p" || fail "nobby-agent remove --purge left $p"
 done
 echo "   ok removed, and nothing of it is left"
+
+# An agent that exists, adopted both ways. It lives under the home folder, as a real one does,
+# so that the sandbox hides it until the unit adds it back.
+work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
+me=$(id -un); b="release-inplace-$$"; c="release-copy-$$"
+gone(){ for x in "$b" "$c"; do sudo nobby-agent remove "$x" --purge --yes > /dev/null 2>&1 || true; done; rm -rf "$work"; }
+printf '#!/bin/sh\nn=$(cat "%s/state/runs" 2>/dev/null || echo 0)\necho $((n + 1)) > "%s/state/runs"\necho "the agent that was here already ran as $(id -un)"\n' "$work" "$work" > "$work/run.sh"
+printf '#!/bin/sh\necho "the copied agent ran as $(id -un) from $(dirname "$0")"\n' > "$work/say.sh"
+# Left where it is: it runs as the person, and keeps its own file between runs.
+sudo nobby-agent adopt "$b" --in-place --rw "$work/state" --no-model --yes -- /bin/sh "$work/run.sh" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby-agent adopt --in-place"; }
+grep -q "ran as $me\$" "$log" || { tail -20 "$log"; gone; fail "the agent adopted in place did not run as $me"; }
+sudo systemctl start "agent-$b.service" || { sudo journalctl -u "agent-$b.service" -o cat -n 15 --no-pager || true; gone; fail "systemd could not start the unit of the agent adopted in place"; }
+[ "$(cat "$work/state/runs")" = 2 ] || { gone; fail "the agent adopted in place did not keep its file between its two runs"; }
+echo "   ok adopted in place: it ran as $me, systemd started its unit, and it kept its file"
+# Copied: it runs as the service user from a copy that belongs to the person.
+sudo nobby-agent adopt "$c" --copy --code "$work" --no-model --yes -- /bin/sh "$work/say.sh" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby-agent adopt --copy"; }
+grep -q "ran as nobby-agents from /usr/local/share/nobby-agents/$c\$" "$log" || { tail -20 "$log"; gone; fail "the copied agent did not run as the service user from its copy"; }
+[ "$(stat -c %U "/usr/local/share/nobby-agents/$c/say.sh")" = "$me" ] || { gone; fail "the copy does not belong to $me"; }
+echo "   ok adopted as a copy: it ran as the service user, and the copy belongs to $me"
+for x in "$b" "$c"; do sudo nobby-agent remove "$x" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent remove $x"; }; done
+[ -f "$work/run.sh" ] && [ -f "$work/say.sh" ] || fail "removing the adopted agents touched the folder the first one was left in"
+! sudo test -e "/usr/local/share/nobby-agents/$c" || fail "nobby-agent remove left the copy"
+rm -rf "$work"
+echo "   ok both removed; the folder the agent was in to begin with was not touched"
 
 step "6/7 sign and upload to $PPA"
 PPA=$PPA KEY=$KEY OUT=$OUT bash packaging/release-ppa.sh || fail "release-ppa.sh"

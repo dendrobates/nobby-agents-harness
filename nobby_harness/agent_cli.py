@@ -217,6 +217,18 @@ def _person():
     try: return pwd.getpwuid(author[0]).pw_name, grp.getgrgid(author[1]).gr_name, author
     except KeyError: return None
 
+def _share(folder, owner, group):
+    """Make a copied code folder its owner's to edit and its group's to read, and no one else's:
+    the group is the service user's, so the agent can read its code and other users of the
+    machine cannot. A folder in someone's home is often closed to everyone else, and a copy
+    keeps the modes of what it was copied from. owner: (uid, gid) or None to leave it."""
+    for root, dirs, names in os.walk(folder):
+        for path in [root] + [os.path.join(root, n) for n in names]:
+            if os.path.islink(path): continue
+            mode = os.stat(path).st_mode & 0o7777
+            os.chown(path, owner[0] if owner else -1, group)
+            os.chmod(path, (mode | (0o050 if os.path.isdir(path) else 0o040 | (0o010 if mode & 0o100 else 0))) & ~0o007)
+
 def _hidden(path):
     """Whether the sandbox hides this path unless a unit adds it back."""
     roots = ['/home', '/srv', '/run', '/var/lib/nobby-agents', '/etc/nobby-agents', paths.STATE, paths.ETC]
@@ -336,9 +348,8 @@ def adopt(name, command, given, out, stdin):
     author = _author()
     if copy:
         shutil.copytree(code, dest, symlinks=True)
-        if author:
-            for root, dirs, names in os.walk(dest):
-                for n in [root] + [os.path.join(root, x) for x in names]: os.chown(n, *author, follow_symlinks=False)
+        try: _share(dest, author, grp.getgrnam(USER).gr_gid)
+        except (KeyError, PermissionError): pass        # no service user here, or not root: left as it was copied
     os.makedirs(etc, 0o755, exist_ok=True)
     _write(unit, text, 0o644)
     _write(timer, timer_text(name, every), 0o644)
