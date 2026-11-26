@@ -1,0 +1,92 @@
+# An agent that stays up
+
+Decided by the maintainer 2026-11-26. Not built.
+
+Some agents do not run and finish. They start, listen, and stay: OpenClaw's gateway and Hermes
+Agent's gateway are two that many people run. `nobby-agent adopt` gives such an agent a unit
+that keeps it running, in the same sandbox, and changes nothing in the agent.
+
+## What its owner types
+
+    sudo nobby-agent adopt openclaw --stays-up -- /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
+
+Without the option, `adopt` asks one more fact, before the timer question:
+
+    Does it run and finish, or stay up? "finishes" or "stays" [finishes]: stays
+    The most memory it may use [2G]:
+
+For an agent that stays up it does not ask how often. Every other question is as it is in
+`existing-agent.md`. It shows the unit, asks `Write it? [y/N]`, writes it, starts the agent,
+waits a few seconds, and says whether it is still running.
+
+`--stays-up` gives the first fact as an option and `--memory SIZE` the second. `--yes` takes
+"finishes" when `--stays-up` is not given.
+
+## What the unit holds
+
+The unit of an agent that finishes is unchanged. The unit of one that stays differs in these
+lines:
+
+| Today | For an agent that stays | Why |
+|---|---|---|
+| `Type=oneshot` | `Type=exec` | systemd waits for a oneshot to exit |
+| `TimeoutStartSec=600` | left out | a oneshot still running after ten minutes is killed |
+| `MemoryMax=512M` | what its owner said, `2G` unless told | OpenClaw used about 1.5 GB at start |
+| no restart | `Restart=on-failure`, `RestartSec=5` | it is meant to be up |
+| a timer, not enabled | no timer; `WantedBy=multi-user.target`, not enabled | it starts with the machine once its owner enables it |
+| | `Delegate=yes` | OpenClaw asks for it, to isolate what it runs; harmless to an agent that does not |
+| | `TimeoutStopSec=90` | time to shut down before systemd kills it |
+| `sandbox \` | `sandbox --stays-up \` | the clean stop, below |
+
+## A clean stop
+
+Today a stop kills the agent before it can shut down. The sandbox starts bubblewrap with
+`--die-with-parent`; on a stop bubblewrap exits and the agent is killed with it. An agent that
+keeps databases is then stopped uncleanly every time.
+
+`sandbox --stays-up` leaves that one option out. systemd signals every process of the unit, the
+agent shuts down, and systemd kills whatever is left after `TimeoutStopSec`. The option is off
+by default, so a manual run and an agent on a timer behave as now.
+
+## The other commands
+
+- `nobby-agent run NAME` restarts it and follows its output until Ctrl-C. The agent keeps
+  running.
+- `nobby-agent see NAME` is unchanged.
+- `nobby-agent remove NAME` stops it, disables it and removes the unit, as now.
+- At the end `adopt` prints `sudo systemctl enable --now agent-NAME.service` in place of the
+  timer line.
+
+## What it does not do
+
+- It does not record or limit the port the agent listens on. Every local port is open to every
+  agent until network restrictions exist (`direction.md`); a port in the unit would grant and
+  deny nothing.
+- It does not take away the service the agent installed for itself. OpenClaw and Hermes Agent
+  each write a user unit of their own; `adopt` says it is still there.
+- It does not install Node, Python or the agent.
+- `nobby-agent new` does not make an agent that stays up. That is a starter of its own, later.
+
+## Proven, and not
+
+Shown on 2026-11-26 in a trial, on Ubuntu 24.04, as an ordinary user, through a copy of
+`libexec/sandbox` with its commands unchanged and with no systemd:
+
+- OpenClaw 2026.11.10 ran with its code and Node read-only and its own folder under the home
+  folder writable, listened, and answered a health check from outside the sandbox. With no
+  grants it did not start.
+- Hermes Agent 0.19.0 ran from a Python virtual environment left in place, with its own folder
+  under the home folder writable, and could not see OpenClaw's folder, which belonged to the
+  same user.
+- Hermes Agent shut down uncleanly when the sandbox was signalled, alone or together with every
+  other process. With `--die-with-parent` left out and every process signalled, it shut down
+  cleanly, twice.
+
+Not shown:
+
+- Any of this under a systemd unit, as a service or as root. The stop was imitated with
+  signals, not run under systemd.
+- That `Delegate=yes` has the effect OpenClaw wants.
+- A model call, a messaging channel, or a task carried out. No keys or accounts were used.
+- OpenClaw's clean stop.
+- Ubuntu 26.04.
