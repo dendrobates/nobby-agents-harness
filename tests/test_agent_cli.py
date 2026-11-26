@@ -463,6 +463,32 @@ class Adopt(Base):
             status, _, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *options, *self.command)
             self.assertEqual((status, self.made()), (1, ([], [])), options); self.assertIn(word, err)
 
+    def test_run_starts_one_that_stays_up_again_and_shows_what_it_says_and_runs_no_second_copy(self):
+        self.script('journalctl', f'printf "journalctl %s\\n" "$*" >> "{self.asked}"\n')
+        self.stays('--yes', '--no-run')
+        status, out, _ = self.agent('run', 'bot')
+        asked = self.lines(self.asked)
+        self.assertEqual((status, self.lines(self.ran), asked[:2]), (0, [], ['daemon-reload', 'restart agent-bot.service']))
+        self.assertTrue(asked[2].startswith('journalctl -u agent-bot.service -f -o cat --since '), asked)
+        self.assertIn('leaves it running', out)
+
+    def test_run_says_so_when_one_that_stays_up_cannot_be_started_again(self):
+        self.stays('--yes', '--no-run')
+        self.script('systemctl', 'exit 1\n')
+        status, out, _ = self.agent('run', 'bot')
+        self.assertEqual(status, 1); self.assertIn('could not start agent-bot.service again', out)
+
+    def test_run_of_one_that_finishes_is_as_it_was(self):
+        self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        status, _, _ = self.agent('run', 'bot')
+        self.assertEqual((status, self.lines(self.ran), self.lines(self.asked)), (0, ['bot'], ['daemon-reload']))
+
+    def test_remove_stops_and_disables_one_that_stays_up(self):
+        self.stays('--yes', '--no-run')
+        status, out, _ = self.agent('remove', 'bot', '--yes')
+        self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload', 'disable --now agent-bot.service', 'daemon-reload']))
+        self.assertEqual(self.made(), ([], []))
+
 class TheAgentItMakes(Base):
     """The starters, run here as plain programs: outside a sandbox and with no model service."""
     def made(self, *options):

@@ -83,12 +83,28 @@ writes without asking, and
 .B \-\-no\-run
 starts nothing. The agent's own client finds the model service through the
 unit. What started the agent before is not taken away.
+.IP
+An agent that does not run and finish but stays running, as a gateway that
+listens does, is given
+.BR \-\-stays\-up ,
+or "stays" at the question. Its unit keeps it running: systemd starts it again
+when it fails, starts it with the machine once the unit is enabled, and on a
+stop gives it time to shut down. It has no timer. It is started in place of a
+first run, and
+.B adopt
+says whether it is still running a few seconds later; one that is not is
+stopped again.
+.BI \-\-memory " SIZE"
+is the most memory it may use, 2G unless told.
 .TP
 .BI run " NAME"
 Runs the agent now, the way its unit does, with its output on the terminal,
 and then says its exit status and how long it took. It is
 .B nobby-run-agent
 .IR NAME .
+An agent that stays up is not run a second time beside itself: it is started
+again in its own unit, and what it says is shown until Ctrl-C. It keeps
+running.
 .TP
 .BI see " NAME"
 Prints what the agent's sandbox lets it see and reach: the probe, started the
@@ -100,7 +116,8 @@ prints every line.
 .TP
 .BI remove " NAME"
 Takes the agent away. It lists what it will remove and asks for a yes. It
-then stops and disables the agent's timer, stops the agent, and removes its
+then stops and disables the agent's timer, stops the agent (and disables it,
+when it is one that stays up), and removes its
 unit, its timer, any drop-ins of the unit and its code. Its settings and its
 state are left unless
 .B \-\-purge
@@ -118,7 +135,9 @@ with a run, and for
 .B run
 and
 .BR see ,
-the agent's own. 1 when something could not be made, there is no such agent,
+the agent's own; for
+.B run
+of an agent that stays up, 0 once it is started again. 1 when something could not be made, there is no such agent,
 or the answer to
 .B remove
 was not yes. 2 when the command line is wrong.
@@ -126,6 +145,7 @@ was not yes. 2 when the command line is wrong.
 .nf
 sudo nobby-agent new digest
 sudo nobby-agent adopt mailbot \-\- /usr/bin/python3 /home/someone/mailbot/run.py
+sudo nobby-agent adopt gateway \-\-stays\-up \-\- /home/someone/gw/bin/gateway \-\-port 8700
 sudo nobby-agent run digest
 sudo nobby-agent see digest
 sudo systemctl enable \-\-now agent-digest.timer

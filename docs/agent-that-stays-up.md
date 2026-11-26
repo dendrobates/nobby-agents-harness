@@ -1,6 +1,6 @@
 # An agent that stays up
 
-Decided by the maintainer 2026-11-26. Not built.
+Decided by the maintainer 2026-11-26. Built, not released.
 
 Some agents do not run and finish. They start, listen, and stay: OpenClaw's gateway and Hermes
 Agent's gateway are two that many people run. `nobby-agent adopt` gives such an agent a unit
@@ -82,10 +82,21 @@ Shown on 2026-11-26 in a trial, on Ubuntu 24.04, as an ordinary user, through a 
   other process. With `--die-with-parent` left out and every process signalled, it shut down
   cleanly, twice.
 
+Proven by the tests, 2026-11-26. `tests/test_sandbox.py`, with real bubblewrap on Ubuntu 26.04:
+without `--stays-up` a stop kills an agent before it has shut down, and with it the agent shuts
+down and nothing is left running; every process is signalled at once, which imitates systemd
+and is not a run under it. `tests/test_agent_cli.py`, with stand-ins for systemctl and
+journalctl: the unit each kind of agent gets, that the unit of one that finishes is unchanged,
+the two questions, the start and what is said after it, the options that are refused, and what
+`run` and `remove` ask of systemd. `systemd-analyze verify`, systemd 259, accepted the unit.
+
+When an agent that stays up is not running after its start, `adopt` stops it again, so that
+systemd does not start it over and over while its owner reads why.
+
 Not shown:
 
-- Any of this under a systemd unit, as a service or as root. The stop was imitated with
-  signals, not run under systemd.
+- An agent started from this unit, as a service or as root. No unit was installed or started.
+  The stop was imitated with signals, not run under systemd.
 - That `Delegate=yes` has the effect OpenClaw wants.
 - A model call, a messaging channel, or a task carried out. No keys or accounts were used.
 - OpenClaw's clean stop.

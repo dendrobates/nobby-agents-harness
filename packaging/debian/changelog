@@ -1,3 +1,22 @@
+nobby-agents-harness (0.8.0-0ppa1) UNRELEASED; urgency=medium
+
+  * nobby-agent adopt takes an agent that stays up, such as a gateway that
+    listens (docs/agent-that-stays-up.md). --stays-up, or "stays" at a new
+    question, gives it a unit that keeps it running: systemd starts it again
+    when it fails and with the machine once the unit is enabled, and it has
+    no timer. --memory is the most memory it may use, 2G unless told. It is
+    started in place of a first run, and adopt says whether it is still
+    running. The unit of an agent that runs and finishes is unchanged.
+  * A stop lets an agent that stays up shut down. The sandbox tied every
+    agent to itself, so a stop killed the agent before it could finish.
+    sandbox --stays-up, which the unit of such an agent names, does not: the
+    agent is signalled by systemd and has 90 seconds.
+  * nobby-agent run starts an agent that stays up again in its own unit and
+    shows what it says until Ctrl-C. nobby-agent remove stops and disables
+    it.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Thu, 26 Nov 2026 13:01:59 -0500
+
 nobby-agents-harness (0.7.0-0ppa1) resolute; urgency=medium
 
   * nobby-agent adopt NAME -- COMMAND puts the harness on an agent that

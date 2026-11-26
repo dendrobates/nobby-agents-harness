@@ -125,7 +125,7 @@ Still open inside the sandbox:
 ## The next release
 
 One feature, chosen by the maintainer on 2026-11-26: `nobby-agent adopt` for an agent that stays
-up, such as a gateway that listens (`agent-that-stays-up.md`). Decided, not built.
+up, such as a gateway that listens (`agent-that-stays-up.md`). Built, not released: not yet shown with a real agent under systemd.
 
 The last one, 0.7.0, held the feature the maintainer chose on 2026-11-25: putting the harness on
 an agent that already exists, `nobby-agent adopt` (`existing-agent.md`). The other he chose with

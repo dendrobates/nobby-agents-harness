@@ -7,6 +7,7 @@ docs/existing-agent.md).
     nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]    make an agent, and run it once
     nobby-agent adopt NAME [OPTIONS] -- COMMAND [ARGS...]  put the harness on an agent that exists
     nobby-agent run NAME                                  run it now, the way its unit does
+                                                          (one that stays up: start it again)
     nobby-agent see NAME [--all]                          what its sandbox lets it see and reach
     nobby-agent remove NAME [--purge] [--yes]             take the agent away, after a yes
 
@@ -17,7 +18,9 @@ command, so editing it needs no root; the agent sees it read-only. Nothing that 
 already is replaced: a name that is taken is refused.
 
 run and see start the agent in a transient unit with the settings of its own, through
-nobby-run-agent: run starts its own command and shows its output, see starts the probe.
+nobby-run-agent: run starts its own command and shows its output, see starts the probe. An
+agent that stays up is not run a second time beside itself: run starts it again in its own unit
+and shows what it says until Ctrl-C, and it keeps running.
 
 see prints the probe's lines as they are, but for two kinds a machine can have a hundred of:
 the local listeners and the abstract sockets are counted, one line each. An agent can reach
@@ -43,7 +46,8 @@ It shows the unit it would write and asks before writing it. It changes nothing 
 and moves no secret of the agent's; its own client finds a model service through the unit.
 
 remove lists what it will take away and asks for a yes. It stops and disables the agent's
-timer, stops the agent, and removes its unit, its timer, any drop-ins of the unit and its code.
+timer, stops the agent (and disables it, when it is one that stays up), and removes its unit,
+its timer, any drop-ins of the unit and its code.
 Its settings and its state are left unless --purge is given. A model service and a private item
 are never touched: it names the private items the unit held, so that they can be dealt with.
 --yes asks nothing, for a script.
@@ -434,6 +438,25 @@ def adopt(name, command, given, out, stdin):
     say(f'What started it before, a cron line or another unit, is still there. Take that away once this one runs as it should.')
     return status
 
+def _stays(unit):
+    """Whether a unit file is that of an agent that stays up: its sandbox line says so."""
+    try:
+        with open(unit) as f: return any(line.strip().rstrip('\\').strip() == '--stays-up' for line in f)
+    except OSError: return False
+
+def follow(name, out):
+    """run, for an agent that stays up: start it again in its own unit and show what it says
+    until Ctrl-C. The agent keeps running. -> 0, or 1 when it could not be started again."""
+    service, since = f'agent-{name}.service', time.strftime('%Y-%m-%d %H:%M:%S')
+    if not _systemctl('restart', service):
+        print(f'systemd could not start {service} again. What it said: sudo journalctl -u {service} -n 50', file=out)
+        return 1
+    print(f'Started {service} again. What it says follows. Ctrl-C ends this and leaves it running.', file=out, flush=True)
+    try: subprocess.run(['journalctl', '-u', service, '-f', '-o', 'cat', '--since', since])
+    except KeyboardInterrupt: pass
+    except OSError as e: print(f'journalctl could not be run ({e.strerror}). The agent was started.', file=out)
+    return 0
+
 def _systemctl(*argv):
     """Ask systemd for something that may well not apply -> whether it was done. Never raises."""
     try: return subprocess.run(['systemctl', *argv], capture_output=True, timeout=60).returncode == 0
@@ -449,6 +472,7 @@ def remove(name, purge, sure, out, stdin):
     if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
     for p, _ in going:
         if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove takes things out of {os.path.dirname(p)}. Run it as root.')
+    stays = _stays(unit)
     # The private items the unit held, read before the unit goes.
     held = []
     try:
@@ -467,7 +491,7 @@ def remove(name, purge, sure, out, stdin):
             say(); say('Nothing was removed.')
             return 1
     if os.path.lexists(timer): _systemctl('disable', '--now', f'agent-{name}.timer')
-    if os.path.lexists(unit): _systemctl('stop', f'agent-{name}.service')
+    if os.path.lexists(unit): _systemctl(*(('disable', '--now') if stays else ('stop',)), f'agent-{name}.service')
     for p, _ in going:
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a link: the link goes and what it points at stays
@@ -527,6 +551,7 @@ def main(argv, out=None, err=None, stdin=None):
             return remove(rest[0], '--purge' in flags, '--yes' in flags, out, stdin)
         if cmd == 'run':
             if len(rest) != 1 or not NAME.match(rest[0]): return usage()
+            if _stays(os.path.join(UNITS, f'agent-{rest[0]}.service')): return follow(rest[0], out)
             status, seconds = _run_agent(rest[0])
             print(f'status {status}, {seconds:.1f} seconds', file=out)
             return status
