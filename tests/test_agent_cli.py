@@ -296,6 +296,7 @@ class Adopt(Base):
         self.person, agent_cli._person = agent_cli._person, lambda: ('someone', 'somegroup', None)
         self.addCleanup(setattr, agent_cli, '_person', self.person)
         self.command = ['--', '/usr/bin/python3', self.run_py, '--once']
+        self.addCleanup(setattr, agent_cli, 'WAIT', agent_cli.WAIT); agent_cli.WAIT = 0
 
     def unit(self, name='bot'): return self.read(self.units, f'agent-{name}.service')
     def made(self): return sorted(os.listdir(self.units)), sorted(os.listdir(self.code))
@@ -344,27 +345,27 @@ class Adopt(Base):
         self.assertNotIn(f'--ro {self.other}', self.unit()); self.assertIn(f'WorkingDirectory={self.other}', self.unit())
 
     def test_asked_by_questions_it_shows_the_unit_and_writes_nothing_without_a_yes(self):
-        answers = '\n'.join(['', 'you', self.other, os.path.join(self.proj, 'data'), 'daily', 'n']) + '\n'
+        answers = '\n'.join(['', 'you', self.other, os.path.join(self.proj, 'data'), '', 'daily', 'n']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
         self.assertEqual((status, self.made()), (1, ([], [])))
         self.assertIn(f'The folder its code is in [{self.proj}]', out); self.assertIn('    User=someone', out)
         self.assertIn(f'    --rw {self.proj}/data', out); self.assertIn('Nothing was written.', out)
 
     def test_on_a_yes_the_unit_and_a_timer_with_the_stated_time_are_written_and_the_agent_is_run_once(self):
-        answers = '\n'.join(['', 'copy', '', '', 'Mon..Fri 08:00', 'y']) + '\n'
+        answers = '\n'.join(['', 'copy', '', '', '', 'Mon..Fri 08:00', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
         self.assertEqual((status, self.lines(self.ran), self.lines(self.asked)), (0, ['bot'], ['daemon-reload']))
         self.assertIn('OnCalendar=Mon..Fri 08:00', self.read(self.units, 'agent-bot.timer')); self.assertIn('User=nobby-agents', self.unit())
         self.assertIn('is still there', out)
 
     def test_an_answer_that_names_something_that_is_not_there_is_asked_again(self):
-        answers = '\n'.join(['', 'you', '/nowhere/at/all', self.other, '', '', 'y']) + '\n'
+        answers = '\n'.join(['', 'you', '/nowhere/at/all', self.other, '', '', '', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertIn('there is no /nowhere/at/all', out); self.assertIn(f'--ro {self.other}', self.unit())
 
     def test_the_model_service_is_named_to_the_sandbox_and_its_key_granted_so_the_agents_own_client_finds_it(self):
         self.service('hosted', key='model-hosted')
-        answers = '\n'.join(['', 'you', '', '', '', '', 'y']) + '\n'
+        answers = '\n'.join(['', 'you', '', '', '', '', '', 'y']) + '\n'
         self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertIn('    --model hosted \\\n', self.unit()); self.assertIn(f'LoadCredential=model-hosted:{ETC}/private/model-hosted', self.unit())
 
@@ -408,6 +409,59 @@ class Adopt(Base):
                      ['adopt', 'bot', '--fast', *self.command], ['adopt', 'a', 'b', *self.command]):
             self.assertEqual(self.agent(*argv)[0], 2, argv)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
+
+    # An agent that stays up (docs/agent-that-stays-up.md).
+    def stays(self, *options, typed=''):
+        return self.agent('adopt', 'bot', '--in-place', '--no-model', '--stays-up', *options, *self.command, typed=typed)
+
+    def test_its_unit_keeps_it_running_lets_it_shut_down_and_there_is_no_timer(self):
+        status, out, err = self.stays('--yes', '--no-run')
+        self.assertEqual((status, err), (0, ''))
+        u = self.unit()
+        for line in ('Type=exec', 'Restart=on-failure', 'RestartSec=5', 'TimeoutStopSec=90', 'Delegate=yes', 'MemoryMax=2G',
+                     '[Install]\nWantedBy=multi-user.target', f'sandbox \\\n    --stays-up \\\n    --ro {ETC}/bot \\\n'):
+            self.assertIn(line, u)
+        for line in ('Type=oneshot', 'TimeoutStartSec', 'MemoryMax=512M'): self.assertNotIn(line, u)
+        self.assertEqual(self.made(), (['agent-bot.service'], []))
+
+    def test_the_unit_of_one_that_finishes_is_as_it_was(self):
+        self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        u = self.unit()
+        for line in ('Type=oneshot', 'TimeoutStartSec=600', 'MemoryMax=512M'): self.assertIn(line, u)
+        for line in ('stays-up', 'Restart', 'TimeoutStopSec', 'Delegate', '[Install]', 'Type=exec'): self.assertNotIn(line, u)
+
+    def test_asked_by_questions_one_that_stays_is_asked_its_memory_and_not_how_often(self):
+        answers = '\n'.join(['', 'you', '', '', 'stays', '4G', 'y']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
+        self.assertEqual(status, 0); self.assertIn('MemoryMax=4G', self.unit()); self.assertIn('The most memory it may use [2G]', out)
+        self.assertNotIn('How often', out); self.assertEqual(self.made(), (['agent-bot.service'], []))
+
+    def test_one_that_finishes_is_not_asked_its_memory(self):
+        answers = '\n'.join(['', 'you', '', '', 'finishes', 'daily', 'y']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
+        self.assertEqual(status, 0); self.assertNotIn('The most memory', out); self.assertIn('OnCalendar=daily', self.read(self.units, 'agent-bot.timer'))
+
+    def test_it_is_started_through_systemd_and_said_to_be_running_and_no_first_run_is_made(self):
+        status, out, _ = self.stays('--memory', '1G', '--yes')
+        self.assertEqual((status, self.lines(self.ran)), (0, []))
+        self.assertEqual(self.lines(self.asked), ['daemon-reload', 'start agent-bot.service', 'is-active --quiet agent-bot.service'])
+        self.assertIn('It is still running', out); self.assertIn('systemctl enable --now agent-bot.service', out); self.assertIn('MemoryMax=1G', self.unit())
+
+    def test_one_that_is_not_running_after_its_start_is_stopped_and_how_to_look_is_said(self):
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$1" in is-active) exit 3;; esac\n')
+        status, out, _ = self.stays('--yes')
+        self.assertEqual((status, self.lines(self.asked)[-1]), (1, 'stop agent-bot.service'))
+        self.assertIn('It is not running', out); self.assertIn('journalctl -u agent-bot.service', out); self.assertIn('--ro PATH or --rw PATH', out)
+
+    def test_no_run_starts_nothing(self):
+        status, out, _ = self.stays('--yes', '--no-run')
+        self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload'])); self.assertNotIn('Started it', out)
+
+    def test_options_that_do_not_go_together_and_a_size_systemd_would_not_read_are_refused(self):
+        for options, word in ((['--stays-up', '--every', 'daily'], 'has no timer'), (['--memory', '2G'], 'for an agent that stays up'),
+                              (['--stays-up', '--memory', 'lots'], 'as systemd writes it')):
+            status, _, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *options, *self.command)
+            self.assertEqual((status, self.made()), (1, ([], [])), options); self.assertIn(word, err)
 
 class TheAgentItMakes(Base):
     """The starters, run here as plain programs: outside a sandbox and with no model service."""
