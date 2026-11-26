@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
-#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] -- COMMAND [ARGS...]
+#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--stays-up] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
 # empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
@@ -28,6 +28,12 @@
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
 #   --host-pids  the agent sees every process on the machine, not only its own
+#   --stays-up   for an agent that stays running under a systemd unit (docs/agent-that-stays-up.md).
+#                Without it the agent is killed the moment the sandbox ends, so that a manual run
+#                leaves nothing behind; a stop then kills the agent before it can shut down. With
+#                it the agent is not tied to the sandbox: systemd signals every process of the
+#                unit, the agent shuts down, and systemd kills what is left when the unit's stop
+#                time runs out. Outside a unit nothing does that last part.
 # Its private items ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
 # So does the name server file, when /etc/resolv.conf is a link to a file under /run: that one
 # file, read-only, not the folder it is in. Without it no hostname would resolve.
@@ -52,6 +58,7 @@ R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # /run comes first: the runtime folder and the private items are usually inside it.
 hide=(/run /home /srv)
 pids=own
+tied=1
 models=()
 # The packaged roots are hidden always: a unit that names neither still runs closed.
 for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
@@ -59,7 +66,7 @@ for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" 
   new=1; for h in "${hide[@]}"; do if [ "$h" = "$d" ]; then new=0; fi; done
   if [ -n "$d" ] && [ -d "$d" ] && [ "$new" = 1 ]; then hide+=("$d"); fi
 done
-a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp --die-with-parent --new-session)
+a=(--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp --new-session)
 for d in "${hide[@]}"; do a+=(--tmpfs "$d"); done
 if [ -n "${CREDENTIALS_DIRECTORY:-}" ]; then a+=(--ro-bind "$CREDENTIALS_DIRECTORY" "$CREDENTIALS_DIRECTORY"); fi
 ns=$(readlink -f /etc/resolv.conf 2>/dev/null || true)
@@ -75,6 +82,7 @@ while [ $# -gt 0 ]; do
       else exec {fd}</dev/null; a+=(--perms 0000 --ro-bind-data "$fd" "$2"); fi; shift 2;;
     --systemd) a+=(--ro-bind "$R/bus" "$R/bus" --ro-bind "$R/systemd/private" "$R/systemd/private"); pids=host; shift;;
     --host-pids) pids=host; shift;;
+    --stays-up) tied=0; shift;;
     --) shift; break;;
     *) echo "sandbox: unknown option $1" >&2; exit 2;;
   esac
@@ -99,4 +107,5 @@ fi
 for d in "${hide[@]}"; do a+=(--remount-ro "$d"); done
 a+=(--unshare-ipc --unshare-uts --unshare-cgroup-try)
 if [ "$pids" = own ]; then a+=(--unshare-pid); fi
+if [ "$tied" = 1 ]; then a+=(--die-with-parent); fi
 exec /usr/bin/bwrap "${a[@]}" -- "$@"

@@ -8,7 +8,7 @@ libexec/sandbox-probe. Where bwrap cannot run, every test is skipped and nothing
 test that needs something this machine does not have is skipped and says what was not proven.
 Nothing leaves this machine. Run: python3 tests/test_sandbox.py
 """
-import os, re, shutil, socket, subprocess, tempfile, unittest
+import os, re, shutil, signal, socket, subprocess, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..'))
@@ -198,6 +198,58 @@ class Usage(Base):
         r = self.sandbox('--')
         self.assertEqual((r.returncode, r.stderr), (2, 'sandbox: no command\n'))
 
+def started_under(pid):
+    """The process and everything started under it, as this machine sees them, parents first."""
+    children = {}
+    for p in os.listdir('/proc'):
+        if p.isdigit():
+            try:
+                with open(f'/proc/{p}/stat') as f: parent = int(f.read().rsplit(')', 1)[1].split()[1])
+            except (OSError, ValueError, IndexError): continue
+            children.setdefault(parent, []).append(int(p))
+    found, todo = [], [pid]
+    while todo:
+        p = todo.pop(0); found.append(p); todo += children.get(p, [])
+    return found
+
+class Stop(Base):
+    """docs/agent-that-stays-up.md: what a stop does to an agent that takes a moment to shut
+    down. Every process is signalled at once, as systemd does with a unit by default. That is
+    imitated here with signals; it is not a run under systemd."""
+    def finishes(self, *options):
+        """Starts an agent that, told to stop, takes a second and then leaves a file; signals
+        every process -> whether the file was left."""
+        out = os.path.join(self.tmp.name, 'out'); os.mkdir(out)
+        script = f"trap 'sleep 1; echo done > {out}/finished; exit 0' TERM; echo up > {out}/ready; while :; do sleep 0.1; done"
+        p = subprocess.Popen([SANDBOX, '--rw', out, *options, '--', '/bin/sh', '-c', script], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pids = [p.pid]
+        def end():
+            for pid in pids:
+                try: os.kill(pid, signal.SIGKILL)
+                except OSError: pass
+            p.wait()
+        self.addCleanup(end)
+        for _ in range(100):
+            if os.path.exists(os.path.join(out, 'ready')): break
+            time.sleep(0.1)
+        else: self.fail('the agent did not start')
+        pids[:] = started_under(p.pid)
+        for pid in pids:
+            try: os.kill(pid, signal.SIGTERM)
+            except OSError: pass
+        for _ in range(50):
+            if os.path.exists(os.path.join(out, 'finished')): return True
+            time.sleep(0.1)
+        return False
+
+    def test_without_the_option_a_stop_kills_the_agent_before_it_has_shut_down(self):
+        self.assertFalse(self.finishes())
+
+    def test_with_stays_up_the_agent_shuts_down_and_nothing_is_left_running(self):
+        self.assertTrue(self.finishes('--stays-up'))
+        time.sleep(0.3)
+        self.assertEqual([l for l in subprocess.run(['pgrep', '-f', os.path.join(self.tmp.name, 'out')], capture_output=True, text=True).stdout.split()], [])
+
 PACKAGED = ('/var/lib/nobby-agents', '/etc/nobby-agents')
 HERE_PACKAGED = [d for d in PACKAGED if os.path.isdir(d)]
 NO_PACKAGED = 'neither packaged root is on this machine: that it is hidden is not proven here'
@@ -207,11 +259,11 @@ def seen_from_outside(root):
     try: return bool(os.listdir(root))
     except OSError: return False
 
-class RootsHandedToBwrap(unittest.TestCase):
-    """Which folders the sandbox asks bwrap to hide. The script that runs is a copy in which only
-    bwrap's path is replaced, by a stand-in that prints what it was given: the two packaged
-    paths are fixed, and no test may write to the real ones. So these prove what the sandbox
-    asks for, not that bwrap does it; RootsInside does that where bwrap runs."""
+class HandedToBwrap(unittest.TestCase):
+    """What the sandbox asks bwrap for. The script that runs is a copy in which only bwrap's path
+    is replaced, by a stand-in that prints what it was given: the two packaged paths are fixed,
+    and no test may write to the real ones. So these prove what the sandbox asks for, not that
+    bwrap does it."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         with open(SANDBOX) as f: text = f.read()
@@ -226,11 +278,29 @@ class RootsHandedToBwrap(unittest.TestCase):
     def make(self, name):
         d = os.path.join(self.tmp.name, name); os.mkdir(d); return d
 
+    def given(self, *options, **env):
+        """-> the words bwrap was given."""
+        r = subprocess.run([self.copy, *options, '--', '/bin/true'], env={**self.env, **env}, capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        return r.stdout.split('\n')
+
+class TiedHandedToBwrap(HandedToBwrap):
+    """docs/agent-that-stays-up.md: whether the agent is tied to the sandbox. Stop proves what
+    that does, where bwrap runs."""
+    def test_without_the_option_bwrap_is_asked_to_kill_the_agent_when_the_sandbox_ends(self):
+        self.assertEqual(self.given().count('--die-with-parent'), 1)
+
+    def test_stays_up_leaves_out_that_one_option_and_changes_nothing_else(self):
+        tied, free = self.given(), self.given('--stays-up')
+        self.assertNotIn('--die-with-parent', free)
+        self.assertEqual([w for w in tied if w != '--die-with-parent'], free)
+
+class RootsHandedToBwrap(HandedToBwrap):
+    """Which folders the sandbox asks bwrap to hide. RootsInside proves that bwrap hides them,
+    where bwrap runs."""
     def asked(self, **env):
         """-> (the folders bwrap is asked to hide, the ones it is asked to make read-only after)."""
-        r = subprocess.run([self.copy, '--', '/bin/true'], env={**self.env, **env}, capture_output=True, text=True, timeout=30)
-        self.assertEqual((r.returncode, r.stderr), (0, ''))
-        words = r.stdout.split('\n')
+        words = self.given(**env)
         return [words[i + 1] for i, w in enumerate(words) if w == '--tmpfs'], [words[i + 1] for i, w in enumerate(words) if w == '--remount-ro']
 
     @unittest.skipUnless(HERE_PACKAGED, NO_PACKAGED)
