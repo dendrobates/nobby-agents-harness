@@ -93,10 +93,21 @@ the two questions, the start and what is said after it, the options that are ref
 When an agent that stays up is not running after its start, `adopt` stops it again, so that
 systemd does not start it over and over while its owner reads why.
 
+Shown under systemd on 2026-11-26, on one machine with Ubuntu 26.04 and systemd 259, as a user
+unit from a checkout. The unit was the one `adopt` writes for an agent that stays up, made by
+the same function, with the two lines a user unit cannot carry (`User=` and `Group=`) left out.
+The agent was a stand-in that listens on a local port and takes one second to shut down. It
+started, listened and answered. A stop took 1.05 seconds and the agent finished shutting down.
+The same unit without `--stays-up` was stopped in 0.05 seconds and the agent did not finish;
+systemd reported that stop as a success all the same, so nothing would have told its owner.
+Killed, the agent was started again by systemd within eight seconds. The unit and everything
+of the run were removed afterwards.
+
 Not shown:
 
-- An agent started from this unit, as a service or as root. No unit was installed or started.
-  The stop was imitated with signals, not run under systemd.
+- A system unit started as root with `User=` set, and `adopt` itself writing the unit on a real
+  machine. The release checks both, as root, on a stand-in (`packaging/release.sh`); that check
+  has not been run yet.
 - That `Delegate=yes` has the effect OpenClaw wants.
 - A model call, a messaging channel, or a task carried out. No keys or accounts were used.
 - OpenClaw's clean stop.

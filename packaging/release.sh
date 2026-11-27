@@ -13,7 +13,8 @@
 #   4. installs that build on this machine
 #   5. as root, with the installed build: makes an agent, has systemd start it, runs it, looks at
 #      what it can reach, and removes it again; then adopts an agent that exists, both ways it
-#      can run, and removes those too
+#      can run, and removes those too; then adopts one that stays up, stops it and sees that it
+#      shut down, kills it and sees systemd start it again, and removes it
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
 #   7. pushes the branch and the tag, and attaches the packages to a release on the code host
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
@@ -154,6 +155,44 @@ for x in "$b" "$c"; do sudo nobby-agent remove "$x" --purge --yes > "$log" 2>&1 
 ! sudo test -e "/usr/local/share/nobby-agents/$c" || fail "nobby-agent remove left the copy"
 rm -rf "$work"
 echo "   ok both removed; the folder the agent was in to begin with was not touched"
+
+# An agent that stays up (docs/agent-that-stays-up.md), adopted in place. The stand-in takes a
+# second to shut down and leaves a file when it has, and writes a line each time it starts.
+work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
+d="release-stays-$$"
+gone(){ sudo nobby-agent remove "$d" --purge --yes > /dev/null 2>&1 || true; rm -rf "$work"; }
+cat > "$work/stay.py" <<'PY'
+import os, signal, sys, time
+state = sys.argv[1]
+def stop(*_):
+    time.sleep(1)
+    open(os.path.join(state, 'finished'), 'w').write('x')
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+open(os.path.join(state, 'starts'), 'a').write(f'{os.getuid()}\n')
+while True: time.sleep(0.2)
+PY
+sudo nobby-agent adopt "$d" --in-place --stays-up --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby-agent adopt --stays-up"; }
+grep -q 'It is still running' "$log" || { tail -20 "$log"; gone; fail "adopt did not say the agent that stays up was running"; }
+[ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "the agent that stays up is not running under systemd"; }
+[ "$(head -1 "$work/state/starts")" = "$(id -u)" ] || { gone; fail "the agent that stays up did not run as $me"; }
+[ ! -e "/etc/systemd/system/agent-$d.timer" ] || { gone; fail "an agent that stays up was given a timer"; }
+echo "   ok adopted to stay up: systemd started it, it runs as $me, and it has no timer"
+sudo systemctl stop "agent-$d.service" || { gone; fail "systemd could not stop the agent that stays up"; }
+[ -e "$work/state/finished" ] || { gone; fail "a stop killed the agent that stays up before it had shut down"; }
+echo "   ok a stop let it shut down"
+sudo systemctl start "agent-$d.service" || { gone; fail "systemd could not start the agent that stays up a second time"; }
+sleep 1
+sudo pkill -KILL -f "^/usr/bin/python3 $work/stay.py" || { gone; fail "the agent that stays up was not there to be killed"; }
+again=0; for _ in $(seq 40); do sleep 0.5; if [ "$(wc -l < "$work/state/starts")" -ge 3 ]; then again=1; break; fi; done
+[ "$again" = 1 ] && [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "systemd did not start the agent that stays up again after it was killed"; }
+echo "   ok killed, it was started again by systemd"
+sudo nobby-agent remove "$d" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent remove of the agent that stays up"; }
+[ "$(sudo systemctl is-active "agent-$d.service" 2>/dev/null || true)" != active ] || { gone; fail "nobby-agent remove left the agent that stays up running"; }
+! sudo test -e "/etc/systemd/system/agent-$d.service" || fail "nobby-agent remove left the unit of the agent that stays up"
+[ -f "$work/stay.py" ] || fail "removing the agent that stays up touched the folder it was left in"
+rm -rf "$work"
+echo "   ok removed; it is not running, and the folder it was in was not touched"
 
 step "6/7 sign and upload to $PPA"
 PPA=$PPA KEY=$KEY OUT=$OUT bash packaging/release-ppa.sh || fail "release-ppa.sh"
