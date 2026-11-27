@@ -57,7 +57,7 @@ describe themselves to.
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md`, `docs/new-agent.md` and `docs/existing-agent.md` are decided, built and released; `docs/agent-that-stays-up.md` is decided and built, not released
+  decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/agent-that-stays-up.md` are decided, built and released
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

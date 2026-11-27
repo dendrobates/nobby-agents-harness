@@ -124,12 +124,12 @@ Still open inside the sandbox:
 
 ## The next release
 
-One feature, chosen by the maintainer on 2026-11-26: `nobby-agent adopt` for an agent that stays
-up, such as a gateway that listens (`agent-that-stays-up.md`). Built, not released: not yet shown with a real agent under systemd.
+Nothing is chosen for it yet. The maintainer says which features it is to hold.
 
-The last one, 0.7.0, held the feature the maintainer chose on 2026-11-25: putting the harness on
-an agent that already exists, `nobby-agent adopt` (`existing-agent.md`). The other he chose with
-it, taking an agent away and seeing what it reaches at a glance, went out the same day as 0.6.1.
+The last one, 0.8.0, held the feature the maintainer chose on 2026-11-26: `nobby-agent adopt` for
+an agent that stays up, such as a gateway that listens (`agent-that-stays-up.md`). It is shown
+with a stand-in, and not yet with a real agent of that kind. The one before, 0.7.0, put the
+harness on an agent that already exists (`existing-agent.md`).
 
 ## What the harness is for, and where each part stands
 
@@ -176,7 +176,9 @@ terminal, and `nobby-agent see` prints what its sandbox lets it reach.
 Built, in 0.7.0 (`existing-agent.md`). `nobby-agent adopt NAME -- COMMAND` gives an agent that
 already runs a unit: the sandbox, a timer, a model service its own client finds, and a first
 run. It asks its owner for facts and looks at nothing, shows the unit before writing it, and
-changes nothing in the agent.
+changes nothing in the agent. Since 0.8.0 it also takes an agent that does not run and finish
+but stays up: `--stays-up` gives it a unit that keeps it running and lets it shut down on a stop
+(`agent-that-stays-up.md`).
 
 ### After these
 

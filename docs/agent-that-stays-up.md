@@ -1,6 +1,6 @@
 # An agent that stays up
 
-Decided by the maintainer 2026-11-26. Built, not released.
+Decided by the maintainer 2026-11-26. Built, released in 0.8.0.
 
 Some agents do not run and finish. They start, listen, and stay: OpenClaw's gateway and Hermes
 Agent's gateway are two that many people run. `nobby-agent adopt` gives such an agent a unit
@@ -103,12 +103,16 @@ systemd reported that stop as a success all the same, so nothing would have told
 Killed, the agent was started again by systemd within eight seconds. The unit and everything
 of the run were removed afterwards.
 
+Shown by the release of 0.8.0 on 2026-11-27, on the same machine, as root from the installed
+package: a stand-in agent that takes a second to shut down was adopted in place with
+`--stays-up`. systemd started it as a system unit running as its owner, and it had no timer. A
+stop let it shut down. Killed, it was started again by systemd. Removed, it was not running, and
+the folder it was in was not touched. Every release repeats this (`packaging/release.sh`).
+
 Not shown:
 
-- A system unit started as root with `User=` set, and `adopt` itself writing the unit on a real
-  machine. The release checks both, as root, on a stand-in (`packaging/release.sh`); that check
-  has not been run yet.
 - That `Delegate=yes` has the effect OpenClaw wants.
 - A model call, a messaging channel, or a task carried out. No keys or accounts were used.
 - OpenClaw's clean stop.
-- Ubuntu 26.04.
+- OpenClaw or Hermes Agent under a unit, or on Ubuntu 26.04. The trial of them was on Ubuntu
+  24.04 with no systemd; what systemd and 26.04 have shown is the stand-in.
