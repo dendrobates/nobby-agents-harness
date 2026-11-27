@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.0-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.0-0ppa1) resolute; urgency=medium
 
   * nobby-agent adopt takes an agent that stays up, such as a gateway that
     listens (docs/agent-that-stays-up.md). --stays-up, or "stays" at a new
@@ -15,7 +15,7 @@ nobby-agents-harness (0.8.0-0ppa1) UNRELEASED; urgency=medium
     shows what it says until Ctrl-C. nobby-agent remove stops and disables
     it.
 
- -- Rick Clark <dendrocloud@gmail.com>  Thu, 26 Nov 2026 13:01:59 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Thu, 26 Nov 2026 21:29:25 -0500
 
 nobby-agents-harness (0.7.0-0ppa1) resolute; urgency=medium
 
