@@ -109,10 +109,34 @@ package: a stand-in agent that takes a second to shut down was adopted in place 
 stop let it shut down. Killed, it was started again by systemd. Removed, it was not running, and
 the folder it was in was not touched. Every release repeats this (`packaging/release.sh`).
 
+Shown with the two agents themselves on 2026-11-30, on the same machine, Ubuntu 26.04 and
+systemd 259, with 0.8.0 installed from its package. OpenClaw 2026.11.11 and Hermes Agent 0.15.2
+were each installed in a folder under a home folder, started by a short script that gives the
+agent a home of its own, and adopted in place with `--stays-up` and no model service. Each ran
+as a system unit, as its owner, and was still running 15 seconds after its start; OpenClaw
+answered on its port. A stop took 0.4 seconds for OpenClaw, whose own log then said that its
+shutdown completed cleanly and its database was closed, and 0.1 seconds for Hermes Agent, which
+left its own mark of a clean shutdown. Killed, each was started again by systemd. Removed,
+nothing of either was left running.
+
+What that run found:
+
+- The memory an owner is offered unless told, 2G, is too little for OpenClaw. It used 1,965 MB
+  of 2,048 MB 15 seconds after its start, reached the limit, and was pushed into swap. The
+  first trial's figure of 1.5 GB counted one process, not everything in the unit.
+- `Delegate=yes` does not have the effect OpenClaw wants. It still says that its isolation of
+  what it runs is unavailable, because it also asks for `DelegateSubgroup=gateway`. That line
+  is OpenClaw's own and is not in the unit.
+- Fifteen seconds after it was killed, OpenClaw was running again and not yet answering on its
+  port. It was waiting, by a mark of its own, for the run before it to end, and it was removed
+  before that wait was over. That it answers again afterwards is not shown.
+- OpenClaw does not start when its home, or a folder above it, can be written by its group or
+  by everyone, which is how a new folder is made on Ubuntu unless told otherwise. It says so,
+  and says what to change.
+- `nobby-agent see` printed the agent's code folder file by file, hundreds of lines for either
+  agent, before anything else the agent can reach.
+
 Not shown:
 
-- That `Delegate=yes` has the effect OpenClaw wants.
 - A model call, a messaging channel, or a task carried out. No keys or accounts were used.
-- OpenClaw's clean stop.
-- OpenClaw or Hermes Agent under a unit, or on Ubuntu 26.04. The trial of them was on Ubuntu
-  24.04 with no systemd; what systemd and 26.04 have shown is the stand-in.
+- OpenClaw answering on its port again after it is killed.
