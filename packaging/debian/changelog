@@ -1,3 +1,24 @@
+nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
+
+  * An agent that manages itself works under the harness. Shown with OpenClaw
+    2026.11.12, installed by its own installer and adopted as it was
+    (docs/agent-that-stays-up.md):
+  * nobby-agent in NAME -- COMMAND runs a command inside the sandbox of a
+    running agent, as the agent's user. The agent's own commands see the
+    agent they manage, which they did not from outside its sandbox.
+  * nobby-agent adopt --groups NAME, for an agent that stays up and keeps the
+    processes it starts in control groups of its own: the unit starts it in
+    the group NAME (DelegateSubgroup), and sandbox --groups shows it the
+    unit's real group path and lets it write the unit's own group folder.
+  * An agent that stays up is started again whenever it ends (Restart=always),
+    also when it ends by itself in order to be started again. A stop keeps it
+    down. Before, one that ended without a failure stayed down.
+  * An agent that runs as the person gets an empty home folder it may write,
+    in memory and gone when it stops (sandbox --tmp). Its tools find a home;
+    none of the person's files are in it.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Mon, 30 Nov 2026 18:40:00 -0500
+
 nobby-agents-harness (0.8.0-0ppa1) resolute; urgency=medium
 
   * nobby-agent adopt takes an agent that stays up, such as a gateway that

@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
-#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--stays-up] -- COMMAND [ARGS...]
+#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--tmp PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--groups] [--stays-up] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
 # empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
@@ -17,6 +17,10 @@
 #                agent then runs and finds the service unavailable. Every other option fails when
 #                its path is missing, so that a mistyped grant is seen.
 #   --rw PATH    visible, writable
+#   --tmp PATH   an empty folder it may write, in memory: nothing of the real folder is seen,
+#                and what it writes there is gone when it stops. For the home folder of an
+#                agent that runs as a person: its tools find a home they can write, and none
+#                of the person's files. List it before what is added back inside it.
 #   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
 #   --model NAME a model service the agent may ask (docs/model-access.md). Its file,
 #                /etc/nobby-agents/models/NAME.conf, is added back read-only, that one file, and
@@ -28,6 +32,9 @@
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
 #   --host-pids  the agent sees every process on the machine, not only its own
+#   --groups     for an agent that keeps the processes it starts in control groups of its own,
+#                under a unit with Delegate=yes: it sees the unit's real group path and may
+#                write the unit's own group folder, and no other. Outside a unit it does nothing.
 #   --stays-up   for an agent that stays running under a systemd unit (docs/agent-that-stays-up.md).
 #                Without it the agent is killed the moment the sandbox ends, so that a manual run
 #                leaves nothing behind; a stop then kills the agent before it can shut down. With
@@ -59,6 +66,7 @@ R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 hide=(/run /home /srv)
 pids=own
 tied=1
+groups=0
 models=()
 # The packaged roots are hidden always: a unit that names neither still runs closed.
 for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
@@ -76,12 +84,14 @@ while [ $# -gt 0 ]; do
     --ro) a+=(--ro-bind "$2" "$2"); shift 2;;
     --ro-try) a+=(--ro-bind-try "$2" "$2"); shift 2;;
     --rw) a+=(--bind "$2" "$2"); shift 2;;
+    --tmp) a+=(--tmpfs "$2"); shift 2;;
     --model) models+=("$2"); shift 2;;
     --hide) # an empty, unreadable folder or file (mode 000) over the original
       if [ -d "$2" ]; then a+=(--perms 0000 --tmpfs "$2" --remount-ro "$2")
       else exec {fd}</dev/null; a+=(--perms 0000 --ro-bind-data "$fd" "$2"); fi; shift 2;;
     --systemd) a+=(--ro-bind "$R/bus" "$R/bus" --ro-bind "$R/systemd/private" "$R/systemd/private"); pids=host; shift;;
     --host-pids) pids=host; shift;;
+    --groups) groups=1; shift;;
     --stays-up) tied=0; shift;;
     --) shift; break;;
     *) echo "sandbox: unknown option $1" >&2; exit 2;;
@@ -105,7 +115,14 @@ sys.exit(model.for_sandbox(sys.argv[1:]))' "${models[@]}" && s=0 || s=$?; printf
   done
 fi
 for d in "${hide[@]}"; do a+=(--remount-ro "$d"); done
-a+=(--unshare-ipc --unshare-uts --unshare-cgroup-try)
+a+=(--unshare-ipc --unshare-uts)
+# --groups: the unit's own group folder, found from this process's group path up to the unit's
+# name. Without the option, or outside a unit, the agent gets a group namespace of its own.
+own=
+if [ "$groups" = 1 ] && [[ "$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)" =~ ^(/.*\.service)(/.*)?$ ]]; then
+  own=/sys/fs/cgroup${BASH_REMATCH[1]}
+fi
+if [ -n "$own" ] && [ -d "$own" ]; then a+=(--bind "$own" "$own"); else a+=(--unshare-cgroup-try); fi
 if [ "$pids" = own ]; then a+=(--unshare-pid); fi
 if [ "$tied" = 1 ]; then a+=(--die-with-parent); fi
 exec /usr/bin/bwrap "${a[@]}" -- "$@"

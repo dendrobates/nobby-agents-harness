@@ -418,11 +418,40 @@ class Adopt(Base):
         status, out, err = self.stays('--yes', '--no-run')
         self.assertEqual((status, err), (0, ''))
         u = self.unit()
-        for line in ('Type=exec', 'Restart=on-failure', 'RestartSec=5', 'TimeoutStopSec=90', 'Delegate=yes', 'MemoryMax=2G',
+        for line in ('Type=exec', 'Restart=always', 'RestartSec=5', 'TimeoutStopSec=90', 'Delegate=yes', 'MemoryMax=2G',
                      '[Install]\nWantedBy=multi-user.target', f'sandbox \\\n    --stays-up \\\n    --ro {ETC}/bot \\\n'):
             self.assertIn(line, u)
-        for line in ('Type=oneshot', 'TimeoutStartSec', 'MemoryMax=512M'): self.assertNotIn(line, u)
+        for line in ('Type=oneshot', 'TimeoutStartSec', 'MemoryMax=512M', 'DelegateSubgroup', '    --groups \\', '    --tmp /'): self.assertNotIn(line, u)
         self.assertEqual(self.made(), (['agent-bot.service'], []))
+
+    def test_one_that_keeps_groups_of_its_own_starts_in_the_group_named_and_its_sandbox_is_told(self):
+        status, out, err = self.stays('--groups', 'gateway', '--yes', '--no-run')
+        self.assertEqual((status, err), (0, ''))
+        u = self.unit()
+        self.assertIn('Delegate=yes\n', u); self.assertIn('\nDelegateSubgroup=gateway\n', u)
+        self.assertIn('sandbox \\\n    --stays-up \\\n    --groups \\\n', u)
+
+    def test_groups_is_refused_for_one_that_finishes_and_for_a_name_that_is_not_a_group_name(self):
+        for argv in (['adopt', 'bot', '--in-place', '--no-model', '--groups', 'gateway', '--yes', '--no-run', *self.command],
+                     ['adopt', 'bot', '--in-place', '--no-model', '--stays-up', '--groups', 'a/b', '--yes', '--no-run', *self.command]):
+            status, out, err = self.agent(*argv)
+            self.assertEqual(status, 1, argv); self.assertIn('Nothing was written', err)
+        self.assertNotIn('agent-bot.service', os.listdir(self.units))
+
+    def test_run_as_a_person_it_gets_an_empty_home_it_may_write_listed_before_what_is_added_back_inside_it(self):
+        home = os.path.dirname(self.proj)                       # under a root the sandbox hides, and the code is inside it
+        old, agent_cli._home = agent_cli._home, lambda login: home
+        self.addCleanup(setattr, agent_cli, '_home', old)
+        self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        u = self.unit()
+        self.assertIn(f'    --ro {ETC}/bot \\\n    --tmp {home} \\\n    --ro {self.proj} \\\n', u)
+
+    def test_a_person_whose_home_is_not_known_or_not_hidden_gets_no_such_line(self):
+        for home in (None, '/usr'):
+            old, agent_cli._home = agent_cli._home, lambda login: home
+            self.addCleanup(setattr, agent_cli, '_home', old)
+            self.agent('adopt', f'bot{len(str(home))}', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+            self.assertNotIn('--tmp /', self.unit(f'bot{len(str(home))}').split('ExecStart=')[1])
 
     def test_the_unit_of_one_that_finishes_is_as_it_was(self):
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
@@ -507,6 +536,55 @@ class TheAgentItMakes(Base):
         r = self.made('--shell')
         self.assertEqual((r.returncode, r.stderr), (0, ''))
         self.assertEqual(r.stdout.splitlines()[0], 'hello from digest'); self.assertIn('no model service is granted', r.stdout)
+
+class Inside(unittest.TestCase):
+    """in: which process is the agent's, and how its sandbox is entered. The process tree is a
+    stand-in folder; that nsenter then enters a real sandbox is proven where one runs, not here."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+
+    def process(self, pid, comm, children=()):
+        d = os.path.join(self.tmp.name, str(pid), 'task', str(pid)); os.makedirs(d)
+        with open(os.path.join(self.tmp.name, str(pid), 'comm'), 'w') as f: f.write(comm + '\n')
+        with open(os.path.join(d, 'children'), 'w') as f: f.write(' '.join(str(c) for c in children))
+
+    def test_the_agents_process_is_the_first_below_the_sandboxs_own(self):
+        self.process(10, 'bwrap', [11]); self.process(11, 'bwrap', [12, 40]); self.process(12, 'node', [13]); self.process(13, 'chrome')
+        self.assertEqual(agent_cli.agent_process(10, self.tmp.name), 12)
+
+    def test_a_unit_whose_main_process_is_the_agent_itself_is_that_process(self):
+        self.process(10, 'python3', [11]); self.process(11, 'sh')
+        self.assertEqual(agent_cli.agent_process(10, self.tmp.name), 10)
+
+    def test_a_sandbox_with_nothing_in_it_and_a_process_that_is_gone_give_none(self):
+        self.process(10, 'bwrap', [11]); self.process(11, 'bwrap')
+        self.assertIsNone(agent_cli.agent_process(10, self.tmp.name))
+        self.assertIsNone(agent_cli.agent_process(99, self.tmp.name))
+
+    def test_root_enters_and_becomes_the_agents_user(self):
+        argv = agent_cli.enter_argv(12, 1000, 1001, 0)
+        self.assertEqual(argv[:3], ['nsenter', '--target', '12'])
+        self.assertEqual(argv[-4:], ['--setuid', '1000', '--setgid', '1001'])
+        self.assertNotIn('--user', argv)
+        for space in ('--mount', '--pid', '--ipc', '--uts'): self.assertIn(space, argv)
+
+    def test_the_agents_user_enters_through_the_sandboxs_user_namespace_and_stays_that_user(self):
+        argv = agent_cli.enter_argv(12, 1000, 1001, 1000)
+        self.assertIn('--user', argv); self.assertIn('--preserve-credentials', argv); self.assertNotIn('--setuid', argv)
+
+    def test_anyone_else_is_refused(self):
+        with self.assertRaises(agent_cli.Refused): agent_cli.enter_argv(12, 1000, 1001, 1002)
+
+    def test_in_needs_a_name_two_dashes_and_a_command_and_an_agent_that_exists(self):
+        import io
+        for argv in (['in', 'bot'], ['in', 'bot', '--'], ['in', 'bot', 'ls'], ['in', 'Bot', '--', 'ls']):
+            self.assertEqual(agent_cli.main(argv, io.StringIO(), io.StringIO()), 2, argv)
+        old, agent_cli.UNITS = agent_cli.UNITS, self.tmp.name
+        self.addCleanup(setattr, agent_cli, 'UNITS', old)
+        err = io.StringIO()
+        self.assertEqual(agent_cli.main(['in', 'bot', '--', 'ls'], io.StringIO(), err), 1)
+        self.assertIn('there is no agent "bot"', err.getvalue())
+
 
 if __name__ == '__main__':
     try: unittest.main()

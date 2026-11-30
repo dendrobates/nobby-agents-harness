@@ -295,6 +295,33 @@ class TiedHandedToBwrap(HandedToBwrap):
         self.assertNotIn('--die-with-parent', free)
         self.assertEqual([w for w in tied if w != '--die-with-parent'], free)
 
+class MoreHandedToBwrap(HandedToBwrap):
+    def after(self, words, first, *rest):
+        i = words.index(first); return tuple(words[i + 1:i + 1 + len(rest)]) == rest
+
+    def test_tmp_asks_for_an_empty_folder_in_memory_at_that_path_in_the_order_given(self):
+        home, inner = self.make('home'), self.make('home/inner')
+        w = self.given('--tmp', home, '--rw', inner)
+        text = '\n'.join(w)
+        self.assertIn(f'--tmpfs\n{home}\n--bind\n{inner}\n{inner}\n', text)
+
+    def test_without_groups_the_agent_gets_a_group_namespace_of_its_own(self):
+        w = self.given()
+        self.assertIn('--unshare-cgroup-try', w)
+        self.assertFalse(any(x.startswith('/sys/fs/cgroup') for x in w))
+
+    def test_groups_adds_back_the_units_own_group_folder_and_only_under_a_unit(self):
+        import re
+        with open('/proc/self/cgroup') as f: path = ''.join(l[3:].strip() for l in f if l.startswith('0::'))
+        m = re.match(r'(/.*\.service)(/.*)?$', path)
+        w = self.given('--groups')
+        own = [x for x in w if x.startswith('/sys/fs/cgroup')]
+        if m and os.path.isdir('/sys/fs/cgroup' + m.group(1)):
+            self.assertEqual(own, ['/sys/fs/cgroup' + m.group(1)] * 2)
+            self.assertNotIn('--unshare-cgroup-try', w)
+        else:
+            self.assertEqual(own, []); self.assertIn('--unshare-cgroup-try', w)
+
 class RootsHandedToBwrap(HandedToBwrap):
     """Which folders the sandbox asks bwrap to hide. RootsInside proves that bwrap hides them,
     where bwrap runs."""

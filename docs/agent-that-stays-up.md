@@ -32,7 +32,7 @@ lines:
 | `Type=oneshot` | `Type=exec` | systemd waits for a oneshot to exit |
 | `TimeoutStartSec=600` | left out | a oneshot still running after ten minutes is killed |
 | `MemoryMax=512M` | what its owner said, `2G` unless told | OpenClaw used about 1.5 GB at start |
-| no restart | `Restart=on-failure`, `RestartSec=5` | it is meant to be up |
+| no restart | `Restart=always`, `RestartSec=5` | it is meant to be up. `on-failure` until 0.8.0: an agent that ends by itself to be started again then stayed down |
 | a timer, not enabled | no timer; `WantedBy=multi-user.target`, not enabled | it starts with the machine once its owner enables it |
 | | `Delegate=yes` | OpenClaw asks for it, to isolate what it runs; harmless to an agent that does not |
 | | `TimeoutStopSec=90` | time to shut down before systemd kills it |
@@ -140,3 +140,38 @@ Not shown:
 
 - A model call, a messaging channel, or a task carried out. No keys or accounts were used.
 - OpenClaw answering on its port again after it is killed.
+
+## An agent that manages itself (2026-11-30, after 0.8.0)
+
+OpenClaw 2026.11.12 was installed by its own installer on a new Ubuntu 26.04 virtual machine,
+set up by its own onboarding with a hosted model and its own service, and then adopted as it
+was, with the command from its own unit. The same work was given to it before and after.
+
+With 0.8.0: shell commands, a web fetch, writing and running a script, a scheduled job, a
+restart after a kill and a clean stop worked. The person's key file, documents and home were
+readable and writable before the adopt, and were not after it. Four things did not work, and
+each is now a part of the harness:
+
+| what failed | why | what the harness now has |
+|---|---|---|
+| its own commands, run from the person's shell (status, settings, installing an addition, restart) | they cannot verify an agent in another process namespace | `nobby-agent in NAME -- COMMAND` runs them inside the agent's sandbox |
+| its isolation of what it runs | it reads its control group path and writes the unit's group folder; the sandbox gave it a group namespace and a read-only folder | `adopt --groups NAME`: `DelegateSubgroup=NAME` and `sandbox --groups` |
+| its own restart | it ends without a failure and expects to be started again | `Restart=always` |
+| its check of itself, and any tool that writes under the home folder | the home folder was empty and read-only | an empty home it may write, in memory (`sandbox --tmp`) |
+
+Its browser needs a setting of OpenClaw's own, `browser.noSandbox true`: the browser's own
+sandbox cannot start inside the harness's, which refuses a gain of privilege and a nested user
+namespace. The browser then runs inside the harness's sandbox only. A page that takes over the
+browser reaches what the agent reaches.
+
+Shown in that machine with the changed sandbox and nobby-agent copied over the installed
+0.8.0 ones: the adopt with `--groups gateway`; the five kinds of work, the browser among them;
+OpenClaw's isolation reported active; status, settings, the list of models, the install of an
+addition and its check of itself through `nobby-agent in`, as root and as the agent's user; its
+own restart, back in 7 seconds; a kill, answering again in 14 seconds; a stop in 0.9 seconds
+that stayed down; memory at most 2,653 MB of 4,096; and a new agent that runs and finishes,
+unchanged.
+
+Not shown: the built package (the two files were copied in); a messaging channel; an update of
+OpenClaw by itself; an addition that runs, as opposed to one that installs; the browser with
+its own sandbox on; Hermes Agent on its own installer.

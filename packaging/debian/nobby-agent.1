@@ -23,6 +23,12 @@ nobby-agent \- make an agent that already runs or adopt one that exists, run it,
 .I NAME
 .RB [ \-\-all ]
 .br
+.B nobby-agent in
+.I NAME
+\-\-
+.I COMMAND
+.RI [ ARGS ...]
+.br
 .B nobby-agent remove
 .I NAME
 .RB [ \-\-purge ]
@@ -88,14 +94,25 @@ An agent that does not run and finish but stays running, as a gateway that
 listens does, is given
 .BR \-\-stays\-up ,
 or "stays" at the question. Its unit keeps it running: systemd starts it again
-when it fails, starts it with the machine once the unit is enabled, and on a
-stop gives it time to shut down. It has no timer. It is started in place of a
+whenever it ends, also when it ends by itself in order to be started again,
+starts it with the machine once the unit is enabled, and on a stop keeps it
+down and gives it time to shut down. It has no timer. It is started in place of a
 first run, and
 .B adopt
 says whether it is still running a few seconds later; one that is not is
 stopped again.
 .BI \-\-memory " SIZE"
 is the most memory it may use, 2G unless told.
+.BI \-\-groups " NAME"
+is for one that keeps the processes it starts in control groups of its own:
+it starts in the group
+.IR NAME ,
+sees the unit's real group path, and may write the unit's own group folder and
+no other.
+.IP
+An agent that runs as the person gets an empty home folder it may write. It is
+kept in memory and is gone when the agent stops, and holds none of the
+person's files: only what the unit adds back inside it.
 .TP
 .BI run " NAME"
 Runs the agent now, the way its unit does, with its output on the terminal,
@@ -113,6 +130,15 @@ lines are the probe's own. The local listeners and the abstract sockets, which
 a machine can have a hundred of, are counted on one line each.
 .B \-\-all
 prints every line.
+.TP
+.BI in " NAME " \-\- " COMMAND"
+Runs a command inside the sandbox of an agent that is running, as the agent's
+user, with the agent's environment and in its folder. An agent's own commands,
+such as the one that shows its status or installs an addition, then see the
+agent they manage, which they do not from outside its sandbox. Root may run
+it, and so may the user the agent runs as. The command sees what the agent
+sees and no more. It is not held by the unit's limits, and it ends when the
+agent does.
 .TP
 .BI remove " NAME"
 Takes the agent away. It lists what it will remove and asks for a yes. It

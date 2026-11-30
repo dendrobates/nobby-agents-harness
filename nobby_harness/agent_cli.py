@@ -9,6 +9,7 @@ docs/existing-agent.md).
     nobby-agent run NAME                                  run it now, the way its unit does
                                                           (one that stays up: start it again)
     nobby-agent see NAME [--all]                          what its sandbox lets it see and reach
+    nobby-agent in NAME -- COMMAND [ARGS...]              run a command inside a running agent's sandbox
     nobby-agent remove NAME [--purge] [--yes]             take the agent away, after a yes
 
 new makes an agent's code, its unit, a timer that is not enabled, and its settings folder, and
@@ -39,9 +40,19 @@ and each can be given as an option in place of the question:
     --every WHEN    how often its timer runs it, as systemd writes it: hourly, daily, Mon..Fri 08:00
     --stays-up      it does not run and finish: it stays running, as a gateway that listens does
     --memory SIZE   the most memory one that stays up may use, as systemd writes it: 2G
+    --groups NAME   one that stays up keeps the processes it starts in control groups of its
+                    own, and itself starts in the group NAME
     --yes           write the unit without asking; --no-run starts nothing
 An agent that stays up gets a unit that keeps it running and no timer, and is started in place
-of a first run (docs/agent-that-stays-up.md).
+of a first run (docs/agent-that-stays-up.md). systemd starts it again whenever it ends, also
+when it ends by itself in order to be started again; only a stop keeps it down.
+An agent that runs as a person gets an empty home folder it may write, kept in memory and gone
+when it stops, with only what the unit adds back inside it.
+
+in runs a command inside the sandbox of an agent that is running, as the agent's user, with the
+agent's environment and in its folder: the agent's own commands then see the agent they
+manage. Root may run it, and so may the user the agent runs as. The command is not held by
+the unit's limits.
 It shows the unit it would write and asks before writing it. It changes nothing in the agent
 and moves no secret of the agent's; its own client finds a model service through the unit.
 
@@ -84,13 +95,14 @@ def starter(kind):
     if len(files) != 1: raise Refused(f'there is no starter "{kind}" in {STARTERS}')
     return os.path.join(d, files[0]), files[0]
 
-def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None, stays=False, memory=None):
+def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None, stays=False, memory=None, groups=None):
     """The unit of an agent. service: the model service it asks, as model.service() gives it, or
     None. grants: (option, path) pairs for the sandbox, in order; by default the agent's settings
     read-only and its state writable. state: whether systemd makes it a state folder under the
     harness's state root, which only the service user can reach. code_note: one line saying where
     its code is and who can read it. stays: the agent stays up (docs/agent-that-stays-up.md), so
-    its unit keeps it running and lets it shut down on a stop; memory is then the most it may use."""
+    its unit keeps it running and lets it shut down on a stop; memory is then the most it may use.
+    groups: the control group such an agent starts in when it keeps groups of its own, or None."""
     state_folder, etc = paths.state(name), paths.etc(name)
     if grants is None: grants = [('--ro', etc), ('--rw', state_folder)]
     lines = ['[Unit]', f'Description=Agent: {name}', '', '[Service]', 'Type=exec' if stays else 'Type=oneshot', f'User={user}', f'Group={group}']
@@ -109,10 +121,12 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     lines += ['# What this agent may see beyond the read-only system, one line each. Add what it needs:',
               '#   --ro PATH      a folder or a file it may read',
               '#   --rw PATH      one it may write',
+              '#   --tmp PATH     an empty folder it may write, gone when it stops',
               '#   --model NAME   a model service it may ask (nobby-model list)',
               code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
               f'ExecStart={LIBEXEC}/sandbox \\']
     if stays: lines.append('    --stays-up \\')
+    if groups: lines.append('    --groups \\')
     lines += [f'    {option} {path} \\' for option, path in grants]
     if service: lines.append(f'    --model {service["name"]} \\')
     lines.append(f'    -- {command}')
@@ -123,11 +137,15 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     lines.append(f'#LoadCredential=NAME:{paths.etc("private", "NAME")}')
     if stays:
         lines += ['# What it may use.', f'MemoryMax={memory}', 'NoNewPrivileges=yes',
-                  '# It stays up. systemd starts it again when it fails, and on a stop gives it this long to',
-                  '# shut down before killing what is left.',
-                  'Restart=on-failure', 'RestartSec=5', 'TimeoutStopSec=90',
+                  '# It stays up. systemd starts it again whenever it ends, also when it ends by itself to be',
+                  '# started again; a stop keeps it down, and gives it this long to shut down before killing',
+                  '# what is left.',
+                  'Restart=always', 'RestartSec=5', 'TimeoutStopSec=90',
                   '# It may keep the processes it starts in groups of its own. An agent that does not ignores this.',
-                  'Delegate=yes', '', '[Install]', 'WantedBy=multi-user.target', '']
+                  'Delegate=yes']
+        if groups: lines += ['# It starts in this group, and the sandbox lets it write the unit\'s own group folder (--groups).',
+                             f'DelegateSubgroup={groups}']
+        lines += ['', '[Install]', 'WantedBy=multi-user.target', '']
     else:
         lines += ['# What it may use.', 'MemoryMax=512M', 'TimeoutStartSec=600', 'NoNewPrivileges=yes', '']
     return '\n'.join(lines)
@@ -234,6 +252,11 @@ def _person():
     author = _author()
     if not author: return None
     try: return pwd.getpwuid(author[0]).pw_name, grp.getgrgid(author[1]).gr_name, author
+    except KeyError: return None
+
+def _home(login):
+    """The home folder of a login, or None."""
+    try: return pwd.getpwnam(login).pw_dir.rstrip('/') or None
     except KeyError: return None
 
 def _share(folder, owner, group):
@@ -350,6 +373,9 @@ def adopt(name, command, given, out, stdin):
     if stays and given.get('every') is not None: raise Refused('an agent that stays up has no timer: --every does not go with --stays-up. Nothing was written.')
     if not stays and given.get('memory') is not None: raise Refused('--memory is for an agent that stays up. Nothing was written.')
     memory = asked('memory', 'The most memory it may use', '2G', size) if stays else None
+    groups = given.get('groups')
+    if groups is not None and not stays: raise Refused('--groups is for an agent that stays up. Nothing was written.')
+    if groups is not None and not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', groups): raise Refused('a group name is letters, digits, "_", "-" and ".". Nothing was written.')
 
     # 6. How often, for one that finishes.
     def when(text):
@@ -364,13 +390,16 @@ def adopt(name, command, given, out, stdin):
         command, ro, rw = [inside(w) for w in command], [inside(p) for p in ro], [inside(p) for p in rw]
         grants = [('--ro', etc), ('--rw', paths.state(name))]
         text = unit_text(name, ' '.join(command), service, grants + [('--ro', p) for p in ro if p != dest] + [('--rw', p) for p in rw],
-                         stays=stays, memory=memory, workdir=dest, code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
+                         stays=stays, memory=memory, groups=groups, workdir=dest, code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
     else:
-        grants = [('--ro', etc)] + ([('--ro', code)] if _hidden(code) else [])
+        # Its home: empty and writable, in memory, so that its tools find a home and none of the person's files.
+        home = _home(person[0])
+        grants = [('--ro', etc)] + ([('--tmp', home)] if home and _hidden(home) and os.path.isdir(home) else []) + ([('--ro', code)] if _hidden(code) else [])
         text = unit_text(name, ' '.join(command), service, grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw],
-                         user=person[0], group=person[1], state=False, workdir=code, stays=stays, memory=memory,
+                         user=person[0], group=person[1], state=False, workdir=code, stays=stays, memory=memory, groups=groups,
                          code_note=f'# Its code is where it was, {code}, and it runs as {person[0]}.\n'
-                                   '# /home, /srv and /run are empty for it but for what is added back here.')
+                                   '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
+                                   '# an empty folder it may write, in memory.')
 
     say(); say(f'The unit it would have, {unit}:'); say()
     for line in text.splitlines(): say(f'    {line}')
@@ -437,6 +466,53 @@ def adopt(name, command, given, out, stdin):
     say(f'Schedule it:            sudo systemctl enable --now agent-{name}.timer')
     say(f'What started it before, a cron line or another unit, is still there. Take that away once this one runs as it should.')
     return status
+
+def agent_process(main, proc='/proc'):
+    """The agent's own process under a unit's main process: the first one down the line of first
+    children that is not the sandbox's. None when there is none."""
+    def comm(pid):
+        try:
+            with open(f'{proc}/{pid}/comm') as f: return f.read().strip()
+        except OSError: return None
+    def children(pid):
+        try:
+            with open(f'{proc}/{pid}/task/{pid}/children') as f: return f.read().split()
+        except OSError: return []
+    pid = str(main)
+    for _ in range(8):
+        name = comm(pid)
+        if name is None: return None
+        if name not in ('bwrap', 'sandbox'): return int(pid)
+        below = children(pid)
+        if not below: return None
+        pid = below[0]
+    return None
+
+def enter_argv(pid, uid, gid, caller):
+    """The nsenter command that enters the sandbox of process pid, which runs as uid and gid, for
+    a caller with that effective uid. Root enters and becomes the agent's user; the agent's user
+    enters through the sandbox's own user namespace. Anyone else is refused."""
+    spaces = ['--mount', '--pid', '--ipc', '--uts']
+    if caller == 0: return ['nsenter', '--target', str(pid)] + spaces + ['--setuid', str(uid), '--setgid', str(gid)]
+    if caller == uid: return ['nsenter', '--target', str(pid), '--user', '--preserve-credentials'] + spaces
+    raise Refused('only root and the user the agent runs as can run a command inside it')
+
+def inside(name, command):
+    """in: run a command inside the sandbox of a running agent, as its user, with its environment
+    and in its folder. The exit status is the command's."""
+    unit = f'agent-{name}.service'
+    if not os.path.lexists(os.path.join(UNITS, unit)): raise Refused(f'there is no agent "{name}"')
+    main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
+    pid = agent_process(main) if main.isdigit() and main != '0' else None
+    if pid is None: raise Refused(f'the agent "{name}" is not running: there is no sandbox to run a command in')
+    st = os.stat(f'/proc/{pid}')
+    argv = enter_argv(pid, st.st_uid, st.st_gid, os.geteuid())
+    try:
+        with open(f'/proc/{pid}/environ', 'rb') as f:
+            env = dict(item.split('=', 1) for item in f.read().decode('utf-8', 'replace').split('\0') if '=' in item)
+        folder = os.readlink(f'/proc/{pid}/cwd')
+    except OSError as e: raise Refused(f'the agent\'s process could not be read: {e.strerror}') from None
+    return subprocess.run(argv + [f'--wdns={folder}', '--'] + command, env=env).returncode
 
 def _stays(unit):
     """Whether a unit file is that of an agent that stays up: its sandbox line says so."""
@@ -525,7 +601,7 @@ def main(argv, out=None, err=None, stdin=None):
             given = {'ro': None, 'rw': None}
             while words:
                 word = words.pop(0)
-                if word in ('--code', '--model', '--every', '--memory', '--ro', '--rw') and words:
+                if word in ('--code', '--model', '--every', '--memory', '--groups', '--ro', '--rw') and words:
                     value = words.pop(0)
                     if word in ('--ro', '--rw'): given[word[2:]] = ((given[word[2:]] or '') + ' ' + value).strip()
                     else: given[word[2:]] = value
@@ -543,6 +619,9 @@ def main(argv, out=None, err=None, stdin=None):
                 return 2
             if names[0] in RESERVED: return reserved(names[0])
             return adopt(names[0], command, given, out, stdin)
+        if cmd == 'in':
+            if len(rest) < 3 or rest[1] != '--' or not NAME.match(rest[0]): return usage()
+            return inside(rest[0], rest[2:])
         if cmd == 'remove':
             flags = [w for w in rest if w.startswith('-')]
             rest = [w for w in rest if not w.startswith('-')]
