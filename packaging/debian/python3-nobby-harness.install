@@ -2,3 +2,4 @@ nobby_harness/*.py usr/lib/python3/dist-packages/nobby_harness/
 nobby_harness/channels/*.py usr/lib/python3/dist-packages/nobby_harness/channels/
 nobby_harness/surfaces/*.py usr/lib/python3/dist-packages/nobby_harness/surfaces/
 nobby_harness/forms/*.py usr/lib/python3/dist-packages/nobby_harness/forms/
+nobby_harness/agents/*.py usr/lib/python3/dist-packages/nobby_harness/agents/

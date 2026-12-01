@@ -14,6 +14,15 @@ nobby-keys \- the key proxy: it holds the keys of model services, so that an age
 .RB [ \-\-like
 .IR PREFIX ]
 .br
+.B nobby-keys give
+.I AGENT SERVICE
+.B \-\-as
+.I KIND
+.RB [ \-\-with
+.IR PROGRAM ]
+.RB [ \-\-provider
+.IR NAME ]
+.br
 .B nobby-keys revoke
 .I AGENT
 .br
@@ -41,7 +50,8 @@ the command that does.
 .BI \-\-port " PORT"
 is the port it listens on, 9400 unless told.
 .BI \-\-cap " N"
-is the most requests each agent may make in a day; without it there is no limit.
+is the most requests each agent may make in a day; without it there is no limit. The count is
+kept in a file, so that starting the proxy again does not begin it again.
 .TP
 .BI token " AGENT SERVICE"
 Makes a token for an agent and prints it once, with the address the agent's client is to be
@@ -52,6 +62,28 @@ Agent takes one that begins sk\-ant\- with no kind it knows for a sign-in token 
 refused by the service;
 .BI \-\-like " PREFIX"
 gives another beginning. An agent's token is good for every service the proxy serves.
+.TP
+.BI give " AGENT SERVICE " \-\-as " KIND"
+Does what
+.B token
+does for an agent the harness knows, and then gives the agent the address and the token itself.
+.I KIND
+is the agent's kind:
+.B openclaw
+or
+.BR hermes .
+The agent's own commands are run inside the agent while it runs, and it is then started again.
+The token is never shown. The agent's own program is worked out from its unit;
+.BI \-\-with " PROGRAM"
+names it.
+.BI \-\-provider " NAME"
+is the name the agent calls the service by, when it is not
+.IR SERVICE .
+When one of the agent's commands fails, the token is taken away again. A new kind of agent is
+a new file in the harness's folder of agents.
+.B nobby-agent adopt
+does this with
+.BR \-\-keys .
 .TP
 .BI revoke " AGENT"
 Takes away every token of an agent. The proxy refuses the agent's next request.
@@ -71,8 +103,7 @@ time. Never a key, a token, a header or any content.
 The agent spending the key through the proxy, up to its limit. A program that runs as the same
 user as the agent reading the agent's token. An agent going round the proxy to any host: its
 network is not limited. A key the agent held before it was given a token is still in the agent's
-files, and should be changed where it was made. The count of a day's requests is kept in memory
-and begins again when the proxy is started again.
+files, and should be changed where it was made.
 .SH EXIT STATUS
 1 when something could not be done, 2 when the command line is wrong.
 .SH FILES
@@ -81,6 +112,8 @@ and begins again when the proxy is started again.
 .I /etc/systemd/system/nobby-key-proxy.service.d/10-keys.conf
 .br
 .I /var/lib/nobby-agents-harness/key-proxy/tokens
+.br
+.I /var/lib/nobby-agents-harness/key-proxy/counts
 .SH SEE ALSO
 .BR nobby-model (1),
 .BR nobby-agent (1)

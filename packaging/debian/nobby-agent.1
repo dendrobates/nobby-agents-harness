@@ -110,6 +110,18 @@ it starts in the group
 sees the unit's real group path, and may write the unit's own group folder and
 no other.
 .IP
+.BI \-\-keys " SERVICE " \-\-as " KIND"
+gives the agent, once it runs, a token of the key proxy in place of its key for that model
+service, for an agent the harness knows
+.RB ( openclaw ,
+.BR hermes ):
+it is
+.B nobby-keys give
+(see
+.BR nobby-keys (1)).
+What can be known to be wrong is refused before anything is written. When the agent's own
+command fails afterwards, the agent stays adopted with the key it had.
+.IP
 An agent that runs as the person gets an empty home folder it may write. It is
 kept in memory and is gone when the agent stops, and holds none of the
 person's files: only what the unit adds back inside it.

@@ -14,6 +14,7 @@ sys.path.insert(0, REPO)
 from nobby_harness import config, key_proxy, keys_cli
 
 REAL = 'sk-ant-R-E-A-L-REALREALREALREAL'
+REAL_INSIDE = keys_cli._inside
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -173,6 +174,82 @@ class Settings(Base):
         finally:
             sys.stderr = old; os.environ.pop('CREDENTIALS_DIRECTORY', None)
         self.assertEqual(err.getvalue().count('key-proxy: '), 3); self.assertNotIn(REAL, err.getvalue())
+
+class Give(Base):
+    """nobby-keys give: the agent's own commands are a stand-in that records what it was run with."""
+    def setUp(self):
+        super().setUp(); self.keys('setup', 'anthropic', '--port', '9555')
+        self.ran, self.fail = [], {}
+        def inside(agent, argv, text):
+            self.ran.append((agent, argv, text))
+            return self.fail.get(argv[len(self.cli)], 0), 'it said this\nand the last line with %s in it' % argv[-1]
+        saved = {n: getattr(keys_cli, n) for n in ('_inside', '_unit_command', '_sleep')}
+        self.addCleanup(lambda: [setattr(keys_cli, n, v) for n, v in saved.items()])
+        self.cli = ['/usr/bin/node', '/code/openclaw.mjs']
+        keys_cli._inside, keys_cli._sleep = inside, (lambda s: None)
+        keys_cli._unit_command = lambda agent: ['/usr/bin/node', '--max-old-space-size=9', '/code/dist/index.js', 'gateway']
+
+    def test_it_makes_a_token_runs_the_agents_own_commands_with_it_starts_the_agent_again_and_never_shows_it(self):
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        self.assertEqual((status, err), (0, ''))
+        (a1, argv1, in1), (a2, argv2, in2) = self.ran
+        self.assertEqual((a1, argv1, in1), ('bot', self.cli + ['config', 'set', 'models.providers.anthropic.baseUrl', 'http://127.0.0.1:9555/anthropic'], None))
+        self.assertEqual(argv2, self.cli + ['models', 'auth', 'paste-api-key', '--provider', 'anthropic'])
+        made = in2.strip()
+        self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'})
+        self.assertNotIn(made, out); self.assertIn('given to the agent, not shown', out)
+        self.assertIn(('restart', 'agent-bot.service'), self.calls)
+
+    def test_hermes_is_given_the_address_and_its_pool_is_given_the_token_in_place_of_the_key(self):
+        keys_cli._unit_command = lambda agent: ['/home/someone/.hermes/hermes-agent/.hermes/bin/hermes', 'gateway', 'run']
+        self.cli = ['/home/someone/.hermes/hermes-agent/.hermes/bin/hermes']
+        self.fail = {'auth': 0}
+        self.assertEqual(self.keys('give', 'bot', 'anthropic', '--as', 'hermes')[0], 0)
+        words = [argv[1:] for _, argv, _ in self.ran]
+        self.assertEqual(words[0], ['config', 'set', 'model.base_url', 'http://127.0.0.1:9555/anthropic'])
+        self.assertEqual(words[1], ['auth', 'remove', 'anthropic', '1'])
+        self.assertEqual(words[2][:6], ['auth', 'add', 'anthropic', '--type', 'api-key', '--api-key'])
+        self.assertIn(key_proxy._hash(words[2][6]), key_proxy.known(key_proxy.tokens_file()))
+
+    def test_a_command_of_the_agents_that_fails_is_tried_again_then_the_token_is_taken_away_and_an_older_one_is_kept(self):
+        self.keys('token', 'bot', 'anthropic'); before = dict(key_proxy.known(key_proxy.tokens_file()))
+        self.fail = {'models': 7}
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        self.assertEqual(status, 1); self.assertIn('own command failed with status 7: models auth paste-api-key --provider anthropic', err)
+        self.assertEqual(len([r for r in self.ran if r[1][2] == 'models']), keys_cli.RETRY[0])
+        self.assertEqual(key_proxy.known(key_proxy.tokens_file()), before, 'the new token is gone and the older one is not')
+        self.assertNotIn(('restart', 'agent-bot.service'), self.calls)
+        for _, _, text in self.ran:
+            if text: self.assertNotIn(text.strip(), err)
+
+    def test_an_agent_that_is_not_running_is_said_so_in_one_line_and_no_token_is_left_behind(self):
+        from nobby_harness import agent_cli
+        def refuses(*a, **k): raise agent_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
+        self.addCleanup(setattr, agent_cli, 'inside', agent_cli.inside)
+        agent_cli.inside, keys_cli._inside = refuses, REAL_INSIDE      # the real way in, to an agent that is not there
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        self.assertEqual((status, out), (1, ''))
+        self.assertEqual(err, 'nobby-keys: the agent "bot" is not running: there is no sandbox to run a command in\n')
+        self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {})
+
+    def test_what_cannot_work_is_refused_before_a_token_is_made(self):
+        for argv, word in ((['give', 'bot', 'anthropic', '--as', 'other'], 'knows no agent "other"'), (['give', 'bot', 'absent', '--as', 'openclaw'], 'does not serve "absent"')):
+            status, out, err = self.keys(*argv)
+            self.assertEqual(status, 1, argv); self.assertIn(word, err)
+        keys_cli._unit_command = lambda agent: ['/bin/sh', 'run.sh']
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        self.assertEqual(status, 1); self.assertIn('--with "PROGRAM"', err)
+        self.keys('setup', 'anthropic', 'local')
+        keys_cli._unit_command = lambda agent: ['/x/bin/hermes', 'gateway', 'run']
+        status, out, err = self.keys('give', 'bot', 'local', '--as', 'hermes', '--provider', 'anthropic')
+        self.assertEqual(status, 1); self.assertIn('only when it ends in /anthropic', err)
+        self.assertEqual(self.ran, []); self.assertFalse(os.path.exists(key_proxy.tokens_file()))
+        self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 2)
+
+    def test_with_names_the_agents_own_program_and_provider_the_name_the_agent_calls_the_service_by(self):
+        self.cli = ['/opt/oc', 'run']
+        self.assertEqual(self.keys('give', 'bot', 'anthropic', '--as', 'openclaw', '--with', '/opt/oc run', '--provider', 'claude')[0], 0)
+        self.assertEqual(self.ran[0][1], ['/opt/oc', 'run', 'config', 'set', 'models.providers.claude.baseUrl', 'http://127.0.0.1:9555/anthropic'])
 
 if __name__ == '__main__':
     try: unittest.main()

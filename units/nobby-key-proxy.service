@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 # The key proxy: it holds the keys of model services, so that an agent holds none
 # (nobby_harness/key_proxy.py, man nobby-keys). It runs as its own user, reads its tokens from its
-# state folder and writes nothing. Its keys are private items: nobby-keys setup writes the
+# state folder and writes there only the count of each agent's requests today. Its keys are private items: nobby-keys setup writes the
 # LoadCredential lines in a drop-in, one for each model service it serves. It is not started
 # until that command has written its settings.
 [Unit]
@@ -21,6 +21,7 @@ Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=2
 ProtectSystem=strict
+ReadWritePaths=/var/lib/nobby-agents-harness/key-proxy
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

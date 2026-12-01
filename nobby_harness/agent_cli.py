@@ -42,6 +42,9 @@ and each can be given as an option in place of the question:
     --memory SIZE   the most memory one that stays up may use, as systemd writes it: 2G
     --groups NAME   one that stays up keeps the processes it starts in control groups of its
                     own, and itself starts in the group NAME
+    --keys SERVICE --as KIND   once it runs, give it a token of the key proxy in place of its
+                    key for that model service, for an agent the harness knows (nobby-keys give);
+                    --provider NAME when the agent calls the service by another name
     --yes           write the unit without asking; --no-run starts nothing
 An agent that stays up gets a unit that keeps it running and no timer, and is started in place
 of a first run (docs/agent-that-stays-up.md). systemd starts it again whenever it ends, also
@@ -390,6 +393,14 @@ def adopt(name, command, given, out, stdin):
     groups = given.get('groups')
     if groups is not None and not stays: raise Refused('--groups is for an agent that stays up. Nothing was written.')
     if groups is not None and not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', groups): raise Refused('a group name is letters, digits, "_", "-" and ".". Nothing was written.')
+    # A token of the key proxy in place of its key (nobby-keys give). What can be known to be wrong is found now, before anything is written.
+    keys, kind = given.get('keys'), given.get('as')
+    if (keys is None) != (kind is None): raise Refused('--keys SERVICE and --as KIND go together. Nothing was written.')
+    if keys is not None:
+        if not stays: raise Refused('--keys is for an agent that stays up: its own commands are run inside it while it runs. Nothing was written.')
+        from . import keys_cli
+        try: keys_cli.ready(keys, kind, command, given.get('provider'))
+        except keys_cli.Refused as e: raise Refused(f'{e}. Nothing was written.') from None
 
     # 6. How often, for one that finishes.
     def when(text):
@@ -457,6 +468,13 @@ def adopt(name, command, given, out, stdin):
                 say(f'                        sudo systemctl daemon-reload && sudo systemctl start {service}')
                 return 1
             say(f'It is still running after {WAIT} seconds.')
+            if keys is not None:
+                say()
+                try: keys_cli.give(name, keys, kind, None, given.get('provider'), out, command=command)
+                except (keys_cli.Refused, keys_cli.config.ConfigError, model.Error) as e:
+                    say(f'It is adopted and runs, with the key it had: it was not given a token. {e}')
+                    say(f'To try again:  sudo nobby-keys give {name} {keys} --as {kind}')
+                    return 1
         say()
         say(f'Keep it up, now and when the machine starts:  sudo systemctl enable --now {service}')
         say(f'What it says:                                 sudo journalctl -u {service} -f')
@@ -511,9 +529,10 @@ def enter_argv(pid, uid, gid, caller):
     if caller == uid: return ['nsenter', '--target', str(pid), '--user', '--preserve-credentials'] + spaces
     raise Refused('only root and the user the agent runs as can run a command inside it')
 
-def inside(name, command):
+def inside(name, command, input=None, capture=False):
     """in: run a command inside the sandbox of a running agent, as its user, with its environment
-    and in its folder. The exit status is the command's."""
+    and in its folder. The exit status is the command's. input: text for the command to read.
+    capture: -> (the status, what it said), with nothing shown."""
     unit = f'agent-{name}.service'
     if not os.path.lexists(os.path.join(UNITS, unit)): raise Refused(f'there is no agent "{name}"')
     main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
@@ -526,7 +545,9 @@ def inside(name, command):
             env = dict(item.split('=', 1) for item in f.read().decode('utf-8', 'replace').split('\0') if '=' in item)
         folder = os.readlink(f'/proc/{pid}/cwd')
     except OSError as e: raise Refused(f'the agent\'s process could not be read: {e.strerror}') from None
-    return subprocess.run(argv + [f'--wdns={folder}', '--'] + command, env=env).returncode
+    r = subprocess.run(argv + [f'--wdns={folder}', '--'] + command, env=env, input=input, capture_output=capture,
+                       text=True if capture or input is not None else None)
+    return (r.returncode, (r.stdout or '') + (r.stderr or '')) if capture else r.returncode
 
 def _stays(unit):
     """Whether a unit file is that of an agent that stays up: its sandbox line says so."""
@@ -615,7 +636,7 @@ def main(argv, out=None, err=None, stdin=None):
             given = {'ro': None, 'rw': None}
             while words:
                 word = words.pop(0)
-                if word in ('--code', '--model', '--every', '--memory', '--groups', '--ro', '--rw') and words:
+                if word in ('--code', '--model', '--every', '--memory', '--groups', '--keys', '--as', '--provider', '--ro', '--rw') and words:
                     value = words.pop(0)
                     if word in ('--ro', '--rw'): given[word[2:]] = ((given[word[2:]] or '') + ' ' + value).strip()
                     else: given[word[2:]] = value

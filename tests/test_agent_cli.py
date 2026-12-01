@@ -431,6 +431,15 @@ class Adopt(Base):
         self.assertIn('Delegate=yes\n', u); self.assertIn('\nDelegateSubgroup=gateway\n', u)
         self.assertIn('sandbox \\\n    --stays-up \\\n    --groups \\\n', u)
 
+    def test_keys_needs_its_kind_an_agent_that_stays_up_and_a_key_proxy_that_serves_it_and_writes_nothing_otherwise(self):
+        base = ['adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run']
+        for more, word in ((['--stays-up', '--keys', 'anthropic'], 'go together'), (['--stays-up', '--as', 'openclaw'], 'go together'),
+                           (['--keys', 'anthropic', '--as', 'openclaw'], 'stays up'), (['--stays-up', '--keys', 'anthropic', '--as', 'other'], 'knows no agent "other"'),
+                           (['--stays-up', '--keys', 'anthropic', '--as', 'openclaw'], 'nobby-keys setup')):
+            status, out, err = self.agent(*base, *more, *self.command)
+            self.assertEqual(status, 1, more); self.assertIn(word, err); self.assertIn('Nothing was written', err)
+        self.assertNotIn('agent-bot.service', os.listdir(self.units))
+
     def test_groups_is_refused_for_one_that_finishes_and_for_a_name_that_is_not_a_group_name(self):
         for argv in (['adopt', 'bot', '--in-place', '--no-model', '--groups', 'gateway', '--yes', '--no-run', *self.command],
                      ['adopt', 'bot', '--in-place', '--no-model', '--stays-up', '--groups', 'a/b', '--yes', '--no-run', *self.command]):

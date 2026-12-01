@@ -31,11 +31,15 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     keys as private items. nobby-keys setup says which model services it
     serves; token makes an agent's token and shows it once; revoke takes an
     agent's tokens away at once; list shows each agent's requests today.
-  * Not yet: nobby-agent adopt does not write an agent's setting, so the
-    address and the token are given to the agent by hand; and the count of
-    a day's requests begins again when the proxy is started again. An agent
-    can still go round the proxy to any host; limiting the agent's network
-    is the step after it.
+  * nobby-keys give AGENT SERVICE --as KIND gives an agent the harness knows
+    (openclaw, hermes) its token and the address itself, with the agent's
+    own commands, and never shows the token. nobby-agent adopt --keys
+    SERVICE --as KIND does it when the agent is adopted. A new kind of
+    agent is a new file in nobby_harness/agents.
+  * The count of a day's requests is kept in a file, so that starting the
+    proxy again does not begin it again.
+  * Not yet: an agent can still go round the proxy to any host; limiting
+    the agent's network is the step after it.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 30 Nov 2026 18:40:00 -0500
 

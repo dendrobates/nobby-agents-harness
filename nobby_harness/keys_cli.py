@@ -4,6 +4,7 @@
 
     nobby-keys setup SERVICE... [--port PORT] [--cap N]   which model services the proxy holds the keys of
     nobby-keys token AGENT SERVICE [--like PREFIX]        make an agent's token, and show it this once
+    nobby-keys give AGENT SERVICE --as KIND               make a token and give it to the agent itself
     nobby-keys revoke AGENT                               take an agent's tokens away, at once
     nobby-keys list                                       each agent with a token, and its requests today
 
@@ -21,6 +22,14 @@ begin (sk-ant-api03-, sk-proj-, sk- and so on), for a client that goes by that, 
 else of the key; --like gives another beginning. An agent's token is good for every service the
 proxy serves.
 
+give is token for an agent the harness knows (nobby_harness/agents: openclaw, hermes). It makes
+the token and gives the agent the address and the token itself, with the agent's own commands,
+run inside the agent while it runs; then it starts the agent again. The token is never shown.
+The agent's own program is worked out from its unit; --with "PROGRAM WORDS" names it. The agent
+is told the provider SERVICE unless --provider names the one it calls it by. When one of the
+agent's commands fails, the token is taken away again and the agent is left as it was found,
+but for a setting an earlier command changed.
+
 revoke takes away every token of an agent. The proxy refuses the agent's next request.
 
 list reads the proxy's own lines for today. For each agent: how many requests the model service
@@ -32,8 +41,8 @@ the key; 400, the request or the account; 429, too many; 404, an address the ser
 Run them as root. Exit status: 1 when something could not be done, 2 when the command line is
 wrong.
 """
-import os, pwd, re, subprocess, sys
-from . import config, key_proxy, model, paths
+import os, pwd, re, shlex, subprocess, sys, time
+from . import agents, config, key_proxy, model, paths
 
 USAGE = __doc__.split('\n\n')[1]
 USER = 'nobby-keys'                    # the proxy's own user, made when the package is installed
@@ -55,6 +64,23 @@ def _systemctl(*argv): return subprocess.run(['systemctl', *argv], capture_outpu
 def _journal():
     """The proxy's own lines since the day began."""
     return subprocess.run(['journalctl', '-u', UNIT, '-o', 'cat', '--no-pager', '--since', 'today'], capture_output=True, text=True).stdout
+
+def _inside(agent, argv, text):
+    """Run one command inside a running agent -> (status, what it said)."""
+    from . import agent_cli
+    try: return agent_cli.inside(agent, argv, input=text, capture=True)
+    except agent_cli.Refused as e: raise Refused(str(e)) from None       # it is not running, or is not this caller's to enter
+def _unit_command(agent):
+    """The command that starts an agent, from its unit: what follows " -- " in its ExecStart."""
+    from . import agent_cli
+    try:
+        with open(os.path.join(agent_cli.UNITS, f'agent-{agent}.service')) as f: lines = f.read().splitlines()
+    except OSError: raise Refused(f'there is no agent "{agent}"') from None
+    found = [l.strip()[3:] for l in lines if l.strip().startswith('-- ')]
+    if not found: raise Refused(f'the unit of the agent "{agent}" does not start it through the sandbox')
+    return shlex.split(found[-1])
+RETRY = (3, 5)                         # give: how often an agent's own command is tried, and the seconds between
+_sleep = time.sleep
 
 def _write(path, text, mode):
     os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)
@@ -99,7 +125,8 @@ def _beginning(svc):
     except model.Error: return ''
     return next((use for begins, use in BEGINNINGS if key.startswith(begins)), '')
 
-def token(agent, name, like, out):
+def _make(agent, name, like):
+    """Make a token for an agent -> (the token, the proxy's settings)."""
     s = key_proxy.settings()
     if name not in s['services']:
         raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby-keys setup SERVICE...')
@@ -110,6 +137,10 @@ def token(agent, name, like, out):
         os.makedirs(os.path.dirname(path), 0o700); os.chown(os.path.dirname(path), uid, gid)
     made = key_proxy.issue(path, agent, like if like is not None else _beginning(model.service(name)))
     os.chown(path, uid, gid)
+    return made, s
+
+def token(agent, name, like, out):
+    made, s = _make(agent, name, like)
     print(f'A token for the agent "{agent}". It is shown this once; only its SHA-256 is kept.', file=out)
     print(file=out)
     print(f'  address   http://127.0.0.1:{s["port"]}/{name}', file=out)
@@ -120,6 +151,49 @@ def token(agent, name, like, out):
     print(file=out)
     print('Give the agent\'s own client that address in place of the service\'s, and the token in place of the key.', file=out)
     print(f'A key the agent held before is still in its files: change that key where it was made.', file=out)
+    print(f'Take the token away:  sudo nobby-keys revoke {agent}', file=out)
+    return 0
+
+def ready(name, kind, command, provider, program=None):
+    """Whether an agent of that kind, started by that command, can be given a token for that
+    service -> (its file, its own program, the address, the provider). Refused with the reason.
+    program: the words of its own program, when the person names it; otherwise it is worked out."""
+    try: recipe = agents.recipe(kind)
+    except KeyError: raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. For another, give it by hand: sudo nobby-keys token AGENT SERVICE') from None
+    try: s = key_proxy.settings()
+    except config.ConfigError as e: raise Refused(str(e)) from None
+    if name not in s['services']:
+        raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby-keys setup SERVICE...')
+    cli = shlex.split(program) if program else recipe.cli(command)
+    if not cli: raise Refused(f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it. Name it: sudo nobby-keys give AGENT {name} --as {kind} --with "PROGRAM"')
+    address, provider = f'http://127.0.0.1:{s["port"]}/{name}', provider or name
+    why = recipe.wrong(address, provider)
+    if why: raise Refused(why)
+    return recipe, cli, address, provider
+
+def give(agent, name, kind, program, provider, out, command=None):
+    """Make a token and give it to the agent itself, with the agent's own commands. command: the
+    command that starts the agent, when the caller has it; otherwise it is read from the unit."""
+    recipe, cli, address, provider = ready(name, kind, None if program else (command or _unit_command(agent)), provider, program)
+    made, _ = _make(agent, name, None)
+    try:
+        for words, text, may_fail in recipe.steps(address, provider):
+            for attempt in range(RETRY[0]):
+                status, said = _inside(agent, cli + [w.replace('{token}', made) for w in words], text.replace('{token}', made) if text else None)
+                if not status or may_fail: break
+                if attempt + 1 < RETRY[0]: _sleep(RETRY[1])
+            if status and not may_fail:
+                last = (said.replace(made, '<the token>').strip().splitlines() or ['it said nothing'])[-1][:200]
+                raise Refused(f'{recipe.SUMMARY}\'s own command failed with status {status}: {" ".join(w for w in words if "{token}" not in w)}. It said: {last}')
+    except BaseException:                 # whatever went wrong, the token made for this is not left behind
+        key_proxy.revoke(key_proxy.tokens_file(), agent, only=made)
+        raise
+    _systemctl('restart', f'agent-{agent}.service')
+    print(f'The agent "{agent}" ({recipe.SUMMARY}) now asks {name} through the key proxy, with a token of its own.', file=out)
+    print(f'  address   {address}    given to it as the address of its provider "{provider}"', file=out)
+    print('  token     given to the agent, not shown; only its SHA-256 is kept', file=out)
+    print('It was started again, to read them.', file=out)
+    print('A key the agent held before is still in its files: change that key where it was made.', file=out)
     print(f'Take the token away:  sudo nobby-keys revoke {agent}', file=out)
     return 0
 
@@ -181,6 +255,8 @@ def main(argv, out=None, err=None):
         value = rest[i + 1]; del rest[i:i + 2]; return value
     try:
         port, cap, like = option('--port'), option('--cap'), option('--like')
+        kind, program, provider = option('--as'), option('--with'), option('--provider')
+        if cmd != 'give' and (kind, program, provider) != (None, None, None): return usage()
         if any(w.startswith('-') for w in rest): return usage()
         if cmd == 'list' and not rest and (port, cap, like) == (None, None, None): return list_(out)
         if not _root():
@@ -190,6 +266,7 @@ def main(argv, out=None, err=None):
                 if value is not None and not (value.isdigit() and least <= int(value) <= (65535 if value is port else 10 ** 9)): return usage()
             return setup(rest, int(port or PORT), int(cap) if cap else None, out)
         if cmd == 'token' and len(rest) == 2 and (port, cap) == (None, None): return token(rest[0], rest[1], like, out)
+        if cmd == 'give' and len(rest) == 2 and kind and (port, cap, like) == (None, None, None): return give(rest[0], rest[1], kind, program, provider, out)
         if cmd == 'revoke' and len(rest) == 1 and (port, cap, like) == (None, None, None): return revoke(rest[0], out)
     except IndexError: return usage()
     except (Refused, config.ConfigError, model.Error) as e:

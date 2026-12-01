@@ -157,6 +157,42 @@ class KeepsNoSecret(Base):
     def test_an_agents_name_that_is_not_a_name_is_given_no_token(self):
         with self.assertRaises(ValueError): key_proxy.issue(self.tokens, 'Bad Name')
 
+class CountsOutlastARestart(Base):
+    cap = 2
+    def again(self):
+        """A second proxy over the same files, as after a restart."""
+        return key_proxy.Proxy(['anthropic'], self.tokens, cap=2, log=self.lines.append, counts_file=self.counts, clock=self.proxy.clock)
+
+    def setUp(self):
+        super().setUp()
+        self.counts = os.path.join(TOP, f'counts-{id(self)}')
+        self.proxy.counts_file = self.counts
+
+    def test_a_proxy_started_again_goes_on_from_the_count_that_was_kept(self):
+        self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(2)], [200, 200])
+        with open(self.counts) as f: kept = json.load(f)
+        self.assertEqual(kept['bot'], 2); self.assertEqual(os.stat(self.counts).st_mode & 0o777, 0o600)
+        with self.assertRaises(key_proxy.Refused) as c: self.again().count('bot')
+        self.assertEqual(c.exception.status, 429)
+        self.again().count('other')                                # another agent is not held by it
+
+    def test_a_count_kept_on_another_day_does_not_hold(self):
+        now = [1_800_000_000.0]; self.proxy.clock = lambda: now[0]
+        self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(3)], [200, 200, 429])
+        now[0] += 86400
+        self.again().count('bot')
+
+    def test_a_file_that_does_not_read_counts_as_none_and_one_that_cannot_be_written_still_counts_in_memory(self):
+        with open(self.counts, 'w') as f: f.write('not json')
+        self.again().count('bot')
+        for bad in ('{"day": 5}', '{"day": "x", "bot": -3}', '{"day": "x", "bot": "many"}', '[1]'):
+            with open(self.counts, 'w') as f: f.write(bad)
+            self.assertEqual({k: v for k, v in self.again()._counts.items() if k != 'day'}, {}, bad)
+        p = key_proxy.Proxy(['anthropic'], self.tokens, cap=1, log=self.lines.append, counts_file=os.path.join(TOP, 'no-such-folder', 'counts'))
+        p.count('bot')
+        with self.assertRaises(key_proxy.Refused): p.count('bot')
+        self.assertEqual([l for l in self.lines if 'unsaved' in l], ['agent=- unsaved=FileNotFoundError'], 'said once')
+
 if __name__ == '__main__':
     try: unittest.main()
     finally: shutil.rmtree(TOP, ignore_errors=True)

@@ -19,7 +19,9 @@ What it does:
 What it does not prevent: the agent spending the key through the proxy, up to its limit; a program
 that runs as the same user as the agent reading the agent's token; and an agent going round the
 proxy to any host, which it can do until its network is limited. The count of a day's requests
-is kept in memory and begins again when the proxy is started again.
+is kept in the file "counts" in the proxy's state folder, so that starting the proxy again does
+not begin it again; where that file cannot be written the count is kept in memory only, and a
+line says so.
 
 It runs as a service of its own, nobby-key-proxy.service, as its own user. run() is that
 service: it reads its settings, [key-proxy] in /etc/nobby-agents/key-proxy.conf (port, services
@@ -73,7 +75,7 @@ def run():
     service or a key is wrong, and the unit does not start it again."""
     try:
         s = settings()
-        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'])
+        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'))
         listening = server(proxy, s['port'])
     except (config.ConfigError, model.Error) as e:
         print(f'key-proxy: {e}', file=sys.stderr); return 2
@@ -97,12 +99,12 @@ def issue(path, agent, prefix=''):
     with os.fdopen(fd, 'a') as f: f.write(f'{_hash(token)} {agent}\n')
     return token
 
-def revoke(path, agent):
-    """Take away every token of an agent -> how many there were."""
+def revoke(path, agent, only=None):
+    """Take away every token of an agent, or the one token given -> how many there were."""
     try:
         with open(path) as f: lines = f.read().splitlines()
     except FileNotFoundError: return 0
-    kept = [l for l in lines if l.split()[1:2] != [agent]]
+    kept = [l for l in lines if l.split()[1:2] != [agent] or (only is not None and l.split()[0] != _hash(only))]
     fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w') as f: f.write(''.join(l + '\n' for l in kept))
     # The new file belongs to whoever the old one did: root writes it and the proxy's user reads it.
@@ -125,7 +127,7 @@ def known(path):
 class Proxy:
     """The rules, apart from the sockets. services: the names of the model services it serves;
     their keys are read once, here. cap: the most requests an agent may make in a day, or None."""
-    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time):
+    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time, counts_file=None):
         self.services, self.keys = {}, {}
         for name in services:
             svc = model.service(name)
@@ -133,6 +135,15 @@ class Proxy:
         self.tokens_file, self.cap, self.clock = tokens_file, cap, clock
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self._tokens, self._seen, self._counts, self._lock = {}, None, {}, threading.Lock()
+        # The day's counts as they were left, so that starting again does not begin them again. A
+        # file that does not read counts as none, and the day in it decides whether it still holds.
+        self.counts_file, self._unsaved = counts_file, False
+        if counts_file:
+            try:
+                with open(counts_file) as f: kept = json.load(f)
+                if isinstance(kept, dict) and isinstance(kept.get('day'), str) and all(isinstance(v, int) and v >= 0 for k, v in kept.items() if k != 'day'):
+                    self._counts = kept
+            except (OSError, ValueError): pass
 
     def agent(self, headers):
         """The agent a request's token was given to. Refused when there is none."""
@@ -171,6 +182,14 @@ class Proxy:
             n = self._counts.get(agent, 0)
             if self.cap is not None and n >= self.cap: raise Refused(429, 'over-limit', 'this agent has made its most requests for today')
             self._counts[agent] = n + 1
+            if self.counts_file:
+                try:
+                    fd = os.open(self.counts_file + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, 'w') as f: json.dump(self._counts, f)
+                    os.replace(self.counts_file + '.new', self.counts_file); self._unsaved = False
+                except OSError as e:
+                    if not self._unsaved: self.log(f'agent=- unsaved={type(e).__name__}')   # once, not for each request
+                    self._unsaved = True
 
     def headers(self, svc, sent):
         """The headers to send on: the agent's own, without its token, and the service's key."""
