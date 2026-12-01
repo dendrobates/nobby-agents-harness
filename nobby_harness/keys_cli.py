@@ -17,8 +17,8 @@ It starts and enables nothing, and says the command that does.
 
 token makes a token for an agent and prints it once, with the address the agent's client is to be
 given. Only the token's SHA-256 is kept. The token begins as keys of that kind are known to
-begin (sk-ant-, sk-proj-, sk- and so on), for a client that checks that, and holds nothing else
-of the key; --like gives another beginning. An agent's token is good for every service the
+begin (sk-ant-api03-, sk-proj-, sk- and so on), for a client that goes by that, and holds nothing
+else of the key; --like gives another beginning. An agent's token is good for every service the
 proxy serves.
 
 revoke takes away every token of an agent. The proxy refuses the agent's next request.
@@ -81,15 +81,20 @@ def setup(names, port, cap, out):
     return 0
 
 # How keys are known to begin: the part that says what kind of key it is, which the services
-# publish. A token is given the longest of these its service's key begins with, and never anything
-# else of the key: the part after it is the secret, and a "-" can be one of its characters.
-BEGINNINGS = ('sk-ant-api03-', 'sk-ant-', 'sk-proj-', 'sk-or-v1-', 'sk-', 'gsk_', 'xai-', 'nvapi-')
+# publish. (how the key begins, how the token then begins), the first that fits. A token is given
+# one of these and never anything else of the key: the part after it is the secret, and a "-" can
+# be one of its characters. The beginning matters to an agent: Hermes Agent takes a key that
+# begins sk-ant- without a kind it knows for a sign-in token, asks the service in that way, and is
+# refused. So a key of Anthropic's whose kind is not listed gets the beginning of an API key.
+BEGINNINGS = (('sk-ant-usr-', 'sk-ant-usr-'), ('sk-ant-api03-', 'sk-ant-api03-'), ('sk-ant-', 'sk-ant-api03-'),
+              ('sk-proj-', 'sk-proj-'), ('sk-or-v1-', 'sk-or-v1-'), ('sk-', 'sk-'), ('gsk_', 'gsk_'), ('xai-', 'xai-'), ('nvapi-', 'nvapi-'))
 
 def _beginning(svc):
-    """How the service's own key begins, when that is one of the known beginnings; '' otherwise."""
+    """How a token for this service begins: by how its key begins, from the list; '' when the key
+    begins in no way that is listed, or there is none."""
     try: key = model.key(svc) or ''
     except model.Error: return ''
-    return next((b for b in BEGINNINGS if key.startswith(b)), '')
+    return next((use for begins, use in BEGINNINGS if key.startswith(begins)), '')
 
 def token(agent, name, like, out):
     s = key_proxy.settings()
@@ -106,6 +111,9 @@ def token(agent, name, like, out):
     print(file=out)
     print(f'  address   http://127.0.0.1:{s["port"]}/{name}', file=out)
     print(f'  token     {made}', file=out)
+    if like is None and not _beginning(model.service(name)) and model.service(name)['key']:
+        print('  The service\'s key begins in no way that is listed, so the token has no beginning of that kind.', file=out)
+        print('  An agent that goes by how a key begins may need one: --like PREFIX.', file=out)
     print(file=out)
     print('Give the agent\'s own client that address in place of the service\'s, and the token in place of the key.', file=out)
     print(f'A key the agent held before is still in its files: change that key where it was made.', file=out)

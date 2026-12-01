@@ -46,8 +46,10 @@ is the most requests each agent may make in a day; without it there is no limit.
 .BI token " AGENT SERVICE"
 Makes a token for an agent and prints it once, with the address the agent's client is to be
 given. Only the token's SHA-256 is kept. The token begins as keys of that kind are known to begin
-(sk\-ant\-, sk\-proj\-, sk\- and so on), for a client that checks how a key begins, and holds
-nothing else of the key;
+(sk\-ant\-api03\-, sk\-proj\-, sk\- and so on), for a client that goes by how a key begins, and
+holds nothing else of the key. An agent may treat a key differently by its beginning: Hermes
+Agent takes one that begins sk\-ant\- with no kind it knows for a sign-in token and is then
+refused by the service;
 .BI \-\-like " PREFIX"
 gives another beginning. An agent's token is good for every service the proxy serves.
 .TP

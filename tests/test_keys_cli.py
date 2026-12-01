@@ -90,11 +90,18 @@ class Tokens(Base):
         for _ in range(20):
             out = self.keys('token', 'bot', 'anthropic')[1]
             made = [l.split()[1] for l in out.splitlines() if l.startswith('  token ')][0]
-            self.assertTrue(made.startswith('sk-ant-')); self.assertFalse(made.startswith('sk-ant-R-'))
+            self.assertTrue(made.startswith('sk-ant-api03-'), 'a key of that service whose kind is not listed: an API key\'s beginning')
+            self.assertFalse(made.startswith('sk-ant-api03-R-'))
             for piece in ('R-E', 'E-A', 'REAL'): self.assertNotIn(piece, out)
         other = self.keys('token', 'bot', 'anthropic', '--like', 'abc-')[1]
         self.assertIn('  token     abc-', other)
+        self.write(os.path.join(ETC, 'private', 'model-anthropic'), 'sk-ant-usr-SECRETSECRETSECRET\n')
+        self.assertIn('  token     sk-ant-usr-', self.keys('token', 'bot', 'anthropic')[1])
+        self.write(os.path.join(ETC, 'private', 'model-anthropic'), 'zz_unlisted_SECRETSECRET\n')
+        unlisted = self.keys('token', 'bot', 'anthropic')[1]
+        self.assertIn('begins in no way that is listed', unlisted); self.assertNotIn('zz_', unlisted)
         plain = self.keys('token', 'bot', 'local')[1]
+        self.assertNotIn('no way that is listed', plain, 'a service with no key needs no such word')
         self.assertRegex(plain, r'  token     [A-Za-z0-9_-]{60,}\n')
 
     def test_a_service_the_proxy_does_not_serve_a_name_that_is_not_one_and_no_setup(self):
