@@ -21,6 +21,15 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     that lies inside a folder the agent writes, as Hermes Agent's does, was
     listed first and so was covered by that folder: the agent could write
     its own code. It now stays read-only.
+  * The key proxy, its program only (nobby_harness/key_proxy.py): it holds
+    the key of a model service, and an agent's own client is pointed at it
+    with a token of that agent's in place of the key. It refuses a request
+    without a token it gave, sends a request only to the service's own
+    address, keeps a most number of requests a day for each agent, and
+    writes one line for each request with no key and no content. It is
+    not yet a service of the harness and has no command: it is run by
+    hand. An agent can still go round it to any host; limiting the
+    agent's network is the step after it.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 30 Nov 2026 18:40:00 -0500
 

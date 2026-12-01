@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""The key proxy (nobby_harness/key_proxy.py). The model service is a stand-in on this machine
+that records what it was sent; nothing here leaves the machine. So these prove what the proxy
+sends on and what it refuses, not that a real service accepts it."""
+import http.client, http.server, json, os, shutil, sys, tempfile, threading, unittest
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOP = tempfile.mkdtemp(prefix='nobby-key-proxy-test-')
+ETC = os.path.join(TOP, 'etc')
+os.environ['NOBBY_AGENTS_ETC'] = ETC
+os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'granted')
+sys.path.insert(0, REPO)
+from nobby_harness import key_proxy
+
+REAL = 'the-real-key-0123456789'
+
+class Upstream(http.server.BaseHTTPRequestHandler):
+    """The stand-in model service: records each request, answers in three pieces."""
+    protocol_version = 'HTTP/1.1'
+    seen = []
+    def log_message(self, *a): pass
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        Upstream.seen.append({'method': self.command, 'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'body': body})
+        self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
+        for piece in (b'one ', b'two ', b'three'):
+            self.wfile.write(b'%x\r\n%s\r\n' % (len(piece), piece)); self.wfile.flush()
+        self.wfile.write(b'0\r\n\r\n')
+    do_GET = do_POST = answer
+
+class Base(unittest.TestCase):
+    cap = None
+    def setUp(self):
+        Upstream.seen = []
+        self.up = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+        self.addCleanup(self.up.server_close); threading.Thread(target=self.up.serve_forever, daemon=True).start(); self.addCleanup(self.up.shutdown)
+        there = f'http://127.0.0.1:{self.up.server_address[1]}'
+        for d in (os.path.join(ETC, 'models'), os.environ['CREDENTIALS_DIRECTORY']): os.makedirs(d, exist_ok=True)
+        self.write(os.path.join(ETC, 'models', 'anthropic.conf'), f'[service]\nform = anthropic-messages\nurl = {there}\nkey = model-a\n[request]\nmax_tokens = 5\n')
+        self.write(os.path.join(ETC, 'models', 'openai.conf'), f'[service]\nform = openai-chat\nurl = {there}/v1\nkey = model-a\n')
+        self.write(os.path.join(ETC, 'models', 'older.conf'), f'[service]\nform = anthropic-messages\nurl = {there}\nkey = model-a\n[request]\nmax_tokens = 5\n[headers]\nx-api-key = {{key}}\n')
+        self.write(os.path.join(os.environ['CREDENTIALS_DIRECTORY'], 'model-a'), REAL + '\n')
+        self.tokens = os.path.join(TOP, f'tokens-{id(self)}')
+        self.lines = []
+        self.proxy = key_proxy.Proxy(['anthropic', 'openai', 'older'], self.tokens, cap=self.cap, log=self.lines.append)
+        self.server = key_proxy.server(self.proxy, 0)
+        self.addCleanup(self.server.server_close); threading.Thread(target=self.server.serve_forever, daemon=True).start(); self.addCleanup(self.server.shutdown)
+        self.token = key_proxy.issue(self.tokens, 'bot', 'sk-test-')
+
+    def write(self, path, text):
+        with open(path, 'w') as f: f.write(text)
+
+    def ask(self, path, headers=None, body=b'{"q": "secret words"}', method='POST'):
+        c = http.client.HTTPConnection('127.0.0.1', self.server.server_address[1], timeout=20)
+        c.request(method, path, body, headers if headers is not None else {'x-api-key': self.token})
+        r = c.getresponse(); text = r.read(); c.close()
+        return r.status, text
+
+class Forwards(Base):
+    def test_the_agents_token_is_replaced_by_the_real_key_and_the_reply_comes_back_whole(self):
+        status, text = self.ask('/anthropic/v1/messages')
+        self.assertEqual((status, text), (200, b'one two three'))
+        sent = Upstream.seen[0]
+        self.assertEqual((sent['method'], sent['path'], sent['body']), ('POST', '/v1/messages', b'{"q": "secret words"}'))
+        self.assertEqual(sent['headers']['authorization'], f'Bearer {REAL}')
+        self.assertNotIn(self.token, json.dumps(sent['headers']))
+        self.assertNotIn('x-api-key', sent['headers'])
+
+    def test_a_token_sent_as_a_bearer_is_taken_too_and_is_not_sent_on(self):
+        status, _ = self.ask('/openai/v1/chat/completions', {'Authorization': f'Bearer {self.token}'})
+        self.assertEqual(status, 200)
+        self.assertEqual(Upstream.seen[0]['headers']['authorization'], f'Bearer {REAL}')
+        self.assertEqual(Upstream.seen[0]['path'], '/v1/chat/completions')
+
+    def test_a_service_whose_file_names_another_header_for_the_key_gets_the_key_there_and_nowhere_else(self):
+        self.ask('/older/v1/messages')
+        h = Upstream.seen[0]['headers']
+        self.assertEqual(h['x-api-key'], REAL); self.assertNotIn('authorization', h)
+
+    def test_the_agents_own_headers_go_on_and_the_forms_version_is_added_only_when_the_agent_gave_none(self):
+        self.ask('/anthropic/v1/messages', {'x-api-key': self.token, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'x'})
+        self.ask('/anthropic/v1/messages')
+        self.assertEqual(Upstream.seen[0]['headers']['anthropic-version'], '2023-06-01')
+        self.assertEqual(Upstream.seen[0]['headers']['anthropic-beta'], 'x')
+        self.assertTrue(Upstream.seen[1]['headers']['anthropic-version'])
+
+    def test_a_query_goes_on_with_the_path(self):
+        self.ask('/anthropic/v1/models?limit=5', method='GET', body=None)
+        self.assertEqual(Upstream.seen[0]['path'], '/v1/models?limit=5')
+
+class Refuses(Base):
+    def refused(self, path, headers=None, status=401):
+        got, text = self.ask(path, headers)
+        self.assertEqual(got, status); self.assertEqual(Upstream.seen, [], 'nothing was sent on')
+        self.assertIn('nobby key proxy', json.loads(text)['error']['message'])
+
+    def test_a_request_with_no_key_and_one_with_a_key_the_proxy_did_not_give(self):
+        self.refused('/anthropic/v1/messages', {})
+        self.refused('/anthropic/v1/messages', {'x-api-key': 'sk-test-not-given'})
+        self.refused('/anthropic/v1/messages', {'x-api-key': REAL})
+
+    def test_a_token_that_was_taken_away(self):
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200); Upstream.seen.clear()
+        self.assertEqual(key_proxy.revoke(self.tokens, 'bot'), 1)
+        self.refused('/anthropic/v1/messages')
+
+    def test_a_service_that_is_not_served_and_a_path_outside_the_services_own_address(self):
+        self.refused('/other/v1/messages', status=404)
+        self.refused('/openai/admin/keys', status=404)
+        self.refused('/openai/v1/../admin', status=404)
+        self.refused('/', status=404)
+
+    def test_a_service_with_no_file_is_refused_when_the_proxy_is_made(self):
+        with self.assertRaises(key_proxy.model.Error): key_proxy.Proxy(['absent'], self.tokens)
+
+class Limits(Base):
+    cap = 2
+    def test_past_its_most_requests_for_the_day_an_agent_is_refused_and_another_agent_is_not(self):
+        other = key_proxy.issue(self.tokens, 'other')
+        self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(3)], [200, 200, 429])
+        self.assertEqual(len(Upstream.seen), 2)
+        self.assertEqual(self.ask('/anthropic/v1/messages', {'x-api-key': other})[0], 200)
+
+    def test_a_new_day_begins_the_count_again(self):
+        now = [1_800_000_000.0]; self.proxy.clock = lambda: now[0]
+        self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(3)], [200, 200, 429])
+        now[0] += 86400
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
+
+class KeepsNoSecret(Base):
+    def test_the_tokens_file_holds_no_token_only_its_sha256_and_only_its_owner_reads_it(self):
+        with open(self.tokens) as f: text = f.read()
+        self.assertNotIn(self.token, text); self.assertRegex(text, r'^[0-9a-f]{64} bot\n$')
+        self.assertEqual(os.stat(self.tokens).st_mode & 0o777, 0o600)
+        self.assertTrue(self.token.startswith('sk-test-')); self.assertGreater(len(self.token), 60)
+
+    def test_a_line_is_written_for_each_request_with_the_agent_and_without_key_token_or_content(self):
+        self.ask('/anthropic/v1/messages?x=secret-in-query'); self.ask('/anthropic/v1/messages', {'x-api-key': 'sk-test-not-given'})
+        self.assertEqual(len(self.lines), 2)
+        self.assertRegex(self.lines[0], r'^agent=bot service=anthropic POST /v1/messages 200 in=21 out=13 ms=\d+$')
+        self.assertEqual(self.lines[1], 'agent=- refused=unknown-token POST /anthropic/v1/messages 401')
+        for word in (REAL, self.token, 'secret', 'not-given'): self.assertNotIn(word, '\n'.join(self.lines))
+
+    def test_an_agent_that_goes_away_before_the_reply_leaves_one_line_and_no_traceback(self):
+        import socket, time
+        c = socket.create_connection(('127.0.0.1', self.server.server_address[1]))
+        c.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 50\r\n\r\nhalf')
+        c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, __import__('struct').pack('ii', 1, 0)); c.close()
+        for _ in range(50):
+            if self.lines: break
+            time.sleep(0.1)
+        self.assertEqual(len(self.lines), 1); self.assertRegex(self.lines[0], r'^agent=- ended=\w+$')
+
+    def test_it_listens_on_this_machines_own_address_only(self):
+        self.assertEqual(self.server.server_address[0], '127.0.0.1')
+
+    def test_an_agents_name_that_is_not_a_name_is_given_no_token(self):
+        with self.assertRaises(ValueError): key_proxy.issue(self.tokens, 'Bad Name')
+
+if __name__ == '__main__':
+    try: unittest.main()
+    finally: shutil.rmtree(TOP, ignore_errors=True)

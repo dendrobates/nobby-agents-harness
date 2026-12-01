@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""The key proxy: it holds the keys of model services, so that an agent holds none.
+
+An agent's own client is pointed at http://127.0.0.1:PORT/SERVICE, where SERVICE is a model
+service (docs/model-access.md), and is given a token in place of the key. The proxy takes a
+request for /SERVICE/..., looks the token up, and sends the request on to the service's own
+address with the real key put in by the service's form. The agent never holds the real key: what
+it stores is a token that this proxy alone accepts, on this machine alone, for one agent.
+
+What it does:
+  - A request without a token the proxy gave is refused, and nothing is sent on.
+  - A request goes only to the address in the service's file, and only under that address's path.
+  - Each agent may be given a most number of requests in a day; past it, requests are refused.
+  - One line is written for each request: the agent, the service, the path, the status, the sizes
+    and the time. Never a key, a token, a header or any content.
+  - A token is kept only as its SHA-256. The token itself is shown once, when it is made.
+
+What it does not prevent: the agent spending the key through the proxy, up to its limit; a program
+that runs as the same user as the agent reading the agent's token; and an agent going round the
+proxy to any host, which it can do until its network is limited. The count of a day's requests
+is kept in memory and begins again when the proxy is started again.
+
+    python3 -m nobby_harness.key_proxy serve --port PORT --tokens FILE [--cap N] SERVICE...
+    python3 -m nobby_harness.key_proxy issue --tokens FILE AGENT [PREFIX]
+    python3 -m nobby_harness.key_proxy revoke --tokens FILE AGENT
+"""
+import hashlib, http.client, http.server, json, os, re, secrets, socketserver, sys, threading, time, urllib.parse
+from . import model
+
+MAX_BODY = 32 << 20          # the most bytes in one request
+AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
+# Headers of the agent's request that are not sent on: the ones that name the agent's token, and
+# the ones that belong to its connection to the proxy.
+NOT_SENT = {'host', 'authorization', 'x-api-key', 'api-key', 'proxy-authorization', 'content-length', 'connection',
+            'keep-alive', 'transfer-encoding', 'accept-encoding', 'te', 'upgrade'}
+NOT_RETURNED = {'transfer-encoding', 'content-length', 'connection', 'keep-alive'}
+
+class Refused(Exception):
+    def __init__(self, status, kind, why):
+        super().__init__(why); self.status, self.kind, self.why = status, kind, why
+
+def _hash(token): return hashlib.sha256(token.encode()).hexdigest()
+
+def issue(path, agent, prefix=''):
+    """Make a token for an agent and keep its SHA-256 -> the token, which is shown this once. A
+    prefix makes it look like the service's own keys, for a client that checks how a key begins."""
+    if not AGENT.match(agent or ''): raise ValueError('an agent\'s name is lower-case letters, digits and "-"')
+    token = prefix + secrets.token_urlsafe(48)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, 'a') as f: f.write(f'{_hash(token)} {agent}\n')
+    return token
+
+def revoke(path, agent):
+    """Take away every token of an agent -> how many there were."""
+    try:
+        with open(path) as f: lines = f.read().splitlines()
+    except FileNotFoundError: return 0
+    kept = [l for l in lines if l.split()[1:2] != [agent]]
+    fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f: f.write(''.join(l + '\n' for l in kept))
+    os.replace(path + '.new', path)
+    return len(lines) - len(kept)
+
+def known(path):
+    """The tokens file -> {SHA-256: agent}. A line that does not read grants nothing."""
+    out = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2 and re.fullmatch(r'[0-9a-f]{64}', parts[0]) and AGENT.match(parts[1]): out[parts[0]] = parts[1]
+    except OSError: pass
+    return out
+
+class Proxy:
+    """The rules, apart from the sockets. services: the names of the model services it serves;
+    their keys are read once, here. cap: the most requests an agent may make in a day, or None."""
+    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time):
+        self.services, self.keys = {}, {}
+        for name in services:
+            svc = model.service(name)
+            self.services[name], self.keys[name] = svc, model.key(svc)
+        self.tokens_file, self.cap, self.clock = tokens_file, cap, clock
+        self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
+        self._tokens, self._seen, self._counts, self._lock = {}, None, {}, threading.Lock()
+
+    def agent(self, headers):
+        """The agent a request's token was given to. Refused when there is none."""
+        token = headers.get('x-api-key') or headers.get('api-key') or ''
+        auth = headers.get('authorization') or ''
+        if not token and auth[:7].lower() == 'bearer ': token = auth[7:].strip()
+        if not token: raise Refused(401, 'no-token', 'this request carries no key')
+        # The file is read again whenever it is another file, another size or another time: a token
+        # taken away is refused at the next request, also when it went within the clock's one tick.
+        try: st = os.stat(self.tokens_file); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
+        except OSError: seen = None
+        with self._lock:
+            if seen != self._seen: self._tokens, self._seen = known(self.tokens_file), seen
+            agent = self._tokens.get(_hash(token))
+        if not agent: raise Refused(401, 'unknown-token', 'this key is not one the proxy gave an agent')
+        return agent
+
+    def route(self, path):
+        """/SERVICE/rest -> (the service, the address to ask). Refused when the service is not
+        served here or the path is not under the path of the service's own address."""
+        parts = urllib.parse.urlsplit(path)
+        name, _, rest = parts.path.lstrip('/').partition('/')
+        svc = self.services.get(name)
+        if svc is None: raise Refused(404, 'no-service', 'there is no such model service here')
+        url = urllib.parse.urlsplit(svc['url'])
+        rest, base = '/' + rest, url.path.rstrip('/')
+        if '/../' in rest + '/' or '/./' in rest + '/' or (base and not (rest == base or rest.startswith(base + '/'))):
+            raise Refused(404, 'outside', 'that path is not under the address of this model service')
+        return svc, url, rest + ('?' + parts.query if parts.query else '')
+
+    def count(self, agent):
+        """One more request by this agent today. Refused past its limit."""
+        day = time.strftime('%Y-%m-%d', time.gmtime(self.clock()))
+        with self._lock:
+            if self._counts.get('day') != day: self._counts = {'day': day}
+            n = self._counts.get(agent, 0)
+            if self.cap is not None and n >= self.cap: raise Refused(429, 'over-limit', 'this agent has made its most requests for today')
+            self._counts[agent] = n + 1
+
+    def headers(self, svc, sent):
+        """The headers to send on: the agent's own, without its token, and the service's key."""
+        out = {k: v for k, v in sent.items() if k.lower() not in NOT_SENT}
+        key = self.keys[svc['name']]
+        have = {k.lower() for k in out}
+        for k, v in svc['module'].headers(key).items():
+            if k.lower() == 'authorization' or k.lower() not in have: out[k] = v
+        for k, v in svc['headers'].items():
+            if '{key}' in v and key and k.lower() != 'authorization': out.pop('Authorization', None)
+            out[k] = v.replace('{key}', key or '')
+        return out
+
+def _handler(proxy):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+        def log_message(self, *a): pass
+
+        def refuse(self, e, agent='-'):
+            body = json.dumps({'type': 'error', 'error': {'type': 'nobby_key_proxy', 'message': f'nobby key proxy: {e.why}'}}).encode()
+            self.send_response(e.status); self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body))); self.send_header('Connection', 'close'); self.end_headers()
+            self.wfile.write(body); self.close_connection = True
+            proxy.log(f'agent={agent} refused={e.kind} {self.command} {urllib.parse.urlsplit(self.path).path} {e.status}')
+
+        def forward(self):
+            started, agent = time.monotonic(), '-'
+            try:
+                sent = {k.lower(): v for k, v in self.headers.items()}
+                agent = proxy.agent(sent)
+                svc, url, rest = proxy.route(self.path)
+                size = int(sent.get('content-length') or 0)
+                if size > MAX_BODY: raise Refused(413, 'too-large', 'the request is larger than the proxy takes')
+                body = self.rfile.read(size) if size else None
+                proxy.count(agent)
+            except Refused as e: return self.refuse(e, agent)
+            except ValueError: return self.refuse(Refused(400, 'bad-request', 'the request does not read'), agent)
+            connect = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
+            up, out = connect(url.netloc, timeout=600), 0
+            try:
+                up.request(self.command, rest, body, proxy.headers(svc, dict(self.headers.items())))
+                r = up.getresponse()
+                self.send_response(r.status)
+                for k, v in r.getheaders():
+                    if k.lower() not in NOT_RETURNED: self.send_header(k, v)
+                self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
+                while True:
+                    chunk = r.read1(65536)
+                    if not chunk: break
+                    self.wfile.write(b'%x\r\n%s\r\n' % (len(chunk), chunk)); self.wfile.flush(); out += len(chunk)
+                self.wfile.write(b'0\r\n\r\n'); self.wfile.flush(); status = r.status
+            except (OSError, http.client.HTTPException) as e:
+                status = f'failed:{type(e).__name__}'; self.close_connection = True
+                if not out:
+                    try: self.refuse(Refused(502, 'no-answer', 'the model service did not answer'), agent)
+                    except OSError: pass
+                    return
+            finally: up.close()
+            proxy.log(f'agent={agent} service={svc["name"]} {self.command} {urllib.parse.urlsplit(rest).path} {status} '
+                      f'in={len(body or b"")} out={out} ms={int((time.monotonic() - started) * 1000)}')
+        do_GET = do_POST = forward
+    return Handler
+
+class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True; allow_reuse_address = True
+    note = None
+    def handle_error(self, request, client_address):
+        # An agent that closes its connection early, or anything else that goes wrong in one
+        # request: one line with the kind of fault, and never the request or a traceback.
+        if self.note: self.note(f'agent=- ended={sys.exc_info()[0].__name__}')
+
+def server(proxy, port):
+    """The proxy's server, on this machine's own address only. serve_forever() runs it."""
+    s = _Server(('127.0.0.1', port), _handler(proxy)); s.note = proxy.log
+    return s
+
+def main(argv):
+    def option(name, default=None):
+        if name in argv:
+            i = argv.index(name); value = argv[i + 1]; del argv[i:i + 2]; return value
+        return default
+    try:
+        cmd, argv = argv[0], list(argv[1:])
+        tokens_file = option('--tokens')
+        if not tokens_file: raise IndexError
+        if cmd == 'issue' and 1 <= len(argv) <= 2: print(issue(tokens_file, *argv)); return 0
+        if cmd == 'revoke' and len(argv) == 1: print(f'{revoke(tokens_file, argv[0])} taken away'); return 0
+        if cmd == 'serve':
+            port, cap = int(option('--port')), option('--cap')
+            if not argv or any(a.startswith('-') for a in argv): raise IndexError
+            proxy = Proxy(argv, tokens_file, cap=int(cap) if cap else None)
+            server(proxy, port).serve_forever()
+        raise IndexError
+    except (IndexError, TypeError):
+        print(__doc__.split('\n\n')[-1], file=sys.stderr); return 2
+    except ValueError as e:
+        print(f'key-proxy: {e}', file=sys.stderr); return 2
+    except model.Error as e:
+        print(f'key-proxy: {e}', file=sys.stderr); return 2
+
+if __name__ == '__main__': sys.exit(main(sys.argv[1:]))
