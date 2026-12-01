@@ -23,8 +23,11 @@ proxy serves.
 
 revoke takes away every token of an agent. The proxy refuses the agent's next request.
 
-list reads the proxy's own lines for today: for each agent, how many requests went on and how
-many were refused, and the requests refused for having no token the proxy gave.
+list reads the proxy's own lines for today. For each agent: how many requests the model service
+answered; how many the service refused or did not answer, by its status; and how many the proxy
+refused and did not send on, by the reason. Then the requests that carried no token the proxy
+gave. A status of the service's is the service's word, which the agent also got: 401 or 403,
+the key; 400, the request or the account; 429, too many; 404, an address the service has not.
 
 Run them as root. Exit status: 1 when something could not be done, 2 when the command line is
 wrong.
@@ -129,15 +132,23 @@ def revoke(agent, out):
 LINE = re.compile(r'agent=(\S+) (?:service=(\S+)|refused=(\S+)) \S+ \S+ (\S+)')
 
 def tally(text):
-    """The proxy's lines -> {agent: {'sent': n, 'refused': n}}, with '-' for a request that
-    carried no token the proxy gave."""
+    """The proxy's lines -> {agent: {'answered': n, 'service': {status: n}, 'here': {why: n}}}.
+    answered: the model service answered the request. service: the service refused it or did not
+    answer, by its status. here: the proxy refused it and sent nothing on, by the reason. The
+    agent '-' is a request that carried no token the proxy gave."""
     out = {}
     for line in text.splitlines():
         m = LINE.match(line)
         if not m: continue
-        row = out.setdefault(m.group(1), {'sent': 0, 'refused': 0})
-        row['sent' if m.group(2) else 'refused'] += 1
+        row = out.setdefault(m.group(1), {'answered': 0, 'service': {}, 'here': {}})
+        if m.group(3): row['here'][m.group(3)] = row['here'].get(m.group(3), 0) + 1
+        elif m.group(4)[:1] in '23' and m.group(4).isdigit(): row['answered'] += 1
+        else: row['service'][m.group(4)] = row['service'].get(m.group(4), 0) + 1
     return out
+
+def _by(counts):
+    """{'400': 2, '404': 1} -> '3 (400: 2, 404: 1)'."""
+    return f'{sum(counts.values())} (' + ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) + ')'
 
 def list_(out):
     holders = {}
@@ -150,10 +161,12 @@ def list_(out):
     names = sorted(set(holders) | (set(today) - {'-'}))
     if not names: print('No agent has a token.', file=out)
     for a in names:
-        row = today.get(a, {'sent': 0, 'refused': 0})
-        print(f'  {a:<24} {holders.get(a, 0)} token{"" if holders.get(a, 0) == 1 else "s"}    today: {row["sent"]} sent on, {row["refused"]} refused'
-              + ('' if a in holders else '    its token was taken away'), file=out)
-    if today.get('-'): print(f'  requests today with no token the proxy gave: {today["-"]["refused"]} refused', file=out)
+        row = today.get(a, {'answered': 0, 'service': {}, 'here': {}})
+        n = holders.get(a, 0)
+        print(f'  {a:<24} {n} token{"" if n == 1 else "s"}' + ('' if n else ', taken away') + f'    today: {row["answered"]} answered', file=out)
+        if row['service']: print(f'  {"":<24} the model service refused or did not answer: {_by(row["service"])}', file=out)
+        if row['here']: print(f'  {"":<24} the proxy refused, and sent nothing on: {_by(row["here"])}', file=out)
+    if today.get('-'): print(f'  requests today with no token the proxy gave, refused: {_by(today["-"]["here"])}', file=out)
     return 0
 
 def main(argv, out=None, err=None):

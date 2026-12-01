@@ -121,21 +121,31 @@ class Tokens(Base):
         self.assertEqual(status, 1); self.assertIn('has no token', err)
 
 class List(Base):
-    def test_each_agent_with_its_tokens_and_todays_requests_read_from_the_proxys_lines(self):
+    def test_each_agent_with_what_the_service_answered_what_it_refused_and_what_the_proxy_refused(self):
         self.keys('setup', 'anthropic', '--cap', '50'); self.keys('token', 'bot', 'anthropic'); self.active = True
         self.journal = ('serving anthropic on 127.0.0.1:9400\n'
                         'agent=bot service=anthropic POST /v1/messages 200 in=10 out=20 ms=5\n'
                         'agent=bot service=anthropic POST /v1/messages 200 in=10 out=20 ms=5\n'
+                        'agent=bot service=anthropic POST /v1/messages 400 in=10 out=20 ms=5\n'
+                        'agent=bot service=anthropic POST /v1/messages 400 in=10 out=20 ms=5\n'
+                        'agent=bot service=anthropic GET /api/tags 404 in=0 out=20 ms=5\n'
+                        'agent=bot service=anthropic POST /v1/messages failed:TimeoutError in=10 out=0 ms=5\n'
                         'agent=bot refused=over-limit POST /anthropic/v1/messages 429\n'
                         'agent=gone service=anthropic POST /v1/messages 200 in=1 out=2 ms=3\n'
                         'agent=- refused=unknown-token POST /anthropic/v1/messages 401\n'
+                        'agent=- refused=no-token POST /anthropic/v1/messages 401\n'
                         'agent=- ended=ConnectionResetError\nsome other line\n')
         status, out, err = self.keys('list')
         self.assertEqual((status, err), (0, ''))
         self.assertIn('The key proxy is running: serves anthropic on 127.0.0.1:9400, 50 requests a day for each agent\n', out)
-        self.assertRegex(out, r'  bot +1 token    today: 2 sent on, 1 refused\n')
-        self.assertRegex(out, r'  gone +0 tokens    today: 1 sent on, 0 refused    its token was taken away\n')
-        self.assertIn('requests today with no token the proxy gave: 1 refused\n', out)
+        self.assertRegex(out, r'  bot +1 token    today: 2 answered\n +the model service refused or did not answer: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
+                              r' +the proxy refused, and sent nothing on: 1 \(over-limit: 1\)\n')
+        self.assertRegex(out, r'  gone +0 tokens, taken away    today: 1 answered\n')
+        self.assertIn('requests today with no token the proxy gave, refused: 2 (no-token: 1, unknown-token: 1)\n', out)
+
+    def test_a_request_the_service_refused_is_not_counted_as_answered(self):
+        self.assertEqual(keys_cli.tally('agent=bot service=anthropic POST /v1/messages 400 in=1 out=2 ms=3\n'),
+                         {'bot': {'answered': 0, 'service': {'400': 1}, 'here': {}}})
 
     def test_with_nothing_set_up_it_says_so_and_needs_no_root(self):
         keys_cli._root = lambda: False

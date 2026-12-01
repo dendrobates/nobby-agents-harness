@@ -58,9 +58,12 @@ Takes away every token of an agent. The proxy refuses the agent's next request.
 .TP
 .B list
 Prints whether the proxy is running and what it serves, and for each agent how many tokens it
-has, how many of its requests went on today and how many were refused; and how many requests
-today carried no token the proxy gave. The counts are read from the proxy's own lines in the
-journal.
+has and, for today: how many requests the model service answered; how many the service refused
+or did not answer, by its status; and how many the proxy refused and did not send on, by the
+reason. Then the requests that carried no token the proxy gave. The counts are read from the
+proxy's own lines in the journal. A status of the service's is the service's word, which the
+agent also got: 401 or 403, the key; 400, the request or the account; 429, too many; 404, an
+address the service has not.
 .SH WHAT THE PROXY WRITES
 One line for each request: the agent, the model service, the path, the status, the sizes and the
 time. Never a key, a token, a header or any content.
