@@ -11,6 +11,9 @@ bin/nobby-service usr/bin/
 bin/nobby-telemetry usr/bin/
 bin/nobby-model usr/bin/
 bin/nobby-agent usr/bin/
+bin/nobby-keys usr/bin/
+libexec/key-proxy usr/libexec/nobby-agents-harness/
+units/nobby-key-proxy.service usr/lib/systemd/system/
 starters/python/agent.py usr/share/nobby-agents-harness/starters/python/
 starters/shell/agent.sh usr/share/nobby-agents-harness/starters/shell/
 examples/models/*.conf usr/share/nobby-agents-harness/models/

@@ -4,3 +4,4 @@ debian/nobby-service.1
 debian/nobby-telemetry.1
 debian/nobby-model.1
 debian/nobby-agent.1
+debian/nobby-keys.1

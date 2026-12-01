@@ -1,0 +1,81 @@
+.TH NOBBY-KEYS 1 "December 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-keys \- the key proxy: it holds the keys of model services, so that an agent holds none
+.SH SYNOPSIS
+.B nobby-keys setup
+.IR SERVICE ...
+.RB [ \-\-port
+.IR PORT ]
+.RB [ \-\-cap
+.IR N ]
+.br
+.B nobby-keys token
+.I AGENT SERVICE
+.RB [ \-\-like
+.IR PREFIX ]
+.br
+.B nobby-keys revoke
+.I AGENT
+.br
+.B nobby-keys list
+.SH DESCRIPTION
+An agent that asks a hosted model keeps the key of that service where it can read it. An agent
+that is tricked can read the key and send it out. The key proxy takes the key away from the
+agent: the proxy holds it, the agent's own client is pointed at the proxy, and the agent is
+given a token in place of the key. The proxy puts the real key into each request and sends it to
+the service's own address and nowhere else. A token is good at this proxy, on this machine, and
+can be taken away for one agent.
+.PP
+The proxy is the unit
+.BR nobby-key-proxy.service .
+It runs as its own user, listens on this machine's own address only, and gets the keys as private
+items of its unit.
+.TP
+.BI setup " SERVICE" ...
+Says which model services the proxy holds the keys of. Each is a model service there already is
+.RB ( "nobby-model list" ).
+It writes the proxy's settings,
+.IR /etc/nobby-agents/key-proxy.conf ,
+and a drop-in of the unit with one line for each key. It starts and enables nothing, and prints
+the command that does.
+.BI \-\-port " PORT"
+is the port it listens on, 9400 unless told.
+.BI \-\-cap " N"
+is the most requests each agent may make in a day; without it there is no limit.
+.TP
+.BI token " AGENT SERVICE"
+Makes a token for an agent and prints it once, with the address the agent's client is to be
+given. Only the token's SHA-256 is kept. The token begins as keys of that kind are known to begin
+(sk\-ant\-, sk\-proj\-, sk\- and so on), for a client that checks how a key begins, and holds
+nothing else of the key;
+.BI \-\-like " PREFIX"
+gives another beginning. An agent's token is good for every service the proxy serves.
+.TP
+.BI revoke " AGENT"
+Takes away every token of an agent. The proxy refuses the agent's next request.
+.TP
+.B list
+Prints whether the proxy is running and what it serves, and for each agent how many tokens it
+has, how many of its requests went on today and how many were refused; and how many requests
+today carried no token the proxy gave. The counts are read from the proxy's own lines in the
+journal.
+.SH WHAT THE PROXY WRITES
+One line for each request: the agent, the model service, the path, the status, the sizes and the
+time. Never a key, a token, a header or any content.
+.SH WHAT IT DOES NOT PREVENT
+The agent spending the key through the proxy, up to its limit. A program that runs as the same
+user as the agent reading the agent's token. An agent going round the proxy to any host: its
+network is not limited. A key the agent held before it was given a token is still in the agent's
+files, and should be changed where it was made. The count of a day's requests is kept in memory
+and begins again when the proxy is started again.
+.SH EXIT STATUS
+1 when something could not be done, 2 when the command line is wrong.
+.SH FILES
+.I /etc/nobby-agents/key-proxy.conf
+.br
+.I /etc/systemd/system/nobby-key-proxy.service.d/10-keys.conf
+.br
+.I /var/lib/nobby-agents-harness/key-proxy/tokens
+.SH SEE ALSO
+.BR nobby-model (1),
+.BR nobby-agent (1)

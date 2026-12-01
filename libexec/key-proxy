@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# key-proxy: what nobby-key-proxy.service starts (nobby_harness/key_proxy.py).
+exec /usr/bin/python3 -P -c 'import sys
+from nobby_harness import key_proxy
+sys.exit(key_proxy.run())'

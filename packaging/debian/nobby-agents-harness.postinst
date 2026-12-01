@@ -55,6 +55,15 @@ if [ "$1" = "configure" ]; then
         adduser --quiet nobby-agents nobby-callers
     fi
     [ -d /var/lib/nobby-agents-harness/services ] || install -d -o root -g root -m 0755 /var/lib/nobby-agents-harness/services
+    # The key proxy's own user and the folder its tokens are kept in. Only that user reads it.
+    if ! getent passwd nobby-keys >/dev/null; then
+        adduser --system --group --quiet \
+            --home /var/lib/nobby-agents-harness/key-proxy --no-create-home \
+            --shell /usr/sbin/nologin \
+            --comment "nobby-agents key proxy" \
+            nobby-keys
+    fi
+    [ -d /var/lib/nobby-agents-harness/key-proxy ] || install -d -o nobby-keys -g nobby-keys -m 0700 /var/lib/nobby-agents-harness/key-proxy
 fi
 
 #DEBHELPER#

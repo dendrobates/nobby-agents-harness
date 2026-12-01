@@ -21,12 +21,17 @@ that runs as the same user as the agent reading the agent's token; and an agent 
 proxy to any host, which it can do until its network is limited. The count of a day's requests
 is kept in memory and begins again when the proxy is started again.
 
+It runs as a service of its own, nobby-key-proxy.service, as its own user. run() is that
+service: it reads its settings, [key-proxy] in /etc/nobby-agents/key-proxy.conf (port, services
+and, when wanted, cap), and its tokens, the file "tokens" in its state folder. The keys reach
+it as private items of its unit. nobby-keys (keys_cli.py) is the command for a person.
+
     python3 -m nobby_harness.key_proxy serve --port PORT --tokens FILE [--cap N] SERVICE...
     python3 -m nobby_harness.key_proxy issue --tokens FILE AGENT [PREFIX]
     python3 -m nobby_harness.key_proxy revoke --tokens FILE AGENT
 """
 import hashlib, http.client, http.server, json, os, re, secrets, socketserver, sys, threading, time, urllib.parse
-from . import model
+from . import config, model, paths
 
 MAX_BODY = 32 << 20          # the most bytes in one request
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
@@ -35,6 +40,47 @@ AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 NOT_SENT = {'host', 'authorization', 'x-api-key', 'api-key', 'proxy-authorization', 'content-length', 'connection',
             'keep-alive', 'transfer-encoding', 'accept-encoding', 'te', 'upgrade'}
 NOT_RETURNED = {'transfer-encoding', 'content-length', 'connection', 'keep-alive'}
+
+STATE = os.environ.get('NOBBY_KEY_PROXY_STATE') or '/var/lib/nobby-agents-harness/key-proxy'
+SETTINGS = 'key-proxy'         # its settings file, and the one section in it
+ACCEPTS = {'port': 'required', 'services': 'required', 'cap': 'optional'}
+
+def tokens_file(): return os.path.join(STATE, 'tokens')
+
+def settings():
+    """The proxy's settings, checked -> {port, services, cap, source}. config.ConfigError when the
+    file is not there, does not read, or says something the proxy cannot do."""
+    source = paths.etc(SETTINGS + '.conf')
+    try:
+        with open(source) as f: sections = config.parse(f.read(), source)
+    except FileNotFoundError: raise config.Missing(f'{source}: there is no such file. Run: sudo nobby-keys setup SERVICE...')
+    except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
+    for s in sections:
+        if s != SETTINGS: raise config.ConfigError(f'{source}: [{s}] is not a section here; the proxy reads [{SETTINGS}]')
+    got = config.check(sections.get(SETTINGS, {}), ACCEPTS, source, SETTINGS)
+    def number(key, least, most):
+        if not got[key].isdigit() or not least <= int(got[key]) <= most:
+            raise config.ConfigError(f'{source} [{SETTINGS}]: "{key}" is a whole number from {least} to {most}')
+        return int(got[key])
+    names = got['services'].split()
+    for n in names:
+        if not config.NAME.match(n): raise config.ConfigError(f'{source} [{SETTINGS}]: "services" names model services, with spaces between; "{n}" is not a name')
+    if not names: raise config.ConfigError(f'{source} [{SETTINGS}]: "services" names no model service')
+    return {'port': number('port', 1024, 65535), 'services': names, 'cap': number('cap', 1, 10 ** 9) if got.get('cap') else None, 'source': source}
+
+def run():
+    """The service: nobby-key-proxy.service starts this. Exit status 2 when its settings, a model
+    service or a key is wrong, and the unit does not start it again."""
+    try:
+        s = settings()
+        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'])
+        listening = server(proxy, s['port'])
+    except (config.ConfigError, model.Error) as e:
+        print(f'key-proxy: {e}', file=sys.stderr); return 2
+    except OSError as e:
+        print(f'key-proxy: cannot listen ({e.strerror})', file=sys.stderr); return 2
+    proxy.log(f'serving {" ".join(s["services"])} on 127.0.0.1:{s["port"]}' + (f', {s["cap"]} requests a day for each agent' if s['cap'] else ''))
+    listening.serve_forever()
 
 class Refused(Exception):
     def __init__(self, status, kind, why):
@@ -59,6 +105,9 @@ def revoke(path, agent):
     kept = [l for l in lines if l.split()[1:2] != [agent]]
     fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w') as f: f.write(''.join(l + '\n' for l in kept))
+    # The new file belongs to whoever the old one did: root writes it and the proxy's user reads it.
+    try: st = os.stat(path); os.chown(path + '.new', st.st_uid, st.st_gid)
+    except OSError: pass
     os.replace(path + '.new', path)
     return len(lines) - len(kept)
 

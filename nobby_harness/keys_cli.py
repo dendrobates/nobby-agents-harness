@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""The command line of nobby-keys: the key proxy for a person (nobby_harness/key_proxy.py).
+
+    nobby-keys setup SERVICE... [--port PORT] [--cap N]   which model services the proxy holds the keys of
+    nobby-keys token AGENT SERVICE [--like PREFIX]        make an agent's token, and show it this once
+    nobby-keys revoke AGENT                               take an agent's tokens away, at once
+    nobby-keys list                                       each agent with a token, and its requests today
+
+The key proxy holds the keys of model services so that an agent holds none. An agent's own client
+is pointed at the proxy and given a token in place of the key; the proxy puts the real key in.
+
+setup writes the proxy's settings, /etc/nobby-agents/key-proxy.conf, and the lines that hand it
+the keys of the services named, as private items of its unit. Each SERVICE is a model service
+there already is (nobby-model list). --cap is the most requests each agent may make in a day.
+It starts and enables nothing, and says the command that does.
+
+token makes a token for an agent and prints it once, with the address the agent's client is to be
+given. Only the token's SHA-256 is kept. The token begins as keys of that kind are known to
+begin (sk-ant-, sk-proj-, sk- and so on), for a client that checks that, and holds nothing else
+of the key; --like gives another beginning. An agent's token is good for every service the
+proxy serves.
+
+revoke takes away every token of an agent. The proxy refuses the agent's next request.
+
+list reads the proxy's own lines for today: for each agent, how many requests went on and how
+many were refused, and the requests refused for having no token the proxy gave.
+
+Run them as root. Exit status: 1 when something could not be done, 2 when the command line is
+wrong.
+"""
+import os, pwd, re, subprocess, sys
+from . import config, key_proxy, model, paths
+
+USAGE = __doc__.split('\n\n')[1]
+USER = 'nobby-keys'                    # the proxy's own user, made when the package is installed
+UNIT = 'nobby-key-proxy.service'
+DROPINS = '/etc/systemd/system'        # where setup writes the unit's drop-in
+DROPIN = '10-keys.conf'
+PORT = 9400
+
+class Refused(Exception): pass
+
+def dropin(): return os.path.join(DROPINS, UNIT + '.d', DROPIN)
+def _root(): return os.geteuid() == 0
+def _owner():
+    """The proxy's user -> (uid, gid). Refused when the package has not made it."""
+    try: u = pwd.getpwnam(USER)
+    except KeyError: raise Refused(f'there is no user {USER}: the package makes it when it is installed') from None
+    return u.pw_uid, u.pw_gid
+def _systemctl(*argv): return subprocess.run(['systemctl', *argv], capture_output=True, text=True)
+def _journal():
+    """The proxy's own lines since the day began."""
+    return subprocess.run(['journalctl', '-u', UNIT, '-o', 'cat', '--no-pager', '--since', 'today'], capture_output=True, text=True).stdout
+
+def _write(path, text, mode):
+    os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)
+    fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, 'w') as f: f.write(text)
+    os.chmod(path + '.new', mode); os.replace(path + '.new', path)
+
+def setup(names, port, cap, out):
+    services = [model.service(n) for n in names]         # each is checked; one that is not there is refused
+    lines = ['# Written by nobby-keys setup. The key proxy holds the keys of these model services.',
+             f'[{key_proxy.SETTINGS}]', f'port = {port}', f'services = {" ".join(names)}'] + ([f'cap = {cap}'] if cap else [])
+    _write(paths.etc(key_proxy.SETTINGS + '.conf'), '\n'.join(lines) + '\n', 0o644)
+    items = sorted({s['key'] for s in services if s['key']})
+    _write(dropin(), '# Written by nobby-keys setup: the keys the proxy holds, as private items of its unit.\n[Service]\n'
+           + ''.join(f'LoadCredential={i}:{paths.etc("private", i)}\n' for i in items), 0o644)
+    _systemctl('daemon-reload')
+    print(f'The key proxy holds the keys of: {", ".join(names)}', file=out)
+    print(f'  settings  {paths.etc(key_proxy.SETTINGS + ".conf")}', file=out)
+    print(f'  keys      {dropin()}    {len(items)} private item{"" if len(items) == 1 else "s"}', file=out)
+    for s in services:
+        if not s['key']: print(f'  {s["name"]} has no key: the proxy sends its requests on without one', file=out)
+    running = _systemctl('is-active', '--quiet', UNIT).returncode == 0
+    print(file=out)
+    print(f'{"Start it again, to read this:" if running else "Start it, now and with the machine:"}  '
+          f'sudo systemctl {"restart" if running else "enable --now"} {UNIT}', file=out)
+    print('Then, for each agent:                 sudo nobby-keys token AGENT SERVICE', file=out)
+    return 0
+
+# How keys are known to begin: the part that says what kind of key it is, which the services
+# publish. A token is given the longest of these its service's key begins with, and never anything
+# else of the key: the part after it is the secret, and a "-" can be one of its characters.
+BEGINNINGS = ('sk-ant-api03-', 'sk-ant-', 'sk-proj-', 'sk-or-v1-', 'sk-', 'gsk_', 'xai-', 'nvapi-')
+
+def _beginning(svc):
+    """How the service's own key begins, when that is one of the known beginnings; '' otherwise."""
+    try: key = model.key(svc) or ''
+    except model.Error: return ''
+    return next((b for b in BEGINNINGS if key.startswith(b)), '')
+
+def token(agent, name, like, out):
+    s = key_proxy.settings()
+    if name not in s['services']:
+        raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby-keys setup SERVICE...')
+    if not key_proxy.AGENT.match(agent): raise Refused('an agent\'s name is lower-case letters, digits and "-"')
+    uid, gid = _owner()
+    path = key_proxy.tokens_file()
+    if not os.path.isdir(os.path.dirname(path)):
+        os.makedirs(os.path.dirname(path), 0o700); os.chown(os.path.dirname(path), uid, gid)
+    made = key_proxy.issue(path, agent, like if like is not None else _beginning(model.service(name)))
+    os.chown(path, uid, gid)
+    print(f'A token for the agent "{agent}". It is shown this once; only its SHA-256 is kept.', file=out)
+    print(file=out)
+    print(f'  address   http://127.0.0.1:{s["port"]}/{name}', file=out)
+    print(f'  token     {made}', file=out)
+    print(file=out)
+    print('Give the agent\'s own client that address in place of the service\'s, and the token in place of the key.', file=out)
+    print(f'A key the agent held before is still in its files: change that key where it was made.', file=out)
+    print(f'Take the token away:  sudo nobby-keys revoke {agent}', file=out)
+    return 0
+
+def revoke(agent, out):
+    n = key_proxy.revoke(key_proxy.tokens_file(), agent)
+    if not n: raise Refused(f'the agent "{agent}" has no token')
+    print(f'Took away {n} token{"" if n == 1 else "s"} of the agent "{agent}". The proxy refuses its next request.', file=out)
+    return 0
+
+LINE = re.compile(r'agent=(\S+) (?:service=(\S+)|refused=(\S+)) \S+ \S+ (\S+)')
+
+def tally(text):
+    """The proxy's lines -> {agent: {'sent': n, 'refused': n}}, with '-' for a request that
+    carried no token the proxy gave."""
+    out = {}
+    for line in text.splitlines():
+        m = LINE.match(line)
+        if not m: continue
+        row = out.setdefault(m.group(1), {'sent': 0, 'refused': 0})
+        row['sent' if m.group(2) else 'refused'] += 1
+    return out
+
+def list_(out):
+    holders = {}
+    for agent in key_proxy.known(key_proxy.tokens_file()).values(): holders[agent] = holders.get(agent, 0) + 1
+    today = tally(_journal())
+    try: s = key_proxy.settings(); head = f'serves {", ".join(s["services"])} on 127.0.0.1:{s["port"]}' + (f', {s["cap"]} requests a day for each agent' if s['cap'] else ', no limit on requests')
+    except config.ConfigError as e: head = f'not set up ({e})'
+    running = _systemctl('is-active', '--quiet', UNIT).returncode == 0
+    print(f'The key proxy is {"running" if running else "not running"}: {head}', file=out)
+    names = sorted(set(holders) | (set(today) - {'-'}))
+    if not names: print('No agent has a token.', file=out)
+    for a in names:
+        row = today.get(a, {'sent': 0, 'refused': 0})
+        print(f'  {a:<24} {holders.get(a, 0)} token{"" if holders.get(a, 0) == 1 else "s"}    today: {row["sent"]} sent on, {row["refused"]} refused'
+              + ('' if a in holders else '    its token was taken away'), file=out)
+    if today.get('-'): print(f'  requests today with no token the proxy gave: {today["-"]["refused"]} refused', file=out)
+    return 0
+
+def main(argv, out=None, err=None):
+    out, err = out or sys.stdout, err or sys.stderr
+    def usage(): print(USAGE, file=err); return 2
+    if not argv: return usage()
+    cmd, rest = argv[0], list(argv[1:])
+    def option(name):
+        if name not in rest: return None
+        i = rest.index(name)
+        if i + 1 >= len(rest): raise IndexError
+        value = rest[i + 1]; del rest[i:i + 2]; return value
+    try:
+        port, cap, like = option('--port'), option('--cap'), option('--like')
+        if any(w.startswith('-') for w in rest): return usage()
+        if cmd == 'list' and not rest and (port, cap, like) == (None, None, None): return list_(out)
+        if not _root():
+            print('nobby-keys: run it as root', file=err); return 1
+        if cmd == 'setup' and rest and like is None:
+            for value, least in ((port, 1024), (cap, 1)):
+                if value is not None and not (value.isdigit() and least <= int(value) <= (65535 if value is port else 10 ** 9)): return usage()
+            return setup(rest, int(port or PORT), int(cap) if cap else None, out)
+        if cmd == 'token' and len(rest) == 2 and (port, cap) == (None, None): return token(rest[0], rest[1], like, out)
+        if cmd == 'revoke' and len(rest) == 1 and (port, cap, like) == (None, None, None): return revoke(rest[0], out)
+    except IndexError: return usage()
+    except (Refused, config.ConfigError, model.Error) as e:
+        print(f'nobby-keys: {e}', file=err); return 1
+    return usage()

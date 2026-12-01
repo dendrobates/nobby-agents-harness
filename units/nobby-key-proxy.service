@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# The key proxy: it holds the keys of model services, so that an agent holds none
+# (nobby_harness/key_proxy.py, man nobby-keys). It runs as its own user, reads its tokens from its
+# state folder and writes nothing. Its keys are private items: nobby-keys setup writes the
+# LoadCredential lines in a drop-in, one for each model service it serves. It is not started
+# until that command has written its settings.
+[Unit]
+Description=Key proxy: holds the keys of model services, so that an agent holds none
+Documentation=man:nobby-keys(1)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/nobby-agents/key-proxy.conf
+
+[Service]
+Type=simple
+User=nobby-keys
+Group=nobby-keys
+ExecStart=/usr/libexec/nobby-agents-harness/key-proxy
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
