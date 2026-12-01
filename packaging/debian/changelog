@@ -1,7 +1,8 @@
 nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
 
   * An agent that manages itself works under the harness. Shown with OpenClaw
-    2026.11.12, installed by its own installer and adopted as it was
+    2026.11.12 and Hermes Agent 0.23.5, each installed by its own installer
+    and adopted as it was
     (docs/agent-that-stays-up.md):
   * nobby-agent in NAME -- COMMAND runs a command inside the sandbox of a
     running agent, as the agent's user. The agent's own commands see the
@@ -16,6 +17,10 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
   * An agent that runs as the person gets an empty home folder it may write,
     in memory and gone when it stops (sandbox --tmp). Its tools find a home;
     none of the person's files are in it.
+  * nobby-agent adopt lists a folder before the folders inside it. Code
+    that lies inside a folder the agent writes, as Hermes Agent's does, was
+    listed first and so was covered by that folder: the agent could write
+    its own code. It now stays read-only.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 30 Nov 2026 18:40:00 -0500
 

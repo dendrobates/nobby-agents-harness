@@ -174,4 +174,23 @@ unchanged.
 
 Not shown: the built package (the two files were copied in); a messaging channel; an update of
 OpenClaw by itself; an addition that runs, as opposed to one that installs; the browser with
-its own sandbox on; Hermes Agent on its own installer.
+its own sandbox on.
+
+Hermes Agent 0.23.5 was then installed in the same machine by its own installer, given the
+same hosted model with its own commands and its own service, and adopted as it was, with the
+command from its own unit, its code folder read-only and the folder around it writable. Its
+installer puts the code inside the folder it writes. The same five kinds of work were given to
+it through its own API before and after: all five worked both times, its browser among them
+with no setting changed, and the person's files were readable before and not after. Its
+status, settings, list of additions and restart worked through `nobby-agent in`; its restart
+came back in 4 seconds, a kill in 10, and a stop took 0.5 seconds and stayed down. Memory was
+at most 598 MB of the 2 GB it gets unless told.
+
+One fault of the harness was found with it: `adopt` listed the code folder before the folder
+around it, the sandbox applies grants in order, and so the writable folder covered the
+read-only one. The agent could write its own code. `adopt` now lists a folder before the
+folders inside it; shown there again, with the code not writable and the same work done, and
+with OpenClaw adopted again and its work done.
+
+Not shown for Hermes Agent: a messaging channel, an update by itself, and its check of
+itself without complaints (it misses a link in the home folder, which is empty for it).

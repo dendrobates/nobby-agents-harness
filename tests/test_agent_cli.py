@@ -446,6 +446,17 @@ class Adopt(Base):
         u = self.unit()
         self.assertIn(f'    --ro {ETC}/bot \\\n    --tmp {home} \\\n    --ro {self.proj} \\\n', u)
 
+    def test_code_inside_a_folder_it_may_write_is_listed_after_that_folder_so_that_it_stays_read_only(self):
+        self.agent('adopt', 'bot', '--in-place', '--no-model', '--rw', os.path.dirname(self.proj), '--yes', '--no-run', *self.command)
+        u = self.unit()
+        self.assertIn(f'    --rw {os.path.dirname(self.proj)} \\\n    --ro {self.proj} \\\n', u)
+
+    def test_grants_that_are_not_inside_one_another_keep_their_order(self):
+        g = [('--ro', '/etc/x'), ('--tmp', '/home/a'), ('--ro', '/home/a/code'), ('--rw', '/srv/data'), ('--rw', '/home/a/state')]
+        self.assertEqual(agent_cli._ordered(g), g)
+        self.assertEqual(agent_cli._ordered([('--ro', '/h/a/b/c'), ('--ro', '/h/a/b'), ('--rw', '/h/a'), ('--rw', '/x')]),
+                         [('--rw', '/h/a'), ('--ro', '/h/a/b'), ('--ro', '/h/a/b/c'), ('--rw', '/x')])
+
     def test_a_person_whose_home_is_not_known_or_not_hidden_gets_no_such_line(self):
         for home in (None, '/usr'):
             old, agent_cli._home = agent_cli._home, lambda login: home

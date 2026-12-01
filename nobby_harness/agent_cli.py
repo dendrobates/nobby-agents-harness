@@ -276,6 +276,20 @@ def _hidden(path):
     roots = ['/home', '/srv', '/run', '/var/lib/nobby-agents', '/etc/nobby-agents', paths.STATE, paths.ETC]
     return any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots)
 
+def _ordered(grants):
+    """The grants with every path after the paths it is inside. The sandbox applies them in
+    order, and a folder listed after one inside it would cover that one: code left read-only
+    inside a folder the agent may write would become writable. Nothing else is moved."""
+    out = list(grants)
+    for _ in range(len(out) ** 2 + 1):
+        for i, (_, path) in enumerate(out):
+            later = [j for j in range(i + 1, len(out)) if path != out[j][1] and path.startswith(out[j][1].rstrip('/') + '/')]
+            if later:
+                out.insert(later[-1], out.pop(i))
+                break
+        else: return out
+    return out
+
 def _paths(text, what):
     """'/a /b' -> ['/a', '/b'], each absolute and there. Raises ValueError saying which is not."""
     found = []
@@ -389,13 +403,13 @@ def adopt(name, command, given, out, stdin):
         inside = lambda p: dest + p[len(code):] if p == code or p.startswith(code + '/') else p
         command, ro, rw = [inside(w) for w in command], [inside(p) for p in ro], [inside(p) for p in rw]
         grants = [('--ro', etc), ('--rw', paths.state(name))]
-        text = unit_text(name, ' '.join(command), service, grants + [('--ro', p) for p in ro if p != dest] + [('--rw', p) for p in rw],
+        text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != dest] + [('--rw', p) for p in rw]),
                          stays=stays, memory=memory, groups=groups, workdir=dest, code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
     else:
         # Its home: empty and writable, in memory, so that its tools find a home and none of the person's files.
         home = _home(person[0])
         grants = [('--ro', etc)] + ([('--tmp', home)] if home and _hidden(home) and os.path.isdir(home) else []) + ([('--ro', code)] if _hidden(code) else [])
-        text = unit_text(name, ' '.join(command), service, grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw],
+        text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]),
                          user=person[0], group=person[1], state=False, workdir=code, stays=stays, memory=memory, groups=groups,
                          code_note=f'# Its code is where it was, {code}, and it runs as {person[0]}.\n'
                                    '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
