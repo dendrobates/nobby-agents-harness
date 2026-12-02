@@ -36,6 +36,9 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     own commands, and never shows the token. nobby-agent adopt --keys
     SERVICE --as KIND does it when the agent is adopted. A new kind of
     agent is a new file in nobby_harness/agents.
+  * A token is good for the one model service it was made for. Given a
+    second time, an agent's older tokens for that service are taken away.
+    nobby-keys list shows each agent's requests for each model service.
   * The count of a day's requests is kept in a file, so that starting the
     proxy again does not begin it again.
   * Not yet: an agent can still go round the proxy to any host; limiting

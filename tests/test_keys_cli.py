@@ -83,6 +83,7 @@ class Tokens(Base):
         made = [l.split()[1] for l in out.splitlines() if l.startswith('  token ')][0]
         text = self.read(key_proxy.tokens_file())
         self.assertNotIn(made, text); self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'})
+        self.assertEqual(key_proxy.made_for(key_proxy.tokens_file()), {key_proxy._hash(made): 'anthropic'}, 'it is good for that model service only')
         self.assertEqual(os.stat(key_proxy.tokens_file()).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(os.path.dirname(key_proxy.tokens_file())).st_mode & 0o777, 0o700)
 
@@ -139,14 +140,21 @@ class List(Base):
         status, out, err = self.keys('list')
         self.assertEqual((status, err), (0, ''))
         self.assertIn('The key proxy is running: serves anthropic on 127.0.0.1:9400, 50 requests a day for each agent\n', out)
-        self.assertRegex(out, r'  bot +1 token    today: 2 answered\n +the model service refused or did not answer: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
+        self.assertRegex(out, r'  bot +1 token, for anthropic\n      anthropic +today: 2 answered\n +the model service refused or did not answer: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
                               r' +the proxy refused, and sent nothing on: 1 \(over-limit: 1\)\n')
-        self.assertRegex(out, r'  gone +0 tokens, taken away    today: 1 answered\n')
+        self.assertRegex(out, r'  gone +0 tokens, taken away\n      anthropic +today: 1 answered\n')
         self.assertIn('requests today with no token the proxy gave, refused: 2 (no-token: 1, unknown-token: 1)\n', out)
 
     def test_a_request_the_service_refused_is_not_counted_as_answered(self):
         self.assertEqual(keys_cli.tally('agent=bot service=anthropic POST /v1/messages 400 in=1 out=2 ms=3\n'),
-                         {'bot': {'answered': 0, 'service': {'400': 1}, 'here': {}}})
+                         {'bot': {'anthropic': {'answered': 0, 'service': {'400': 1}, 'here': {}}}})
+
+    def test_an_agent_that_asks_two_model_services_has_a_line_for_each(self):
+        self.keys('setup', 'anthropic', 'local'); self.keys('token', 'bot', 'anthropic'); self.keys('token', 'bot', 'local')
+        self.journal = ('agent=bot service=anthropic POST /v1/messages 200 in=1 out=2 ms=3\n' * 3 + 'agent=bot service=local POST /v1/chat/completions 200 in=1 out=2 ms=3\n'
+                        'agent=bot refused=other-service POST /local/v1/chat/completions 403\n')
+        out = self.keys('list')[1]
+        self.assertRegex(out, r'  bot +2 tokens, for anthropic, local\n      anthropic +today: 3 answered\n      local +today: 1 answered\n +the proxy refused, and sent nothing on: 1 \(other-service: 1\)\n')
 
     def test_with_nothing_set_up_it_says_so_and_needs_no_root(self):
         keys_cli._root = lambda: False
@@ -179,10 +187,10 @@ class Give(Base):
     """nobby-keys give: the agent's own commands are a stand-in that records what it was run with."""
     def setUp(self):
         super().setUp(); self.keys('setup', 'anthropic', '--port', '9555')
-        self.ran, self.fail = [], {}
+        self.ran, self.failing = [], {}
         def inside(agent, argv, text):
             self.ran.append((agent, argv, text))
-            return self.fail.get(argv[len(self.cli)], 0), 'it said this\nand the last line with %s in it' % argv[-1]
+            return self.failing.get(argv[len(self.cli)], 0), 'it said this\nand the last line with %s in it' % argv[-1]
         saved = {n: getattr(keys_cli, n) for n in ('_inside', '_unit_command', '_sleep')}
         self.addCleanup(lambda: [setattr(keys_cli, n, v) for n, v in saved.items()])
         self.cli = ['/usr/bin/node', '/code/openclaw.mjs']
@@ -198,12 +206,23 @@ class Give(Base):
         made = in2.strip()
         self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'})
         self.assertNotIn(made, out); self.assertIn('given to the agent, not shown', out)
+        self.assertNotIn('it had for', out, 'it had none before')
         self.assertIn(('restart', 'agent-bot.service'), self.calls)
+
+    def test_given_a_second_time_the_tokens_it_had_for_that_service_are_taken_away_and_those_for_another_are_not(self):
+        self.keys('setup', 'anthropic', 'local', '--port', '9555')
+        self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); first = self.ran[-1][2].strip()
+        self.keys('token', 'bot', 'local'); self.keys('token', 'other', 'anthropic')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); second = self.ran[-1][2].strip()
+        self.assertEqual(status, 0); self.assertIn('The 1 token it had for anthropic before was taken away.', out)
+        left = key_proxy.made_for(key_proxy.tokens_file()); who = key_proxy.known(key_proxy.tokens_file())
+        self.assertNotIn(key_proxy._hash(first), left); self.assertEqual(left[key_proxy._hash(second)], 'anthropic')
+        self.assertEqual(sorted((who[h], s) for h, s in left.items()), [('bot', 'anthropic'), ('bot', 'local'), ('other', 'anthropic')])
 
     def test_hermes_is_given_the_address_and_its_pool_is_given_the_token_in_place_of_the_key(self):
         keys_cli._unit_command = lambda agent: ['/home/someone/.hermes/hermes-agent/.hermes/bin/hermes', 'gateway', 'run']
         self.cli = ['/home/someone/.hermes/hermes-agent/.hermes/bin/hermes']
-        self.fail = {'auth': 0}
+        self.failing = {'auth': 0}
         self.assertEqual(self.keys('give', 'bot', 'anthropic', '--as', 'hermes')[0], 0)
         words = [argv[1:] for _, argv, _ in self.ran]
         self.assertEqual(words[0], ['config', 'set', 'model.base_url', 'http://127.0.0.1:9555/anthropic'])
@@ -213,7 +232,7 @@ class Give(Base):
 
     def test_a_command_of_the_agents_that_fails_is_tried_again_then_the_token_is_taken_away_and_an_older_one_is_kept(self):
         self.keys('token', 'bot', 'anthropic'); before = dict(key_proxy.known(key_proxy.tokens_file()))
-        self.fail = {'models': 7}
+        self.failing = {'models': 7}
         status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
         self.assertEqual(status, 1); self.assertIn('own command failed with status 7: models auth paste-api-key --provider anthropic', err)
         self.assertEqual(len([r for r in self.ran if r[1][2] == 'models']), keys_cli.RETRY[0])

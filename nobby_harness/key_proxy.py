@@ -6,10 +6,12 @@ An agent's own client is pointed at http://127.0.0.1:PORT/SERVICE, where SERVICE
 service (docs/model-access.md), and is given a token in place of the key. The proxy takes a
 request for /SERVICE/..., looks the token up, and sends the request on to the service's own
 address with the real key put in by the service's form. The agent never holds the real key: what
-it stores is a token that this proxy alone accepts, on this machine alone, for one agent.
+it stores is a token that this proxy alone accepts, on this machine alone, for one agent and,
+when it was made for one, for one model service.
 
 What it does:
-  - A request without a token the proxy gave is refused, and nothing is sent on.
+  - A request without a token the proxy gave is refused, and nothing is sent on. So is one for
+    another model service than the token was made for.
   - A request goes only to the address in the service's file, and only under that address's path.
   - Each agent may be given a most number of requests in a day; past it, requests are refused.
   - One line is written for each request: the agent, the service, the path, the status, the sizes
@@ -90,21 +92,30 @@ class Refused(Exception):
 
 def _hash(token): return hashlib.sha256(token.encode()).hexdigest()
 
-def issue(path, agent, prefix=''):
+def issue(path, agent, prefix='', service=None):
     """Make a token for an agent and keep its SHA-256 -> the token, which is shown this once. A
-    prefix makes it look like the service's own keys, for a client that checks how a key begins."""
+    prefix makes it look like the service's own keys, for a client that checks how a key begins.
+    service: the one model service the token is good for; without it, every one the proxy serves."""
     if not AGENT.match(agent or ''): raise ValueError('an agent\'s name is lower-case letters, digits and "-"')
+    if service is not None and not config.NAME.match(service): raise ValueError('a model service\'s name is a settings name')
     token = prefix + secrets.token_urlsafe(48)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, 'a') as f: f.write(f'{_hash(token)} {agent}\n')
+    with os.fdopen(fd, 'a') as f: f.write(f'{_hash(token)} {agent}' + (f' {service}' if service else '') + '\n')
     return token
 
-def revoke(path, agent, only=None):
-    """Take away every token of an agent, or the one token given -> how many there were."""
+def revoke(path, agent, only=None, service=None, keep=None):
+    """Take tokens of an agent away -> how many. Every one of them, unless: only, the one token
+    given; service, those made for that model service; keep, not the token given."""
     try:
         with open(path) as f: lines = f.read().splitlines()
     except FileNotFoundError: return 0
-    kept = [l for l in lines if l.split()[1:2] != [agent] or (only is not None and l.split()[0] != _hash(only))]
+    def goes(line):
+        parts = line.split()
+        if parts[1:2] != [agent]: return False
+        if only is not None and parts[0] != _hash(only): return False
+        if service is not None and parts[2:3] != [service]: return False
+        return keep is None or parts[0] != _hash(keep)
+    kept = [l for l in lines if not goes(l)]
     fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w') as f: f.write(''.join(l + '\n' for l in kept))
     # The new file belongs to whoever the old one did: root writes it and the proxy's user reads it.
@@ -113,16 +124,25 @@ def revoke(path, agent, only=None):
     os.replace(path + '.new', path)
     return len(lines) - len(kept)
 
-def known(path):
-    """The tokens file -> {SHA-256: agent}. A line that does not read grants nothing."""
-    out = {}
+def _lines(path):
+    """The tokens file -> [(SHA-256, agent, service or None)]. A line that does not read grants nothing."""
+    out = []
     try:
         with open(path) as f:
             for line in f:
                 parts = line.split()
-                if len(parts) == 2 and re.fullmatch(r'[0-9a-f]{64}', parts[0]) and AGENT.match(parts[1]): out[parts[0]] = parts[1]
+                if len(parts) in (2, 3) and re.fullmatch(r'[0-9a-f]{64}', parts[0]) and AGENT.match(parts[1]) and (len(parts) == 2 or config.NAME.match(parts[2])):
+                    out.append((parts[0], parts[1], parts[2] if len(parts) == 3 else None))
     except OSError: pass
     return out
+
+def known(path):
+    """The tokens file -> {SHA-256: agent}."""
+    return {h: agent for h, agent, _ in _lines(path)}
+
+def made_for(path):
+    """The tokens file -> {SHA-256: the model service the token is good for, or None for every one}."""
+    return {h: service for h, _, service in _lines(path)}
 
 class Proxy:
     """The rules, apart from the sockets. services: the names of the model services it serves;
@@ -134,7 +154,7 @@ class Proxy:
             self.services[name], self.keys[name] = svc, model.key(svc)
         self.tokens_file, self.cap, self.clock = tokens_file, cap, clock
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
-        self._tokens, self._seen, self._counts, self._lock = {}, None, {}, threading.Lock()
+        self._tokens, self._for, self._seen, self._counts, self._lock = {}, {}, None, {}, threading.Lock()
         # The day's counts as they were left, so that starting again does not begin them again. A
         # file that does not read counts as none, and the day in it decides whether it still holds.
         self.counts_file, self._unsaved = counts_file, False
@@ -146,7 +166,8 @@ class Proxy:
             except (OSError, ValueError): pass
 
     def agent(self, headers):
-        """The agent a request's token was given to. Refused when there is none."""
+        """The agent a request's token was given to, and the model service the token is good for
+        (None: every one) -> (agent, service). Refused when there is none."""
         token = headers.get('x-api-key') or headers.get('api-key') or ''
         auth = headers.get('authorization') or ''
         if not token and auth[:7].lower() == 'bearer ': token = auth[7:].strip()
@@ -156,10 +177,10 @@ class Proxy:
         try: st = os.stat(self.tokens_file); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
         except OSError: seen = None
         with self._lock:
-            if seen != self._seen: self._tokens, self._seen = known(self.tokens_file), seen
-            agent = self._tokens.get(_hash(token))
+            if seen != self._seen: self._tokens, self._for, self._seen = known(self.tokens_file), made_for(self.tokens_file), seen
+            agent, only = self._tokens.get(_hash(token)), self._for.get(_hash(token))
         if not agent: raise Refused(401, 'unknown-token', 'this key is not one the proxy gave an agent')
-        return agent
+        return agent, only
 
     def route(self, path):
         """/SERVICE/rest -> (the service, the address to ask). Refused when the service is not
@@ -219,8 +240,9 @@ def _handler(proxy):
             started, agent = time.monotonic(), '-'
             try:
                 sent = {k.lower(): v for k, v in self.headers.items()}
-                agent = proxy.agent(sent)
+                agent, only = proxy.agent(sent)
                 svc, url, rest = proxy.route(self.path)
+                if only is not None and only != svc['name']: raise Refused(403, 'other-service', 'this key was given for another model service')
                 size = int(sent.get('content-length') or 0)
                 if size > MAX_BODY: raise Refused(413, 'too-large', 'the request is larger than the proxy takes')
                 body = self.rfile.read(size) if size else None
@@ -275,7 +297,7 @@ def main(argv):
         cmd, argv = argv[0], list(argv[1:])
         tokens_file = option('--tokens')
         if not tokens_file: raise IndexError
-        if cmd == 'issue' and 1 <= len(argv) <= 2: print(issue(tokens_file, *argv)); return 0
+        if cmd == 'issue' and 1 <= len(argv) <= 2: print(issue(tokens_file, argv[0], *argv[1:])); return 0
         if cmd == 'revoke' and len(argv) == 1: print(f'{revoke(tokens_file, argv[0])} taken away'); return 0
         if cmd == 'serve':
             port, cap = int(option('--port')), option('--cap')

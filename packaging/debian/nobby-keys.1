@@ -61,7 +61,9 @@ holds nothing else of the key. An agent may treat a key differently by its begin
 Agent takes one that begins sk\-ant\- with no kind it knows for a sign-in token and is then
 refused by the service;
 .BI \-\-like " PREFIX"
-gives another beginning. An agent's token is good for every service the proxy serves.
+gives another beginning. The token is good for that model service and no other. It is one more
+token: the agent's older ones stay good until
+.BR revoke .
 .TP
 .BI give " AGENT SERVICE " \-\-as " KIND"
 Does what
@@ -79,6 +81,7 @@ names it.
 .BI \-\-provider " NAME"
 is the name the agent calls the service by, when it is not
 .IR SERVICE .
+Once the agent has its new token, the tokens it had for that model service are taken away.
 When one of the agent's commands fails, the token is taken away again. A new kind of agent is
 a new file in the harness's folder of agents.
 .B nobby-agent adopt
@@ -90,7 +93,8 @@ Takes away every token of an agent. The proxy refuses the agent's next request.
 .TP
 .B list
 Prints whether the proxy is running and what it serves, and for each agent how many tokens it
-has and, for today: how many requests the model service answered; how many the service refused
+has and which model services they are good for and, for today and for each model service: how
+many requests the service answered; how many the service refused
 or did not answer, by its status; and how many the proxy refused and did not send on, by the
 reason. Then the requests that carried no token the proxy gave. The counts are read from the
 proxy's own lines in the journal. A status of the service's is the service's word, which the

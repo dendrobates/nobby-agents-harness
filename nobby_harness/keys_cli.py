@@ -19,14 +19,15 @@ It starts and enables nothing, and says the command that does.
 token makes a token for an agent and prints it once, with the address the agent's client is to be
 given. Only the token's SHA-256 is kept. The token begins as keys of that kind are known to
 begin (sk-ant-api03-, sk-proj-, sk- and so on), for a client that goes by that, and holds nothing
-else of the key; --like gives another beginning. An agent's token is good for every service the
-proxy serves.
+else of the key; --like gives another beginning. The token is good for that model service and
+no other. It is one more token: the agent's older ones stay good until revoke.
 
 give is token for an agent the harness knows (nobby_harness/agents: openclaw, hermes). It makes
 the token and gives the agent the address and the token itself, with the agent's own commands,
 run inside the agent while it runs; then it starts the agent again. The token is never shown.
 The agent's own program is worked out from its unit; --with "PROGRAM WORDS" names it. The agent
-is told the provider SERVICE unless --provider names the one it calls it by. When one of the
+is told the provider SERVICE unless --provider names the one it calls it by. Once the agent has
+its new token, the tokens it had for that model service are taken away. When one of the
 agent's commands fails, the token is taken away again and the agent is left as it was found,
 but for a setting an earlier command changed.
 
@@ -135,7 +136,7 @@ def _make(agent, name, like):
     path = key_proxy.tokens_file()
     if not os.path.isdir(os.path.dirname(path)):
         os.makedirs(os.path.dirname(path), 0o700); os.chown(os.path.dirname(path), uid, gid)
-    made = key_proxy.issue(path, agent, like if like is not None else _beginning(model.service(name)))
+    made = key_proxy.issue(path, agent, like if like is not None else _beginning(model.service(name)), service=name)
     os.chown(path, uid, gid)
     return made, s
 
@@ -188,11 +189,12 @@ def give(agent, name, kind, program, provider, out, command=None):
     except BaseException:                 # whatever went wrong, the token made for this is not left behind
         key_proxy.revoke(key_proxy.tokens_file(), agent, only=made)
         raise
+    older = key_proxy.revoke(key_proxy.tokens_file(), agent, service=name, keep=made)   # it holds the new one now
     _systemctl('restart', f'agent-{agent}.service')
     print(f'The agent "{agent}" ({recipe.SUMMARY}) now asks {name} through the key proxy, with a token of its own.', file=out)
     print(f'  address   {address}    given to it as the address of its provider "{provider}"', file=out)
     print('  token     given to the agent, not shown; only its SHA-256 is kept', file=out)
-    print('It was started again, to read them.', file=out)
+    print('It was started again, to read them.' + (f' The {older} token{"" if older == 1 else "s"} it had for {name} before {"was" if older == 1 else "were"} taken away.' if older else ''), file=out)
     print('A key the agent held before is still in its files: change that key where it was made.', file=out)
     print(f'Take the token away:  sudo nobby-keys revoke {agent}', file=out)
     return 0
@@ -203,21 +205,24 @@ def revoke(agent, out):
     print(f'Took away {n} token{"" if n == 1 else "s"} of the agent "{agent}". The proxy refuses its next request.', file=out)
     return 0
 
-LINE = re.compile(r'agent=(\S+) (?:service=(\S+)|refused=(\S+)) \S+ \S+ (\S+)')
+LINE = re.compile(r'agent=(\S+) (?:service=(\S+)|refused=(\S+)) \S+ (\S+) (\S+)')
 
 def tally(text):
-    """The proxy's lines -> {agent: {'answered': n, 'service': {status: n}, 'here': {why: n}}}.
+    """The proxy's lines -> {agent: {service: {'answered': n, 'service': {status: n}, 'here': {why: n}}}}.
     answered: the model service answered the request. service: the service refused it or did not
     answer, by its status. here: the proxy refused it and sent nothing on, by the reason. The
-    agent '-' is a request that carried no token the proxy gave."""
+    agent '-' is a request that carried no token the proxy gave. A request the proxy refused
+    names its service by the first part of its path, '-' when it has none."""
     out = {}
     for line in text.splitlines():
         m = LINE.match(line)
         if not m: continue
-        row = out.setdefault(m.group(1), {'answered': 0, 'service': {}, 'here': {}})
-        if m.group(3): row['here'][m.group(3)] = row['here'].get(m.group(3), 0) + 1
-        elif m.group(4)[:1] in '23' and m.group(4).isdigit(): row['answered'] += 1
-        else: row['service'][m.group(4)] = row['service'].get(m.group(4), 0) + 1
+        agent, service, why, path, status = m.groups()
+        if why: service = path.lstrip('/').split('/')[0] or '-'
+        row = out.setdefault(agent, {}).setdefault(service, {'answered': 0, 'service': {}, 'here': {}})
+        if why: row['here'][why] = row['here'].get(why, 0) + 1
+        elif status[:1] in '23' and status.isdigit(): row['answered'] += 1
+        else: row['service'][status] = row['service'].get(status, 0) + 1
     return out
 
 def _by(counts):
@@ -225,8 +230,10 @@ def _by(counts):
     return f'{sum(counts.values())} (' + ', '.join(f'{k}: {v}' for k, v in sorted(counts.items())) + ')'
 
 def list_(out):
-    holders = {}
-    for agent in key_proxy.known(key_proxy.tokens_file()).values(): holders[agent] = holders.get(agent, 0) + 1
+    path = key_proxy.tokens_file()
+    agents_, good = key_proxy.known(path), key_proxy.made_for(path)
+    holders = {}                                       # agent -> the services its tokens are good for, one for each token
+    for h, agent in agents_.items(): holders.setdefault(agent, []).append(good.get(h) or 'every service')
     today = tally(_journal())
     try: s = key_proxy.settings(); head = f'serves {", ".join(s["services"])} on 127.0.0.1:{s["port"]}' + (f', {s["cap"]} requests a day for each agent' if s['cap'] else ', no limit on requests')
     except config.ConfigError as e: head = f'not set up ({e})'
@@ -235,12 +242,16 @@ def list_(out):
     names = sorted(set(holders) | (set(today) - {'-'}))
     if not names: print('No agent has a token.', file=out)
     for a in names:
-        row = today.get(a, {'answered': 0, 'service': {}, 'here': {}})
-        n = holders.get(a, 0)
-        print(f'  {a:<24} {n} token{"" if n == 1 else "s"}' + ('' if n else ', taken away') + f'    today: {row["answered"]} answered', file=out)
-        if row['service']: print(f'  {"":<24} the model service refused or did not answer: {_by(row["service"])}', file=out)
-        if row['here']: print(f'  {"":<24} the proxy refused, and sent nothing on: {_by(row["here"])}', file=out)
-    if today.get('-'): print(f'  requests today with no token the proxy gave, refused: {_by(today["-"]["here"])}', file=out)
+        held = sorted(holders.get(a, []))
+        print(f'  {a:<24} ' + (f'{len(held)} token{"" if len(held) == 1 else "s"}, for {", ".join(held)}' if held else '0 tokens, taken away'), file=out)
+        for service, row in sorted(today.get(a, {}).items()):
+            print(f'      {service:<20} today: {row["answered"]} answered', file=out)
+            if row['service']: print(f'      {"":<20} the model service refused or did not answer: {_by(row["service"])}', file=out)
+            if row['here']: print(f'      {"":<20} the proxy refused, and sent nothing on: {_by(row["here"])}', file=out)
+    none = {}
+    for row in today.get('-', {}).values():
+        for why, n in row['here'].items(): none[why] = none.get(why, 0) + n
+    if none: print(f'  requests today with no token the proxy gave, refused: {_by(none)}', file=out)
     return 0
 
 def main(argv, out=None, err=None):

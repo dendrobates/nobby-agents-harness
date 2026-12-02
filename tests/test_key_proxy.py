@@ -110,6 +110,21 @@ class Refuses(Base):
         self.refused('/openai/v1/../admin', status=404)
         self.refused('/', status=404)
 
+    def test_a_token_made_for_one_model_service_is_refused_for_another_and_one_made_for_none_is_good_for_each(self):
+        one = key_proxy.issue(self.tokens, 'narrow', 'sk-', service='openai')
+        self.assertEqual(self.ask('/openai/v1/chat/completions', {'Authorization': f'Bearer {one}'})[0], 200); Upstream.seen.clear()
+        got, text = self.ask('/anthropic/v1/messages', {'x-api-key': one})
+        self.assertEqual(got, 403); self.assertEqual(Upstream.seen, []); self.assertIn('another model service', json.loads(text)['error']['message'])
+        self.assertEqual([self.ask(p)[0] for p in ('/anthropic/v1/messages', '/openai/v1/chat/completions')], [200, 200], 'the token of setUp names no service')
+
+    def test_tokens_of_one_service_are_taken_away_and_the_one_to_keep_and_those_of_another_are_not(self):
+        a1 = key_proxy.issue(self.tokens, 'two', service='anthropic'); a2 = key_proxy.issue(self.tokens, 'two', service='anthropic')
+        o1 = key_proxy.issue(self.tokens, 'two', service='openai')
+        self.assertEqual(key_proxy.revoke(self.tokens, 'two', service='anthropic', keep=a2), 1)
+        left = key_proxy.made_for(self.tokens)
+        self.assertNotIn(key_proxy._hash(a1), left); self.assertEqual(left[key_proxy._hash(a2)], 'anthropic'); self.assertEqual(left[key_proxy._hash(o1)], 'openai')
+        self.assertEqual(key_proxy.known(self.tokens)[key_proxy._hash(self.token)], 'bot', 'another agent is not touched')
+
     def test_a_service_with_no_file_is_refused_when_the_proxy_is_made(self):
         with self.assertRaises(key_proxy.model.Error): key_proxy.Proxy(['absent'], self.tokens)
 
@@ -136,9 +151,14 @@ class KeepsNoSecret(Base):
 
     def test_a_line_is_written_for_each_request_with_the_agent_and_without_key_token_or_content(self):
         self.ask('/anthropic/v1/messages?x=secret-in-query'); self.ask('/anthropic/v1/messages', {'x-api-key': 'sk-test-not-given'})
-        self.assertEqual(len(self.lines), 2)
-        self.assertRegex(self.lines[0], r'^agent=bot service=anthropic POST /v1/messages 200 in=21 out=13 ms=\d+$')
-        self.assertEqual(self.lines[1], 'agent=- refused=unknown-token POST /anthropic/v1/messages 401')
+        import time
+        for _ in range(50):                       # the line of a request is written once its reply has gone
+            if len(self.lines) == 2: break
+            time.sleep(0.1)
+        lines = sorted(self.lines)
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0], 'agent=- refused=unknown-token POST /anthropic/v1/messages 401')
+        self.assertRegex(lines[1], r'^agent=bot service=anthropic POST /v1/messages 200 in=21 out=13 ms=\d+$')
         for word in (REAL, self.token, 'secret', 'not-given'): self.assertNotIn(word, '\n'.join(self.lines))
 
     def test_an_agent_that_goes_away_before_the_reply_leaves_one_line_and_no_traceback(self):
