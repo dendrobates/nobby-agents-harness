@@ -34,6 +34,9 @@ something here disagrees with a chat's memory, this wins.
   real service; say which.
 - **Plain writing.** Short, direct, no figurative phrasing, no em dashes. Docs say what a thing
   does and what it does not prevent.
+- **Commit messages.** A commit made with an AI assistant ends with its `Co-Authored-By`
+  line. No `Claude-Session` line and no other link to a private conversation: a reader
+  cannot open it, and the repository is the record.
 
 ## What this repository does not hold
 
