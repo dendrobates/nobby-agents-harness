@@ -30,17 +30,37 @@ uses those means and adds only what is specific to agents.
 | The hosts an agent may reach, a list for each agent | `nobby-hosts`, `nobby-host-proxy.service` |
 | Installation and updates | apt |
 
+## Install
+
+On Ubuntu 26.04:
+
+    sudo add-apt-repository ppa:dendrobates/nobby
+    sudo apt update
+    sudo apt install nobby-agents-harness
+
+Then `sudo nobby-agent new NAME` for a first agent, or
+`sudo nobby-agent adopt NAME -- COMMAND` for one you already run.
+
 ## Status
 
-Early. It runs its author's own agents, and is packaged for Ubuntu and released through a PPA
-(`packaging/README.md`). `sudo nobby-agent new NAME` makes an agent that already runs, confined
-and recording what it does; `sudo nobby-model setup` sets up the model it asks. An agent's unit
-is a plain systemd unit file, written by `nobby-agent new` or by hand. Ubuntu comes first;
-nothing in the code is meant to be specific to it, and ports are welcome. What each part is for
-and where it stands is in `docs/direction.md`; what the sandbox does and does not prevent is in
-`docs/threat-model.md`. A web dashboard that came with the original code knew its author's
-agents by name; it was taken out on 2026-11-11 and would return as an add-on that agents
-describe themselves to.
+Early, and in use: it runs its author's own agents. The current release is 0.8.1, packaged for
+Ubuntu and installed from the PPA above (`packaging/README.md` says how it is built).
+
+What it does today:
+
+- `sudo nobby-agent new NAME` makes an agent that already runs, confined and recording what it
+  does.
+- `sudo nobby-agent adopt NAME -- COMMAND` puts the harness on an agent that already exists,
+  without changing it, whether it runs and finishes or stays up. Shown with OpenClaw and Hermes
+  Agent.
+- `sudo nobby-model setup` sets up the model an agent asks.
+- `nobby-keys` holds a model service's key outside the agent, which gets a token of its own.
+- `nobby-hosts` limits the hosts an agent may reach, a list for each agent.
+
+An agent's unit is a plain systemd unit file, written by `nobby-agent` or by hand. Ubuntu comes
+first; nothing in the code is meant to be specific to it, and ports are welcome. What each part
+is for and where it stands is in `docs/direction.md`; what the sandbox does and does not prevent
+is in `docs/threat-model.md`. Each design note says what has been shown, and on what.
 
 ## Layout
 
@@ -61,7 +81,7 @@ describe themselves to.
   decided, and its first three steps are built and released in 0.4.0; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
   decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/agent-that-stays-up.md` are decided, built and released;
-  `docs/key-proxy.md` and `docs/private-network.md` are decided and built, in 0.8.1, not released
+  `docs/key-proxy.md` and `docs/private-network.md` are decided, built and released in 0.8.1
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`
