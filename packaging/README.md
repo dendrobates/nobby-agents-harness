@@ -67,7 +67,7 @@ It does a whole release in order and stops at the first thing that fails:
    machine.
 6. Signs the source package and uploads it, after one typed yes. It shows what changed in the
    maintainer scripts since the release before, so that they are read first.
-7. Pushes the branch and the tag, and attaches the packages to a release on the code host.
+7. Pushes the branch and the tag, and makes a release on the code host: notes, no packages.
 
 Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is taken
 back, so that the same version can be tried again once the fault is put right; the build stays
@@ -86,44 +86,33 @@ packaging/release-ppa.sh check`, then the same without `check`; then the next se
 
 Proven on one machine: 0.6.1 and 0.7.0 were released with it, 2026-11-25. Each time it ran the
 tests, marked the changelog, tagged, built, installed the build, checked it as root, uploaded
-after the yes and pushed. Not proven: the last step. Both times the packages were not attached
-to a release on the code host: the checksums were signed with `gpg --batch`, which forbids a key
-on a hardware token to ask for its PIN. `--batch` is gone; the step has not run since.
+after the yes and pushed. Not proven: the last step as it now is. Through 0.8.1 it attached the
+packages built in step 3 to the release. It now makes the release with notes only, and that has
+not run.
 
-## A second source for the packages
+## The release on the code host
 
-A PPA is sometimes unreachable. An outage does not touch an installed harness, but it blocks an
-install or an upgrade. So each release also carries its packages on the code host, which depends
-on neither the PPA nor the machine that built them.
+It holds the tag, the notes and the source. It holds no packages. Decided by the maintainer,
+2026-12-03.
 
-The PPA stays the supported way to install. What is attached is the build from step 2, the one
-that was installed and tested in step 3, not the build the PPA made from the same source. The
-PPA's archive signature does not cover it, so the checksum file is signed with the release key.
+The PPA builds the package from the uploaded source, and that build is the only one published.
+The build from step 3 is installed and tested on the maintainer's machine and goes nowhere else:
+it has the same name and version as the PPA's build and is a different file, and two public
+packages with one name and version cannot be told apart in a report.
 
-In the folder the release build is in:
+Releases through 0.8.1 attached the step 3 build and a signed checksum file, as a second source
+for when the PPA could not be reached. That is ended. When the PPA cannot be reached, an install
+or an upgrade waits for it, or the package is built from the tag with `build-deb.sh`.
 
-    sha256sum *_<version>_*.deb > SHA256SUMS
-    gpg --clearsign -u <fingerprint> SHA256SUMS
+By hand:
+
     gh release create v<upstream version> --repo <owner>/<name> --verify-tag \
         --title "<upstream version>" \
-        --notes "Packages for Ubuntu. The PPA is the supported way to install." \
-        *_<version>_*.deb SHA256SUMS.asc
+        --notes "Install from the PPA: see Install in the README. No packages are attached here; the PPA's build is the only one."
 
-`gh` is one way; the code host's web page does the same. `--repo` names the repository, because
-the folder the build is in is not a checkout and `gh` cannot tell from it. `--verify-tag` refuses
-a tag that is not already pushed, so a release cannot be made from anything but the tag.
-
-To install from a release when the PPA cannot be reached: download the two packages and
-`SHA256SUMS.asc`, then
-
-    gpg --verify SHA256SUMS.asc && sha256sum -c SHA256SUMS.asc
-    sudo apt install ./python3-nobby-harness_*.deb ./nobby-agents-harness_*.deb
-
-`sha256sum -c` warns that the signature's lines are improperly formatted; that is expected, and
-it still fails on a package that does not match.
-
-First used for 0.3.0. Not proven yet: downloading the packages back from a release and
-installing from them.
+`gh` is one way; the code host's web page does the same. `--repo` names the repository, so that
+it works from any folder. `--verify-tag` refuses a tag that is not already pushed, so a release
+cannot be made from anything but the tag.
 
 ## Rules for the maintainer scripts
 

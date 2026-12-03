@@ -16,7 +16,7 @@
 #      can run, and removes those too; then adopts one that stays up, stops it and sees that it
 #      shut down, kills it and sees systemd start it again, and removes it
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
-#   7. pushes the branch and the tag, and attaches the packages to a release on the code host
+#   7. pushes the branch and the tag, and makes a release on the code host: notes, no packages
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
 # taken back, so that the same version can be tried again once the fault is put right. The build
 # from step 4 stays installed. An upload cannot be taken back: Launchpad never lets a version be
@@ -27,7 +27,7 @@
 #   ~/.config/nobby-agents-harness/release.conf      lines of NAME=value, read and never run
 #     PPA=ppa:<owner>/<name>
 #     KEY=<fingerprint of the key Launchpad knows>
-#     REPO=<owner>/<name>        optional; without it step 7 attaches nothing
+#     REPO=<owner>/<name>        optional; without it step 7 makes no release
 set -euo pipefail
 MODE=${1:-release}
 SRC=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -72,7 +72,7 @@ if [ "$MODE" = check ]; then
   echo "   changelog   $([ "$DIST" = UNRELEASED ] && echo "UNRELEASED, to be marked for $SERIES and committed" || echo "marked for $DIST")"
   echo "   branch      $BRANCH, at $(git log -1 --format=%h)"
   echo "   upload to   $PPA, signed by the key ending ${KEY: -8}"
-  echo "   release on  ${REPO:-no repository is set, so nothing would be attached}"
+  echo "   release on  ${REPO:-no repository is set, so no release would be made}"
   echo "CHECK DONE. Nothing was changed."
   exit 0
 fi
@@ -202,12 +202,12 @@ UPLOADED=1
 step "7/7 push, and the release on the code host"
 git push -q origin "$BRANCH" "$TAG" && echo "   ok pushed $BRANCH and $TAG" || echo "   COULD NOT PUSH: the upload is done; push $BRANCH and $TAG by hand"
 if [ -n "$REPO" ] && command -v gh >/dev/null; then
-  # No --batch: a key kept on a hardware token asks for its PIN, and --batch forbids the asking.
-  ( cd "$OUT" && sha256sum "${DEBS[@]##*/}" > SHA256SUMS && gpg --yes --clearsign -u "$KEY" SHA256SUMS &&
-    gh release create "$TAG" --repo "$REPO" --verify-tag --title "$U" \
-       --notes "Packages for Ubuntu. The PPA is the supported way to install." "${DEBS[@]##*/}" SHA256SUMS.asc ) \
-    && echo "   ok the packages are attached to the release $TAG" \
-    || echo "   COULD NOT ATTACH the packages to a release on the code host. The upload is done; this can be done later."
+  # No packages are attached. The PPA builds the package from the uploaded source, and that
+  # build is the only one published: a second build under the same version is a different file.
+  gh release create "$TAG" --repo "$REPO" --verify-tag --title "$U" \
+     --notes "Install from the PPA: see Install in the README. No packages are attached here; the PPA's build is the only one." \
+    && echo "   ok the release $TAG is made on the code host, with no packages" \
+    || echo "   COULD NOT MAKE the release on the code host. The upload is done; this can be done later."
 else echo "   no release on the code host: ${REPO:+gh is not installed}${REPO:-no repository is set}"; fi
 echo
 echo "RELEASED $N $V. The PPA builds and publishes it in its own time."
