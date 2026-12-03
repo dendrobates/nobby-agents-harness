@@ -66,8 +66,9 @@ and the abstract sockets are counted, one line each:
     listen 103 reachable, 4 no-answer, on 24 ports of this machine; nobby-agent see digest --all lists them
     abstract 30 sockets visible; nobby-agent see digest --all lists them
 
-An agent reaches them all until the network is restricted, so the list says little about one
-agent's grants, and it buried the folders and grants that do. `--all` prints every line.
+An agent reaches them all unless its network is limited, and then still those on 127.0.0.1
+(`private-network.md`). So the list says little about one agent's grants, and it hid the folders
+and grants that do. `--all` prints every line.
 
 ## Taking it away
 
@@ -94,8 +95,10 @@ they can be dealt with. `--yes` asks nothing, for a script. Any agent whose unit
 - It does not say what an agent was refused. The sandbox hides a path by making it absent, so a
   refusal looks like a missing file. `see` shows what is there.
 - It does not package an agent for other people.
-- It does not put the harness on an agent that exists. That is the same work with that agent's
-  code in place of the starter's, and is not built.
+- It does not put the harness on an agent that exists. That is `nobby-agent adopt`
+  (`existing-agent.md`).
+- It does not ask about the network. An agent it makes reaches any host until its owner limits
+  it with `nobby-hosts limit` (`private-network.md`).
 - It makes system units only, so it is run as root.
 
 ## How it is extended

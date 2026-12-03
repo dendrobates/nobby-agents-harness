@@ -9,15 +9,15 @@ nobby-agents-harness is an open source, Ubuntu-first harness for unattended AI a
 people to use and extend.
 
 The thesis: an agent is a service. Linux already schedules, confines, credentials, logs and
-packages services. The harness is the thin layer that lets someone declare an agent once and get
+packages services. The harness lets someone declare an agent once and get
 all of that applied. Projects exist that sandbox an interactive coding agent on a developer's
 machine. Running agents as scheduled, confined, credentialed, packaged system services is the
 gap this fills.
 
 It is a platform with two halves:
 
-- **Containment.** The sandbox, per-unit grants, private items, the service user, and later
-  network grants.
+- **Containment.** The sandbox, per-unit grants, private items, the service user, and a limited
+  network for each agent.
 - **Shared services for agents.** Model calls, telemetry, settings, notifications, approvals.
 
 The rule for every shared service: an agent asks for it and never learns how it is delivered. A
@@ -104,10 +104,10 @@ machine with Ubuntu 26.04.
 
 Still open inside the sandbox:
 
-- There is no network isolation. Every localhost port and every abstract socket is open to
-  every agent. The probe lists what each agent reaches (`measured-baseline.md`). systemd's
-  address filter has been shown to apply to loopback traffic on one machine; nothing uses it
-  yet.
+- An agent's network is open unless its owner limits it (`private-network.md`, in 0.8.1).
+  `nobby-agent adopt` limits an agent unless told otherwise; `nobby-agent new` does not ask.
+- Every port on 127.0.0.1 and every abstract socket is open to every agent, limited or not.
+  The probe lists what each agent reaches (`measured-baseline.md`).
 - There is no seccomp filter.
 - Every agent that calls Claude can read and change the service user's sign-in.
 - An agent that needs the user's systemd manager cannot have its own PID namespace, so
@@ -118,23 +118,25 @@ Still open inside the sandbox:
 - That systemd's own confinement in a system unit (`ProtectSystem`, `PrivateNetwork`,
   `IPAddressAllow`, `SystemCallFilter`) is sufficient for agents that drive a browser or run a
   model CLI.
-- How network grants by hostname will work. systemd filters by IP address, so a small proxy is
-  likely needed.
+- A limited network on any machine but the one virtual machine it was shown in
+  (`private-network.md`).
 - The systemd version floor across Ubuntu 24.04 and 26.04.
 
 ## The next release
 
-Nothing is chosen for it yet. The maintainer says which features it is to hold.
+0.8.1, not yet released. The maintainer chose what it holds: an agent that manages itself
+(`agent-that-stays-up.md`); the key proxy, which holds a model service's key so that an agent
+holds none (`nobby-keys`); and a limited network for each agent (`private-network.md`).
 
 The last one, 0.8.0, held the feature the maintainer chose on 2026-11-26: `nobby-agent adopt` for
-an agent that stays up, such as a gateway that listens (`agent-that-stays-up.md`). It is shown
-with a stand-in, and not yet with a real agent of that kind. The one before, 0.7.0, put the
+an agent that stays up, such as a gateway that listens (`agent-that-stays-up.md`). It was shown
+with a stand-in, and since with OpenClaw and Hermes Agent. The one before, 0.7.0, put the
 harness on an agent that already exists (`existing-agent.md`).
 
 ## What the harness is for, and where each part stands
 
 A simple, easy to use harness. Four things it has to give its user. Work is chosen by which of
-the four it moves, not by a stage number.
+the four it advances, not by a stage number.
 
 ### 1. Shared services an agent can rely on
 
@@ -154,8 +156,10 @@ To build, in this order:
 
 - Model access for any model, local or remote, with no address and no key in an agent's code
   (`model-access.md`). Built, in 0.6.0: `nobby-model setup`, `list` and `ask`, `model.ask`,
-  and `sandbox --model`, which lets an agent's own client work unchanged. Keeping keys away from
-  agents altogether needs a gateway, which is adopted later and not written here.
+  and `sandbox --model`, which lets an agent's own client work unchanged.
+- Keeping a key away from the agent that uses it. Built, in 0.8.1: the key proxy (`nobby-keys`)
+  holds the key, and an agent is given a token of its own in place of it. It has no design
+  note yet.
 - A service that acts for an agent, such as sending a message, behind an approval.
 
 ### 2. Knowing what an agent has done
@@ -182,5 +186,4 @@ but stays up: `--stays-up` gives it a unit that keeps it running and lets it shu
 
 ### After these
 
-Network restrictions per agent. systemd's address filter is shown to work for loopback traffic
-on one machine; nothing uses it yet.
+Network limits per agent. Built, in 0.8.1 (`private-network.md`).

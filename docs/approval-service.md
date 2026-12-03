@@ -108,7 +108,7 @@ starts the agent when a file appears in its `decisions` folder. That needs no pr
 for an answer from the terminal as well, and keeps the service from starting anything: the
 service never starts, stops or signals an agent.
 
-If the agent is already running when the answer lands, nothing is started, and the agent's next
+If the agent is already running when the answer arrives, nothing is started, and the agent's next
 scheduled run picks the answer up.
 
 ## Settings
@@ -144,8 +144,8 @@ runs as the user `nobby-approvals`. Its state folder is readable by `nobby-appro
 
 ## What an agent must not be able to do
 
-A person answers what they are shown. So the weak point of any surface is the picture, not the
-decision file. Three rules follow, and the design depends on each.
+A person answers what they are shown. So what has to be protected on any surface is what the
+person is shown, not the decision file. Three rules follow, and the design depends on each.
 
 - **No agent holds the bot token.** With it an agent could change the text of a request's
   message after it was posted, and the owner would approve one text while the decision is

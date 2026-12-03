@@ -26,6 +26,8 @@ uses those means and adds only what is specific to agents.
 | Prompts built from a shipped template and an owner's file | `nobby_harness.prompt` |
 | A new agent that runs before its author writes anything | `nobby-agent new`, `run`, `see` and `remove` |
 | The harness on an agent that already exists, unchanged | `nobby-agent adopt` |
+| A model service's key held outside the agent, which gets a token of its own | `nobby-keys`, `nobby-key-proxy.service` |
+| The hosts an agent may reach, a list for each agent | `nobby-hosts`, `nobby-host-proxy.service` |
 | Installation and updates | apt |
 
 ## Status
@@ -44,10 +46,11 @@ describe themselves to.
 
 - `nobby_harness/` the Python library agents import
 - `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`, `approval-service`,
-  `run-service`
-- `units/` the harness's own units: the approval service, and one template for every shared
-  service
-- `bin/` commands for a person: `nobby-agent`, `nobby-run-agent`, `nobby-approve`, `nobby-service`, `nobby-model`;
+  `run-service`, `key-proxy`, `host-proxy`
+- `units/` the harness's own units: the approval service, the key proxy, the way out, and one
+  template for every shared service
+- `bin/` commands for a person: `nobby-agent`, `nobby-run-agent`, `nobby-approve`, `nobby-service`, `nobby-model`,
+  `nobby-keys`, `nobby-hosts`;
   and one for an agent, `nobby-telemetry`
 - `starters/` the agents `nobby-agent new` begins from, one file each
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
@@ -57,7 +60,8 @@ describe themselves to.
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/agent-that-stays-up.md` are decided, built and released
+  decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/agent-that-stays-up.md` are decided, built and released;
+  `docs/private-network.md` is decided and built, in 0.8.1, not released
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

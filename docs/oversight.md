@@ -17,8 +17,8 @@ leave the machine because someone wanted a trace.
 
 Forcing every agent back to deterministic behavior is not the answer. It does not scale, and it
 gives up the reason for using an agent. Some things must be deterministic in the end, and those
-belong in code. For the rest, the model is the bank teller: the camera always records, the till
-is balanced at close, and a manager and coworkers notice behavior that is out of the ordinary.
+belong in code. For the rest, every run is recorded, totals are checked when it ends, and
+behavior that departs from the agent's usual is reported.
 
 ## The rule
 

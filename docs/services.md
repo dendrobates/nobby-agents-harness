@@ -66,7 +66,7 @@ Three things, all found by the service's name:
   the service declares secret is accepted only in the private item.
 - `[ops]` lists what an agent may ask for, each with its effects in the words `approvals.md`
   fixes. An operation with no effect outside the machine lists none. The service that performs
-  an action declares what the action does. That is the destination `approvals.md` names: the
+  an action declares what the action does. That is the later form `approvals.md` names: the
   agent no longer declares the effect.
 
 Everything else follows from the name, so nothing is declared twice and `paths.py` has one

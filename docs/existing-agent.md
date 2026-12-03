@@ -29,6 +29,10 @@ Each fact can be given as an option in place of its question: `--code`, `--in-pl
 `--ro`, `--rw`, `--model` or `--no-model`, `--every`. `--yes` writes without asking and takes,
 for any fact not given, what pressing Enter would have. `--no-run` starts nothing.
 
+Since 0.8.1 it asks one more fact: whether the agent's network is limited or open. Limited, the
+agent reaches this machine and the hosts on a list of its own, which starts empty. Enter and
+`--yes` take limited; `--limited` and `--open` give the fact as an option (`private-network.md`).
+
 ## The two ways it can run
 
 - **As its owner, with its code left where it is.** The unit runs it as the person who ran the

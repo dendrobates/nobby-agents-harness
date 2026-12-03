@@ -17,7 +17,7 @@ differently:
 - One has a file whose existence turns all sending on. It is all or nothing, and it lives in the
   agent's own state folder.
 - One takes instructions from labels the owner puts on a mail thread.
-- All of them push an alert and hope the owner sees it.
+- All of them push an alert, and nothing checks that the owner saw it.
 
 None of these records who approved what. None expires. None can be turned from "always ask" to
 "this is fine from now on" without editing the agent. And an owner with five agents has five
@@ -49,7 +49,7 @@ The harness supplies mechanism. The user supplies policy.
   answer. An approval request uses the notification service to reach the owner.
 - **Not containment, yet.** In its first form this service is cooperative: it organizes agents
   that ask. It does not stop an agent that acts without asking. What an agent is able to do is
-  set by its grants. The destination below closes that gap.
+  set by its grants. The later form below closes that gap.
 - **Not a policy language.** The settings here are a short list of rules with no conditions and
   no logic, and they stay that way. A richer statement of what an owner or an organization
   intends belongs to a language made for that. This service is something such a language can be
@@ -244,9 +244,9 @@ other content field (see `oversight.md`).
 "How often does this agent ask, how often is it refused, how long do I take to answer" then needs
 no extra code. It is also the evidence for when to grant a standing approval.
 
-## The destination: a service that holds the capability
+## Later: a service that holds the capability
 
-The first form is a step. Two things are missing from it, and the second is the one that matters.
+The first form is incomplete. Two things are missing from it, and the second is the one that matters.
 
 - **Answers from anywhere.** Something has to listen for the owner's answer when it does not come
   from a terminal on the machine. That is a small approval service running outside the agents.
@@ -256,8 +256,8 @@ The first form is a step. Two things are missing from it, and the second is the 
   convention. For the platform to honor a rule, the capability has to sit with a service and not
   with the agent: the agent asks the service to send the message, the service knows that sending
   reaches outside, applies the owner's rule and sends only with a decision on record. The agent
-  no longer declares the effect; the service that performs the action does. That is the same
-  shape as the model broker already planned.
+  no longer declares the effect; the service that performs the action does. The model broker
+  already planned works the same way.
 
 The first form is built so that this can follow without rewriting an agent: the agent already
 only asks and reads an answer. Each capability that moves into a service (sending mail, writing

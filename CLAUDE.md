@@ -9,7 +9,7 @@ something here disagrees with a chat's memory, this wins.
 2. `docs/direction.md` for what the project is for, what is decided and what is not.
 3. The design note of whatever you are about to touch: `docs/notifications.md`,
    `docs/approvals.md`, `docs/approval-service.md`, `docs/oversight.md`,
-   `docs/confinement-baseline.md`, `docs/services.md`.
+   `docs/confinement-baseline.md`, `docs/services.md`, `docs/private-network.md`.
 4. `packaging/README.md` before a build or a release.
 
 ## Rules

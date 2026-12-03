@@ -12,7 +12,7 @@ behaviour, and which are not held at all.
 
 It decides nothing about how a gap is closed. Each gap gets its own note.
 
-## Who and what
+## The parties
 
 - **The administrator.** Whoever is root on the machine. The administrator controls unit files,
   installed software, settings and rules. The other notes call this person the owner.
@@ -42,7 +42,7 @@ keeps because its code keeps it stops the ordinary error. It does not stop the s
 
 Nothing here depends on an agent following its own instructions.
 
-## Three words
+## Enforced, cooperative, open
 
 - **Enforced.** A boundary outside the agent's control prevents the prohibited operation,
   including when the agent deliberately attempts it.
@@ -51,13 +51,14 @@ Nothing here depends on an agent following its own instructions.
 
 ## What must be trusted
 
-A property marked enforced is only as good as these:
+A property marked enforced holds only if these can be trusted:
 
 - The kernel and systemd.
 - Root, and every package installed on the machine, this one included.
 - bubblewrap, wherever the sandbox is what holds a property.
 - The owner's unit files and settings. A grant written there is given.
 - Each shared service's code, with that service's secret and with everything agents send it.
+- The key proxy, with the keys it holds, and the way out, with each agent's list of hosts.
 - The login of every person who may answer an approval.
 - The surface an approval is answered from: the outside chat service, the application
   registered there, and each approver's account on it. Whoever controls one of those can answer.
@@ -82,8 +83,8 @@ A property marked enforced is only as good as these:
 |---|---|---|---|
 | An agent reaches only the files it was granted | Enforced inside the sandbox | The sandbox's file view | Nothing inside the sandbox: the state and configuration roots are hidden whether or not the unit names them (`measured-baseline.md`). The approvals root is not hidden; that is in the row on another agent's state. |
 | An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's process view | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
-| An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. |
-| An agent reaches only the outside hosts it was granted | Open | Nothing | The harness imposes no per-agent network restriction. Agents inherit whatever the host can reach. |
+| An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. A limited network does not change this: a limited agent still reaches 127.0.0.1. |
+| An agent reaches only the outside hosts it was granted | Enforced for an agent whose network is limited. Open for one whose network is not. | The unit's address rules, which systemd enforces, and the way out (`private-network.md`) | An agent is limited only when its owner limits it: `nobby-agent adopt` does unless told otherwise, `nobby-agent new` does not. A limited agent can send what it holds to a host on its own list. A command run with `nobby-agent in` is not limited. An agent whose name service is open can send data out in the names it looks up. |
 | An agent cannot read another agent's state or secrets | Enforced by the sandbox only | The sandbox's file view | All agents run as one user, so the kernel's file permissions separate nothing. Anything running outside the sandbox as that user, and anything it can be asked to do over a local port, is not separated at all. Approval requests are not separated even inside the sandbox: every agent's requests folder belongs to the shared user and the sandbox does not hide the approvals root, so any agent can read another agent's pending requests, the text of outgoing mail included. The shared model sign-in is writable by every agent that calls the model, so one agent can change the credential the others use; that does not enlarge what the credential permits. |
 | An agent cannot widen its own authority | Enforced, with one exception | Unit files and the private items store belong to root; units set no-new-privileges | Code that another unit runs, where a unit makes it writable to an agent: that agent gains the other unit's grants. The probe reports writable code; the sandbox does not refuse it. |
 | An agent cannot change its own code | Enforced where the code is under the read-only system view. Open where a unit makes it writable. | The sandbox's read-only view | Writable code gives the agent no new access. It changes what the agent attempts, and it lets one steering outlast the run. |
@@ -125,12 +126,16 @@ command the agent starts, and the agent can use it for anything the key allows. 
 one the unit granted and no other, the agent sees that service's file and no other, and a key
 is on no command line. An agent that is not granted a service gets nothing. That one agent
 cannot read another's key rests on the sandbox, as for every private item. Keeping a key away
-from the agent that uses it needs a gateway that holds it, which is not built.
+from the agent that uses it is the key proxy's work (`nobby-keys`, in 0.8.1). An agent given a
+token in place of the key needs no key: it can ask that one model service through the proxy, up
+to a number of requests a day, until its owner takes the token away. A key it held before is
+still in its files until its owner changes that key where it was made. An agent granted the
+service with `--model` still holds the key.
 
 ## Not verified
 
 - Everything in the table is from reading the code and the units. Nothing has been run beyond
-  what `confinement-baseline.md` and `approvals.md` record as proven.
+  what `confinement-baseline.md`, `approvals.md` and `private-network.md` record as proven.
 - That a local service outside the sandbox can be used to read files across agents. It follows
   from the layout and has not been tried.
 - Whether an agent outside its sandbox can read another running agent's private items.

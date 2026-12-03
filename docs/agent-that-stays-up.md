@@ -59,9 +59,9 @@ by default, so a manual run and an agent on a timer behave as now.
 
 ## What it does not do
 
-- It does not record or limit the port the agent listens on. Every local port is open to every
-  agent until network restrictions exist (`direction.md`); a port in the unit would grant and
-  deny nothing.
+- It does not record or limit the port the agent listens on. Every port on 127.0.0.1 is open to
+  every agent, whether or not its network is limited (`private-network.md`); a port in the unit
+  would grant and deny nothing.
 - It does not take away the service the agent installed for itself. OpenClaw and Hermes Agent
   each write a user unit of their own; `adopt` says it is still there.
 - It does not install Node, Python or the agent.

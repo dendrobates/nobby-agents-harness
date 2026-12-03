@@ -156,14 +156,15 @@ does not name.
 ## What it does not do
 
 - An agent can read the key it is granted: the key is in its environment, and in the environment
-  of every command the agent starts. Keeping keys away from agents needs a gateway.
+  of every command the agent starts. The key proxy keeps a key away from an agent (`nobby-keys`,
+  in 0.8.1): the agent is given a token of its own in place of the key.
 - A call an agent makes with its own client is not recorded by the harness.
 - No names of your own for models beyond each service's one `model`, no usage across agents, no
   fallback to another model, no budgets, no caching. Those are a gateway's work. One is to be
   adopted as a shared service later, not written here.
 - `claude_call` and `local_call` are not changed.
 
-## Built in three parts, each usable when it lands
+## Built in three parts, each usable when it is built
 
 1. Service files, the two forms, `nobby-model list` and `ask`, `model.ask`. Built.
 2. `sandbox --model` and the same in `nobby-run-agent`. Built.

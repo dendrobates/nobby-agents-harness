@@ -44,7 +44,7 @@ channel contract. Both are described below. Neither is specific to notifications
     notify.sh "title" "message" [priority 1-5]
 
 Priority 3 is the default, 4 is high, 5 is urgent. Existing agents need no change. `notify.sh`
-becomes a thin entry point; the work moves into the library (`nobby_harness.notify`), Python
+becomes an entry point that only calls the library; the work moves into the library (`nobby_harness.notify`), Python
 standard library only, like the rest of the harness.
 
 ## Settings
@@ -223,4 +223,4 @@ Each step stops for review before the next.
 2. The channel contract, `nobby_harness.notify`, and the ntfy channel, shown to behave as
    `notify.sh` does today.
 3. The Slack and Pushover channels.
-4. `notify.sh` becomes the thin entry point; `--check` and `--test`.
+4. `notify.sh` becomes an entry point that only calls the library; `--check` and `--test`.
