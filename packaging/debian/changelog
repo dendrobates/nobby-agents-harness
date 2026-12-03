@@ -7,6 +7,13 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
   * nobby-agent in NAME -- COMMAND runs a command inside the sandbox of a
     running agent, as the agent's user. The agent's own commands see the
     agent they manage, which they did not from outside its sandbox.
+  * nobby-agent in starts nsenter by its full path and with the caller's own
+    environment. The agent's environment reaches the command only once it
+    runs inside the sandbox as the agent's user, and is on no command line.
+    Before, nsenter was started with the agent's environment: run as root, it
+    was looked for along the agent's PATH, so an agent could have a program
+    of its own run as root outside its sandbox. nobby-keys give and
+    nobby-hosts limit --as run commands the same way.
   * nobby-agent adopt --groups NAME, for an agent that stays up and keeps the
     processes it starts in control groups of its own: the unit starts it in
     the group NAME (DelegateSubgroup), and sandbox --groups shows it the

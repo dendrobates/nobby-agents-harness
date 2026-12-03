@@ -94,6 +94,13 @@ STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
 USER = 'nobby-agents'
 WAIT = 3                                        # seconds between starting an agent that stays up and looking
+NSENTER = '/usr/bin/nsenter'                    # by its full path: it is never looked for along a PATH
+# in: what runs first inside the sandbox, as the agent's user. It reads the agent's environment
+# from the open file whose number it is given, and starts the command with it.
+START = ('import os, sys\n'
+         'with os.fdopen(int(sys.argv[1]), "rb") as f: items = f.read().split(b"\\0")\n'
+         'try: os.execvpe(sys.argv[2], sys.argv[2:], dict(i.split(b"=", 1) for i in items if b"=" in i))\n'
+         'except OSError as e: sys.exit(f"nobby-agent in: {sys.argv[2]}: {e.strerror}")\n')
 
 class Refused(Exception):
     """Something that has to be there is not, or something is in the way. Nothing more is made."""
@@ -605,14 +612,20 @@ def enter_argv(pid, uid, gid, caller):
     a caller with that effective uid. Root enters and becomes the agent's user; the agent's user
     enters through the sandbox's own user namespace. Anyone else is refused."""
     spaces = ['--mount', '--pid', '--ipc', '--uts']
-    if caller == 0: return ['nsenter', '--target', str(pid)] + spaces + ['--setuid', str(uid), '--setgid', str(gid)]
-    if caller == uid: return ['nsenter', '--target', str(pid), '--user', '--preserve-credentials'] + spaces
+    if caller == 0: return [NSENTER, '--target', str(pid)] + spaces + ['--setuid', str(uid), '--setgid', str(gid)]
+    if caller == uid: return [NSENTER, '--target', str(pid), '--user', '--preserve-credentials'] + spaces
     raise Refused('only root and the user the agent runs as can run a command inside it')
 
 def inside(name, command, input=None, capture=False):
     """in: run a command inside the sandbox of a running agent, as its user, with its environment
     and in its folder. The exit status is the command's. input: text for the command to read.
-    capture: -> (the status, what it said), with nothing shown."""
+    capture: -> (the status, what it said), with nothing shown.
+
+    The agent's environment is the agent's to set, so it is given to the command and to nothing
+    before it. nsenter runs with the caller's own environment, by its full path: run with the
+    agent's, root would look for nsenter along the agent's PATH and load what the agent's
+    LD_PRELOAD names. The environment goes in as an open file that is in memory only, never as
+    words of a command line, where a key in it could be read by other users."""
     unit = f'agent-{name}.service'
     if not os.path.lexists(os.path.join(UNITS, unit)): raise Refused(f'there is no agent "{name}"')
     main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
@@ -621,12 +634,16 @@ def inside(name, command, input=None, capture=False):
     st = os.stat(f'/proc/{pid}')
     argv = enter_argv(pid, st.st_uid, st.st_gid, os.geteuid())
     try:
-        with open(f'/proc/{pid}/environ', 'rb') as f:
-            env = dict(item.split('=', 1) for item in f.read().decode('utf-8', 'replace').split('\0') if '=' in item)
+        with open(f'/proc/{pid}/environ', 'rb') as f: environment = f.read()
         folder = os.readlink(f'/proc/{pid}/cwd')
     except OSError as e: raise Refused(f'the agent\'s process could not be read: {e.strerror}') from None
-    r = subprocess.run(argv + [f'--wdns={folder}', '--'] + command, env=env, input=input, capture_output=capture,
-                       text=True if capture or input is not None else None)
+    held = os.memfd_create('agent-environment')
+    try:
+        os.write(held, environment); os.lseek(held, 0, os.SEEK_SET)
+        r = subprocess.run(argv + [f'--wdns={folder}', '--', '/usr/bin/python3', '-I', '-c', START, str(held)] + command, pass_fds=(held,),
+                           input=input, capture_output=capture, text=True if capture or input is not None else None)
+    except OSError as e: raise Refused(f'{NSENTER} could not be run ({e.strerror})') from None
+    finally: os.close(held)
     return (r.returncode, (r.stdout or '') + (r.stderr or '')) if capture else r.returncode
 
 def _stays(unit):

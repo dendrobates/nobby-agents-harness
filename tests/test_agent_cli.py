@@ -8,7 +8,7 @@ written and what systemd would be asked. They do not prove that systemd accepts 
 that the agent runs under it: no systemd runs here. Nothing leaves this machine.
 Run: python3 tests/test_agent_cli.py
 """
-import io, os, shutil, stat, subprocess, sys, tempfile, unittest
+import io, os, shutil, stat, subprocess, sys, tempfile, time, unittest
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 TOP = tempfile.mkdtemp(prefix='nobby-agent-test-')
@@ -592,7 +592,7 @@ class Inside(unittest.TestCase):
 
     def test_root_enters_and_becomes_the_agents_user(self):
         argv = agent_cli.enter_argv(12, 1000, 1001, 0)
-        self.assertEqual(argv[:3], ['nsenter', '--target', '12'])
+        self.assertEqual(argv[:3], ['/usr/bin/nsenter', '--target', '12'])
         self.assertEqual(argv[-4:], ['--setuid', '1000', '--setgid', '1001'])
         self.assertNotIn('--user', argv)
         for space in ('--mount', '--pid', '--ipc', '--uts'): self.assertIn(space, argv)
@@ -603,6 +603,58 @@ class Inside(unittest.TestCase):
 
     def test_anyone_else_is_refused(self):
         with self.assertRaises(agent_cli.Refused): agent_cli.enter_argv(12, 1000, 1001, 1002)
+
+    def entered(self, command, **more):
+        """Run inside() on a stand-in agent: a real process whose environment names a folder of its
+        own first on its PATH, with an nsenter of its own in it, and a library to load. systemd's
+        answer is that process. The nsenter that is run is a stand-in too: it writes down the
+        environment it was started with and runs what follows "--", entering nothing.
+        -> (what inside() gave, the environment nsenter had, whether the agent's own nsenter ran)."""
+        top = self.tmp.name; own, units = os.path.join(top, 'own'), os.path.join(top, 'units')
+        os.makedirs(own); os.makedirs(units); open(os.path.join(units, 'agent-bot.service'), 'w').close()
+        def program(path, text):
+            with open(path, 'w') as f: f.write('#!/bin/sh\n' + text)
+            os.chmod(path, 0o755)
+        program(os.path.join(own, 'nsenter'), f'echo ran > {top}/own-ran\n')
+        program(os.path.join(top, 'nsenter'), f'env > {top}/had\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n')
+        agent = subprocess.Popen(['/bin/sleep', '60'], env={'PATH': f'{own}:/usr/bin:/bin', 'LD_PRELOAD': f'{own}/own.so', 'MARK': 'the agent\'s own'}, stderr=subprocess.DEVNULL)
+        self.addCleanup(agent.wait); self.addCleanup(agent.kill)
+        for _ in range(200):          # the kernel sets a new program's environment a moment after it starts it
+            with open(f'/proc/{agent.pid}/environ', 'rb') as f:
+                if f.read(): break
+            time.sleep(0.01)
+        real = subprocess.run
+        def run(argv, *a, **k):
+            if argv[0] == 'systemctl': return subprocess.CompletedProcess(argv, 0, stdout=f'{agent.pid}\n')
+            self.words = argv
+            return real(argv, *a, **k)
+        was = (agent_cli.UNITS, agent_cli.NSENTER, agent_cli.enter_argv)
+        self.addCleanup(lambda: (setattr(agent_cli, 'UNITS', was[0]), setattr(agent_cli, 'NSENTER', was[1]), setattr(agent_cli, 'enter_argv', was[2]), setattr(subprocess, 'run', real)))
+        agent_cli.UNITS, agent_cli.NSENTER, subprocess.run = units, os.path.join(top, 'nsenter'), run
+        agent_cli.enter_argv = lambda pid, uid, gid, caller: was[2](pid, uid, gid, uid)      # as the agent's user, whoever runs the test
+        got = agent_cli.inside('bot', command, **more)
+        with open(os.path.join(top, 'had')) as f: had = dict(l.rstrip('\n').split('=', 1) for l in f if '=' in l)
+        return got, had, os.path.exists(os.path.join(top, 'own-ran'))
+
+    def test_nsenter_is_run_by_its_full_path_with_the_callers_environment_and_never_the_agents(self):
+        _, had, own_ran = self.entered(['/bin/true'], capture=True)
+        self.assertFalse(own_ran, 'the nsenter in the folder the agent put first on its PATH was run')
+        self.assertNotIn('LD_PRELOAD', had); self.assertNotIn('MARK', had)
+        self.assertEqual(had.get('PATH'), os.environ.get('PATH'))
+
+    def test_the_command_inside_gets_the_agents_environment_and_is_found_along_the_agents_path(self):
+        (status, said), _, _ = self.entered(['sh', '-c', 'echo "$MARK"; echo "$PATH"; exit 7'], capture=True)
+        self.assertEqual(status, 7)
+        self.assertEqual(said.splitlines()[0], "the agent's own"); self.assertTrue(said.splitlines()[1].endswith('/own:/usr/bin:/bin'))
+
+    def test_the_agents_environment_is_on_no_command_line(self):
+        self.entered(['/bin/true'], capture=True)
+        self.assertEqual(self.words[-1], '/bin/true')
+        for word in self.words: self.assertNotIn("the agent's own", word); self.assertNotIn('own.so', word)
+
+    def test_a_command_that_is_not_there_is_said_in_one_line(self):
+        (status, said), _, _ = self.entered(['no-such-command-here'], capture=True)
+        self.assertNotEqual(status, 0); self.assertEqual(len(said.strip().splitlines()), 1); self.assertIn('no-such-command-here', said)
 
     def test_in_needs_a_name_two_dashes_and_a_command_and_an_agent_that_exists(self):
         import io
