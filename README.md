@@ -1,15 +1,18 @@
-# nobby-agents-harness
+# Nobby
 
-A harness for running AI agents as ordinary Linux services.
+Nobby runs AI agents as ordinary Linux services: scheduled, confined, handed only the secrets
+they need, logged, and installed with apt.
+
+An agent is a daemon. Linux already has the means to schedule one, hand it only the secrets it
+needs, limit what it can see and use, collect its logs, and install and update it. Nobby uses
+those means and adds only what is specific to agents.
 
 It is a platform with two jobs: to contain agents, and to give them useful shared services.
 Containment is what an agent may see, reach and hold. Shared services are what every agent would
 otherwise build for itself, such as model calls, telemetry and alerts to the owner. An agent asks
 for a service and does not need to know how it is delivered.
 
-An agent is a daemon. Linux already has the means to schedule one, hand it only the secrets it
-needs, limit what it can see and use, collect its logs, and install and update it. This project
-uses those means and adds only what is specific to agents.
+The package is `nobby-agents-harness`, and its commands begin with `nobby-`.
 
 | Need | Provided by |
 |---|---|
