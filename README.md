@@ -60,10 +60,13 @@ What it does today:
 - `nobby-keys` holds a model service's key outside the agent, which gets a token of its own.
 - `nobby-hosts` limits the hosts an agent may reach, a list for each agent.
 
-An agent's unit is a plain systemd unit file, written by `nobby-agent` or by hand. Ubuntu comes
-first; nothing in the code is meant to be specific to it, and ports are welcome. What each part
+An agent's unit is a plain systemd unit file, written by `nobby-agent` or by hand. What each part
 is for and where it stands is in `docs/direction.md`; what the sandbox does and does not prevent
 is in `docs/threat-model.md`. Each design note says what has been tested, and on which machines.
+
+Ubuntu is the first target. Nothing in the code is meant to be specific to it, and ports to other
+Linux distributions are welcome. Nobby is a Linux-native harness: it is built on systemd and the
+Linux kernel, so it will probably never run on Windows or macOS.
 
 ## Layout
 
