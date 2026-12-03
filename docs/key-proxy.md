@@ -32,6 +32,7 @@ service's own address, under that address's path, with the service's key.
 | What is kept of a token | Its SHA-256. The token is shown once, or never when `give` hands it to the agent | The proxy's files give nobody a usable token |
 | What a token is good for | One agent and one model service | A token for one service cannot spend another's key |
 | A second `give` | Replaces the agent's older tokens for that service | Old tokens do not pile up |
+| An agent that is removed | `nobby-agent remove` takes its tokens away before it removes anything, and removes nothing when it cannot | The proxy knows an agent by its token alone, so a token left behind would be answered after the agent is gone |
 | A limit | A most number of requests a day for each agent, kept across a restart | A stolen or runaway token spends a bounded amount |
 | What counts | Every request sent on, counted before it is sent. One the service answers 404 or 405 is taken off again | An agent's client that tries addresses the service has not would use its day up. Requests the service refuses for another reason still count, so a faulty agent is stopped |
 | How a token begins | As keys of that kind begin, from a fixed list; nothing else of the key | Some agents go by how a key begins. Hermes Agent takes a bare `sk-ant-` key for a sign-in token |

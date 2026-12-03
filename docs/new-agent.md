@@ -87,7 +87,9 @@ It lists what it will take away and removes nothing without a yes. On a yes it s
 disables the timer, stops the agent, removes the unit, the timer, any drop-ins of the unit and
 the code, and tells systemd. The settings and the state stay unless `--purge` is given. A model
 service and a private item are never touched; it names the private items the unit held, so that
-they can be dealt with. `--yes` asks nothing, for a script. Any agent whose unit is in
+they can be dealt with. The tokens of the key proxy that the agent was given are taken away, with
+or without `--purge`, before anything is removed; when they cannot be, nothing is removed
+(`key-proxy.md`). `--yes` asks nothing, for a script. Any agent whose unit is in
 `/etc/systemd/system` can be removed this way, whoever made it.
 
 ## What it does not do

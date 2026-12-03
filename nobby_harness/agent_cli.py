@@ -76,6 +76,10 @@ neither the agent nor its timer runs: when one could not be stopped, remove says
 nothing, and ends with status 1.
 Its settings and its state are left unless --purge is given. A model service and a private item
 are never touched: it names the private items the unit held, so that they can be dealt with.
+The tokens of the key proxy that the agent was given (nobby-keys) are taken away, with or
+without --purge: a token is leave to ask a model service with a key the proxy holds, and it
+does not outlast the agent. They go once the agent is stopped and before anything is removed.
+When they cannot be taken away, remove says so, removes nothing, and ends with status 1.
 --yes asks nothing, for a script.
 
 Run them as root. Exit status: for new with a run, and for run and see, the agent's own; 1 when
@@ -732,6 +736,11 @@ def remove(name, purge, sure, out, stdin):
     for p, _ in going:
         if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove takes things out of {os.path.dirname(p)}. Run it as root.')
     stays = _stays(unit)
+    # Its tokens of the key proxy. The count is for the list a person reads; what is taken away
+    # is decided below, by the file as it then is.
+    from . import key_proxy
+    tokens = key_proxy.tokens_file()
+    has = sum(1 for agent in key_proxy.known(tokens).values() if agent == name)
     # The private items the unit held, read before the unit goes.
     held = []
     try:
@@ -740,6 +749,7 @@ def remove(name, purge, sure, out, stdin):
 
     say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
+    if has: say(f'  its {has} token{"" if has == 1 else "s"} of the key proxy    the proxy then refuses {"it" if has == 1 else "them"}')
     left = [(p, what) for p, what in kept if not purge and os.path.lexists(p)]
     if left:
         say('and leaves, unless --purge is given:')
@@ -760,6 +770,14 @@ def remove(name, purge, sure, out, stdin):
             say(); say(f'{what} could not be stopped: systemd ' + (f'says it is {runs}' if runs else 'did not say whether it runs') + '. Nothing was removed.')
             say(f'See: systemctl status {what}    then    sudo nobby-agent remove {name}')
             return 1
+    # Its tokens go before anything else does. The proxy knows an agent by its token and by
+    # nothing else, so a token left behind would still be answered once the agent is gone. When
+    # they cannot be taken away nothing is removed, and the command can be run again.
+    try: taken = key_proxy.revoke(tokens, name)
+    except (OSError, ValueError) as e:
+        say(); say(f'Its tokens of the key proxy could not be taken away: {tokens}: {getattr(e, "strerror", None) or "it does not read"}. Nothing was removed.')
+        say(f'The agent is stopped. Once that is put right:  sudo nobby-agent remove {name}')
+        return 1
     for p, _ in going:
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a link: the link goes and what it points at stays
@@ -768,6 +786,7 @@ def remove(name, purge, sure, out, stdin):
         from . import host_proxy, hosts_cli
         if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby-hosts open does
     say(f'Removed the agent "{name}".')
+    if taken: say(f'Its {taken} token{"" if taken == 1 else "s"} of the key proxy {"was" if taken == 1 else "were"} taken away. The proxy refuses {"it" if taken == 1 else "them"} from the next request.')
     if held: say(f'Its unit held these private items, which are left in {paths.etc("private")}: {", ".join(held)}.')
     return 0
 

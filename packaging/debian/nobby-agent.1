@@ -1,4 +1,4 @@
-.TH NOBBY-AGENT 1 "November 2026" "nobby-agents-harness" "User Commands"
+.TH NOBBY-AGENT 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
 nobby-agent \- make an agent that already runs or adopt one that exists, run it, see what it reaches, remove it
 .SH SYNOPSIS
@@ -179,7 +179,14 @@ unit, its timer, any drop-ins of the unit and its code. Its settings and its
 state are left unless
 .B \-\-purge
 is given. A model service and a private item are never touched; the private
-items the unit held are named.
+items the unit held are named. The tokens of the key proxy that the agent was
+given
+.RB ( nobby-keys (1))
+are taken away, with or without
+.BR \-\-purge ,
+once the agent is stopped and before anything is removed: the proxy refuses
+them from its next request. When they cannot be taken away, nothing is
+removed and the exit status is 1.
 .B \-\-yes
 asks nothing.
 .PP

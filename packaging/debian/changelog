@@ -1,3 +1,13 @@
+nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
+
+  * nobby-agent remove takes away the tokens of the key proxy that the agent
+    was given, with or without --purge, once the agent is stopped and before
+    anything is removed. When they cannot be taken away it says so, removes
+    nothing and ends with status 1. Before, the tokens were left, and the
+    proxy went on answering them after the agent was gone.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 14:50:33 -0500
+
 nobby-agents-harness (0.8.1-0ppa1) resolute; urgency=medium
 
   * An agent that manages itself works under the harness. Shown with OpenClaw

@@ -14,6 +14,7 @@ REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 TOP = tempfile.mkdtemp(prefix='nobby-agent-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 os.environ['NOBBY_AGENTS_STATE'] = os.path.join(TOP, 'state')
+os.environ['NOBBY_KEY_PROXY_STATE'] = os.path.join(TOP, 'key-proxy')      # never the tokens of the machine the tests run on
 for v in ('NOBBY_MODEL', 'CREDENTIALS_DIRECTORY', 'SUDO_UID', 'SUDO_GID'): os.environ.pop(v, None)
 sys.path.insert(0, REPO)
 from nobby_harness import agent_cli
@@ -292,6 +293,55 @@ class Remove(Base):
         self.assertIn('hosts', used, 'the code is no longer read as this test expects')
         self.assertEqual(used - agent_cli.RESERVED, set(), 'a folder of the harness\'s own that an agent could be named after')
         self.assertIn('harness', agent_cli.RESERVED)        # paths.harness_state(): the usage logs
+
+    def tokens(self, *agents):
+        """Give each agent named one token of the key proxy -> (the tokens file, the tokens)."""
+        from nobby_harness import key_proxy
+        self.assertTrue(key_proxy.STATE.startswith(TOP), 'the tests would write the tokens of this machine')
+        os.makedirs(key_proxy.STATE, exist_ok=True)
+        return key_proxy.tokens_file(), [key_proxy.issue(key_proxy.tokens_file(), a, service='hosted') for a in agents]
+
+    def test_its_tokens_of_the_key_proxy_are_taken_away_and_another_agents_token_stays_good(self):
+        from nobby_harness import key_proxy
+        path, (mine, second, other) = self.tokens('digest', 'digest', 'digest-two')
+        proxy = key_proxy.Proxy([], path)
+        self.assertEqual(proxy.agent({'x-api-key': mine})[0], 'digest')
+        status, out, _ = self.agent('remove', 'digest', '--yes')
+        self.assertEqual(status, 0)
+        self.assertIn('its 2 tokens of the key proxy', out.split('Removed the agent')[0])
+        self.assertIn('Its 2 tokens of the key proxy were taken away.', out)
+        for token in (mine, second):
+            with self.assertRaises(key_proxy.Refused) as refused: proxy.agent({'x-api-key': token})
+            self.assertEqual((refused.exception.status, refused.exception.kind), (401, 'unknown-token'))
+        self.assertEqual(proxy.agent({'x-api-key': other}), ('digest-two', 'hosted'))
+
+    def test_its_tokens_go_without_purge_too_and_stay_when_the_answer_is_not_yes(self):
+        from nobby_harness import key_proxy
+        path, _ = self.tokens('digest')
+        self.agent('remove', 'digest', typed='n\n')
+        self.assertEqual(list(key_proxy.known(path).values()), ['digest'])
+        self.agent('remove', 'digest', typed='y\n')
+        self.assertEqual(key_proxy.known(path), {}); self.assertEqual(self.there()[3:], [True, True])
+
+    def test_when_its_tokens_cannot_be_taken_away_nothing_is_removed(self):
+        from nobby_harness import key_proxy
+        os.makedirs(key_proxy.tokens_file())          # a tokens file that cannot be read or written, for root as well
+        status, out, _ = self.agent('remove', 'digest', '--purge', '--yes')
+        self.assertEqual((status, self.there()), (1, [True] * 5))
+        self.assertIn('Its tokens of the key proxy could not be taken away', out); self.assertIn('Nothing was removed.', out)
+        self.assertNotIn('Removed the agent', out)
+        os.rmdir(key_proxy.tokens_file())
+        self.assertEqual(self.agent('remove', 'digest', '--purge', '--yes')[0], 0)
+
+    def test_an_agent_with_no_token_and_a_machine_with_no_key_proxy_are_removed_as_before(self):
+        from nobby_harness import key_proxy
+        status, out, _ = self.agent('remove', 'digest', '--yes')                 # no key proxy: no state folder of it at all
+        self.assertEqual((status, os.path.exists(key_proxy.STATE)), (0, False)); self.assertNotIn('token', out)
+        self.agent('new', 'digest', '--no-run')
+        path, (other,) = self.tokens('digest-two')                               # a key proxy, and a token that is another agent's
+        before = self.lines(path)
+        status, out, _ = self.agent('remove', 'digest', '--yes')
+        self.assertEqual((status, self.lines(path)), (0, before)); self.assertNotIn('token', out)
 
     def test_an_agent_that_is_not_there_is_said_so_and_nothing_is_asked(self):
         status, out, err = self.agent('remove', 'nothing', typed='y\n')
