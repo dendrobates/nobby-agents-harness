@@ -51,7 +51,9 @@ the command that does.
 is the port it listens on, 9400 unless told.
 .BI \-\-cap " N"
 is the most requests each agent may make in a day; without it there is no limit. The count is
-kept in a file, so that starting the proxy again does not begin it again.
+kept in a file, so that starting the proxy again does not begin it again. A day is a day of
+UTC. A request the service answers 404 or 405, an address or a method it has not, is not
+counted.
 .TP
 .BI token " AGENT SERVICE"
 Makes a token for an agent and prints it once, with the address the agent's client is to be

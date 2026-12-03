@@ -22,7 +22,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     def answer(self):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
         Upstream.seen.append({'method': self.command, 'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'body': body})
-        self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
+        status = next((s for word, s in (('/nowhere', 404), ('/nomethod', 405), ('/bad', 400)) if word in self.path), 200)   # by the path asked for
+        self.send_response(status); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
         for piece in (b'one ', b'two ', b'three'):
             self.wfile.write(b'%x\r\n%s\r\n' % (len(piece), piece)); self.wfile.flush()
         self.wfile.write(b'0\r\n\r\n')
@@ -135,6 +136,19 @@ class Limits(Base):
         self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(3)], [200, 200, 429])
         self.assertEqual(len(Upstream.seen), 2)
         self.assertEqual(self.ask('/anthropic/v1/messages', {'x-api-key': other})[0], 200)
+
+    def test_a_request_the_service_has_no_address_or_method_for_does_not_count_and_any_other_does(self):
+        self.assertEqual([self.ask('/anthropic/v1/nowhere')[0] for _ in range(4)] + [self.ask('/anthropic/v1/nomethod')[0]], [404] * 4 + [405])
+        self.assertEqual(self.proxy._counts.get('bot'), 0, 'each was counted, sent on, and taken off again')
+        self.assertEqual([self.ask('/anthropic/v1/bad')[0], self.ask('/anthropic/v1/messages')[0], self.ask('/anthropic/v1/messages')[0]], [400, 200, 429], 'a request the service refused counts')
+        self.assertEqual(self.ask('/anthropic/v1/nowhere')[0], 429, 'past the limit nothing is sent on, whatever it asks for')
+        self.assertEqual(len(Upstream.seen), 7)
+
+    def test_a_request_taken_off_the_count_is_taken_off_the_day_it_was_counted_in(self):
+        self.proxy.count('bot'); day = self.proxy.count('bot')
+        self.proxy.uncount('bot', '2000-01-01'); self.assertEqual(self.proxy._counts['bot'], 2, 'another day: nothing is taken off')
+        self.proxy.uncount('bot', day); self.proxy.uncount('bot', day); self.proxy.uncount('bot', day)
+        self.assertEqual(self.proxy._counts['bot'], 0, 'never below none')
 
     def test_a_new_day_begins_the_count_again(self):
         now = [1_800_000_000.0]; self.proxy.clock = lambda: now[0]

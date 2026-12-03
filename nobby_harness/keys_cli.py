@@ -13,7 +13,8 @@ is pointed at the proxy and given a token in place of the key; the proxy puts th
 
 setup writes the proxy's settings, /etc/nobby-agents/key-proxy.conf, and the lines that hand it
 the keys of the services named, as private items of its unit. Each SERVICE is a model service
-there already is (nobby-model list). --cap is the most requests each agent may make in a day.
+there already is (nobby-model list). --cap is the most requests each agent may make in a day. A request the service answers 404 or
+405, an address or a method it has not, is not one of them.
 It starts and enables nothing, and says the command that does.
 
 token makes a token for an agent and prints it once, with the address the agent's client is to be

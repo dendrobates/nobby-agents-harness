@@ -14,6 +14,9 @@ What it does:
     another model service than the token was made for.
   - A request goes only to the address in the service's file, and only under that address's path.
   - Each agent may be given a most number of requests in a day; past it, requests are refused.
+    A request is counted before it is sent on. One the service answers 404 or 405, an address or
+    a method the service has not, is taken off the count again: an agent's client that tries
+    addresses to find out what a service offers does not use its day up that way.
   - One line is written for each request: the agent, the service, the path, the status, the sizes
     and the time. Never a key, a token, a header or any content.
   - A token is kept only as its SHA-256. The token itself is shown once, when it is made.
@@ -38,6 +41,7 @@ import hashlib, http.client, http.server, json, os, re, secrets, socketserver, s
 from . import config, model, paths
 
 MAX_BODY = 32 << 20          # the most bytes in one request
+NOT_COUNTED = (404, 405)     # what the service answers for an address or a method it has not
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 # Headers of the agent's request that are not sent on: the ones that name the agent's token, and
 # the ones that belong to its connection to the proxy.
@@ -196,21 +200,33 @@ class Proxy:
         return svc, url, rest + ('?' + parts.query if parts.query else '')
 
     def count(self, agent):
-        """One more request by this agent today. Refused past its limit."""
+        """One more request by this agent today -> the day. Refused past its limit."""
         day = time.strftime('%Y-%m-%d', time.gmtime(self.clock()))
         with self._lock:
             if self._counts.get('day') != day: self._counts = {'day': day}
             n = self._counts.get(agent, 0)
             if self.cap is not None and n >= self.cap: raise Refused(429, 'over-limit', 'this agent has made its most requests for today')
             self._counts[agent] = n + 1
-            if self.counts_file:
-                try:
-                    fd = os.open(self.counts_file + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                    with os.fdopen(fd, 'w') as f: json.dump(self._counts, f)
-                    os.replace(self.counts_file + '.new', self.counts_file); self._unsaved = False
-                except OSError as e:
-                    if not self._unsaved: self.log(f'agent=- unsaved={type(e).__name__}')   # once, not for each request
-                    self._unsaved = True
+            self._keep()
+        return day
+
+    def uncount(self, agent, day):
+        """Take one request of that day off the agent's count: the service had no such address."""
+        with self._lock:
+            if self._counts.get('day') == day and self._counts.get(agent, 0) > 0:
+                self._counts[agent] -= 1
+                self._keep()
+
+    def _keep(self):
+        """Write the counts to their file. Called with the lock held."""
+        if not self.counts_file: return
+        try:
+            fd = os.open(self.counts_file + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w') as f: json.dump(self._counts, f)
+            os.replace(self.counts_file + '.new', self.counts_file); self._unsaved = False
+        except OSError as e:
+            if not self._unsaved: self.log(f'agent=- unsaved={type(e).__name__}')   # once, not for each request
+            self._unsaved = True
 
     def headers(self, svc, sent):
         """The headers to send on: the agent's own, without its token, and the service's key."""
@@ -246,7 +262,7 @@ def _handler(proxy):
                 size = int(sent.get('content-length') or 0)
                 if size > MAX_BODY: raise Refused(413, 'too-large', 'the request is larger than the proxy takes')
                 body = self.rfile.read(size) if size else None
-                proxy.count(agent)
+                day = proxy.count(agent)
             except Refused as e: return self.refuse(e, agent)
             except ValueError: return self.refuse(Refused(400, 'bad-request', 'the request does not read'), agent)
             connect = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
@@ -254,6 +270,7 @@ def _handler(proxy):
             try:
                 up.request(self.command, rest, body, proxy.headers(svc, dict(self.headers.items())))
                 r = up.getresponse()
+                if r.status in NOT_COUNTED: proxy.uncount(agent, day)
                 self.send_response(r.status)
                 for k, v in r.getheaders():
                     if k.lower() not in NOT_RETURNED: self.send_header(k, v)

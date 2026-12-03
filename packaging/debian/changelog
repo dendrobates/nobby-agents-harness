@@ -70,6 +70,9 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
   * After an upgrade systemd reads the unit files again. Before, a unit
     started after an upgrade ran with the older unit's settings until
     systemctl daemon-reload was run by hand.
+  * A request the model service answers 404 or 405, an address or a method
+    it has not, does not count against an agent's requests for the day.
+    Hermes Agent's own probes used up a part of its day before.
   * A token is good for the one model service it was made for. Given a
     second time, an agent's older tokens for that service are taken away.
     nobby-keys list shows each agent's requests for each model service.

@@ -33,6 +33,7 @@ service's own address, under that address's path, with the service's key.
 | What a token is good for | One agent and one model service | A token for one service cannot spend another's key |
 | A second `give` | Replaces the agent's older tokens for that service | Old tokens do not pile up |
 | A limit | A most number of requests a day for each agent, kept across a restart | A stolen or runaway token spends a bounded amount |
+| What counts | Every request sent on, counted before it is sent. One the service answers 404 or 405 is taken off again | An agent's client that tries addresses the service has not would use its day up. Requests the service refuses for another reason still count, so a faulty agent is stopped |
 | How a token begins | As keys of that kind begin, from a fixed list; nothing else of the key | Some agents go by how a key begins. Hermes Agent takes a bare `sk-ant-` key for a sign-in token |
 | Agents the harness knows | One file each in `nobby_harness/agents`: the agent's own commands for its address and its key | A new agent is a new file |
 
@@ -55,6 +56,7 @@ time. Never a key, a token, a header or any content. `nobby-keys list` counts th
 - A key the agent held before it was given a token is still in the agent's files. It has to be
   changed where it was made.
 - The limit counts requests. It does not count tokens or money.
+- Requests to an address the service has not are not limited. Each still writes a line.
 
 ## Proven
 
@@ -78,7 +80,6 @@ count kept across a restart, and that no key or token is in any message.
 ## Not built
 
 - `--keys` is for an agent that stays up. An agent that runs and finishes is given a token by hand.
-- Hermes Agent's own probes, which the service answers 404, count against its limit.
 - Hermes Agent takes its token as an argument of its own command, where other programs of the
   same user could read it while the command runs.
 - A request that ends because the agent hung up is listed with the service's failures.
