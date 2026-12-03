@@ -15,7 +15,9 @@ setup writes the proxy's settings, /etc/nobby-agents/key-proxy.conf, and the lin
 the keys of the services named, as private items of its unit. Each SERVICE is a model service
 there already is (nobby-model list). --cap is the most requests each agent may make in a day. A request the service answers 404 or
 405, an address or a method it has not, is not one of them.
-It starts and enables nothing, and says the command that does.
+It starts and enables nothing, and says the command that does. Two more lines may be written in
+the settings by hand, and setup keeps them: requests, the most requests one agent may have under
+way at once (16), and connections, the most the proxy holds at once (256).
 
 token makes a token for an agent and prints it once, with the address the agent's client is to be
 given. Only the token's SHA-256 is kept. The token begins as keys of that kind are known to
@@ -92,8 +94,11 @@ def _write(path, text, mode):
 
 def setup(names, port, cap, out):
     services = [model.service(n) for n in names]         # each is checked; one that is not there is refused
-    lines = ['# Written by nobby-keys setup. The key proxy holds the keys of these model services.',
-             f'[{key_proxy.SETTINGS}]', f'port = {port}', f'services = {" ".join(names)}'] + ([f'cap = {cap}'] if cap else [])
+    try: given = key_proxy.settings()['given']          # lines a person added by hand are kept
+    except config.ConfigError: given = {}
+    lines = (['# Written by nobby-keys setup. The key proxy holds the keys of these model services.',
+              f'[{key_proxy.SETTINGS}]', f'port = {port}', f'services = {" ".join(names)}'] + ([f'cap = {cap}'] if cap else [])
+             + [f'{k} = {v}' for k, v in given.items()])
     _write(paths.etc(key_proxy.SETTINGS + '.conf'), '\n'.join(lines) + '\n', 0o644)
     items = sorted({s['key'] for s in services if s['key']})
     _write(dropin(), '# Written by nobby-keys setup: the keys the proxy holds, as private items of its unit.\n[Service]\n'

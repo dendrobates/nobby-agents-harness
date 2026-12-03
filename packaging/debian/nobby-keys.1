@@ -54,6 +54,14 @@ is the most requests each agent may make in a day; without it there is no limit.
 kept in a file, so that starting the proxy again does not begin it again. A day is a day of
 UTC. A request the service answers 404 or 405, an address or a method it has not, is not
 counted.
+Two more lines may be written in the settings by hand, and
+.B setup
+keeps them:
+.B requests
+is the most requests one agent may have under way at once, 16 unless set, and
+.B connections
+is the most connections the proxy holds at once, 256 unless set. One more of either is refused
+at once.
 .TP
 .BI token " AGENT SERVICE"
 Makes a token for an agent and prints it once, with the address the agent's client is to be

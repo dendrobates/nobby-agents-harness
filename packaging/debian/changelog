@@ -14,6 +14,20 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     was looked for along the agent's PATH, so an agent could have a program
     of its own run as root outside its sandbox. nobby-keys give and
     nobby-hosts limit --as run commands the same way.
+  * One agent can no longer take the key proxy from the others. An agent
+    may have 16 requests under way at once ([key-proxy] requests), with one
+    more refused and not counted; the proxy holds 256 connections at once
+    ([key-proxy] connections); a request that does not arrive within a
+    minute is dropped; and the body of a request is sent on as it arrives.
+    Before, each body was read whole, up to 32 MB, for any number of
+    requests at once, and a connection that sent nothing was held without
+    end. nobby-keys setup keeps the two new lines.
+  * The key proxy reads the tokens file once for whose a token is and what
+    it is good for. Read twice, a token made for one model service and
+    taken away between the two readings was good for every service for
+    that request.
+  * The line for a request whose agent goes away while its body is sent on
+    names the agent.
   * The way out ends a connection when its host is no longer let through.
     It asks about each open connection again every few seconds. Before, a
     connection made while an agent was watched went on after the watch had

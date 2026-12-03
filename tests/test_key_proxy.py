@@ -3,7 +3,7 @@
 """The key proxy (nobby_harness/key_proxy.py). The model service is a stand-in on this machine
 that records what it was sent; nothing here leaves the machine. So these prove what the proxy
 sends on and what it refuses, not that a real service accepts it."""
-import http.client, http.server, json, os, shutil, sys, tempfile, threading, unittest
+import hashlib, http.client, http.server, json, os, shutil, socket, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-key-proxy-test-')
 ETC = os.path.join(TOP, 'etc')
@@ -18,9 +18,11 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     """The stand-in model service: records each request, answers in three pieces."""
     protocol_version = 'HTTP/1.1'
     seen = []
+    go = threading.Event()            # a request for /slow is answered once this is set
     def log_message(self, *a): pass
     def answer(self):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if '/slow' in self.path: Upstream.seen.append({'path': self.path, 'waiting': True}); Upstream.go.wait(10)
         Upstream.seen.append({'method': self.command, 'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'body': body})
         status = next((s for word, s in (('/nowhere', 404), ('/nomethod', 405), ('/bad', 400)) if word in self.path), 200)   # by the path asked for
         self.send_response(status); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
@@ -156,6 +158,81 @@ class Limits(Base):
         now[0] += 86400
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
 
+class OneAgentAndTheOthers(Base):
+    """What one agent can take from the others is kept small."""
+    def another(self, **settings):
+        """A second server on the same rules, with other settings -> its port."""
+        connections = settings.pop('connections', key_proxy.CONNECTIONS)
+        for name, value in settings.items(): self.addCleanup(setattr, key_proxy, name, getattr(key_proxy, name)); setattr(key_proxy, name, value)
+        s = key_proxy.server(self.proxy, 0, connections)
+        self.addCleanup(s.server_close); threading.Thread(target=s.serve_forever, daemon=True).start(); self.addCleanup(s.shutdown)
+        return s.server_address[1]
+
+    def test_whose_a_token_is_and_what_it_is_good_for_come_from_one_reading_of_the_file(self):
+        # The file as it is when a token made for one service is taken away between two readings:
+        # the first reading has the token, any later one has not.
+        h, readings = key_proxy._hash(self.token), []
+        self.addCleanup(setattr, key_proxy, '_lines', key_proxy._lines)
+        key_proxy._lines = lambda path: (readings.append(1), [(h, 'bot', 'anthropic')] if len(readings) == 1 else [])[1]
+        self.proxy._seen = 'another file'
+        status, _ = self.ask('/openai/v1/chat/completions')
+        self.assertEqual(status, 403, 'read twice, the token was its agent\'s by the first reading and good for every service by the second')
+        self.assertEqual(Upstream.seen, []); self.assertEqual(len(readings), 1)
+
+    def test_an_agent_has_no_more_requests_under_way_than_it_may_and_another_agent_is_not_held_up(self):
+        self.proxy.requests = 1; Upstream.go.clear(); self.addCleanup(Upstream.go.set)
+        other = key_proxy.issue(self.tokens, 'other')
+        first = []
+        t = threading.Thread(target=lambda: first.append(self.ask('/anthropic/v1/slow'))); t.start()
+        for _ in range(100):
+            if Upstream.seen: break
+            time.sleep(0.05)
+        status, text = self.ask('/anthropic/v1/messages')
+        self.assertEqual(status, 429); self.assertIn(b'under way', text)
+        self.assertEqual(self.ask('/anthropic/v1/messages', {'x-api-key': other})[0], 200)
+        self.assertEqual(self.proxy._counts.get('bot'), 1, 'the one refused is not counted against its day')
+        Upstream.go.set(); t.join(10)
+        self.assertEqual(first[0][0], 200); self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
+        self.assertTrue(any(l.startswith('agent=bot refused=too-many-at-once ') for l in self.lines))
+
+    def test_the_proxy_holds_no_more_connections_than_it_may_and_says_so_in_a_line(self):
+        port = self.another(connections=2)
+        held = [socket.create_connection(('127.0.0.1', port), timeout=5) for _ in range(2)]
+        time.sleep(0.2)
+        one_more = socket.create_connection(('127.0.0.1', port), timeout=5)
+        self.assertTrue(one_more.recv(4096).startswith(b'HTTP/1.1 503')); one_more.close()
+        for _ in range(40):                    # the line is written after the answer is sent
+            if self.lines: break
+            time.sleep(0.05)
+        self.assertIn('agent=- refused=too-many-connections - / 503', self.lines); self.assertEqual(Upstream.seen, [])
+        for s in held: s.close()
+        for _ in range(40):
+            try:
+                c = http.client.HTTPConnection('127.0.0.1', port, timeout=5); c.request('POST', '/anthropic/v1/messages', b'{}', {'x-api-key': self.token})
+                status = c.getresponse().status; c.close()
+            except OSError: status = 0
+            if status == 200: break
+            time.sleep(0.05)
+        else: self.fail('a connection that ended did not make room for another')
+
+    def test_a_request_that_does_not_arrive_is_dropped(self):
+        port = self.another(WAIT=0.3)
+        s = socket.create_connection(('127.0.0.1', port), timeout=5); self.addCleanup(s.close)
+        s.sendall(b'POST /anthropic/v1/messages HTT')                 # and no more of it
+        self.assertEqual(s.recv(4096), b'')
+
+    def test_a_large_body_arrives_whole_and_is_never_held_whole(self):
+        body = os.urandom(5 << 20)
+        reads = []
+        real = key_proxy._Body.read
+        self.addCleanup(setattr, key_proxy._Body, 'read', real)
+        key_proxy._Body.read = lambda s, n=-1: (lambda d: (reads.append(len(d)), d)[1])(real(s, n))
+        self.assertEqual(self.ask('/anthropic/v1/messages', body=body)[0], 200)
+        self.assertEqual(hashlib.sha256(Upstream.seen[0]['body']).hexdigest(), hashlib.sha256(body).hexdigest())
+        self.assertEqual(Upstream.seen[0]['headers']['content-length'], str(5 << 20))
+        self.assertLessEqual(max(reads), 1 << 16, 'it was read in pieces'); self.assertEqual(sum(reads), 5 << 20)
+        self.assertTrue(any(f' in={5 << 20} ' in l for l in self.lines))
+
 class KeepsNoSecret(Base):
     def test_the_tokens_file_holds_no_token_only_its_sha256_and_only_its_owner_reads_it(self):
         with open(self.tokens) as f: text = f.read()
@@ -183,7 +260,8 @@ class KeepsNoSecret(Base):
         for _ in range(50):
             if self.lines: break
             time.sleep(0.1)
-        self.assertEqual(len(self.lines), 1); self.assertRegex(self.lines[0], r'^agent=- ended=\w+$')
+        self.assertEqual(len(self.lines), 1); self.assertRegex(self.lines[0], r'^agent=bot ended=\w+$')
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200, 'the request that broke off is not left under way')
 
     def test_it_listens_on_this_machines_own_address_only(self):
         self.assertEqual(self.server.server_address[0], '127.0.0.1')

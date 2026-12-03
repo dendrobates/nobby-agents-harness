@@ -46,7 +46,8 @@ class Setup(Base):
     def test_it_writes_the_settings_and_one_line_for_each_key_and_starts_nothing(self):
         status, out, err = self.keys('setup', 'anthropic', 'local', '--cap', '300')
         self.assertEqual((status, err), (0, ''))
-        self.assertEqual(key_proxy.settings(), {'port': 9400, 'services': ['anthropic', 'local'], 'cap': 300, 'source': os.path.join(ETC, 'key-proxy.conf')})
+        self.assertEqual(key_proxy.settings(), {'port': 9400, 'services': ['anthropic', 'local'], 'cap': 300, 'requests': 16, 'connections': 256,
+                                                'source': os.path.join(ETC, 'key-proxy.conf'), 'given': {}})
         d = self.read(keys_cli.dropin())
         self.assertIn(f'[Service]\nLoadCredential=model-anthropic:{ETC}/private/model-anthropic\n', d)
         self.assertEqual(d.count('LoadCredential='), 1, 'a service with no key gets no line')
@@ -54,6 +55,16 @@ class Setup(Base):
         self.assertIn('sudo systemctl enable --now nobby-key-proxy.service', out)
         self.assertIn('local has no key', out)
         for text in (out, d, self.read(os.path.join(ETC, 'key-proxy.conf'))): self.assertNotIn(REAL, text)
+
+    def test_lines_a_person_added_to_the_settings_by_hand_are_kept_when_it_is_set_up_again(self):
+        self.keys('setup', 'anthropic')
+        with open(os.path.join(ETC, 'key-proxy.conf'), 'a') as f: f.write('requests = 4\nconnections = 40\n')
+        self.assertEqual(self.keys('setup', 'anthropic', 'local', '--cap', '9')[0], 0)
+        s = key_proxy.settings()
+        self.assertEqual((s['services'], s['cap'], s['requests'], s['connections']), (['anthropic', 'local'], 9, 4, 40))
+        for wrong in ('requests = 0', 'connections = many'):
+            self.write(os.path.join(ETC, 'key-proxy.conf'), f'[key-proxy]\nport = 9400\nservices = anthropic\n{wrong}\n')
+            with self.assertRaises(key_proxy.config.ConfigError): key_proxy.settings()
 
     def test_one_that_is_running_is_said_to_need_starting_again(self):
         self.active = True

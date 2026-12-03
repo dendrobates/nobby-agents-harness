@@ -41,7 +41,21 @@ service's own address, under that address's path, with the service's key.
 
 A request with no token or a token it did not give; one for another model service than the token
 was made for; one for a service it does not serve; one past the agent's limit for the day; one
-larger than 32 MB. Nothing is sent on for any of these.
+larger than 32 MB; one more than the agent may have under way at once. Nothing is sent on for
+any of these.
+
+## What one agent can take from the others
+
+Every agent that holds a token asks through this one service, so it is kept from being used up.
+
+- An agent may have 16 requests under way at once (`requests` in `/etc/nobby-agents/key-proxy.conf`).
+  One more is refused at once and is not counted against its day.
+- The proxy holds 256 connections at once (`connections`). One more is refused at once.
+- A request that does not arrive within a minute is dropped.
+- The body of a request is sent on as it arrives and is never held whole.
+- Whose a token is and what it is good for are read from the tokens file in one reading.
+
+`nobby-keys setup` keeps `requests` and `connections` when they were written in by hand.
 
 ## What it writes
 
@@ -57,6 +71,8 @@ time. Never a key, a token, a header or any content. `nobby-keys list` counts th
   changed where it was made.
 - The limit counts requests. It does not count tokens or money.
 - Requests to an address the service has not are not limited. Each still writes a line.
+- A program on this machine holding connections it sends nothing on, up to the proxy's number of
+  them, a minute each. Who asks is known only by the token, which comes with the request.
 
 ## Proven
 
