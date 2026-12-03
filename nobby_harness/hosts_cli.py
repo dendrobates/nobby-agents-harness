@@ -22,9 +22,11 @@ limit says an agent is limited only when systemd confirms it. Before it writes a
 whether this machine enforces a unit's address rules, with a short transient unit that may reach
 no address: where that unit reaches one, no agent is limited here and nothing is written. After
 it writes, it asks systemd whether it read its units again, whether it holds the limit for the
-agent's unit, and whether an agent that runs began again. Where one of them is not so it says
-"is not limited yet" and why, and ends with status 1. A run of an agent that is under way is not
-ended: limit says that run is not limited.
+agent's unit, whether the unit may reach no more addresses than the limit gives it, and whether
+an agent that runs began again. Only an answer systemd gave counts: one it did not give is not
+read as "it does not run". Where one of them is not so it says "is not limited yet" and why,
+and ends with status 1. A run of an agent that is under way is not ended: limit says that run
+is not limited.
 
 The name service is shut for a limited agent: the way out looks names up. --resolver opens it
 (127.0.0.53 and 127.0.0.54), for an agent that looks a name up itself before it asks, as a
@@ -60,7 +62,7 @@ variables reaches no other machine at all.
 Run them as root; list may be run by anyone who may read the journal. Exit status: 1 when
 something could not be done, 2 when the command line is wrong.
 """
-import os, re, shlex, socket, subprocess, sys, time
+import ipaddress, os, re, shlex, socket, subprocess, sys, time
 from . import agents, config, host_proxy, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -74,6 +76,8 @@ RETRY = (6, 5)                         # an agent's own command: how often it is
                                        # The agent may have been started again a moment ago, and not be up yet.
 
 class Refused(Exception): pass
+class NotUp(Refused):
+    """The agent's own parts were told of the way out, and the agent did not come up again."""
 
 def _root(): return os.geteuid() == 0
 def _systemctl(*argv): return subprocess.run(['systemctl', *argv], capture_output=True, text=True)
@@ -144,35 +148,72 @@ def _again(agent):
     _systemctl('restart', f'agent-{agent}.service'); return True
 
 def _property(name, which):
-    """One property of a unit as systemd holds it now; '' when systemd does not say."""
+    """One property of a unit as systemd holds it now. None when systemd did not answer: an
+    answer that was not given is never read as one, such as "not running"."""
     r = _systemctl('show', name, '-p', which, '--value')
-    return (r.stdout or '').strip() if r.returncode == 0 else ''
+    return (r.stdout or '').strip() if r.returncode == 0 else None
+DOWN = ('inactive', 'failed')          # the states in which nothing of a unit runs
 def _loaded(agent):
     """Whether systemd holds the limit for the agent's unit. It is asked of systemd: the drop-in
     being written says only what systemd will hold once it has read its units again."""
-    deny = _property(f'agent-{agent}.service', 'IPAddressDeny').split()
+    deny = (_property(f'agent-{agent}.service', 'IPAddressDeny') or '').split()
     return '0.0.0.0/0' in deny and '::/0' in deny
+def _beyond(agent, address, resolver):
+    """The addresses systemd lets the agent's unit reach beyond those the limit gives it -> a
+    list, empty when there are none; None when systemd did not say. Another drop-in of the unit
+    can add to them, and the unit then reaches more than "this machine and its list"."""
+    given = {ipaddress.ip_network(a) for a in ('127.0.0.1', '::1', address) + (RESOLVER if resolver else ())}
+    held = _property(f'agent-{agent}.service', 'IPAddressAllow')
+    if held is None: return None
+    try: return sorted(str(n) for n in {ipaddress.ip_network(a, strict=False) for a in held.split()} - given)
+    except ValueError: return None
 
-TRY = ('import socket, sys\ns = socket.socket(); s.settimeout(3)\n'
-       'try: s.connect(("127.0.0.1", int(sys.argv[1]))); print("reached")\nexcept OSError: print("refused")\n')
+# One try for each address given as ADDRESS PORT, all at once, a line for each in the order given:
+# reached; no-answer or not-permitted, which are what a unit's address rule gives (the kernel drops
+# what the unit sends, or says it is not permitted); or failed with what went wrong.
+TRY = ('import errno, socket, sys, threading\n'
+       'said = {}\n'
+       'def one(i):\n'
+       '    s = socket.socket(socket.AF_INET6 if ":" in sys.argv[i] else socket.AF_INET); s.settimeout(2)\n'
+       '    try: s.connect((sys.argv[i], int(sys.argv[i + 1]))); said[i] = "reached"\n'
+       '    except socket.timeout: said[i] = "no-answer"\n'
+       '    except PermissionError: said[i] = "not-permitted"\n'
+       '    except OSError as e: said[i] = "failed " + str(errno.errorcode.get(e.errno, e.errno))\n'
+       'threads = [threading.Thread(target=one, args=(i,)) for i in range(1, len(sys.argv), 2)]\n'
+       'for t in threads: t.start()\n'
+       'for t in threads: t.join()\n'
+       'for i in sorted(said): print(said[i])\n')
 def _enforced():
     """Whether this machine enforces a unit's address rules -> True or False; None when it could
     not be tried. systemd accepts the rules on a machine whose kernel or control groups cannot
     enforce them, and runs the unit without them. So it is tried: a short transient unit that may
-    reach no address asks a listener of this machine, and is refused where the rules hold. The
-    same unit without the rule has to reach it, or nothing was shown."""
+    reach no address asks listeners of this machine, at 127.0.0.1 and, where the machine has it,
+    at ::1, and is kept from each where the rules hold. Kept from it means it got no answer, or
+    the kernel said it is not permitted; a try that fails in any other way shows nothing. The
+    same unit without the rule has to reach each listener a moment before, or nothing was shown."""
     def tried(*rules):
         argv = ['systemd-run', '--quiet', '--wait', '--pipe', '--collect']
         for r in rules: argv += ['-p', r]
-        try: return subprocess.run(argv + ['/usr/bin/python3', '-I', '-c', TRY, str(port)], capture_output=True, text=True, timeout=60).stdout.strip()
-        except (OSError, subprocess.SubprocessError): return ''
-    with socket.socket() as listener:
-        try: listener.bind(('127.0.0.1', 0)); listener.listen(8)
-        except OSError: return None
-        port = listener.getsockname()[1]
-        if tried() != 'reached': return None
+        try: r = subprocess.run(argv + ['/usr/bin/python3', '-I', '-c', TRY] + asked, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError): return None
+        return r.stdout.split('\n')[:-1] if r.returncode == 0 else None
+    listeners, asked = [], []
+    try:
+        for family, address in ((socket.AF_INET, '127.0.0.1'), (socket.AF_INET6, '::1')):
+            s = socket.socket(family)
+            try: s.bind((address, 0)); s.listen(8)
+            except OSError:
+                s.close()
+                if family == socket.AF_INET: return None
+                continue                                  # a machine without ::1: there is nothing of it to try
+            listeners.append(s); asked += [address, str(s.getsockname()[1])]
+        if tried() != ['reached'] * len(listeners): return None
         with_rule = tried('IPAddressDeny=any')
-    return True if with_rule == 'refused' else False if with_rule == 'reached' else None
+    finally:
+        for s in listeners: s.close()
+    if with_rule is None or len(with_rule) != len(listeners): return None
+    if all(w in ('no-answer', 'not-permitted') for w in with_rule): return True
+    return False if 'reached' in with_rule else None
 
 def _until(when): return time.strftime('%Y-%m-%d %H:%M', time.localtime(when))
 def _shown(names): return ', '.join(names) if names else 'none: it reaches no other machine'
@@ -214,8 +255,10 @@ def settle(agent, kind, out, command=None):
     s, recipe = _limited(agent), _recipe(kind)
     n = _own(agent, recipe, f'http://{s["address"]}:{host_proxy.settings()}', command)
     if n:
-        _systemctl('restart', f'agent-{agent}.service')
-        print(f'{recipe.SUMMARY}\'s own parts were told of the way out, with {n} of its own settings, and it was started again.', file=out)
+        service = f'agent-{agent}.service'
+        up = _systemctl('restart', service).returncode == 0 and _property(service, 'ActiveState') == 'active'
+        print(f'{recipe.SUMMARY}\'s own parts were told of the way out, with {n} of its own settings' + (', and it was started again.' if up else '.'), file=out)
+        if not up: raise NotUp(f'It was to be started again to read them, and is not up. See: systemctl status {service}')
     return n
 
 def limit(agent, words, resolver, out, kind=None, own=True):
@@ -240,18 +283,27 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     reloaded = _systemctl('daemon-reload').returncode == 0
     _systemctl('enable', '--now', UNIT)
     way, loaded = _active(UNIT), _loaded(agent)       # what systemd holds, whatever daemon-reload said: enabling a unit reads them again too
-    runs, began = _property(service, 'ActiveState'), _property(service, 'ExecMainStartTimestampMonotonic')
+    beyond = _beyond(agent, s['address'], resolver) if loaded else []
+    # Whether it runs, and which start of it this is: systemd gives every start an id of its own.
+    # Only an answer systemd gave counts. One it did not give is not "it does not run".
+    runs, start = _property(service, 'ActiveState'), _property(service, 'InvocationID')
     again = stopped = False
-    if loaded and runs in ('active', 'reloading'):
-        again = _systemctl('restart', service).returncode == 0 and _property(service, 'ExecMainStartTimestampMonotonic') != began
-        runs = _property(service, 'ActiveState')
-        stopped = not again and runs in ('inactive', 'failed')
-    unlimited = not again and runs in ('active', 'reloading', 'activating', 'deactivating')     # something of it runs as it ran before
-    if not loaded or unlimited:
+    if loaded and not beyond and beyond is not None and runs in ('active', 'reloading'):
+        _systemctl('restart', service)                 # what it says is not gone by: systemd is asked what came of it
+        runs, now = _property(service, 'ActiveState'), _property(service, 'InvocationID')
+        again = bool(start) and bool(now) and now != start              # another start of it: what ran before is gone
+        stopped = not again and runs in DOWN
+        again = again and runs == 'active'
+        stopped = stopped or (not again and bool(start) and bool(now) and now != start)      # started again, and not up now
+    unlimited = not again and not stopped and runs not in DOWN         # something of it may run as it ran before
+    if not loaded or beyond or beyond is None or unlimited:
         print(f'The agent "{agent}" is not limited yet.', file=out)
-        if not reloaded: print('  systemd could not read its units again (systemctl daemon-reload), so the limit written for its unit is not in force.', file=out)
+        if not loaded and not reloaded: print('  systemd could not read its units again (systemctl daemon-reload), so the limit written for its unit is not in force.', file=out)
         elif not loaded: print(f'  systemd does not hold the limit for its unit. See: systemctl show {service} -p IPAddressDeny', file=out)
+        elif beyond is None: print(f'  systemd did not say which addresses its unit may reach. See: systemctl show {service} -p IPAddressAllow', file=out)
+        elif beyond: print(f'  Its unit may reach more than the limit gives it: {", ".join(beyond)}. Another drop-in of its unit adds that. See: systemctl cat {service}', file=out)
         elif runs in ('activating', 'deactivating'): print(f'  A run of it is under way, and that run is not limited. The limit holds from its next start. To end the run now: sudo systemctl stop {service}', file=out)
+        elif runs is None or runs not in ('active', 'reloading'): print(f'  systemd did not say whether it runs, so it is not known that what runs is limited. See: systemctl status {service}', file=out)
         else: print(f'  It could not be started again, and what runs now is not limited. See: systemctl status {service}', file=out)
         print(f'  Its list and the drop-in of its unit are written. Once that is put right:  sudo nobby-hosts limit {agent}', file=out)
         return 1
@@ -267,6 +319,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     if own and recipe is not None and hasattr(recipe, 'network'):
         if again:
             try: settle(agent, kind, out)
+            except NotUp as e: failed = True; print(e, file=out)
             except Refused as e:
                 failed = True
                 print(f'{recipe.SUMMARY}\'s own parts were not told of the way out, and reach no other machine: {e}', file=out)

@@ -10,6 +10,7 @@ ETC = os.path.join(TOP, 'etc')
 os.environ['NOBBY_AGENTS_ETC'] = ETC
 sys.path.insert(0, REPO)
 from nobby_harness import host_proxy, hosts_cli, keys_cli
+ENFORCED = hosts_cli._enforced          # the real one; the tests of limit put a stand-in in its place
 
 NOW = 1_800_000_000
 
@@ -25,6 +26,7 @@ class Base(unittest.TestCase):
         # systemd as a stand-in. It holds a unit's limit once it has read its units again while the
         # drop-in was there; a unit that runs has a time it began, which a restart moves on.
         self.held, self.began, self.under_way = set(), {}, set()
+        self.says_nothing_of, self.also_allowed, self.down_after_restart = set(), '', None      # faults, each for one test
         self.way_starts = self.reload_works = self.restart_works = self.restart_moves_on = self.reads_drop_ins = True
         def systemctl(*argv):
             self.calls.append(argv)
@@ -35,11 +37,19 @@ class Base(unittest.TestCase):
             if argv[0] == 'restart':
                 if not self.restart_works: self.active.discard(argv[-1]); return Done(1)
                 if self.restart_moves_on: self.began[argv[-1]] = self.began.get(argv[-1], 0) + 1
+                if self.down_after_restart is not None:
+                    if self.down_after_restart == 0: self.active.discard(argv[-1])
+                    self.down_after_restart -= 1
             if argv[0] == 'show':
                 name, which = argv[1], argv[3]
-                if which == 'IPAddressDeny': return Done(0, '::/0 0.0.0.0/0\n' if name[len('agent-'):-len('.service')] in self.held else '\n')
+                agent = name[len('agent-'):-len('.service')]
+                if which in self.says_nothing_of: return Done(1)
+                if which == 'IPAddressDeny': return Done(0, '::/0 0.0.0.0/0\n' if agent in self.held else '\n')
+                if which == 'IPAddressAllow':
+                    line = next((l for l in self.read(hosts_cli.dropin(agent)).splitlines() if l.startswith('IPAddressAllow=')), '=') if agent in self.held else '='
+                    return Done(0, ' '.join(a + ('/128' if ':' in a else '/32') for a in line.split('=', 1)[1].split()) + self.also_allowed + '\n')
                 if which == 'ActiveState': return Done(0, 'activating\n' if name in self.under_way else 'active\n' if name in self.active else 'inactive\n')
-                if which == 'ExecMainStartTimestampMonotonic': return Done(0, f'{self.began.get(name, 0)}\n')
+                if which == 'InvocationID': return Done(0, f'start-{self.began.get(name, 0)}\n' if name in self.active or name in self.under_way else '\n')
             return Done(0 if argv[0] != 'is-active' or argv[-1] in self.active else 3)
         self.enforced = True
         saved = {n: getattr(hosts_cli, n) for n in ('_root', '_systemctl', '_journal', '_now', 'DROPINS', '_enforced')}
@@ -117,6 +127,49 @@ class Limit(Base):
         status, out, err = self.hosts('limit', 'bot')
         self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out)
         self.assertIn('It was stopped to be limited and did not start again', out)
+
+    def test_it_is_not_called_limited_when_its_unit_may_reach_more_than_the_limit_gives_it(self):
+        self.also_allowed = ' 10.0.0.0/8'             # as another drop-in of the unit adds
+        self.says_not_limited('Its unit may reach more than the limit gives it: 10.0.0.0/8', 'systemctl cat agent-bot.service')
+        self.also_allowed = ''; self.assertIn('is limited:', self.ok('limit', 'bot', '--resolver'))        # the name service's own addresses are the limit's
+
+    def test_an_answer_systemd_did_not_give_is_never_read_as_one(self):
+        self.active.add('agent-bot.service')
+        for which, said in (('ActiveState', 'systemd did not say whether it runs'), ('InvocationID', 'It could not be started again, and what runs now is not limited'),
+                            ('IPAddressAllow', 'systemd did not say which addresses its unit may reach'), ('IPAddressDeny', 'systemd does not hold the limit')):
+            self.says_nothing_of = {which}
+            self.says_not_limited(said)
+        self.says_nothing_of = set(); self.assertIn('is limited:', self.ok('limit', 'bot'))
+
+    def test_one_that_was_started_again_and_is_not_up_is_limited_and_said_to_be_down(self):
+        self.active.add('agent-bot.service'); self.down_after_restart = 0
+        status, out, err = self.hosts('limit', 'bot')
+        self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out); self.assertIn('did not start again', out)
+
+    def test_the_try_of_the_machine_takes_only_no_answer_or_not_permitted_at_every_address_as_kept_from_it(self):
+        import subprocess, types
+        runs = []
+        def answers(control, with_rule, code=0):
+            said = iter((control, with_rule))
+            def run(argv, **k):
+                runs.append(argv); return types.SimpleNamespace(stdout=next(said), returncode=code)
+            return run
+        self.addCleanup(setattr, hosts_cli.subprocess, 'run', subprocess.run)
+        n = None
+        def tried(control, with_rule, code=0):
+            hosts_cli.subprocess.run = answers(control, with_rule, code)
+            return ENFORCED()
+        first = tried('reached\nreached\n', 'no-answer\nnot-permitted\n')
+        n = (len(runs[0]) - runs[0].index(hosts_cli.TRY) - 1) // 2                 # the addresses this machine has: 127.0.0.1, and ::1 where there is one
+        every = lambda word: (word + '\n') * n
+        self.assertIs(first if n == 2 else tried(every('reached'), every('no-answer')), True)
+        self.assertIs(tried(every('reached'), every('not-permitted')), True)
+        self.assertIn('IPAddressDeny=any', runs[-1]); self.assertNotIn('IPAddressDeny=any', runs[-2])
+        self.assertIs(tried(every('reached'), every('reached')), False)
+        self.assertIs(tried(every('reached'), every('failed ECONNREFUSED')), None, 'a try that fails in another way shows nothing')
+        self.assertIs(tried(every('failed ENETUNREACH'), every('no-answer')), None, 'without the rule it has to reach it')
+        self.assertIs(tried(every('reached'), every('no-answer'), code=1), None)
+        if n == 2: self.assertIs(tried(every('reached'), 'no-answer\nreached\n'), False, 'kept from one address and not from the other')
 
     def test_a_machine_that_does_not_enforce_address_rules_limits_no_agent_and_nothing_is_written(self):
         for answer, said in ((False, 'does not enforce a unit\'s address rules'), (None, 'could not be tried')):

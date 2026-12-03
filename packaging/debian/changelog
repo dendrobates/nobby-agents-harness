@@ -46,7 +46,15 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     limited. It also tries, before it writes anything, whether this machine
     enforces a unit's address rules at all, and limits no agent where it
     does not. A run that is under way is said to be unlimited, not ended.
-    nobby-agent adopt limits through the same command.
+    nobby-agent adopt limits through the same command. It also asks which
+    addresses the unit may reach, and does not call an agent limited whose
+    unit may reach more than the limit gives it, as another drop-in can
+    add. An answer systemd did not give is not read as "it does not run",
+    and a start is told from the one before by the id systemd gives it.
+    The try of the machine asks at ::1 too, and takes the unit as kept from
+    an address only when it got no answer or was told it is not permitted.
+    When an agent's own parts were told of the way out and the agent did
+    not come up again, that is said.
   * nobby-approve and the approval service read a request file only when it
     is a request as the library writes one. An agent writes its own request
     files. Before, a file could show a person one summary and carry the hash

@@ -30,9 +30,14 @@ Two parts. The unit blocks every direct route; the way out decides which hosts g
 `nobby-hosts limit` says an agent is limited only when systemd confirms it. Before it writes
 anything it tries whether this machine enforces a unit's address rules, with a short transient
 unit that may reach no address; systemd accepts the rules on a machine that cannot enforce them.
-After it writes, it asks systemd whether it read its units again, whether it holds the limit for
-the agent's unit, and whether an agent that runs began again. Where one is not so, it says the
-agent is not limited yet, and why.
+After it writes, it asks systemd whether it holds the limit for the agent's unit, whether the
+unit may reach no more addresses than the limit gives it (another drop-in can add some), and
+whether an agent that runs began again, which it tells by the id systemd gives each start. Only
+an answer systemd gave counts: one it did not give is not read as "it does not run". Where one
+is not so, it says the agent is not limited yet, and why. The try of the machine asks at
+127.0.0.1 and, where the machine has it, at ::1. It takes the unit as kept from an address only
+when the unit got no answer or was told it is not permitted, having reached the same address a
+moment before without the rule.
 
 A connection is let through for as long as its host is. The way out asks about each open
 connection again every few seconds, by the agent's list and its watch as they are then, and ends

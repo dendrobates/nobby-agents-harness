@@ -557,6 +557,8 @@ def adopt(name, command, given, out, stdin):
             if own:
                 say()
                 try: hosts_cli.settle(name, kind, out, command=command)
+                except hosts_cli.NotUp as e:
+                    say(str(e)); return 1
                 except (hosts_cli.Refused, hosts_cli.config.ConfigError) as e:
                     say(f'It is adopted, runs and is limited. {recipe.SUMMARY}\'s own part was not told of the way out, and reaches no other machine: {e}')
                     say(f'To try again:  sudo nobby-hosts limit {name} --as {kind}')

@@ -22,7 +22,10 @@ ETC = os.environ['NOBBY_AGENTS_ETC']
 DASH_P = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], capture_output=True).returncode == 0 if os.path.exists('/usr/bin/python3') else False
 
 # What the stand-in systemctl answers when nobby-hosts asks whether a unit holds its limit and runs.
-SHOWS = 'case "$*" in show*IPAddressDeny*) echo "::/0 0.0.0.0/0";; show*ActiveState*) echo inactive;; show*Monotonic*) echo 0;; esac\n'
+def shows(asked):
+    """What it says of a unit: its limit as nobby-hosts wrote it, and active once it was asked to start it."""
+    return ('case "$*" in show*IPAddressDeny*) echo "::/0 0.0.0.0/0";; show*IPAddressAllow*) echo "127.0.0.1/32 ::1/128";; show*InvocationID*) echo;; '
+            f'show*ActiveState*) if grep -qE "^(re)?start $2\\$" "{asked}"; then echo active; else echo inactive; fi;; esac\n')
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -35,7 +38,7 @@ class Base(unittest.TestCase):
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS = self.units, self.code, os.path.join(REPO, 'starters')
         os.environ['PATH'] = self.bin + os.pathsep + self.was[3]
         self.asked, self.ran = os.path.join(TOP, 'asked'), os.path.join(TOP, 'ran')
-        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n' + SHOWS)
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n' + shows(self.asked))
         self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 0\n')
 
     def tearDown(self):

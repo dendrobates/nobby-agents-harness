@@ -59,8 +59,9 @@ again. The kind is kept with the list.
 It says the agent is limited only when systemd confirms it. Before it writes anything it tries
 whether this machine enforces a unit's address rules, with a short transient unit that may reach
 no address; where that unit reaches one, no agent is limited here. After it writes, it asks
-systemd whether it read its units again, whether it holds the limit for the agent's unit, and
-whether an agent that runs began again. Where one is not so, it says the agent is not limited
+systemd whether it holds the limit for the agent's unit, whether the unit may reach no more
+addresses than the limit gives it, and whether an agent that runs began again. An answer
+systemd did not give is not read as one. Where one is not so, it says the agent is not limited
 yet, and why, and ends with status 1. A run that is under way is not ended.
 .TP
 .B open
