@@ -95,10 +95,39 @@ By `tests/test_key_proxy.py` and `tests/test_keys_cli.py`, with stand-ins: every
 token taken away refused at the next request, a token for one service refused at another, the
 count kept across a restart, and that no key or token is in any message.
 
+On 2026-12-03, in the same virtual machine, from a built package of each change, with two
+stand-in agents that each held a token and a stand-in model service on the machine that could
+be made slow to answer. Each was shown to go wrong on the build before the change.
+
+- 12 requests at once from one agent, each with a body of 30 MiB, arrived whole, and the proxy
+  used 28 MiB. On the build before, the proxy was killed at its memory limit, no body arrived,
+  and the other agent had no model for about 20 seconds.
+- Of 20 requests at once from one agent to the slow service, 16 were under way and 4 were
+  refused with 429. The other agent was answered meanwhile.
+- Of 300 connections that sent nothing, 256 were held and the rest refused at once. One that
+  sent nothing was dropped after a minute. A request head sent a byte every five seconds was
+  ended after 70 seconds; on the build before, it was still held after 80.
+- A request sent in pieces was answered 400 and was not sent on. On the build before, it was
+  sent on without its body.
+- An agent named `day` was answered. On the build before, its connection was ended with no
+  answer.
+- When the model service's answer broke off after it had begun, one answer was begun on the
+  connection. On the build before, a second one, 502, was begun inside the first.
+- Of two requests on one connection, the first was answered and the connection closed.
+- Hermes Agent's five kinds of work, its model asked through the proxy at DeepSeek with one
+  request for each connection: 23 requests, each answered 200.
+
+By `tests/test_key_proxy.py`, with a stand-in for the tokens file changing between two readings:
+whose a token is and what it is good for come from one reading.
+
 ## Not proven
 
 - Any agent but the two named, and any provider but the two named.
 - A person typing `nobby-keys token` and giving an agent its token by hand.
+- OpenClaw with one request for each connection. Its work through the proxy was shown before
+  that change and not after.
+- The tokens file changing between two readings on a machine. The time between them is too
+  short to hit on purpose; the offline test stands in for it.
 
 ## Not built
 

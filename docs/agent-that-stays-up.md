@@ -194,3 +194,26 @@ with OpenClaw adopted again and its work done.
 
 Not shown for Hermes Agent: a messaging channel, an update by itself, and its check of
 itself without complaints (it misses a link in the home folder, which is empty for it).
+
+## `nobby-agent in` and `nobby-agent remove`, run as root (2026-12-03, before 0.8.1)
+
+In a virtual machine, from a built package of each change, each shown to go wrong on the build
+before it.
+
+- A stand-in agent that stays up wrote an `nsenter` of its own into its state folder and put
+  that folder first on its `PATH`. On the build before, `sudo nobby-agent in` ran the agent's
+  `nsenter` as root, outside the sandbox, and the command asked for never ran. On the build with
+  the change the agent's `nsenter` did not run, and the command ran as the agent's user with the
+  agent's environment. Run by the agent's user it worked too, and text handed to the command
+  arrived.
+- `nobby-agent in` worked on OpenClaw and on Hermes Agent while they ran, as root, and on Hermes
+  Agent as the user it runs as. `nobby-hosts limit --as openclaw`, which runs OpenClaw's own
+  commands the same way, set its two settings.
+- Entering the namespaces by open files, as root now does, was tried for the agent's user and
+  was not permitted. The agent's user enters by the number of the process, after the same checks.
+- `nobby-agent remove` removed nothing when systemd did not stop the agent, and said so. For an
+  agent that ignores the request to stop it waited the 90 seconds the unit gives and then removed
+  it. On the build before, it said "Removed" in both cases with the process still running. The
+  stop that fails was brought about by a program put first on root's PATH for that one command.
+
+Not proven: `nobby-keys give` after these changes. It runs commands through the same function.
