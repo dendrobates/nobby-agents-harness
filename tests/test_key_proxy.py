@@ -26,6 +26,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         Upstream.seen.append({'method': self.command, 'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'body': body})
         status = next((s for word, s in (('/nowhere', 404), ('/nomethod', 405), ('/bad', 400)) if word in self.path), 200)   # by the path asked for
         self.send_response(status); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
+        if '/breaks' in self.path: self.wfile.write(b'zz\r\n'); self.wfile.flush(); self.connection.shutdown(socket.SHUT_RDWR); return      # its answer begins, and what follows does not read
         for piece in (b'one ', b'two ', b'three'):
             self.wfile.write(b'%x\r\n%s\r\n' % (len(piece), piece)); self.wfile.flush()
         self.wfile.write(b'0\r\n\r\n')
@@ -221,6 +222,73 @@ class OneAgentAndTheOthers(Base):
         s.sendall(b'POST /anthropic/v1/messages HTT')                 # and no more of it
         self.assertEqual(s.recv(4096), b'')
 
+    def test_the_head_of_a_request_has_its_time_to_arrive_however_slowly_it_is_sent(self):
+        port = self.another(WAIT=0.6)
+        s = socket.create_connection(('127.0.0.1', port), timeout=5); self.addCleanup(s.close)
+        began, sent = time.monotonic(), 0
+        try:
+            for byte in b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + b'x' * 400:       # a byte at a time, never silent for long
+                s.sendall(bytes([byte])); sent += 1; time.sleep(0.02)
+        except OSError: pass
+        self.assertLess(time.monotonic() - began, 4, 'it was ended while it was still sending'); self.assertLess(sent, 400)
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
+
+    def test_a_connection_carries_one_request_and_is_closed_after_its_answer(self):
+        c = http.client.HTTPConnection('127.0.0.1', self.server.server_address[1], timeout=10)
+        c.request('POST', '/anthropic/v1/messages', b'{}', {'x-api-key': self.token}); r = c.getresponse()
+        self.assertEqual((r.status, r.getheader('Connection'), r.read()), (200, 'close', b'one two three'))
+        self.assertIsNone(c.sock, 'the client was told the connection is closed, and closed its end')
+        s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=10); self.addCleanup(s.close)
+        one = b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 2\r\n\r\n{}'
+        s.sendall(one + one)                                        # two requests on one connection
+        got = b''
+        try:
+            while True:
+                more = s.recv(4096)
+                if not more: break
+                got += more
+        except OSError: pass                                        # closed with the second request unread
+        time.sleep(0.3)
+        self.assertLessEqual(got.count(b'HTTP/1.1 200'), 1); self.assertEqual(len(Upstream.seen), 2, 'the first of the two was sent on, and the one before them')
+
+    def test_an_answer_that_has_begun_is_broken_off_and_not_begun_a_second_time(self):
+        s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=10); self.addCleanup(s.close)
+        s.sendall(b'POST /anthropic/v1/breaks HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 2\r\n\r\n{}')
+        got = b''
+        while True:
+            more = s.recv(4096)
+            if not more: break
+            got += more
+        self.assertTrue(got.startswith(b'HTTP/1.1 200 ')); self.assertEqual(got.count(b'HTTP/1.1 '), 1, 'one answer, broken off'); self.assertNotIn(b'502', got)
+        for _ in range(40):
+            if self.lines: break
+            time.sleep(0.05)
+        self.assertTrue(any(' failed:' in l for l in self.lines), self.lines)
+
+    def test_a_request_sent_in_pieces_or_with_two_lengths_is_refused_and_nothing_is_sent_on(self):
+        for head in ('Transfer-Encoding: chunked', 'Content-Length: 2\r\nContent-Length: 20', 'Content-Length: two', 'Content-Length: -2'):
+            s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=5)
+            s.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + f'\r\n{head}\r\n\r\n{{}}'.encode())
+            self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), head); s.close()
+        for _ in range(40):                    # a line is written after its answer is sent
+            if len(self.lines) >= 4: break
+            time.sleep(0.05)
+        self.assertEqual(Upstream.seen, []); self.assertEqual(self.proxy._counts, {}, 'none was counted')
+        self.assertTrue(all(l.startswith('agent=bot refused=framing ') for l in self.lines) and len(self.lines) == 4, self.lines)
+        self.assertEqual(self.ask('/anthropic/v1/messages', body=None, method='GET')[0], 200, 'a request with no body gives no length')
+
+    def test_a_connection_no_thread_could_be_started_for_gives_its_place_back(self):
+        import socketserver
+        port = self.another(connections=1)
+        real, failed = socketserver.ThreadingMixIn.process_request, []
+        def no_thread(server, request, client_address):
+            if isinstance(server, key_proxy._Server) and not failed: failed.append(1); raise RuntimeError("can't start new thread")
+            return real(server, request, client_address)
+        self.addCleanup(setattr, socketserver.ThreadingMixIn, 'process_request', real); socketserver.ThreadingMixIn.process_request = no_thread
+        s = socket.create_connection(('127.0.0.1', port), timeout=5); self.assertEqual(s.recv(64), b''); s.close()
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=5); c.request('POST', '/anthropic/v1/messages', b'{}', {'x-api-key': self.token})
+        self.assertEqual((failed, c.getresponse().status), ([1], 200)); c.close()
+
     def test_a_large_body_arrives_whole_and_is_never_held_whole(self):
         body = os.urandom(5 << 20)
         reads = []
@@ -283,10 +351,26 @@ class CountsOutlastARestart(Base):
     def test_a_proxy_started_again_goes_on_from_the_count_that_was_kept(self):
         self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(2)], [200, 200])
         with open(self.counts) as f: kept = json.load(f)
-        self.assertEqual(kept['bot'], 2); self.assertEqual(os.stat(self.counts).st_mode & 0o777, 0o600)
+        self.assertEqual(kept['counts'], {'bot': 2}); self.assertEqual(os.stat(self.counts).st_mode & 0o777, 0o600)
         with self.assertRaises(key_proxy.Refused) as c: self.again().count('bot')
         self.assertEqual(c.exception.status, 429)
         self.again().count('other')                                # another agent is not held by it
+
+    def test_a_file_left_in_the_form_before_is_read_and_goes_on(self):
+        import time as t
+        with open(self.counts, 'w') as f: json.dump({'day': t.strftime('%Y-%m-%d', t.gmtime()), 'bot': 2, 'other': 1}, f)
+        p = self.again()
+        with self.assertRaises(key_proxy.Refused): p.count('bot')
+        p.count('other')
+        with open(self.counts) as f: self.assertEqual(json.load(f)['counts'], {'bot': 2, 'other': 2})
+
+    def test_an_agent_named_day_is_counted_as_any_other(self):
+        token = key_proxy.issue(self.tokens, 'day')
+        self.assertEqual([self.ask('/anthropic/v1/messages', {'x-api-key': token})[0] for _ in range(3)], [200, 200, 429])
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200, 'another agent is not held by it')
+        with open(self.counts) as f: kept = json.load(f)
+        self.assertEqual(kept['counts'], {'day': 2, 'bot': 1}); self.assertRegex(kept['day'], r'^\d{4}-\d\d-\d\d$')
+        with self.assertRaises(key_proxy.Refused): self.again().count('day')
 
     def test_a_count_kept_on_another_day_does_not_hold(self):
         now = [1_800_000_000.0]; self.proxy.clock = lambda: now[0]

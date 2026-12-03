@@ -23,14 +23,20 @@ What it does:
   - What one agent can take from the others is kept small. An agent may have a most number of
     requests under way at once (16, or `requests` in the settings); one more is refused at once
     and is not counted. The proxy holds a most number of connections (256, or `connections`);
-    one more is refused at once. A request that does not arrive within a minute is dropped. The
-    body of a request is sent on as it arrives and is never held whole.
+    one more is refused at once. The head of a request, which carries the token, has a minute
+    to arrive from the moment the connection is made, however it is sent: a connection whose
+    head has not arrived by then is ended. A connection carries one request and is closed
+    after its answer. The body of a request is sent on as it arrives and is never held whole;
+    an agent that sends its body a little at a time holds one of its own requests and no
+    other agent's.
+  - A request says its length once, with Content-Length. One sent in pieces
+    (Transfer-Encoding), or with two lengths, is refused.
 
 What it does not prevent: the agent spending the key through the proxy, up to its limit; a program
 that runs as the same user as the agent reading the agent's token; and an agent going round the
 proxy to any host, which it can do until its network is limited. Nor a program on this machine
-holding connections it sends nothing on, up to the proxy's number of them, a minute each: who
-asks is known only by the token, which comes with the request. The count of a day's requests
+holding connections whose request it does not send, up to the proxy's number of them, a minute
+each, and making them again: who asks is known only by the token, which comes with the request. The count of a day's requests
 is kept in the file "counts" in the proxy's state folder, so that starting the proxy again does
 not begin it again; where that file cannot be written the count is kept in memory only, and a
 line says so.
@@ -44,7 +50,7 @@ it as private items of its unit. nobby-keys (keys_cli.py) is the command for a p
     python3 -m nobby_harness.key_proxy issue --tokens FILE AGENT [PREFIX]
     python3 -m nobby_harness.key_proxy revoke --tokens FILE AGENT
 """
-import hashlib, http.client, http.server, json, os, re, secrets, socketserver, sys, threading, time, urllib.parse
+import hashlib, http.client, http.server, json, os, re, secrets, socket, socketserver, sys, threading, time, urllib.parse
 from . import config, model, paths
 
 MAX_BODY = 32 << 20          # the most bytes in one request
@@ -174,17 +180,23 @@ class Proxy:
             self.services[name], self.keys[name] = svc, model.key(svc)
         self.tokens_file, self.cap, self.clock = tokens_file, cap, clock
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
-        self._tokens, self._seen, self._counts, self._lock = {}, None, {}, threading.Lock()
+        self._tokens, self._seen, self._lock = {}, None, threading.Lock()
         self.requests, self._under_way = requests, {}
+        # The day and each agent's count for it. They are kept apart: "day" is a name an agent can have.
+        self._day, self._counts = None, {}
         # The day's counts as they were left, so that starting again does not begin them again. A
         # file that does not read counts as none, and the day in it decides whether it still holds.
+        # Its form is {"day": DAY, "counts": {AGENT: N}}. The form before had the agents beside
+        # "day" in one table; a file left in that form is read too.
         self.counts_file, self._unsaved = counts_file, False
         if counts_file:
             try:
                 with open(counts_file) as f: kept = json.load(f)
-                if isinstance(kept, dict) and isinstance(kept.get('day'), str) and all(isinstance(v, int) and v >= 0 for k, v in kept.items() if k != 'day'):
-                    self._counts = kept
-            except (OSError, ValueError): pass
+                if isinstance(kept, dict) and isinstance(kept.get('day'), str):
+                    counts = kept['counts'] if isinstance(kept.get('counts'), dict) else {k: v for k, v in kept.items() if k != 'day'}
+                    if all(isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0 for k, v in counts.items()):
+                        self._day, self._counts = kept['day'], dict(counts)
+            except (OSError, ValueError, RecursionError): pass
 
     def agent(self, headers):
         """The agent a request's token was given to, and the model service the token is good for
@@ -235,7 +247,7 @@ class Proxy:
         """One more request by this agent today -> the day. Refused past its limit."""
         day = time.strftime('%Y-%m-%d', time.gmtime(self.clock()))
         with self._lock:
-            if self._counts.get('day') != day: self._counts = {'day': day}
+            if self._day != day: self._day, self._counts = day, {}
             n = self._counts.get(agent, 0)
             if self.cap is not None and n >= self.cap: raise Refused(429, 'over-limit', 'this agent has made its most requests for today')
             self._counts[agent] = n + 1
@@ -245,7 +257,7 @@ class Proxy:
     def uncount(self, agent, day):
         """Take one request of that day off the agent's count: the service had no such address."""
         with self._lock:
-            if self._counts.get('day') == day and self._counts.get(agent, 0) > 0:
+            if self._day == day and self._counts.get(agent, 0) > 0:
                 self._counts[agent] -= 1
                 self._keep()
 
@@ -254,7 +266,7 @@ class Proxy:
         if not self.counts_file: return
         try:
             fd = os.open(self.counts_file + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, 'w') as f: json.dump(self._counts, f)
+            with os.fdopen(fd, 'w') as f: json.dump({'day': self._day, 'counts': self._counts}, f)
             os.replace(self.counts_file + '.new', self.counts_file); self._unsaved = False
         except OSError as e:
             if not self._unsaved: self.log(f'agent=- unsaved={type(e).__name__}')   # once, not for each request
@@ -285,9 +297,16 @@ class _Body:
 def _handler(proxy):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
-        timeout = WAIT                 # a request that does not arrive in this time is dropped
+        timeout = WAIT                 # the longest one read or one write may take
         def log_message(self, *a): pass
         def log_error(self, *a): pass  # one that did not arrive: nothing of it is written
+
+        def handle_one_request(self):
+            # The head of the request has until then to arrive, however slowly it is sent: the
+            # time above is for one read, and a head sent a byte at a time would never run it out.
+            self.server.expect(self.connection)
+            try: super().handle_one_request()
+            finally: self.server.arrived(self.connection)
 
         def refuse(self, e, agent='-'):
             body = json.dumps({'type': 'error', 'error': {'type': 'nobby_key_proxy', 'message': f'nobby key proxy: {e.why}'}}).encode()
@@ -297,14 +316,19 @@ def _handler(proxy):
             proxy.log(f'agent={agent} refused={e.kind} {self.command} {urllib.parse.urlsplit(self.path).path} {e.status}')
 
         def forward(self):
+            self.server.arrived(self.connection)          # its head is here
+            self.close_connection = True                  # one request for each connection
             started, agent = time.monotonic(), '-'
             try:
                 sent = {k.lower(): v for k, v in self.headers.items()}
                 agent, only = proxy.agent(sent)
                 svc, url, rest = proxy.route(self.path)
                 if only is not None and only != svc['name']: raise Refused(403, 'other-service', 'this key was given for another model service')
-                size = int(sent.get('content-length') or 0)
-                if size < 0: raise ValueError
+                # How long the request is has to be said once and plainly: that many bytes are sent on.
+                lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
+                if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
+                    raise Refused(400, 'framing', 'the proxy takes a request whose length is given once, with Content-Length')
+                size = int(next(iter(lengths), 0))
                 if size > MAX_BODY: raise Refused(413, 'too-large', 'the request is larger than the proxy takes')
                 proxy.enter(agent)
             except Refused as e: return self.refuse(e, agent)
@@ -316,7 +340,7 @@ def _handler(proxy):
             try: day = proxy.count(agent)
             except Refused as e: return self.refuse(e, agent)
             connect = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
-            up, out = connect(url.netloc, timeout=600), 0
+            up, out, begun = connect(url.netloc, timeout=600), 0, False
             try:
                 headers = proxy.headers(svc, dict(self.headers.items()))
                 if size: headers['Content-Length'] = str(size)
@@ -326,7 +350,7 @@ def _handler(proxy):
                 self.send_response(r.status)
                 for k, v in r.getheaders():
                     if k.lower() not in NOT_RETURNED: self.send_header(k, v)
-                self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
+                self.send_header('Transfer-Encoding', 'chunked'); self.send_header('Connection', 'close'); self.end_headers(); begun = True
                 while True:
                     chunk = r.read1(65536)
                     if not chunk: break
@@ -334,7 +358,7 @@ def _handler(proxy):
                 self.wfile.write(b'0\r\n\r\n'); self.wfile.flush(); status = r.status
             except (OSError, http.client.HTTPException) as e:
                 status = f'failed:{type(e).__name__}'; self.close_connection = True
-                if not out:
+                if not begun:            # an answer that has begun is broken off, not begun a second time
                     try: self.refuse(Refused(502, 'no-answer', 'the model service did not answer'), agent)
                     except OSError: proxy.log(f'agent={agent} ended={type(e).__name__}')      # the agent is gone too: one line all the same
                     return
@@ -361,15 +385,37 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             if self.note and time.monotonic() - self._told >= 10:
                 self._told = time.monotonic(); self.note('agent=- refused=too-many-connections - / 503')
             return
-        super().process_request(request, client_address)
+        try: super().process_request(request, client_address)
+        except BaseException:                 # no thread could be started for it: its place is given back
+            if self.slots is not None: self.slots.release()
+            raise
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request, client_address)
         finally:
             if self.slots is not None: self.slots.release()
 
+    # Connections whose request head has not arrived, each with the time it has until. Who asks is
+    # not known before the head is here, so this is all that keeps one program from holding the
+    # proxy's connections for as long as it likes.
+    def expect(self, connection):
+        with self._heads: self._until[connection] = time.monotonic() + WAIT
+    def arrived(self, connection):
+        with self._heads: self._until.pop(connection, None)
+    def _late(self):
+        while not self._shut.wait(min(1.0, WAIT / 4)):
+            with self._heads: late = [c for c, until in self._until.items() if until <= time.monotonic()]
+            for c in late:
+                self.arrived(c)
+                try: c.shutdown(socket.SHUT_RDWR)        # its thread, reading, sees the end and gives its place back
+                except OSError: pass
+    def server_close(self):
+        self._shut.set(); super().server_close()
+
 def server(proxy, port, connections=CONNECTIONS):
     """The proxy's server, on this machine's own address only. serve_forever() runs it."""
     s = _Server(('127.0.0.1', port), _handler(proxy)); s.note, s.slots = proxy.log, threading.BoundedSemaphore(connections)
+    s._heads, s._until, s._shut = threading.Lock(), {}, threading.Event()
+    threading.Thread(target=s._late, daemon=True).start()
     return s
 
 def main(argv):

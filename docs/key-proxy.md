@@ -51,8 +51,14 @@ Every agent that holds a token asks through this one service, so it is kept from
 - An agent may have 16 requests under way at once (`requests` in `/etc/nobby-agents/key-proxy.conf`).
   One more is refused at once and is not counted against its day.
 - The proxy holds 256 connections at once (`connections`). One more is refused at once.
-- A request that does not arrive within a minute is dropped.
-- The body of a request is sent on as it arrives and is never held whole.
+- The head of a request, which carries the token, has a minute to arrive from the moment the
+  connection is made, however it is sent. A connection whose head has not arrived by then is
+  ended. Before the head is here the proxy does not know which agent asks.
+- A connection carries one request and is closed after its answer.
+- The body of a request is sent on as it arrives and is never held whole. An agent that sends
+  its body a little at a time holds one of its own requests and no other agent's.
+- A request gives its length once, with Content-Length. One sent in pieces (Transfer-Encoding),
+  or with two lengths, is refused.
 - Whose a token is and what it is good for are read from the tokens file in one reading.
 
 `nobby-keys setup` keeps `requests` and `connections` when they were written in by hand.
@@ -71,8 +77,9 @@ time. Never a key, a token, a header or any content. `nobby-keys list` counts th
   changed where it was made.
 - The limit counts requests. It does not count tokens or money.
 - Requests to an address the service has not are not limited. Each still writes a line.
-- A program on this machine holding connections it sends nothing on, up to the proxy's number of
-  them, a minute each. Who asks is known only by the token, which comes with the request.
+- A program on this machine holding connections whose request it does not send, up to the
+  proxy's number of them, a minute each, and making them again. Who asks is known only by the
+  token, which comes with the request.
 
 ## Proven
 

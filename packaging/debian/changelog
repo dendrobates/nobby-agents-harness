@@ -21,7 +21,20 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     minute is dropped; and the body of a request is sent on as it arrives.
     Before, each body was read whole, up to 32 MB, for any number of
     requests at once, and a connection that sent nothing was held without
-    end. nobby-keys setup keeps the two new lines.
+    end. nobby-keys setup keeps the two new lines. The head of a request
+    has a minute to arrive from the moment the connection is made, however
+    slowly it is sent; a connection carries one request and is closed after
+    its answer; and a connection that no thread could be started for gives
+    its place back.
+  * The key proxy refuses a request sent in pieces (Transfer-Encoding) or
+    with two lengths. Before, one sent in pieces was sent on without its
+    body.
+  * An agent can be named "day". The key proxy kept the day beside the
+    agents' counts in one table, so that agent's requests failed. The
+    counts file has a new form; one left in the form before is read.
+  * When a model service's answer breaks off after it has begun, the key
+    proxy ends the connection. Before, it could begin a second answer
+    inside the first.
   * The key proxy reads the tokens file once for whose a token is and what
     it is good for. Read twice, a token made for one model service and
     taken away between the two readings was good for every service for
