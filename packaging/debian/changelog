@@ -38,7 +38,18 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     does not arrive within half a minute is dropped; and the body of a
     plain request is passed on in pieces. Before, the body was read whole
     at whatever length the request declared, and a connection that sent
-    nothing was held without end.
+    nothing was held without end. All agents together hold 1024 connections
+    at once ([host-proxy] total), and never more than the open files the
+    service may have allow; its unit now gives it 4096. Before, about 500
+    connections used up its open files, and it then turned every agent
+    away. A connection that no thread could be started for gives back what
+    it held.
+  * The way out asks whether the host is still let through while it passes
+    on the body of a plain request, too. Before, a body under way went on
+    after its host was taken off the list or the watch had ended.
+  * The way out refuses a plain request sent in pieces (Transfer-Encoding)
+    or with two lengths. Before, it passed on the head of one sent in
+    pieces and could lose the first part of its body.
   * nobby-hosts limit says an agent is limited only when systemd confirms
     it: that it read its units again, that it holds the limit for the
     agent's unit, and that an agent that runs began again. Before, none of

@@ -31,21 +31,29 @@ watched or refused and why. Never a path, a header or any content.
 A connection is let through for as long as its host is: every few seconds an open connection is
 asked about again, by the agent's list and its watch as they are then, and is ended when the
 host is no longer let through. So a host taken off the list, and a watch that has ended, end the
-connections made under them; nothing is looked up for that.
+connections made under them; nothing is looked up for that. That holds while the body of a plain
+request is passed on, too. The connection is ended within a few seconds; where a write to a side
+that does not take it is held up, or the agent sends its body a little at a time, within about
+half a minute, which is as long as one read or one write may take.
 
 What one agent can take from the others is kept small. Each agent has its own listener and may
 hold a most number of connections at once (128, or `connections` in the settings); one more is
-refused at once. A request that does not arrive within half a minute is dropped. The body of a
-plain request is passed on in pieces as it arrives and is never held whole.
+refused at once. All agents together may hold 1024 (`total`), and no more than the open files
+the service may have allow, two for each connection; so it takes several agents at their most
+to fill it, never one. A connection that is silent for half a minute while its request arrives
+is dropped; an agent that sends its request a little at a time holds one of its own connections
+and no other agent's. The body of a plain request is passed on in pieces as it arrives and is
+never held whole. A plain request says its length once, with Content-Length: one sent in
+pieces (Transfer-Encoding), or with two lengths, is refused.
 
 What it does not prevent: a program that is not an agent under the harness asking at any of the
 addresses; an agent sending what it holds to a host on its own list; and, where the owner opened
 the name service for an agent, that agent sending a little out in the names it looks up.
 
-run() is the service, nobby-host-proxy.service: it reads [host-proxy] port and connections in
-/etc/nobby-agents/host-proxy.conf. nobby-hosts (hosts_cli.py) is the command for a person.
+run() is the service, nobby-host-proxy.service: it reads [host-proxy] port, connections and total
+in /etc/nobby-agents/host-proxy.conf. nobby-hosts (hosts_cli.py) is the command for a person.
 """
-import http.server, ipaddress, os, re, select, socket, socketserver, sys, threading, time, urllib.parse
+import http.server, ipaddress, os, re, resource, select, socket, socketserver, sys, threading, time, urllib.parse
 from . import config, paths
 
 PORT = 9401
@@ -58,6 +66,7 @@ MOST = 300                     # seconds a connection may be silent
 AGAIN = 5                      # seconds between asking whether an open connection's host is still let through
 WAIT = 30                      # seconds a request may take to arrive, and a write to be taken
 CONNECTIONS = 128              # the connections one agent may hold at once, unless the settings say
+TOTAL = 1024                   # the connections all agents together may hold, unless the settings say
 PIECE = 65536                  # the bytes held of a request's body at a time
 
 class Refused(Exception):
@@ -131,8 +140,12 @@ def _outside(address):
 
 class Out:
     """The rules and the listeners. port: the port at each agent's address (0: any, for a test)."""
-    def __init__(self, port=PORT, log=None, clock=time.time, resolve=None, connect=None, outside=None, connections=CONNECTIONS):
+    def __init__(self, port=PORT, log=None, clock=time.time, resolve=None, connect=None, outside=None, connections=CONNECTIONS, total=TOTAL):
         self.port, self.clock, self.connections = port, clock, connections
+        # A connection takes two open files, its own and the one to the host. No more are let in
+        # than the files the service may have open allow, with room left for the listeners.
+        self.total = max(1, min(total, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 320) // 2))
+        self.room = threading.BoundedSemaphore(self.total)
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self.resolve = resolve or (lambda host, port: [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)])
         self.connect = connect or (lambda address, port: socket.create_connection((address, port), timeout=30))
@@ -197,7 +210,7 @@ class Out:
                 if self._said.get(agent) != address: self.log(f'agent={agent} unheard={type(e).__name__}')
                 self._said[agent] = address; continue
             self._said.pop(agent, None); server.note, server.agent = self.log, agent
-            server.slots = threading.BoundedSemaphore(self.connections)
+            server.slots, server.room = threading.BoundedSemaphore(self.connections), self.room
             self.listeners[agent] = server
             threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -213,9 +226,11 @@ def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic):
     again, silent = AGAIN if again is None else again, MOST if silent is None else silent
     spoke = asked = now()
     try:
+        # poll, not select: select takes no file whose number is 1024 or more.
+        by, waits = {a.fileno(): a, b.fileno(): b}, select.poll()
+        for s in (a, b): waits.register(s, select.POLLIN)
         while True:
-            ready, _, bad = select.select([a, b], [], [a, b], again)
-            if bad: break
+            ready = waits.poll(again * 1000)
             if still is not None and now() - asked >= again:
                 asked = now()
                 if not still(): return counts[a], counts[b], 'no-longer-let-through'
@@ -223,11 +238,12 @@ def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic):
                 if now() - spoke >= silent: return counts[a], counts[b], 'silent'
                 continue
             spoke = now()
-            for s in ready:
-                data = s.recv(65536)
+            for number, what in ready:
+                if what & select.POLLNVAL: return counts[a], counts[b], None
+                s = by[number]; data = s.recv(65536)
                 if not data: return counts[a], counts[b], None
                 (b if s is a else a).sendall(data); counts[s] += len(data)
-    except OSError: pass
+    except (OSError, ValueError): pass
     return counts[a], counts[b], None
 
 def _handler(out, agent):
@@ -239,12 +255,13 @@ def _handler(out, agent):
 
         def carry(self, verdict, up, where, host, port):
             """Pass bytes both ways for as long as the host is let through, and write the line."""
-            sent, back, why = _relay(self.connection, up, lambda: out.still(agent, host, port)); up.close()
+            try: sent, back, why = _relay(self.connection, up, lambda: out.still(agent, host, port))
+            finally: up.close()
             out.log(f'agent={agent} host={where} {verdict} in={sent} out={back}' + (f' ended={why}' if why else ''))
 
-        def refuse(self, why, where):
-            body = f'nobby: the agent "{agent}" may not reach this host ({why}). Its list: nobby-hosts list {agent}\n'.encode()
-            self.send_response(403); self.send_header('Content-Type', 'text/plain'); self.send_header('Content-Length', str(len(body)))
+        def refuse(self, why, where, status=403, text=None):
+            body = (text or f'nobby: the agent "{agent}" may not reach this host ({why}). Its list: nobby-hosts list {agent}\n').encode()
+            self.send_response(status); self.send_header('Content-Type', 'text/plain'); self.send_header('Content-Length', str(len(body)))
             self.send_header('Connection', 'close'); self.end_headers(); self.wfile.write(body); self.close_connection = True
             out.log(f'agent={agent} host={where} refused={why}')
 
@@ -268,22 +285,34 @@ def _handler(out, agent):
         def plain(self):
             url = urllib.parse.urlsplit(self.path)
             if url.scheme != 'http' or not url.hostname: return self.refuse('not-a-host', '-')
-            got = self.reach(url.hostname, url.port or 80)
+            # How long the request is has to be said once and plainly: the proxy passes on that many
+            # bytes and no more. One sent in pieces, or with two lengths, is refused, not guessed at.
+            lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
+            if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
+                return self.refuse('framing', f'{url.hostname.lower()}:{url.port or 80}', 400,
+                                   'nobby: the way out takes a plain request whose length is given once, with Content-Length\n')
+            host, port = url.hostname, url.port or 80
+            got = self.reach(host, port)
             if not got: return
             verdict, up, where = got
             self.close_connection = True
+            size, sent, why, asked = int(next(iter(lengths), 0)), 0, None, time.monotonic()
             try:
-                size = int(self.headers.get('Content-Length') or 0)
                 head = [f'{self.command} {url.path or "/"}{"?" + url.query if url.query else ""} HTTP/1.1']
                 head += [f'{k}: {v}' for k, v in self.headers.items() if k.lower() not in ('proxy-connection', 'proxy-authorization', 'connection', 'keep-alive')]
                 up.sendall(('\r\n'.join(head + ['Connection: close', '', ''])).encode('latin-1'))
-                while size > 0:              # the body in pieces as it arrives, never whole
-                    data = self.rfile.read(min(size, PIECE))
-                    if not data: break
-                    up.sendall(data); size -= len(data)
-            except (OSError, ValueError):
-                up.close(); out.log(f'agent={agent} host={where} {verdict} in=0 out=0'); return
-            self.carry(verdict, up, where, url.hostname, url.port or 80)
+                while sent < size:           # the body in pieces as it arrives, never whole
+                    # Asked again every few seconds, as an open connection is: a body goes on only while its host is let through.
+                    if time.monotonic() - asked >= AGAIN:
+                        asked = time.monotonic()
+                        if not out.still(agent, host, port): why = 'no-longer-let-through'; break
+                    data = self.rfile.read1(min(size - sent, PIECE))       # what has arrived, without waiting for a whole piece
+                    if not data: why = 'broke-off'; break
+                    up.sendall(data); sent += len(data)
+            except (OSError, ValueError): why = 'broke-off'
+            if why:
+                up.close(); out.log(f'agent={agent} host={where} {verdict} in={sent} out=0 ended={why}'); return
+            self.carry(verdict, up, where, host, port)
         do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = plain
     return Handler
 
@@ -291,37 +320,45 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """One agent's listener. slots: the connections it may hold at once; one more is refused at
     once, in a line written at most every ten seconds, so that an agent cannot fill the journal."""
     daemon_threads = True; allow_reuse_address = True
-    note, agent, slots, _told = None, '-', None, 0.0
+    note, agent, slots, room, _told = None, '-', None, None, 0.0
     def handle_error(self, request, client_address):
         if self.note: self.note(f'agent=- ended={sys.exc_info()[0].__name__}')
+    def turn_away(self, request, why):
+        try: request.settimeout(1); request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+        except OSError: pass
+        self.shutdown_request(request)
+        if self.note and time.monotonic() - self._told >= 10:
+            self._told = time.monotonic(); self.note(f'agent={self.agent} host=- refused={why}')
+    def give_back(self):
+        for held in (self.slots, self.room):
+            if held is not None: held.release()
     def process_request(self, request, client_address):
-        if self.slots is not None and not self.slots.acquire(blocking=False):
-            try: request.settimeout(1); request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-            except OSError: pass
-            self.shutdown_request(request)
-            if self.note and time.monotonic() - self._told >= 10:
-                self._told = time.monotonic(); self.note(f'agent={self.agent} host=- refused=too-many-connections')
-            return
-        super().process_request(request, client_address)
+        if self.slots is not None and not self.slots.acquire(blocking=False): return self.turn_away(request, 'too-many-connections')
+        if self.room is not None and not self.room.acquire(blocking=False):
+            if self.slots is not None: self.slots.release()
+            return self.turn_away(request, 'too-many-connections-in-all')
+        try: super().process_request(request, client_address)
+        except BaseException:                 # no thread could be started for it: what it held is given back
+            self.give_back(); raise
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request, client_address)
-        finally:
-            if self.slots is not None: self.slots.release()
+        finally: self.give_back()
 
 def _settings():
-    """[host-proxy] in /etc/nobby-agents/host-proxy.conf -> {port, connections}; each as it is
-    without a file or a line: PORT, and CONNECTIONS for the connections one agent may hold at once."""
+    """[host-proxy] in /etc/nobby-agents/host-proxy.conf -> {port, connections, total}; each as it
+    is without a file or a line: PORT, CONNECTIONS for the connections one agent may hold at once,
+    and TOTAL for those all agents together may hold."""
     source = paths.etc(SETTINGS + '.conf')
     try:
         with open(source) as f: sections = config.parse(f.read(), source)
-    except FileNotFoundError: return {'port': PORT, 'connections': CONNECTIONS}
+    except FileNotFoundError: return {'port': PORT, 'connections': CONNECTIONS, 'total': TOTAL}
     except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
-    got = config.check(sections.get(SETTINGS, {}), {'port': 'optional', 'connections': 'optional'}, source, SETTINGS)
+    got = config.check(sections.get(SETTINGS, {}), {'port': 'optional', 'connections': 'optional', 'total': 'optional'}, source, SETTINGS)
     def number(key, unset, least, most):
         text = got.get(key) or str(unset)
         if not text.isdigit() or not least <= int(text) <= most: raise config.ConfigError(f'{source} [{SETTINGS}]: "{key}" is a whole number from {least} to {most}')
         return int(text)
-    return {'port': number('port', PORT, 1024, 65535), 'connections': number('connections', CONNECTIONS, 1, 4096)}
+    return {'port': number('port', PORT, 1024, 65535), 'connections': number('connections', CONNECTIONS, 1, 4096), 'total': number('total', TOTAL, 1, 65536)}
 
 def settings():
     """The port of the way out, from its settings; PORT when there is no file."""
@@ -329,10 +366,11 @@ def settings():
 
 def run():
     """The service. Exit status 2 when its settings are wrong, and the unit does not start it again."""
-    try: s = _settings(); out = Out(s['port'], connections=s['connections'])
+    try: s = _settings(); out = Out(s['port'], connections=s['connections'], total=s['total'])
     except config.ConfigError as e:
         print(f'host-proxy: {e}', file=sys.stderr); return 2
-    out.log(f'the way out, on port {out.port} at each agent\'s own address, {out.connections} connections at once for each agent')
+    out.log(f'the way out, on port {out.port} at each agent\'s own address, {out.connections} connections at once for each agent, {out.total} for all'
+            + (f' ({s["total"]} were asked for; the open files it may have allow no more)' if out.total < s['total'] else ''))
     while True:
         out.scan(); time.sleep(2)
 

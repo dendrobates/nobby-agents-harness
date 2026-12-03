@@ -38,6 +38,9 @@ LockPersonality=yes
 SystemCallArchitectures=native
 UMask=0077
 MemoryMax=256M
+# A connection takes two open files, its own and the one to the host. The way out lets in no more
+# connections than these allow, whatever its settings say ([host-proxy] total, 1024 unless set).
+LimitNOFILE=4096
 
 [Install]
 WantedBy=multi-user.target

@@ -42,12 +42,23 @@ moment before without the rule.
 A connection is let through for as long as its host is. The way out asks about each open
 connection again every few seconds, by the agent's list and its watch as they are then, and ends
 it when the host is no longer let through: a host taken off the list with `deny`, and a watch
-that has ended, end the connections made under them.
+that has ended, end the connections made under them. The same holds while the body of a plain
+request is passed on. It is ended within a few seconds; where a write to a side that does not
+take it is held up, or the agent sends its body a little at a time, within about half a minute.
 
-One agent can take little from the others. Each agent has its own listener and may hold 128
-connections at once (`connections` in `/etc/nobby-agents/host-proxy.conf`); one more is refused at
-once. A request that does not arrive within half a minute is dropped, and the body of a request
-is passed on in pieces, never held whole.
+One agent can take little from the others.
+
+- Each agent has its own listener and may hold 128 connections at once (`connections` in
+  `/etc/nobby-agents/host-proxy.conf`). One more is refused at once.
+- All agents together may hold 1024 (`total`), and never more than the open files the service
+  may have allow, two for each connection. The unit gives it 4096 files. A connection held costs
+  the service about 120 KiB, measured: 1024 of them are about half of the memory its unit gives
+  it. It takes eight agents at their most to fill it, never one.
+- A connection that is silent for half a minute while its request arrives is dropped. An agent
+  that sends its request a little at a time holds one of its own connections and no other's.
+- The body of a plain request is passed on in pieces, never held whole.
+- A plain request gives its length once, with Content-Length. One sent in pieces
+  (Transfer-Encoding), or with two lengths, is refused.
 
 The way out knows which agent is asking by the address it was asked at. An agent's unit may reach
 no other agent's address, so it cannot use another agent's list.

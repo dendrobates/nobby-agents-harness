@@ -202,6 +202,22 @@ class StaysOpen(Base):
         self.assertTrue(self.ended(watched)); self.assertTrue(self.works(listed))
         self.assertTrue(any(l.startswith('agent=narrow host=anything.test:443 watched ') and l.endswith(' ended=no-longer-let-through') for l in self.said(1)))
 
+    def test_the_body_of_a_plain_request_goes_on_only_while_its_host_is_let_through(self):
+        self.there.handle_error = lambda *a: None                   # the stand-in host is cut off half way, as it is meant to be
+        s = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(s.close)
+        s.sendall(b'POST http://site.test/put HTTP/1.1\r\nHost: site.test\r\nContent-Length: 1000000\r\n\r\n' + b'x' * 100)
+        time.sleep(0.3)
+        self.agent('bot', '127.0.1.21', '*.wide.test')              # site.test is taken off the list while the body is under way
+        sent = 100
+        try:
+            for _ in range(100):                                    # a little at a time, as an agent that means to go on would
+                s.sendall(b'x' * 10); sent += 10; time.sleep(0.02)
+            self.assertEqual(s.recv(4096), b'')
+        except OSError: pass                                        # cut off while it was still sending
+        self.assertLess(sent, 1100, 'it was cut off')
+        lines = self.said(1)
+        self.assertTrue(any(l.startswith('agent=bot host=site.test:80 allowed in=') and l.endswith(' ended=no-longer-let-through') for l in lines), lines)
+
     def test_a_list_that_is_gone_or_does_not_read_ends_every_connection_of_its_agent(self):
         one, two = self.held('bot', 'site.test:443'), self.held('narrow', 'only.test:443')
         with open(host_proxy.file_of('bot'), 'w') as f: f.write('[hosts]\naddress = nowhere\n')
@@ -221,6 +237,7 @@ class OneAgentAndTheOthers(Base):
         self.out.close()
         for name, value in settings.items():
             if name == 'connections': self.out.connections = value
+            elif name == 'total': self.out.room = threading.BoundedSemaphore(value)
             else: self.addCleanup(setattr, host_proxy, name, getattr(host_proxy, name)); setattr(host_proxy, name, value)
         self.out.scan()
 
@@ -254,12 +271,48 @@ class OneAgentAndTheOthers(Base):
 
     def test_the_settings_say_how_many_connections_an_agent_may_hold(self):
         source = os.path.join(os.environ['NOBBY_AGENTS_ETC'], 'host-proxy.conf'); self.addCleanup(lambda: os.path.exists(source) and os.unlink(source))
-        self.assertEqual(host_proxy._settings(), {'port': 9401, 'connections': 128})
-        with open(source, 'w') as f: f.write('[host-proxy]\nconnections = 16\n')
-        self.assertEqual(host_proxy._settings(), {'port': 9401, 'connections': 16}); self.assertEqual(host_proxy.settings(), 9401)
-        for wrong in ('0', 'many', '5000'):
-            with open(source, 'w') as f: f.write(f'[host-proxy]\nconnections = {wrong}\n')
+        self.assertEqual(host_proxy._settings(), {'port': 9401, 'connections': 128, 'total': 1024})
+        with open(source, 'w') as f: f.write('[host-proxy]\nconnections = 16\ntotal = 64\n')
+        self.assertEqual(host_proxy._settings(), {'port': 9401, 'connections': 16, 'total': 64}); self.assertEqual(host_proxy.settings(), 9401)
+        for wrong in ('connections = 0', 'connections = many', 'connections = 5000', 'total = 0', 'total = all'):
+            with open(source, 'w') as f: f.write(f'[host-proxy]\n{wrong}\n')
             with self.assertRaises(config.ConfigError): host_proxy._settings()
+
+    def test_no_more_connections_are_let_in_than_the_open_files_it_may_have_allow(self):
+        import resource
+        files = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        self.assertEqual(host_proxy.Out(port=0, total=10 ** 6).total, (files - 320) // 2, 'two files for each connection, and room for the listeners')
+        self.assertEqual(host_proxy.Out(port=0, total=7).total, 7)
+
+    def test_all_agents_together_hold_no_more_connections_than_they_may(self):
+        self.again(total=2)
+        held = [socket.create_connection(self.at(a), timeout=5) for a in ('bot', 'narrow')]
+        time.sleep(0.2)
+        self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 503)
+        self.assertIn('agent=bot host=- refused=too-many-connections-in-all', self.said(1))
+        for s in held: s.close()
+        for _ in range(40):
+            if self.tunnel('narrow', 'only.test:443')[0] == 200: break
+            time.sleep(0.05)
+        else: self.fail('a connection that ended did not make room for another')
+
+    def test_a_connection_no_thread_could_be_started_for_gives_back_what_it_held(self):
+        import socketserver
+        self.again(connections=1, total=1)
+        real, failed = socketserver.ThreadingMixIn.process_request, []
+        def no_thread(server, request, client_address):
+            if isinstance(server, host_proxy._Server) and not failed: failed.append(1); raise RuntimeError("can't start new thread")
+            return real(server, request, client_address)
+        self.addCleanup(setattr, socketserver.ThreadingMixIn, 'process_request', real); socketserver.ThreadingMixIn.process_request = no_thread
+        s = socket.create_connection(self.at('bot'), timeout=5); self.assertEqual(s.recv(64), b''); s.close()
+        self.assertEqual(failed, [1]); self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 200)
+
+    def test_a_plain_request_sent_in_pieces_or_with_two_lengths_is_refused_and_no_host_is_asked(self):
+        for head in ('Transfer-Encoding: chunked', 'Content-Length: 4\r\nContent-Length: 40', 'Content-Length: four', 'Content-Length: -4'):
+            s = socket.create_connection(self.at('bot'), timeout=5)
+            s.sendall(f'POST http://site.test/put HTTP/1.1\r\nHost: site.test\r\n{head}\r\n\r\nbody'.encode())
+            self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), head); s.close()
+        self.assertEqual(self.looked_up, []); self.assertTrue(all(l == 'agent=bot host=site.test:80 refused=framing' for l in self.said(4)))
 
 class Inside(unittest.TestCase):
     def test_addresses_of_this_machine_and_of_private_networks_are_not_outside(self):
