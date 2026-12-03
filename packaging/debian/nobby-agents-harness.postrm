@@ -23,6 +23,10 @@ if [ "$1" = "purge" ]; then
     if [ -d /etc/nobby-agents/models ]; then
         rmdir --ignore-fail-on-non-empty /etc/nobby-agents/models
     fi
+    # The agents' lists of hosts are files the administrator made: the same.
+    if [ -d /etc/nobby-agents/hosts ]; then
+        rmdir --ignore-fail-on-non-empty /etc/nobby-agents/hosts
+    fi
     if [ -d /etc/nobby-agents ]; then
         rmdir --ignore-fail-on-non-empty /etc/nobby-agents
     fi

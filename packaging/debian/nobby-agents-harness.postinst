@@ -64,6 +64,17 @@ if [ "$1" = "configure" ]; then
             nobby-keys
     fi
     [ -d /var/lib/nobby-agents-harness/key-proxy ] || install -d -o nobby-keys -g nobby-keys -m 0700 /var/lib/nobby-agents-harness/key-proxy
+    # The way out's own user. It holds no key and has no folder of its own. Each limited agent's
+    # list of hosts is one file in the folder made here: names and an address, never a secret,
+    # so the folder is world-readable and only root writes it.
+    if ! getent passwd nobby-hosts >/dev/null; then
+        adduser --system --group --quiet \
+            --home /nonexistent --no-create-home \
+            --shell /usr/sbin/nologin \
+            --comment "nobby-agents way out" \
+            nobby-hosts
+    fi
+    [ -d /etc/nobby-agents/hosts ] || install -d -o root -g root -m 0755 /etc/nobby-agents/hosts
 fi
 
 #DEBHELPER#

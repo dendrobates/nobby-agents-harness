@@ -36,6 +36,14 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     own commands, and never shows the token. nobby-agent adopt --keys
     SERVICE --as KIND does it when the agent is adopted. A new kind of
     agent is a new file in nobby_harness/agents.
+  * The way out, nobby-host-proxy.service: the one path from a limited agent
+    to the hosts on that agent's list. Its own user, no key. One listener
+    for each agent at the agent's own address; an agent's list is one file
+    in /etc/nobby-agents/hosts. Exact names and *.name of two parts or
+    more, and no line that allows everything. It writes one line for each
+    connection: the agent, the host, allowed or refused and why. Not
+    started while no agent has a list. The command that limits an agent
+    is not in this entry yet.
   * A token is good for the one model service it was made for. Given a
     second time, an agent's older tokens for that service are taken away.
     nobby-keys list shows each agent's requests for each model service.

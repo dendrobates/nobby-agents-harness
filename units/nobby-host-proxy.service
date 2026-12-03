@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# The way out: the one path from a limited agent to the hosts on that agent's list
+# (nobby_harness/host_proxy.py). It runs as its own user, holds no key and no private item, and
+# writes no file: it reads each agent's list in /etc/nobby-agents/hosts and writes one line for
+# each connection to the journal. It is not started while no agent has a list.
+[Unit]
+Description=The way out: a limited agent reaches the hosts on its list and no other
+After=network-online.target
+Wants=network-online.target
+ConditionDirectoryNotEmpty=/etc/nobby-agents/hosts
+
+[Service]
+Type=simple
+User=nobby-hosts
+Group=nobby-hosts
+ExecStart=/usr/libexec/nobby-agents-harness/host-proxy
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2
+ProtectSystem=strict
+ProtectHome=yes
+# Nowhere it may write: ProtectSystem=strict leaves /run, the temporary folders and the shared
+# memory folders writable, so each is made read-only or an empty read-only folder here.
+ReadOnlyPaths=/run
+TemporaryFileSystem=/tmp:ro /var/tmp:ro /dev/shm:ro /dev/mqueue:ro
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
