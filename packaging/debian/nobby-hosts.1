@@ -79,6 +79,12 @@ hours unless
 says another number; 168 at most. It ends by itself.
 .B \-\-stop
 ends it now. While it watches, the agent is not limited to its list.
+When the watch ends, by itself or with
+.BR \-\-stop ,
+the connections made under it to hosts that are not on the list are ended. So is a
+connection to a host that
+.B deny
+has taken off the list, within a few seconds.
 .TP
 .B list
 Each limited agent, its address, and how many requests were allowed, watched and refused today.
@@ -117,7 +123,8 @@ no other machine.
 .I /etc/systemd/system/agent-AGENT.service.d/20-hosts.conf
 .br
 .I /etc/nobby-agents/host-proxy.conf
-(optional: [host-proxy] port, 9401 unless set)
+(optional: [host-proxy] port, 9401 unless set; connections, the most one agent may hold at
+once, 128 unless set)
 .SH SEE ALSO
 .BR nobby-agent (1),
 .BR nobby-keys (1)

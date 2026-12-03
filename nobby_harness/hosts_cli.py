@@ -40,11 +40,13 @@ a kind has to be running to be opened.
 A NAME is a host (api.example.com), or "*." and a name of two parts or more for every host
 under it (*.example.com). No line lets every host through. A host is reached on ports 443 and
 80; another port is written with it (example.com:8443). A numeric address is reached only when
-it is written out. allow and deny change the list at once: nothing is started again.
+it is written out. allow and deny change the list at once: nothing is started again. A
+connection that is open to a host taken off the list is ended within a few seconds.
 
 watch lets every host through for a time and writes each one down, for the list to be made
 from: 24 hours unless --hours says another number, 168 at most. It ends by itself. --stop ends
-it now. While it watches, the agent is not limited to its list.
+it now. While it watches, the agent is not limited to its list. When the watch ends, by itself
+or with --stop, the connections made under it to hosts that are not on the list are ended.
 
 open takes the drop-in and the list away and starts the agent again when it runs: the agent
 reaches any host, as before limit.

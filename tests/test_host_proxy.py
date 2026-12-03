@@ -16,7 +16,10 @@ class There(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
     def answer(self):
+        import hashlib
+        sent = self.rfile.read(int(self.headers.get('Content-Length') or 0))
         body = f'{self.command} {self.path} host={self.headers.get("Host")} proxy={self.headers.get("Proxy-Authorization")}'.encode()
+        if sent: body += f' body={len(sent)} {hashlib.sha256(sent).hexdigest()}'.encode()
         self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
     do_GET = do_POST = answer
 
@@ -154,6 +157,109 @@ class Watches(Base):
     def test_while_it_watches_a_name_that_leads_inside_and_an_address_not_written_out_are_still_refused(self):
         self.agent('narrow', '127.0.1.22', '', watch=2000); self.inside.add('inner.test')
         self.assertEqual([self.tunnel('narrow', w)[0] for w in ('inner.test:443', '203.0.113.77:443')], [403, 403])
+
+class StaysOpen(Base):
+    """A connection is let through for as long as its host is. The proxy asks again every few
+    seconds; here, every tenth of a second."""
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, host_proxy, 'AGAIN', host_proxy.AGAIN); host_proxy.AGAIN = 0.1
+
+    def held(self, agent, where):
+        """A tunnel that is left open -> its socket."""
+        s = socket.create_connection(self.at(agent), timeout=5); self.addCleanup(s.close)
+        s.sendall(f'CONNECT {where} HTTP/1.1\r\nHost: {where}\r\n\r\n'.encode())
+        head = b''
+        while b'\r\n\r\n' not in head: head += s.recv(4096)
+        self.assertEqual(int(head.split()[1]), 200)
+        return s
+    def works(self, s):
+        s.sendall(b'GET /still HTTP/1.1\r\nHost: x\r\n\r\n')
+        got = b''
+        try:
+            while b'GET /still' not in got:          # the answer's head and its text can come apart
+                more = s.recv(4096)
+                if not more: return False
+                got += more
+        except socket.timeout: return False
+        return True
+    def ended(self, s):
+        try: return s.recv(4096) == b''
+        except socket.timeout: return False
+
+    def test_a_host_taken_off_the_list_ends_the_connections_made_to_it_and_no_other(self):
+        gone, stays = self.held('bot', 'site.test:443'), self.held('bot', 'www.wide.test:443')
+        self.assertTrue(self.works(gone))
+        self.agent('bot', '127.0.1.21', '*.wide.test')
+        self.assertTrue(self.ended(gone)); self.assertTrue(self.works(stays))
+        self.assertTrue(any(l.startswith('agent=bot host=site.test:443 allowed ') and l.endswith(' ended=no-longer-let-through') for l in self.said(1)))
+
+    def test_a_watch_that_ends_ends_the_connections_made_under_it_and_leaves_those_to_listed_hosts(self):
+        self.agent('narrow', '127.0.1.22', 'only.test', watch=2000)
+        watched, listed = self.held('narrow', 'anything.test:443'), self.held('narrow', 'only.test:443')
+        self.assertTrue(self.works(watched))
+        self.now[0] = 2001.0
+        self.assertTrue(self.ended(watched)); self.assertTrue(self.works(listed))
+        self.assertTrue(any(l.startswith('agent=narrow host=anything.test:443 watched ') and l.endswith(' ended=no-longer-let-through') for l in self.said(1)))
+
+    def test_a_list_that_is_gone_or_does_not_read_ends_every_connection_of_its_agent(self):
+        one, two = self.held('bot', 'site.test:443'), self.held('narrow', 'only.test:443')
+        with open(host_proxy.file_of('bot'), 'w') as f: f.write('[hosts]\naddress = nowhere\n')
+        os.unlink(host_proxy.file_of('narrow'))
+        self.assertTrue(self.ended(one)); self.assertTrue(self.ended(two))
+
+    def test_a_connection_that_is_silent_too_long_is_ended(self):
+        self.addCleanup(setattr, host_proxy, 'MOST', host_proxy.MOST); host_proxy.MOST = 0.3
+        s = self.held('bot', 'site.test:443')
+        self.assertTrue(self.ended(s))
+        self.assertTrue(any(l.endswith(' ended=silent') for l in self.said(1)))
+
+class OneAgentAndTheOthers(Base):
+    """What one agent can take from the others is kept small."""
+    def again(self, **settings):
+        """The listeners made again, with other settings."""
+        self.out.close()
+        for name, value in settings.items():
+            if name == 'connections': self.out.connections = value
+            else: self.addCleanup(setattr, host_proxy, name, getattr(host_proxy, name)); setattr(host_proxy, name, value)
+        self.out.scan()
+
+    def test_an_agent_holds_no_more_connections_than_it_may_and_another_agent_is_not_held_up(self):
+        self.again(connections=2)
+        held = [socket.create_connection(self.at('bot'), timeout=5) for _ in range(2)]
+        time.sleep(0.2)
+        self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 503)
+        self.assertEqual(self.tunnel('narrow', 'only.test:443')[0], 200)
+        self.assertIn('agent=bot host=- refused=too-many-connections', self.said(2))
+        for s in held: s.close()
+        for _ in range(40):
+            if self.tunnel('bot', 'site.test:443')[0] == 200: break
+            time.sleep(0.05)
+        else: self.fail('a connection that ended did not make room for another')
+
+    def test_a_request_that_does_not_arrive_is_dropped_and_makes_room(self):
+        self.again(connections=1, WAIT=0.3)
+        s = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(s.close)
+        s.sendall(b'CONNECT site.test:443 HTT')                     # and no more of it
+        self.assertEqual(s.recv(4096), b'')
+        self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 200)
+
+    def test_the_body_of_a_plain_request_arrives_whole_and_is_never_held_whole(self):
+        import hashlib
+        self.again(PIECE=1024)
+        body = os.urandom(300_000)
+        c = http.client.HTTPConnection(*self.at('bot'), timeout=10)
+        c.request('POST', 'http://site.test/put', body=body); r = c.getresponse(); text = r.read().decode(); c.close()
+        self.assertEqual(r.status, 200); self.assertTrue(text.endswith(f' body=300000 {hashlib.sha256(body).hexdigest()}'), text)
+
+    def test_the_settings_say_how_many_connections_an_agent_may_hold(self):
+        source = os.path.join(os.environ['NOBBY_AGENTS_ETC'], 'host-proxy.conf'); self.addCleanup(lambda: os.path.exists(source) and os.unlink(source))
+        self.assertEqual(host_proxy._settings(), {'port': 9401, 'connections': 128})
+        with open(source, 'w') as f: f.write('[host-proxy]\nconnections = 16\n')
+        self.assertEqual(host_proxy._settings(), {'port': 9401, 'connections': 16}); self.assertEqual(host_proxy.settings(), 9401)
+        for wrong in ('0', 'many', '5000'):
+            with open(source, 'w') as f: f.write(f'[host-proxy]\nconnections = {wrong}\n')
+            with self.assertRaises(config.ConfigError): host_proxy._settings()
 
 class Inside(unittest.TestCase):
     def test_addresses_of_this_machine_and_of_private_networks_are_not_outside(self):

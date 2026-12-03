@@ -34,6 +34,16 @@ After it writes, it asks systemd whether it read its units again, whether it hol
 the agent's unit, and whether an agent that runs began again. Where one is not so, it says the
 agent is not limited yet, and why.
 
+A connection is let through for as long as its host is. The way out asks about each open
+connection again every few seconds, by the agent's list and its watch as they are then, and ends
+it when the host is no longer let through: a host taken off the list with `deny`, and a watch
+that has ended, end the connections made under them.
+
+One agent can take little from the others. Each agent has its own listener and may hold 128
+connections at once (`connections` in `/etc/nobby-agents/host-proxy.conf`); one more is refused at
+once. A request that does not arrive within half a minute is dropped, and the body of a request
+is passed on in pieces, never held whole.
+
 The way out knows which agent is asking by the address it was asked at. An agent's unit may reach
 no other agent's address, so it cannot use another agent's list.
 
