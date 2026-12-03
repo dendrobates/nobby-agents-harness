@@ -95,6 +95,6 @@ In a virtual machine, from the built package, with OpenClaw 2026.11.12 and Herme
 ## Not built
 
 - A model service on the owner's own network, reached by name, is refused by the way out,
-  because the name leads to a private address. It has to be listed by its numeric address.
-  `adopt` does not say so yet.
+  because the name leads to a private address. It has to be named and listed by its numeric
+  address. `adopt` says so when it limits an agent that is given such a service.
 - `nobby-agent new` does not ask about the network: an agent it makes is open.

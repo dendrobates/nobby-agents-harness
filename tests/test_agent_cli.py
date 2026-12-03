@@ -297,6 +297,8 @@ class Adopt(Base):
         self.addCleanup(setattr, agent_cli, '_person', self.person)
         self.command = ['--', '/usr/bin/python3', self.run_py, '--once']
         self.addCleanup(setattr, agent_cli, 'WAIT', agent_cli.WAIT); agent_cli.WAIT = 0
+        # adopt looks one name up, a model service's on another machine. Here it looks nothing up.
+        self.addCleanup(setattr, agent_cli, '_leads_inside', agent_cli._leads_inside); agent_cli._leads_inside = lambda host: None
 
     def agent(self, *argv, typed=''):
         # These are tests of the unit, so the network is left open unless a test says otherwise. The
@@ -656,6 +658,20 @@ class Network(Adopt):
         self.assertIn('names = api.example.com:8443\n', self.hosts()); self.assertIn('Its list starts with the host of the model service far: api.example.com:8443', out)
         _, out, _ = self.agent('adopt', 'bot2', '--in-place', '--model', 'near', '--yes', '--no-run', *self.command)
         self.assertIn('names = \n', self.hosts('bot2')); self.assertIn('The model service near is on this machine, so it answers.', out)
+
+    def test_a_model_service_named_by_a_host_that_leads_to_a_private_network_is_said_before_it_is_written(self):
+        with open(os.path.join(ETC, 'models', 'house.conf'), 'w') as f: f.write('[service]\nform = openai-chat\nurl = http://models.example.net:8080/v1\nmodel = m\n')
+        asked = []
+        agent_cli._leads_inside = lambda host: (asked.append(host), '10.0.0.5')[1]
+        _, out, _ = self.agent('adopt', 'bot', '--in-place', '--model', 'house', '--yes', '--no-run', *self.command)
+        self.assertEqual(asked, ['models.example.net'])
+        self.assertIn('That name leads to an address of a private network, 10.0.0.5. The way out refuses such a name', out)
+        self.assertIn(f'{ETC}/models/house.conf', out); self.assertIn('sudo nobby-hosts allow bot ADDRESS', out)
+        self.assertLess(out.index('That name leads'), out.index('The agent "bot" has a unit'))
+        with open(os.path.join(ETC, 'models', 'byaddress.conf'), 'w') as f: f.write('[service]\nform = openai-chat\nurl = http://10.0.0.5:8080/v1\nmodel = m\n')
+        _, out, _ = self.agent('adopt', 'bot2', '--in-place', '--model', 'byaddress', '--yes', '--no-run', *self.command)
+        self.assertEqual(len(asked), 1, 'an address is not looked up'); self.assertNotIn('That name leads', out)
+        self.assertIn('names = 10.0.0.5:8080\n', self.hosts('bot2'))
 
     def test_when_the_limit_cannot_be_put_on_it_is_not_started(self):
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in "is-active --quiet nobby-host-proxy.service") exit 3;; esac\n')

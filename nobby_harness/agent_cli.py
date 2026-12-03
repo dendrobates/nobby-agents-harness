@@ -62,7 +62,8 @@ agent's environment and in its folder: the agent's own commands then see the age
 manage. Root may run it, and so may the user the agent runs as. The command is not held by
 the unit's limits.
 A limited agent whose model service is on another machine has that service's host on its list from
-the start. adopt says what the limit means for the agent before it asks to write anything. When
+the start. When that host is a name that leads to a private network, which the way out refuses,
+adopt says so and says what to change. adopt says what the limit means for the agent before it asks to write anything. When
 the limit cannot be put on, the agent is not started.
 It shows the unit it would write and asks before writing it. It changes nothing in the agent
 and moves no secret of the agent's; its own client finds a model service through the unit.
@@ -78,7 +79,7 @@ Run them as root. Exit status: for new with a run, and for run and see, the agen
 something could not be made, there is no such agent, or the answer was not yes; 2 when the
 command line is wrong.
 """
-import grp, ipaddress, os, pwd, re, shutil, subprocess, sys, time, urllib.parse
+import grp, ipaddress, os, pwd, re, shutil, socket, subprocess, sys, time, urllib.parse
 from . import model, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -311,6 +312,14 @@ def _paths(text, what):
         if p not in found: found.append(p)
     return found
 
+def _leads_inside(host):
+    """An address this host's name leads to that is this machine's or a private network's, which the
+    way out refuses (host_proxy); None when it leads to none, or the name cannot be looked up."""
+    from . import host_proxy
+    try: found = [i[4][0] for i in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+    except OSError: return None
+    return next((a for a in found if not host_proxy._outside(a)), None)
+
 def adopt(name, command, given, out, stdin):
     def say(text=''): print(text, file=out, flush=True)
     def ask(prompt, default=None):
@@ -421,12 +430,13 @@ def adopt(name, command, given, out, stdin):
         if kind not in agents.names(): raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. Nothing was written.')
         recipe = agents.recipe(kind)
     # A model service on another machine is a host the limited agent has to reach: it starts on the list.
-    listed = []
+    listed, inside = [], None
     if limited and service:
         url = urllib.parse.urlsplit(service['url']); host = (url.hostname or '').lower()
-        try: here = ipaddress.ip_address(host).is_loopback
-        except ValueError: here = host == 'localhost'
+        try: here, named = ipaddress.ip_address(host).is_loopback, False
+        except ValueError: here, named = host == 'localhost', True
         if not here: listed = [host if url.port in (None, 443, 80) else f'{host}:{url.port}']
+        if not here and named: inside = _leads_inside(host)       # the one thing adopt looks up
     if keys is not None:
         if not stays: raise Refused('--keys is for an agent that stays up: its own commands are run inside it while it runs. Nothing was written.')
         from . import keys_cli
@@ -463,6 +473,10 @@ def adopt(name, command, given, out, stdin):
     if limited:
         say('Its network will be limited: it reaches this machine, and no other machine but the hosts on its list.')
         if listed: say(f'  Its list starts with the host of the model service {service["name"]}: {listed[0]}')
+        if inside:
+            say(f'  That name leads to an address of a private network, {inside}. The way out refuses such a name, so the')
+            say(f'  agent gets no answer from {service["name"]}. Name the service by its numeric address in')
+            say(f'  {service["source"]}, then put that address on the list:  sudo nobby-hosts allow {name} ADDRESS')
         elif service: say(f'  The model service {service["name"]} is on this machine, so it answers.')
         if keys is not None: say(f'  It asks {keys} through the key proxy, which is on this machine, so that model answers.')
         if not service and keys is None:

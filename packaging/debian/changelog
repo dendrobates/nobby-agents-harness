@@ -56,8 +56,10 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     Limited is what Enter and --yes take; --limited and --open say it as
     options. Before it asks to write anything it says what the limit means
     for the agent. A model service on another machine given with --model
-    starts on the agent's list. The limit is put on before the first
-    start; when it cannot be, the agent is not started.
+    starts on the agent's list; when its name leads to a private network,
+    which the way out refuses, adopt says so and says what to change. The
+    limit is put on before the first start; when it cannot be, the agent
+    is not started.
   * nobby-hosts limit --as KIND and nobby-agent adopt --as KIND: an agent
     the harness knows is told of the way out with its own settings where
     a part of it does not go by the proxy variables. OpenClaw's browser is
