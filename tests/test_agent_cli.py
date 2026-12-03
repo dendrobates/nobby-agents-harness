@@ -643,6 +643,15 @@ class Network(Adopt):
         self.assertEqual(status, 0); self.assertIsNone(self.hosts('bot2')); self.assertFalse(os.path.exists(self.dropin('bot2')))
         self.assertIn('Its network will be open: it reaches any host. To limit it later:  sudo nobby-hosts limit bot2', out)
 
+    def test_a_copy_is_limited_as_one_left_in_place_is(self):
+        for more in (['--no-model'], []):                   # no model service, and none set up
+            name = f'bot{len(more)}'
+            status, out, err = self.agent('adopt', name, '--copy', *more, '--yes', '--no-run', *self.command)
+            self.assertEqual((status, err), (0, '')); self.assertIsNotNone(self.hosts(name)); self.assertNotIn('That name leads', out)
+        self.service('near')
+        status, out, err = self.agent('adopt', 'bot9', '--copy', '--model', 'near', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, err), (0, '')); self.assertIn('The model service near is on this machine', out)
+
     def test_a_no_at_write_it_limits_nothing(self):
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', 'you', '', '', 'finishes', '', 'daily', 'n']) + '\n')
         self.assertEqual(status, 1); self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), [])

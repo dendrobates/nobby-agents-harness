@@ -430,13 +430,13 @@ def adopt(name, command, given, out, stdin):
         if kind not in agents.names(): raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. Nothing was written.')
         recipe = agents.recipe(kind)
     # A model service on another machine is a host the limited agent has to reach: it starts on the list.
-    listed, inside = [], None
+    listed, private = [], None
     if limited and service:
         url = urllib.parse.urlsplit(service['url']); host = (url.hostname or '').lower()
         try: here, named = ipaddress.ip_address(host).is_loopback, False
         except ValueError: here, named = host == 'localhost', True
         if not here: listed = [host if url.port in (None, 443, 80) else f'{host}:{url.port}']
-        if not here and named: inside = _leads_inside(host)       # the one thing adopt looks up
+        if not here and named: private = _leads_inside(host)      # the one thing adopt looks up
     if keys is not None:
         if not stays: raise Refused('--keys is for an agent that stays up: its own commands are run inside it while it runs. Nothing was written.')
         from . import keys_cli
@@ -473,8 +473,8 @@ def adopt(name, command, given, out, stdin):
     if limited:
         say('Its network will be limited: it reaches this machine, and no other machine but the hosts on its list.')
         if listed: say(f'  Its list starts with the host of the model service {service["name"]}: {listed[0]}')
-        if inside:
-            say(f'  That name leads to an address of a private network, {inside}. The way out refuses such a name, so the')
+        if private:
+            say(f'  That name leads to an address of a private network, {private}. The way out refuses such a name, so the')
             say(f'  agent gets no answer from {service["name"]}. Name the service by its numeric address in')
             say(f'  {service["source"]}, then put that address on the list:  sudo nobby-hosts allow {name} ADDRESS')
         elif service: say(f'  The model service {service["name"]} is on this machine, so it answers.')
