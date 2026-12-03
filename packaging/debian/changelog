@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.1-0ppa1) resolute; urgency=medium
 
   * An agent that manages itself works under the harness. Shown with OpenClaw
     2026.11.12 and Hermes Agent 0.23.5, each installed by its own installer
@@ -188,7 +188,7 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
   * Not yet: an agent can still go round the proxy to any host; limiting
     the agent's network is the step after it.
 
- -- Rick Clark <dendrocloud@gmail.com>  Mon, 30 Nov 2026 18:40:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 10:16:47 -0500
 
 nobby-agents-harness (0.8.0-0ppa1) resolute; urgency=medium
 
