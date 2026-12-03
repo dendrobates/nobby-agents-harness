@@ -14,7 +14,9 @@ An agent's file, /etc/nobby-agents/hosts/AGENT.conf, section [hosts]:
     address = 127.0.1.5              the address the proxy listens at for this agent
     names = api.example.com *.example.org example.net:8443
     watch = 1796300000               optional: until this time (seconds), let every host through
-    resolver = open                  optional: the agent's unit lets it reach the name service (the unit's matter, not the proxy's)
+    resolver = open                  optional: the agent's unit lets it reach the name service
+    kind = openclaw                  optional: the agent is one the harness knows (nobby_harness/agents)
+The last two are nobby-hosts' own, kept here with the rest; the proxy does not go by them.
 A name is a host, or "*." and a name of two parts or more for every host under it; never "*" for
 everything. A host is reached on ports 443 and 80; another port is written with it. A numeric
 address is reached only when it is written out. A name that leads to an address of this machine
@@ -94,7 +96,7 @@ def read(agent):
     except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
     for s in sections:
         if s != 'hosts': raise config.ConfigError(f'{source}: [{s}] is not a section here; it has [hosts]')
-    got = config.check(sections.get('hosts', {}), {'address': 'required', 'names': 'optional', 'watch': 'optional', 'resolver': 'optional'}, source, 'hosts')
+    got = config.check(sections.get('hosts', {}), {'address': 'required', 'names': 'optional', 'watch': 'optional', 'resolver': 'optional', 'kind': 'optional'}, source, 'hosts')
     at = _address(got['address'])
     if at is None or not at.is_loopback or at.version != 4: raise config.ConfigError(f'{source} [hosts]: "address" is an address of this machine, one that begins 127.')
     try: rules = Rules((got.get('names') or '').split())
@@ -102,7 +104,7 @@ def read(agent):
     watch = got.get('watch') or '0'
     if not watch.isdigit(): raise config.ConfigError(f'{source} [hosts]: "watch" is a time in seconds')
     if got.get('resolver') not in (None, '', 'open'): raise config.ConfigError(f'{source} [hosts]: "resolver" is "open" or is left out')
-    return {'address': str(at), 'rules': rules, 'watch': int(watch), 'resolver': got.get('resolver') == 'open'}
+    return {'address': str(at), 'rules': rules, 'watch': int(watch), 'resolver': got.get('resolver') == 'open', 'kind': got.get('kind') or None}
 
 def agents():
     try: found = os.listdir(folder())

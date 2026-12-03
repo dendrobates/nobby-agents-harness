@@ -122,6 +122,25 @@ it is
 What can be known to be wrong is refused before anything is written. When the agent's own
 command fails afterwards, the agent stays adopted with the key it had.
 .IP
+.BR \-\-limited ,
+.B \-\-open
+say what its network is. Limited, the agent reaches this machine and the hosts on a list of its
+own, which starts empty
+.RB ( nobby-hosts (1)).
+Open, it reaches any host. adopt asks; Enter and
+.B \-\-yes
+take limited. A model service on another machine that the agent is given with
+.B \-\-model
+starts on its list. Before it asks to write anything, adopt says what the limit means for the
+agent. The limit is put on before the agent's first start; when it cannot be, the agent is not
+started.
+.B \-\-as
+.I KIND
+without
+.B \-\-keys
+and with a limited network tells an agent the harness knows of the way out with the agent's own
+settings, where a part of it needs that, as OpenClaw's browser does.
+.IP
 An agent that runs as the person gets an empty home folder it may write. It is
 kept in memory and is gone when the agent stops, and holds none of the
 person's files: only what the unit adds back inside it.
@@ -192,5 +211,7 @@ sudo nobby-agent remove digest
 .SH SEE ALSO
 .BR nobby-run-agent (1),
 .BR nobby-model (1),
+.BR nobby-keys (1),
+.BR nobby-hosts (1),
 .BR nobby-telemetry (1),
 .BR systemd.time (7)

@@ -45,6 +45,11 @@ and each can be given as an option in place of the question:
     --keys SERVICE --as KIND   once it runs, give it a token of the key proxy in place of its
                     key for that model service, for an agent the harness knows (nobby-keys give);
                     --provider NAME when the agent calls the service by another name
+    --limited       its network is limited: it reaches this machine and the hosts on a list of its
+                    own, which starts empty (nobby-hosts). This is what Enter and --yes take
+    --open          its network is left as it is: it reaches any host
+    --as KIND       without --keys and with a limited network: an agent the harness knows is told
+                    of the way out with its own settings, where a part of it needs that
     --yes           write the unit without asking; --no-run starts nothing
 An agent that stays up gets a unit that keeps it running and no timer, and is started in place
 of a first run (docs/agent-that-stays-up.md). systemd starts it again whenever it ends, also
@@ -56,6 +61,9 @@ in runs a command inside the sandbox of an agent that is running, as the agent's
 agent's environment and in its folder: the agent's own commands then see the agent they
 manage. Root may run it, and so may the user the agent runs as. The command is not held by
 the unit's limits.
+A limited agent whose model service is on another machine has that service's host on its list from
+the start. adopt says what the limit means for the agent before it asks to write anything. When
+the limit cannot be put on, the agent is not started.
 It shows the unit it would write and asks before writing it. It changes nothing in the agent
 and moves no secret of the agent's; its own client finds a model service through the unit.
 
@@ -70,7 +78,7 @@ Run them as root. Exit status: for new with a run, and for run and see, the agen
 something could not be made, there is no such agent, or the answer was not yes; 2 when the
 command line is wrong.
 """
-import grp, os, pwd, re, shutil, subprocess, sys, time
+import grp, ipaddress, os, pwd, re, shutil, subprocess, sys, time, urllib.parse
 from . import model, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -393,9 +401,32 @@ def adopt(name, command, given, out, stdin):
     groups = given.get('groups')
     if groups is not None and not stays: raise Refused('--groups is for an agent that stays up. Nothing was written.')
     if groups is not None and not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', groups): raise Refused('a group name is letters, digits, "_", "-" and ".". Nothing was written.')
+    # Its network: limited to this machine and a list of its own, unless the person says open.
+    def net(text):
+        text = text.strip().lower()
+        if text in ('limited', 'l'): return True
+        if text in ('open', 'o'): return False
+        raise ValueError('answer "limited" or "open"')
+    if given.get('net') is None and not given.get('yes'):
+        say('Its network can be limited: it then reaches this machine and the hosts on a list of its own,')
+        say('which starts empty (nobby-hosts). Open, it reaches any host.')
+    limited = asked('net', 'Its network, "limited" or "open"', 'limited', net)
     # A token of the key proxy in place of its key (nobby-keys give). What can be known to be wrong is found now, before anything is written.
     keys, kind = given.get('keys'), given.get('as')
-    if (keys is None) != (kind is None): raise Refused('--keys SERVICE and --as KIND go together. Nothing was written.')
+    if keys is not None and kind is None or kind is not None and keys is None and not limited:
+        raise Refused('--keys SERVICE and --as KIND go together; --as KIND alone goes with a limited network. Nothing was written.')
+    recipe = None
+    if kind is not None:
+        from . import agents
+        if kind not in agents.names(): raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. Nothing was written.')
+        recipe = agents.recipe(kind)
+    # A model service on another machine is a host the limited agent has to reach: it starts on the list.
+    listed = []
+    if limited and service:
+        url = urllib.parse.urlsplit(service['url']); host = (url.hostname or '').lower()
+        try: here = ipaddress.ip_address(host).is_loopback
+        except ValueError: here = host == 'localhost'
+        if not here: listed = [host if url.port in (None, 443, 80) else f'{host}:{url.port}']
     if keys is not None:
         if not stays: raise Refused('--keys is for an agent that stays up: its own commands are run inside it while it runs. Nothing was written.')
         from . import keys_cli
@@ -428,6 +459,21 @@ def adopt(name, command, given, out, stdin):
 
     say(); say(f'The unit it would have, {unit}:'); say()
     for line in text.splitlines(): say(f'    {line}')
+    say()
+    if limited:
+        say('Its network will be limited: it reaches this machine, and no other machine but the hosts on its list.')
+        if listed: say(f'  Its list starts with the host of the model service {service["name"]}: {listed[0]}')
+        elif service: say(f'  The model service {service["name"]} is on this machine, so it answers.')
+        if keys is not None: say(f'  It asks {keys} through the key proxy, which is on this machine, so that model answers.')
+        if not service and keys is None:
+            say('  It is given no model service here. If it asks one on another machine with a key of its own, it gets no')
+            say('  answer until that host is on its list, or until it is given a token of the key proxy (--keys SERVICE --as KIND).')
+        if recipe is not None and hasattr(recipe, 'network'): say(f'  {recipe.SUMMARY} has a part that is told of the way out with its own settings: that is done once it runs.')
+        if recipe is not None and getattr(recipe, 'RESOLVER', False): say(f'  The name service is opened for it, as {recipe.SUMMARY} needs.')
+        say('  To find the hosts it needs, let every host through for a day, then see what it asked for:')
+        say(f'      sudo nobby-hosts watch {name}        nobby-hosts list {name}')
+    else:
+        say(f'Its network will be open: it reaches any host. To limit it later:  sudo nobby-hosts limit {name}')
     if not given.get('yes'):
         say()
         if not ask('Write it? [y/N]').lower().startswith('y'):
@@ -452,6 +498,17 @@ def adopt(name, command, given, out, stdin):
     if not reloaded:
         say(); say(f'systemd could not be told of the new unit (systemctl daemon-reload). Do that, then: sudo nobby-agent run {name}')
         return 1
+    if limited:
+        from . import hosts_cli
+        say()
+        try: failed = hosts_cli.limit(name, listed, False, out, kind=kind, own=False)
+        except (hosts_cli.Refused, hosts_cli.config.ConfigError) as e:
+            say(f'Its network could not be limited: {e}'); failed = 1
+        if failed:
+            say(); say('It has its unit and was not started, so that it does not run with an open network.')
+            say(f'Once that is put right:  sudo nobby-hosts limit {name}' + (f' --as {kind}' if kind else '') + f'    then    sudo nobby-agent run {name}')
+            return 1
+    own = limited and recipe is not None and hasattr(recipe, 'network')
     if stays:
         service = f'agent-{name}.service'
         if given.get('run', True):
@@ -475,6 +532,15 @@ def adopt(name, command, given, out, stdin):
                     say(f'It is adopted and runs, with the key it had: it was not given a token. {e}')
                     say(f'To try again:  sudo nobby-keys give {name} {keys} --as {kind}')
                     return 1
+            if own:
+                say()
+                try: hosts_cli.settle(name, kind, out, command=command)
+                except (hosts_cli.Refused, hosts_cli.config.ConfigError) as e:
+                    say(f'It is adopted, runs and is limited. {recipe.SUMMARY}\'s own part was not told of the way out, and reaches no other machine: {e}')
+                    say(f'To try again:  sudo nobby-hosts limit {name} --as {kind}')
+                    return 1
+        elif own:
+            say(); say(f'Once it runs, tell {recipe.SUMMARY}\'s own part of the way out:  sudo nobby-hosts limit {name} --as {kind}')
         say()
         say(f'Keep it up, now and when the machine starts:  sudo systemctl enable --now {service}')
         say(f'What it says:                                 sudo journalctl -u {service} -f')
@@ -646,6 +712,7 @@ def main(argv, out=None, err=None, stdin=None):
                 elif word == '--copy': given['copy'] = True
                 elif word == '--in-place': given['copy'] = False
                 elif word == '--yes': given['yes'] = True
+                elif word in ('--limited', '--open'): given['net'] = word[2:]
                 elif word == '--no-run': given['run'] = False
                 elif word.startswith('-'): return usage()
                 else: names.append(word)

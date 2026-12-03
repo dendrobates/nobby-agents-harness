@@ -6,6 +6,8 @@ nobby-hosts \- which hosts an agent may reach
 .I AGENT
 .RI [ NAME ...]
 .RB [ \-\-resolver ]
+.RB [ \-\-as
+.IR KIND ]
 .br
 .B nobby-hosts open
 .I AGENT
@@ -45,10 +47,19 @@ the names and writes the drop-in again.
 .B \-\-resolver
 opens the name service for the agent; without it the name service is shut, also when it was
 open before.
+.B \-\-as
+.I KIND
+is for an agent the harness knows
+.RB ( openclaw ,
+.BR hermes ).
+A part of such an agent that does not go by the proxy variables, as OpenClaw's browser, is told of
+the way out with the agent's own commands, run inside it while it runs; the agent is then started
+again. The kind is kept with the list.
 .TP
 .B open
 Takes the limit away: the drop-in and the list. The agent is started again when it runs, and
-reaches any host.
+reaches any host. An agent of a kind that was given settings of its own has them taken back the
+same way, and so has to be running.
 .TP
 .BR allow ", " deny
 Add names to the agent's list, or take them off. The change holds at once; nothing is started

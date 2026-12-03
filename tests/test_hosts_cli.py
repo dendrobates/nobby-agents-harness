@@ -9,7 +9,7 @@ TOP = tempfile.mkdtemp(prefix='nobby-hosts-cli-test-')
 ETC = os.path.join(TOP, 'etc')
 os.environ['NOBBY_AGENTS_ETC'] = ETC
 sys.path.insert(0, REPO)
-from nobby_harness import host_proxy, hosts_cli
+from nobby_harness import host_proxy, hosts_cli, keys_cli
 
 NOW = 1_800_000_000
 
@@ -54,9 +54,9 @@ class Limit(Base):
     def test_it_gives_an_address_an_empty_list_and_a_drop_in_and_starts_the_way_out(self):
         self.active.discard(hosts_cli.UNIT)
         out = self.ok('limit', 'bot')
-        self.assertEqual(hosts_cli.state('bot'), {'address': '127.0.1.2', 'names': [], 'watch': 0, 'resolver': False})
+        self.assertEqual(hosts_cli.state('bot'), {'address': '127.0.1.2', 'names': [], 'watch': 0, 'resolver': False, 'kind': None})
         d = self.read(hosts_cli.dropin('bot'))
-        self.assertIn('IPAddressDeny=any\nIPAddressAllow=127.0.0.1 127.0.1.2\n', d)
+        self.assertIn('IPAddressDeny=any\nIPAddressAllow=127.0.0.1 ::1 127.0.1.2\n', d)
         for v in ('HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy'): self.assertIn(f'{v}=http://127.0.1.2:9401', d)
         self.assertIn('NO_PROXY=127.0.0.1,localhost', d); self.assertIn('NODE_USE_ENV_PROXY=1', d)
         self.assertNotIn('127.0.0.53', d)
@@ -81,7 +81,7 @@ class Limit(Base):
 
     def test_the_name_service_is_opened_only_when_asked_and_shut_again_without(self):
         out = self.ok('limit', 'bot', '--resolver')
-        self.assertIn('IPAddressAllow=127.0.0.1 127.0.1.2 127.0.0.53 127.0.0.54\n', self.read(hosts_cli.dropin('bot')))
+        self.assertIn('IPAddressAllow=127.0.0.1 ::1 127.0.1.2 127.0.0.53 127.0.0.54\n', self.read(hosts_cli.dropin('bot')))
         self.assertTrue(hosts_cli.state('bot')['resolver']); self.assertIn('open for it', out)
         self.ok('limit', 'bot')
         self.assertNotIn('127.0.0.53', self.read(hosts_cli.dropin('bot'))); self.assertFalse(hosts_cli.state('bot')['resolver'])
@@ -204,5 +204,77 @@ class List(Base):
         self.assertIn('Today: it asked for no host.', self.ok('list', 'bot'))
         self.write(host_proxy.file_of('other'), '[hosts]\nnames = *\n')
         self.assertIn('its list does not read, so it reaches no other machine', self.ok('list'))
+
+class AKind(Base):
+    """An agent the harness knows: its own part is told of the way out with its own commands."""
+    def setUp(self):
+        super().setUp()
+        self.write(os.path.join(self.units, 'agent-bot.service'), '[Service]\nExecStart=/x/sandbox \\\n    -- /usr/bin/node /opt/oc/dist/index.js gateway\n')
+        self.inside, self.fails = [], set()
+        def inside(agent, argv, text):
+            self.inside.append((agent, argv))
+            return (1, 'no such setting') if argv[3] in self.fails else (0, '')        # argv: its program's two words, then config set|unset ...
+        saved = (keys_cli._inside, keys_cli._sleep)
+        self.addCleanup(lambda: (setattr(keys_cli, '_inside', saved[0]), setattr(keys_cli, '_sleep', saved[1])))
+        keys_cli._inside, keys_cli._sleep = inside, (lambda s: None)
+        self.active.add('agent-bot.service')
+
+    def test_a_running_openclaw_is_given_the_way_out_for_its_browser_and_started_again(self):
+        out = self.ok('limit', 'bot', '--as', 'openclaw')
+        cli = ['/usr/bin/node', '/opt/oc/openclaw.mjs']
+        self.assertEqual(self.inside, [('bot', cli + ['config', 'set', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork', 'true']),
+                                       ('bot', cli + ['config', 'set', 'browser.extraArgs', '["--proxy-server=http://127.0.1.2:9401"]'])])
+        self.assertEqual(self.did('restart'), [('restart', 'agent-bot.service')] * 2, 'once to be limited, once to read its settings')
+        self.assertIn('OpenClaw\'s own parts were told of the way out, with 2 of its own settings', out)
+        self.assertEqual(hosts_cli.state('bot')['kind'], 'openclaw')
+        self.assertIn('127.0.0.53', self.read(hosts_cli.dropin('bot')), 'its file says it needs the name service'); self.assertIn('open for it', out)
+        self.assertEqual(host_proxy.read('bot')['address'], '127.0.1.2', 'the way out reads a file that names a kind')
+
+    def test_one_that_is_not_running_is_limited_and_told_what_is_left(self):
+        self.active.discard('agent-bot.service')
+        out = self.ok('limit', 'bot', '--as', 'openclaw')
+        self.assertEqual(self.inside, []); self.assertIn('Once it runs:  sudo nobby-hosts limit bot --as openclaw', out)
+
+    def test_the_kind_is_kept_so_limit_again_gives_the_settings_again(self):
+        self.ok('limit', 'bot', '--as', 'openclaw'); self.inside.clear()
+        self.ok('limit', 'bot', 'example.com')
+        self.assertEqual(len(self.inside), 2); self.assertEqual(hosts_cli.state('bot')['kind'], 'openclaw')
+
+    def test_a_command_of_its_own_that_fails_is_said_and_is_a_failure_and_the_limit_stays(self):
+        self.fails.add('set')
+        status, out, err = self.hosts('limit', 'bot', '--as', 'openclaw')
+        self.assertEqual(status, 1); self.assertIn('were not told of the way out, and reach no other machine', out); self.assertIn('It said: no such setting', out)
+        self.assertEqual(len(self.inside), hosts_cli.RETRY[0], 'tried as often as an agent that is starting again needs')
+        self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))
+
+    def test_an_agent_that_is_not_up_yet_after_its_start_is_waited_for(self):
+        real, tries = keys_cli._inside, []
+        def not_yet(agent, argv, text):
+            tries.append(argv)
+            if len(tries) < 3: raise keys_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
+            return real(agent, argv, text)
+        keys_cli._inside = not_yet
+        self.assertIn('own parts were told of the way out', self.ok('limit', 'bot', '--as', 'openclaw'))
+        self.assertEqual((len(tries), len(self.inside)), (4, 2))
+        keys_cli._inside = lambda *a: (_ for _ in ()).throw(keys_cli.Refused('the agent "bot" is not running'))
+        status, out, _ = self.hosts('limit', 'bot', '--as', 'openclaw')
+        self.assertEqual(status, 1); self.assertIn('reach no other machine: the agent "bot" is not running', out)
+
+    def test_a_kind_with_nothing_of_its_own_to_tell_runs_nothing_inside(self):
+        self.assertNotIn('own parts', self.ok('limit', 'bot', '--as', 'hermes')); self.assertEqual(self.inside, [])
+        self.assertEqual(self.did('restart'), [('restart', 'agent-bot.service')])
+
+    def test_a_kind_the_harness_does_not_know_writes_nothing(self):
+        self.assertIn('knows no agent "nobody"', self.no('limit', 'bot', '--as', 'nobody'))
+        self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
+
+    def test_open_takes_its_own_settings_back_first_and_needs_it_running(self):
+        self.ok('limit', 'bot', '--as', 'openclaw'); self.inside.clear()
+        self.active.discard('agent-bot.service')
+        self.assertIn('Start it, then open it', self.no('open', 'bot')); self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))
+        self.active.add('agent-bot.service'); self.fails.add('unset')          # a setting that is not there any more does not stop it
+        self.ok('open', 'bot')
+        self.assertEqual([argv[2:] for _, argv in self.inside], [['config', 'unset', 'browser.extraArgs'], ['config', 'unset', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork']])
+        self.assertFalse(os.path.exists(hosts_cli.dropin('bot')))
 
 if __name__ == '__main__': unittest.main()

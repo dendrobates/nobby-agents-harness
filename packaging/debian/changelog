@@ -52,6 +52,18 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     agent's hosts today: allowed, watched and refused. The name service
     is shut for a limited agent unless limit --resolver opens it. A
     command run with nobby-agent in is not limited.
+  * nobby-agent adopt asks whether the agent's network is limited or open.
+    Limited is what Enter and --yes take; --limited and --open say it as
+    options. Before it asks to write anything it says what the limit means
+    for the agent. A model service on another machine given with --model
+    starts on the agent's list. The limit is put on before the first
+    start; when it cannot be, the agent is not started.
+  * nobby-hosts limit --as KIND and nobby-agent adopt --as KIND: an agent
+    the harness knows is told of the way out with its own settings where
+    a part of it does not go by the proxy variables. OpenClaw's browser is
+    given the way out as an argument and OpenClaw's own setting that lets
+    it browse through a proxy. open takes them back.
+  * A limited agent's unit also lets it reach ::1.
   * nobby-agent remove also takes away the agent's list of hosts.
   * After an upgrade systemd reads the unit files again. Before, a unit
     started after an upgrade ran with the older unit's settings until

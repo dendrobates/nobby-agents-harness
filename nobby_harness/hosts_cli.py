@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """The command line of nobby-hosts: which hosts an agent may reach (nobby_harness/host_proxy.py).
 
-    nobby-hosts limit AGENT [NAME...] [--resolver]    the agent reaches this machine and the hosts on its list
+    nobby-hosts limit AGENT [NAME...] [--resolver] [--as KIND]   the agent reaches this machine and the hosts on its list
     nobby-hosts open AGENT                            take the limit away
     nobby-hosts allow AGENT NAME...                   add hosts to the agent's list
     nobby-hosts deny AGENT NAME...                    take hosts off the agent's list
@@ -22,6 +22,12 @@ The name service is shut for a limited agent: the way out looks names up. --reso
 (127.0.0.53 and 127.0.0.54), for an agent that looks a name up itself before it asks, as a
 browser does. An agent whose name service is open can send a little out in the names it looks up.
 limit without --resolver shuts it again.
+
+--as KIND is for an agent the harness knows (nobby_harness/agents: openclaw, hermes). A part of
+such an agent that does not go by the proxy variables, as OpenClaw's browser, is told of the way
+out with the agent's own commands, run inside it while it runs, and the agent is started again.
+The kind is kept with the list. open takes those settings back the same way, so an agent of such
+a kind has to be running to be opened.
 
 A NAME is a host (api.example.com), or "*." and a name of two parts or more for every host
 under it (*.example.com). No line lets every host through. A host is reached on ports 443 and
@@ -44,16 +50,18 @@ variables reaches no other machine at all.
 Run them as root; list may be run by anyone who may read the journal. Exit status: 1 when
 something could not be done, 2 when the command line is wrong.
 """
-import os, re, subprocess, sys, time
-from . import config, host_proxy, paths
+import os, re, shlex, subprocess, sys, time
+from . import agents, config, host_proxy, paths
 
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-host-proxy.service'
-DROPINS = '/etc/systemd/system'        # where an agent's unit and its drop-ins are
+DROPINS = None                         # where an agent's unit and its drop-ins are: nobby-agent's own folder unless set
 DROPIN = '20-hosts.conf'
 RESOLVER = ('127.0.0.53', '127.0.0.54')   # where systemd's name service listens
 WATCH, MOST = 24, 168                  # hours a watch lasts unless told, and at most
 FIRST, LAST = 2, 254                   # an agent's address is 127.0.1.N, N from FIRST to LAST
+RETRY = (6, 5)                         # an agent's own command: how often it is tried, and the seconds between.
+                                       # The agent may have been started again a moment ago, and not be up yet.
 
 class Refused(Exception): pass
 
@@ -64,7 +72,11 @@ def _journal():
     return subprocess.run(['journalctl', '-u', UNIT, '-o', 'cat', '--no-pager', '--since', 'today'], capture_output=True, text=True).stdout
 _now = time.time
 
-def unit(agent): return os.path.join(DROPINS, f'agent-{agent}.service')
+def _units():
+    if DROPINS: return DROPINS
+    from . import agent_cli
+    return agent_cli.UNITS
+def unit(agent): return os.path.join(_units(), f'agent-{agent}.service')
 def dropin(agent): return os.path.join(unit(agent) + '.d', DROPIN)
 
 def _write(path, text):
@@ -86,7 +98,7 @@ def state(agent):
     """A limited agent's file -> {address, names, watch, resolver}; None when it has none."""
     if not os.path.exists(host_proxy.file_of(agent)): return None
     got = host_proxy.read(agent)
-    return {'address': got['address'], 'names': [_line(*l) for l in got['rules'].lines], 'watch': got['watch'], 'resolver': got['resolver']}
+    return {'address': got['address'], 'names': [_line(*l) for l in got['rules'].lines], 'watch': got['watch'], 'resolver': got['resolver'], 'kind': got['kind']}
 
 def _limited(agent):
     _agent(agent)
@@ -96,7 +108,7 @@ def _limited(agent):
 
 def save(agent, s):
     lines = ['# Written by nobby-hosts. The hosts this agent may reach through the way out.', '[hosts]', f'address = {s["address"]}',
-             f'names = {" ".join(s["names"])}'] + (['resolver = open'] if s['resolver'] else []) + ([f'watch = {s["watch"]}'] if s['watch'] else [])
+             f'names = {" ".join(s["names"])}'] + (['resolver = open'] if s['resolver'] else []) + ([f'kind = {s["kind"]}'] if s.get('kind') else []) + ([f'watch = {s["watch"]}'] if s['watch'] else [])
     _write(host_proxy.file_of(agent), '\n'.join(lines) + '\n')
 
 def _free():
@@ -108,10 +120,10 @@ def _free():
 
 def dropin_text(address, port, resolver):
     way = f'http://{address}:{port}'
-    return ('# Written by nobby-hosts limit. The agent\'s processes reach this machine at 127.0.0.1 and at the\n'
+    return ('# Written by nobby-hosts limit. The agent\'s processes reach this machine at 127.0.0.1, ::1 and the\n'
             '# agent\'s own address, where the way out listens for it, and no other address.\n'
             '[Service]\nIPAddressDeny=any\n'
-            f'IPAddressAllow=127.0.0.1 {address}{"".join(" " + a for a in RESOLVER) if resolver else ""}\n'
+            f'IPAddressAllow=127.0.0.1 ::1 {address}{"".join(" " + a for a in RESOLVER) if resolver else ""}\n'
             f'Environment=HTTPS_PROXY={way} HTTP_PROXY={way} https_proxy={way} http_proxy={way}\n'
             'Environment=NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost NODE_USE_ENV_PROXY=1\n')
 
@@ -124,11 +136,57 @@ def _again(agent):
 def _until(when): return time.strftime('%Y-%m-%d %H:%M', time.localtime(when))
 def _shown(names): return ', '.join(names) if names else 'none: it reaches no other machine'
 
-def limit(agent, words, resolver, out):
+def _recipe(kind):
+    try: return agents.recipe(kind)
+    except KeyError: raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}') from None
+
+def _command(agent):
+    """The command that starts an agent, from its unit: what follows " -- " in its ExecStart."""
+    with open(unit(agent)) as f: found = [l.strip()[3:] for l in f.read().splitlines() if l.strip().startswith('-- ')]
+    if not found: raise Refused(f'the unit of the agent "{agent}" does not start it through the sandbox')
+    return shlex.split(found[-1])
+
+def _own(agent, recipe, way, command=None):
+    """Run the agent's own commands that send its own parts through the way out (way None: that take
+    that back), inside the agent while it runs -> how many there were."""
+    from . import keys_cli
+    steps = recipe.network(way) if hasattr(recipe, 'network') else []
+    if not steps: return 0
+    try:
+        cli = recipe.cli(command or _command(agent))
+        if not cli: raise Refused(f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it')
+        for words, text, may_fail in steps:
+            for attempt in range(RETRY[0]):
+                try: status, said = keys_cli._inside(agent, cli + words, text)
+                except keys_cli.Refused as e: status, said = -1, str(e)       # it is not up: it has no sandbox to run a command in yet
+                if not status or (may_fail and status > 0): break
+                if attempt + 1 < RETRY[0]: keys_cli._sleep(RETRY[1])
+            if status < 0: raise Refused(said)
+            if status and not may_fail:
+                last = (said.strip().splitlines() or ['it said nothing'])[-1][:200]
+                raise Refused(f'{recipe.SUMMARY}\'s own command failed with status {status}: {" ".join(words)}. It said: {last}')
+    except keys_cli.Refused as e: raise Refused(str(e)) from None
+    return len(steps)
+
+def settle(agent, kind, out, command=None):
+    """Tell the own parts of a limited, running agent of that kind of the way out, and start it again."""
+    s, recipe = _limited(agent), _recipe(kind)
+    n = _own(agent, recipe, f'http://{s["address"]}:{host_proxy.settings()}', command)
+    if n:
+        _systemctl('restart', f'agent-{agent}.service')
+        print(f'{recipe.SUMMARY}\'s own parts were told of the way out, with {n} of its own settings, and it was started again.', file=out)
+    return n
+
+def limit(agent, words, resolver, out, kind=None, own=True):
+    """own False: the caller tells the agent's own parts of the way out itself, once the agent runs."""
     _agent(agent)
     names, port = _names(words), host_proxy.settings()
     was = state(agent)
+    kind = kind or (was or {}).get('kind')
+    recipe = _recipe(kind) if kind else None
+    resolver = resolver or bool(getattr(recipe, 'RESOLVER', False))
     s = was or {'address': _free(), 'names': [], 'watch': 0}
+    s['kind'] = kind
     s['names'] = sorted(set(s['names']) | set(names)); s['resolver'] = resolver
     save(agent, s)
     _write(dropin(agent), dropin_text(s['address'], port, resolver))
@@ -142,17 +200,34 @@ def limit(agent, words, resolver, out):
     print(f'  The name service is {"open for it: it can send a little out in the names it looks up" if resolver else "shut for it: the way out looks names up"}.', file=out)
     print('It was started again, to be limited.' if again else 'It is not running: it is limited from its next start.', file=out)
     if not way: print(f'The way out did not start, so the agent reaches no other machine. See: systemctl status {UNIT}', file=out)
+    failed = False
+    if own and recipe is not None and hasattr(recipe, 'network'):
+        if again:
+            try: settle(agent, kind, out)
+            except Refused as e:
+                failed = True
+                print(f'{recipe.SUMMARY}\'s own parts were not told of the way out, and reach no other machine: {e}', file=out)
+                print(f'To try again:  sudo nobby-hosts limit {agent} --as {kind}', file=out)
+        else: print(f'{recipe.SUMMARY}\'s own parts are told of the way out with its own commands while it runs. Once it runs:  sudo nobby-hosts limit {agent} --as {kind}', file=out)
     print('A command run inside it with nobby-agent in is not limited.', file=out)
     print(file=out)
     print(f'Add a host:                          sudo nobby-hosts allow {agent} NAME...', file=out)
     print(f'See what it asks for, and refused:   nobby-hosts list {agent}', file=out)
     print(f'Let all through for a day, to see:   sudo nobby-hosts watch {agent}', file=out)
-    return 0 if way else 1
+    return 0 if way and not failed else 1
 
 def open_(agent, out):
     _agent(agent)
     had = [p for p in (dropin(agent), host_proxy.file_of(agent)) if os.path.lexists(p)]
     if not had: raise Refused(f'the agent "{agent}" is not limited')
+    try: kind = (state(agent) or {}).get('kind')
+    except config.ConfigError: kind = None                # a list that does not read is taken away as it is
+    recipe = agents.recipe(kind) if kind in agents.names() else None
+    if recipe is not None and hasattr(recipe, 'network'):
+        if not _active(f'agent-{agent}.service'):
+            raise Refused(f'{recipe.SUMMARY} holds settings of its own that name the way out. They are taken back with its own commands while it runs. '
+                          f'Start it, then open it: sudo systemctl start agent-{agent}.service')
+        _own(agent, recipe, None)
     for p in had: os.unlink(p)
     try: os.rmdir(os.path.dirname(dropin(agent)))
     except OSError: pass                                  # other drop-ins are there
@@ -255,17 +330,19 @@ def main(argv, out=None, err=None):
         if name not in rest: return False
         rest.remove(name); return True
     try:
-        resolver, stop, hours = flag('--resolver'), flag('--stop'), None
+        resolver, stop, hours, kind = flag('--resolver'), flag('--stop'), None, None
+        if '--as' in rest:
+            i = rest.index('--as'); kind = rest[i + 1]; del rest[i:i + 2]
         if '--hours' in rest:
             i = rest.index('--hours'); hours = rest[i + 1]; del rest[i:i + 2]
             if not hours.isdigit() or not 1 <= int(hours) <= MOST: return usage()
         if any(w.startswith('-') for w in rest): return usage()
-        if (resolver and cmd != 'limit') or ((stop or hours) and cmd != 'watch') or (stop and hours): return usage()
+        if ((resolver or kind) and cmd != 'limit') or ((stop or hours) and cmd != 'watch') or (stop and hours): return usage()
         if cmd == 'list' and len(rest) <= 1: return list_(rest[0] if rest else None, out)
         if cmd not in ('limit', 'open', 'allow', 'deny', 'watch') or not rest: return usage()
         if not _root():
             print('nobby-hosts: run it as root', file=err); return 1
-        if cmd == 'limit': return limit(rest[0], rest[1:], resolver, out)
+        if cmd == 'limit': return limit(rest[0], rest[1:], resolver, out, kind=kind)
         if cmd == 'open' and len(rest) == 1: return open_(rest[0], out)
         if cmd == 'allow' and len(rest) > 1: return allow(rest[0], rest[1:], out)
         if cmd == 'deny' and len(rest) > 1: return deny(rest[0], rest[1:], out)

@@ -298,6 +298,13 @@ class Adopt(Base):
         self.command = ['--', '/usr/bin/python3', self.run_py, '--once']
         self.addCleanup(setattr, agent_cli, 'WAIT', agent_cli.WAIT); agent_cli.WAIT = 0
 
+    def agent(self, *argv, typed=''):
+        # These are tests of the unit, so the network is left open unless a test says otherwise. The
+        # network has its own tests, in the class Network below.
+        if argv[0] == 'adopt' and not {'--limited', '--open'} & set(argv[:argv.index('--') if '--' in argv else len(argv)]) and not getattr(self, 'asks_network', False):
+            argv = (argv[0], '--open') + argv[1:]
+        return super().agent(*argv, typed=typed)
+
     def unit(self, name='bot'): return self.read(self.units, f'agent-{name}.service')
     def made(self): return sorted(os.listdir(self.units)), sorted(os.listdir(self.code))
 
@@ -605,6 +612,91 @@ class Inside(unittest.TestCase):
         self.assertEqual(agent_cli.main(['in', 'bot', '--', 'ls'], io.StringIO(), err), 1)
         self.assertIn('there is no agent "bot"', err.getvalue())
 
+
+class Network(Adopt):
+    """adopt and the agent's network: limited unless the person says open (nobby-hosts). systemctl is
+    the stand-in, so these prove what is written, said and asked of systemd, in which order."""
+    asks_network = True
+
+    def hosts(self, name='bot'):
+        try: return self.read(ETC, 'hosts', f'{name}.conf')
+        except FileNotFoundError: return None
+    def dropin(self, name='bot'): return os.path.join(self.units, f'agent-{name}.service.d', '20-hosts.conf')
+
+    def test_yes_limits_it_and_says_what_follows_before_anything_is_written(self):
+        status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, err), (0, ''))
+        self.assertIn('address = 127.0.1.2\nnames = \n', self.hosts())
+        self.assertIn('IPAddressDeny=any\nIPAddressAllow=127.0.0.1 ::1 127.0.1.2\n', self.read(self.dropin()))
+        self.assertLess(out.index('Its network will be limited'), out.index('The agent "bot" has a unit'))
+        for said in ('It is given no model service here', '--keys SERVICE --as KIND', 'sudo nobby-hosts watch bot', 'The agent "bot" is limited'): self.assertIn(said, out)
+        self.assertEqual(self.lines(self.asked)[:3], ['daemon-reload', 'daemon-reload', 'enable --now nobby-host-proxy.service'])
+
+    def test_enter_at_its_question_takes_limited_and_open_leaves_the_network_as_it_is(self):
+        answers = lambda net: '\n'.join(['', 'you', '', '', 'finishes', net, 'daily', 'y']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers(''))
+        self.assertEqual(status, 0); self.assertIn('Its network, "limited" or "open" [limited]: ', out); self.assertIsNotNone(self.hosts())
+        self.assertLess(out.index('Its network will be limited'), out.index('Write it? [y/N]'))
+        status, out, _ = self.agent('adopt', 'bot2', '--no-run', *self.command, typed=answers('open'))
+        self.assertEqual(status, 0); self.assertIsNone(self.hosts('bot2')); self.assertFalse(os.path.exists(self.dropin('bot2')))
+        self.assertIn('Its network will be open: it reaches any host. To limit it later:  sudo nobby-hosts limit bot2', out)
+
+    def test_a_no_at_write_it_limits_nothing(self):
+        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', 'you', '', '', 'finishes', '', 'daily', 'n']) + '\n')
+        self.assertEqual(status, 1); self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), [])
+
+    def test_open_as_an_option_writes_no_list_and_asks_nothing_of_the_way_out(self):
+        self.agent('adopt', 'bot', '--in-place', '--no-model', '--open', '--yes', '--no-run', *self.command)
+        self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), ['daemon-reload'])
+
+    def test_a_model_service_on_another_machine_starts_on_its_list_and_one_on_this_machine_does_not(self):
+        with open(os.path.join(ETC, 'models', 'far.conf'), 'w') as f: f.write('[service]\nform = openai-chat\nurl = https://api.example.com:8443/v1\nmodel = m\n')
+        self.service('near')
+        _, out, _ = self.agent('adopt', 'bot', '--in-place', '--model', 'far', '--yes', '--no-run', *self.command)
+        self.assertIn('names = api.example.com:8443\n', self.hosts()); self.assertIn('Its list starts with the host of the model service far: api.example.com:8443', out)
+        _, out, _ = self.agent('adopt', 'bot2', '--in-place', '--model', 'near', '--yes', '--no-run', *self.command)
+        self.assertIn('names = \n', self.hosts('bot2')); self.assertIn('The model service near is on this machine, so it answers.', out)
+
+    def test_when_the_limit_cannot_be_put_on_it_is_not_started(self):
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in "is-active --quiet nobby-host-proxy.service") exit 3;; esac\n')
+        status, out, _ = self.stays('--yes')
+        self.assertEqual(status, 1); self.assertNotIn('start agent-bot.service', self.lines(self.asked))
+        self.assertIn('was not started, so that it does not run with an open network', out); self.assertIn('sudo nobby-hosts limit bot    then    sudo nobby-agent run bot', out)
+
+    def test_it_is_limited_before_its_first_start(self):
+        status, out, _ = self.stays('--yes')
+        asked = self.lines(self.asked)
+        self.assertEqual(status, 0); self.assertLess(asked.index('enable --now nobby-host-proxy.service'), asked.index('start agent-bot.service'))
+        self.assertTrue(os.path.exists(self.dropin()))
+
+    def test_an_agent_the_harness_knows_is_told_of_the_way_out_once_it_runs(self):
+        from nobby_harness import keys_cli
+        code = os.path.join(self.proj, 'dist'); os.makedirs(code); index = os.path.join(code, 'index.js'); open(index, 'w').close()
+        ran = []
+        saved = (keys_cli._inside, keys_cli._sleep); self.addCleanup(lambda: (setattr(keys_cli, '_inside', saved[0]), setattr(keys_cli, '_sleep', saved[1])))
+        keys_cli._inside, keys_cli._sleep = (lambda agent, argv, text: (ran.append(argv), (0, ''))[1]), (lambda s: None)
+        base = ['--in-place', '--no-model', '--stays-up', '--as', 'openclaw', '--code', self.proj, '--', '/usr/bin/python3', index, 'gateway']
+        status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', *base)
+        self.assertEqual((status, err, ran), (0, '', [])); self.assertIn('kind = openclaw\n', self.hosts())
+        self.assertIn('Once it runs, tell OpenClaw\'s own part of the way out:  sudo nobby-hosts limit bot --as openclaw', out)
+        status, out, err = self.agent('adopt', 'bot2', '--yes', *base)
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual([argv[2:5] for argv in ran], [['config', 'set', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork'], ['config', 'set', 'browser.extraArgs']])
+        self.assertEqual(ran[1][-1], '["--proxy-server=http://127.0.1.3:9401"]')
+        self.assertIn('OpenClaw has a part that is told of the way out with its own settings', out); self.assertIn('The name service is opened for it, as OpenClaw needs.', out)
+        self.assertIn('127.0.0.53', self.read(self.dropin('bot2'))); self.assertIn('OpenClaw\'s own parts were told of the way out', out)
+        asked = self.lines(self.asked)
+        self.assertLess(asked.index('start agent-bot2.service'), len(asked) - 1 - asked[::-1].index('restart agent-bot2.service'))
+
+    def test_a_kind_alone_goes_only_with_a_limited_network_and_one_the_harness_knows(self):
+        base = ['adopt', 'bot', '--in-place', '--no-model', '--stays-up', '--yes', '--no-run']
+        for more, word in ((['--open', '--as', 'openclaw'], 'goes with a limited network'), (['--as', 'nobody'], 'knows no agent "nobody"')):
+            status, _, err = self.agent(*base, *more, *self.command)
+            self.assertEqual(status, 1); self.assertIn(word, err); self.assertIn('Nothing was written', err)
+        self.assertEqual((os.listdir(self.units), self.hosts()), ([], None))
+# Network takes Adopt's setting up and helpers, not its tests: those are run once, in Adopt.
+for _name in dir(Adopt):
+    if _name.startswith('test_') and _name not in Network.__dict__: setattr(Network, _name, None)
 
 if __name__ == '__main__':
     try: unittest.main()

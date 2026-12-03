@@ -12,6 +12,12 @@ A file has:
     steps(address, provider)     what to run with that program, in order: (words, input, may fail).
                                  "{token}" in a word or in the input stands for the token.
     wrong(address, provider)     a sentence when this agent cannot use that address; '' otherwise
+
+And, for an agent whose network is limited (nobby-hosts limit --as, nobby-agent adopt), when it
+needs them:
+    network(way) -> steps        what to run, as above, so that a part of the agent that does not go by
+                                 the proxy variables goes through the way out; way None: what takes that back
+    RESOLVER = True              it looks names up itself, so its unit lets it reach the name service
 """
 import importlib, pkgutil
 
