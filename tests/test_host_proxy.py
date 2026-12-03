@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""The way out (nobby_harness/host_proxy.py). The hosts an agent asks for are stand-ins on this
+machine: names are looked up by a stand-in that gives them outside addresses, and connections go
+to a stand-in server here. Nothing leaves the machine. So these prove what the proxy lets through
+and refuses, not that a real host is reached."""
+import http.client, http.server, os, shutil, socket, sys, tempfile, threading, time, unittest
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOP = tempfile.mkdtemp(prefix='nobby-host-proxy-test-')
+os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
+sys.path.insert(0, REPO)
+from nobby_harness import config, host_proxy
+
+class There(http.server.BaseHTTPRequestHandler):
+    """The stand-in host: says what it was asked."""
+    protocol_version = 'HTTP/1.1'
+    def log_message(self, *a): pass
+    def answer(self):
+        body = f'{self.command} {self.path} host={self.headers.get("Host")} proxy={self.headers.get("Proxy-Authorization")}'.encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+    do_GET = do_POST = answer
+
+class Names(unittest.TestCase):
+    def test_a_name_a_name_with_a_port_every_host_under_a_name_and_an_address_written_out(self):
+        self.assertEqual([host_proxy.name(n) for n in ('API.Example.com.', 'example.net:8443', '*.example.org', '203.0.113.9')],
+                         [('api.example.com', None), ('example.net', 8443), ('*.example.org', None), ('203.0.113.9', None)])
+
+    def test_no_line_lets_every_host_through_and_what_is_not_a_name_is_refused(self):
+        for bad in ('*', '*.', '*.com', 'a.*.example.com', '*example.com', 'exa mple.com', 'example.com:0', 'example.com:port', '', '-a.example.com', 'http://example.com'):
+            with self.assertRaises(ValueError, msg=bad): host_proxy.name(bad)
+
+    def test_a_listed_host_is_reached_on_443_and_80_and_another_port_only_when_written(self):
+        r = host_proxy.Rules(['example.com', 'example.net:8443', '*.example.org'])
+        self.assertEqual([r.allows('example.com', p) for p in (443, 80, 22, 8443)], [True, True, False, False])
+        self.assertEqual([r.allows('example.net', p) for p in (8443, 443)], [True, False])
+        self.assertEqual([r.allows(h, 443) for h in ('a.example.org', 'a.b.example.org', 'example.org', 'badexample.org', 'example.org.evil.test')], [True, True, False, False, False])
+        self.assertTrue(r.allows('EXAMPLE.com.', 443))
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.there = http.server.ThreadingHTTPServer(('127.0.0.1', 0), There)
+        self.addCleanup(self.there.server_close); threading.Thread(target=self.there.serve_forever, daemon=True).start(); self.addCleanup(self.there.shutdown)
+        shutil.rmtree(host_proxy.folder(), ignore_errors=True); os.makedirs(host_proxy.folder())
+        self.lines, self.now, self.looked_up, self.inside = [], [1000.0], [], set()
+        def resolve(host, port):
+            self.looked_up.append(host)
+            if host == 'gone.test': raise socket.gaierror('none')
+            return ['10.0.0.7' if host in self.inside else '203.0.113.5']     # an address kept for examples stands for one outside
+        def connect(address, port): return socket.create_connection(self.there.server_address, timeout=10)
+        self.out = host_proxy.Out(port=0, log=self.lines.append, clock=lambda: self.now[0], resolve=resolve, connect=connect,
+                                  outside=lambda a: a.startswith('203.0.113.'))
+        self.addCleanup(self.out.close)
+        self.agent('bot', '127.0.1.21', 'site.test *.wide.test other.test:8443 203.0.113.9')
+        self.agent('narrow', '127.0.1.22', 'only.test')
+
+    def agent(self, name, address, names='', watch=None):
+        with open(host_proxy.file_of(name), 'w') as f: f.write(f'[hosts]\naddress = {address}\nnames = {names}\n' + (f'watch = {watch}\n' if watch else ''))
+        self.out.scan()
+
+    def at(self, agent): return self.out.listeners[agent].server_address
+
+    def get(self, agent, url):
+        """A plain request through the agent's own address -> (status, text)."""
+        c = http.client.HTTPConnection(*self.at(agent), timeout=10)
+        c.request('GET', url, headers={'Proxy-Authorization': 'Basic c2VjcmV0'}); r = c.getresponse(); text = r.read().decode(); c.close()
+        return r.status, text
+
+    def tunnel(self, agent, where):
+        """CONNECT through the agent's own address -> (status, what came back through the tunnel)."""
+        s = socket.create_connection(self.at(agent), timeout=10)
+        s.sendall(f'CONNECT {where} HTTP/1.1\r\nHost: {where}\r\n\r\n'.encode())
+        head = b''
+        while b'\r\n\r\n' not in head: head += s.recv(4096)
+        status = int(head.split()[1])
+        text = ''
+        if status == 200:
+            s.sendall(b'GET /through HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
+            data = b''
+            while True:
+                more = s.recv(4096)
+                if not more: break
+                data += more
+            text = data.decode()
+        s.close()
+        return status, text
+
+    def said(self, n=1):
+        for _ in range(50):
+            if len(self.lines) >= n: break
+            time.sleep(0.05)
+        return list(self.lines)
+
+class LetsThrough(Base):
+    def test_a_listed_host_is_reached_through_a_tunnel_and_the_line_names_the_agent_and_the_host_only(self):
+        status, text = self.tunnel('bot', 'site.test:443')
+        self.assertEqual(status, 200); self.assertIn('GET /through', text)
+        self.assertRegex(self.said()[0], r'^agent=bot host=site\.test:443 allowed in=\d+ out=\d+$')
+        self.assertNotIn('through', '\n'.join(self.lines))
+
+    def test_a_plain_request_goes_on_without_what_was_meant_for_the_proxy_and_its_path_is_not_written(self):
+        status, text = self.get('bot', 'http://site.test/a/secret?q=1')
+        self.assertEqual(status, 200); self.assertIn('GET /a/secret?q=1 host=site.test proxy=None', text)
+        self.assertRegex(self.said()[0], r'^agent=bot host=site\.test:80 allowed in=\d+ out=\d+$')
+        for word in ('secret', 'q=1', 'c2VjcmV0'): self.assertNotIn(word, '\n'.join(self.lines))
+
+    def test_every_host_under_a_name_a_port_that_is_written_and_an_address_that_is_written_out(self):
+        self.assertEqual([self.tunnel('bot', w)[0] for w in ('a.wide.test:443', 'b.c.wide.test:443', 'other.test:8443', '203.0.113.9:443')], [200, 200, 200, 200])
+        self.assertNotIn('203.0.113.9', self.looked_up, 'an address is not looked up')
+
+class Refuses(Base):
+    def no(self, agent, where, why):
+        before = len(self.lines)
+        self.assertEqual(self.tunnel(agent, where)[0], 403, where)
+        want = f'agent={agent} host={where.lower()} refused={why}'
+        for _ in range(50):                       # its line is written after the answer has gone, and another may come first
+            if want in self.lines[before:]: break
+            time.sleep(0.05)
+        self.assertIn(want, self.lines[before:])
+
+    def test_a_host_that_is_not_listed_a_port_that_is_not_written_and_the_name_above_a_wide_one(self):
+        self.no('bot', 'elsewhere.test:443', 'not-listed'); self.no('bot', 'site.test:22', 'not-listed')
+        self.no('bot', 'wide.test:443', 'not-listed'); self.no('bot', 'other.test:443', 'not-listed')
+
+    def test_an_address_that_is_not_written_out_also_when_its_name_is_listed(self):
+        self.no('bot', '203.0.113.5:443', 'address-not-written-out'); self.no('bot', '127.0.0.1:443', 'address-not-written-out')
+
+    def test_a_listed_name_that_leads_to_this_machine_or_a_private_network(self):
+        self.inside.add('site.test'); self.no('bot', 'site.test:443', 'leads-inside')
+
+    def test_a_name_there_is_no_host_for_and_what_is_not_a_host(self):
+        self.agent('bot', '127.0.1.21', 'gone.test')
+        self.no('bot', 'gone.test:443', 'no-such-host')
+        self.assertEqual(self.get('bot', '/not-through-a-proxy')[0], 403)
+
+    def test_one_agent_does_not_get_anothers_list(self):
+        self.assertEqual(self.tunnel('narrow', 'only.test:443')[0], 200)
+        self.no('narrow', 'site.test:443', 'not-listed'); self.no('bot', 'only.test:443', 'not-listed')
+        self.assertNotEqual(self.at('bot')[0], self.at('narrow')[0])
+
+    def test_a_file_that_does_not_read_lets_nothing_through_and_is_said_once(self):
+        with open(host_proxy.file_of('bot'), 'w') as f: f.write('[hosts]\naddress = 127.0.1.21\nnames = site.test *\n')
+        self.no('bot', 'site.test:443', 'no-list'); self.no('bot', 'site.test:443', 'no-list')
+        self.assertEqual(len([l for l in self.lines if 'unread' in l]), 1)
+
+class Watches(Base):
+    def test_while_it_watches_every_host_is_let_through_and_written_as_watched_and_then_it_ends_by_itself(self):
+        self.agent('narrow', '127.0.1.22', 'only.test', watch=2000)
+        self.assertEqual([self.tunnel('narrow', w)[0] for w in ('anything.test:443', 'only.test:443')], [200, 200])
+        lines = sorted(self.said(2))
+        self.assertRegex(lines[0], r'^agent=narrow host=anything\.test:443 watched '); self.assertRegex(lines[1], r'^agent=narrow host=only\.test:443 allowed ')
+        self.now[0] = 2001.0
+        self.assertEqual(self.tunnel('narrow', 'anything.test:443')[0], 403)
+
+    def test_while_it_watches_a_name_that_leads_inside_and_an_address_not_written_out_are_still_refused(self):
+        self.agent('narrow', '127.0.1.22', '', watch=2000); self.inside.add('inner.test')
+        self.assertEqual([self.tunnel('narrow', w)[0] for w in ('inner.test:443', '203.0.113.77:443')], [403, 403])
+
+class Inside(unittest.TestCase):
+    def test_addresses_of_this_machine_and_of_private_networks_are_not_outside(self):
+        for a in ('127.0.0.1', '127.0.1.5', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '0.0.0.0', '::1', 'fe80::1', 'fd00::1', '224.0.0.1'):
+            self.assertFalse(host_proxy._outside(a), a)
+        self.assertTrue(host_proxy._outside('100.0.0.1'))
+
+class Listeners(Base):
+    def test_an_agent_whose_file_is_gone_is_no_longer_listened_for_and_one_whose_address_changed_is_heard_at_the_new_one(self):
+        old = self.at('narrow')
+        os.unlink(host_proxy.file_of('narrow')); self.out.scan()
+        self.assertNotIn('narrow', self.out.listeners)
+        with self.assertRaises(OSError): socket.create_connection(old, timeout=2)
+        self.agent('bot', '127.0.1.31', 'site.test')
+        self.assertEqual(self.at('bot')[0], '127.0.1.31'); self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 200)
+
+    def test_an_address_that_is_not_this_machines_and_a_file_with_another_section_do_not_read(self):
+        for body in ('[hosts]\naddress = 192.0.2.1\n', '[hosts]\naddress = nowhere\n', '[other]\nx = 1\n', '[hosts]\naddress = 127.0.1.9\nwatch = soon\n'):
+            with open(host_proxy.file_of('odd'), 'w') as f: f.write(body)
+            with self.assertRaises(config.ConfigError, msg=body): host_proxy.read('odd')
+
+if __name__ == '__main__':
+    try: unittest.main()
+    finally: shutil.rmtree(TOP, ignore_errors=True)
