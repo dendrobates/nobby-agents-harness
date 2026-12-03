@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" role="img" aria-labelledby="title desc"><title id="title">Nobby in the Linux ecosystem</title><desc id="desc">Existing agents run as systemd services; Nobby adds containment configuration and shared services, with native Linux underneath. OpenTelemetry is an open telemetry standard used by Nobby, not a Linux subsystem.</desc><defs>
+<marker id="arr-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#526579"/></marker>
+<marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#235b9c"/></marker>
+<marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#16714e"/></marker>
+<marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#ac3943"/></marker>
+<marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#925313"/></marker>
+</defs><rect width="1200" height="800" fill="#ffffff"/>
+<text x="48" y="40" font-family="DejaVu Sans,Arial,sans-serif" font-size="13" font-weight="700" fill="#235b9c" text-anchor="start">NOBBY  /  ARCHITECTURE</text>
+<text x="1152" y="40" font-family="DejaVu Sans,Arial,sans-serif" font-size="13" font-weight="700" fill="#526579" text-anchor="end">01 / 07</text>
+<text x="48" y="91" font-family="DejaVu Sans,Arial,sans-serif" font-size="38" font-weight="700" fill="#182637" text-anchor="start">Nobby in the Linux ecosystem</text>
+<text x="48" y="125" font-family="DejaVu Sans,Arial,sans-serif" font-size="18" font-weight="400" fill="#526579" text-anchor="start">A thin agent-specific layer on ordinary Linux services.</text>
+<polyline points="48,145 1152,145" fill="none" stroke="#a6b4c2" stroke-width="2" stroke-linejoin="round"/>
+<rect x="48" y="175" width="352" height="84" rx="10" fill="#e9edf1" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="224.0" y="205" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Hermes</text>
+<text x="224.0" y="230" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Existing agent</text>
+<polyline points="224,259 224,292" fill="none" stroke="#235b9c" stroke-width="2" stroke-linejoin="round" marker-end="url(#arr-blue)"/>
+<rect x="424" y="175" width="352" height="84" rx="10" fill="#e9edf1" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="600.0" y="205" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">OpenClaw</text>
+<text x="600.0" y="230" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Existing agent</text>
+<polyline points="600,259 600,292" fill="none" stroke="#235b9c" stroke-width="2" stroke-linejoin="round" marker-end="url(#arr-blue)"/>
+<rect x="800" y="175" width="352" height="84" rx="10" fill="#e9edf1" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="976.0" y="205" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Custom agent</text>
+<text x="976.0" y="230" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Any executable</text>
+<polyline points="976,259 976,292" fill="none" stroke="#235b9c" stroke-width="2" stroke-linejoin="round" marker-end="url(#arr-blue)"/>
+<rect x="48" y="292" width="1104" height="202" rx="10" fill="#eaf2fc" stroke="#235b9c" stroke-width="1.6"/>
+<text x="600.0" y="322" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Nobby Agents Harness</text>
+<rect x="68" y="344" width="328" height="128" rx="10" fill="#ffffff" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="232.0" y="374" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Containment</text>
+<text x="232.0" y="399" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Adopt / generate units</text>
+<text x="232.0" y="422" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Filesystem grants · network rules</text>
+<rect x="436" y="344" width="328" height="128" rx="10" fill="#ffffff" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="600.0" y="374" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Shared services</text>
+<text x="600.0" y="399" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Models · credentials · approvals</text>
+<text x="600.0" y="422" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Notifications · service sockets</text>
+<rect x="804" y="344" width="328" height="128" rx="10" fill="#ffffff" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="968.0" y="374" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Observability</text>
+<text x="968.0" y="399" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">OpenTelemetry · GenAI traces</text>
+<text x="968.0" y="422" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Usage logs · proxy journal records</text>
+<text x="968" y="445" font-family="DejaVu Sans,Arial,sans-serif" font-size="13" font-weight="400" fill="#526579" text-anchor="middle">Open standard · configurable backend</text>
+
+<polyline points="600,494 600,530" fill="none" stroke="#526579" stroke-width="2" stroke-linejoin="round" marker-end="url(#arr-muted)"/>
+<rect x="48" y="530" width="1104" height="112" rx="10" fill="#e9edf1" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="600.0" y="560" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Native Linux infrastructure</text>
+<text x="600.0" y="585" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">systemd services · timers · credentials · cgroups     |     bubblewrap · Unix identities · journald</text>
+<text x="600.0" y="608" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Distribution packaging (Ubuntu first)</text>
+<polyline points="600,642 600,663" fill="none" stroke="#526579" stroke-width="2" stroke-linejoin="round" marker-end="url(#arr-muted)"/>
+<rect x="48" y="663" width="1104" height="62" rx="10" fill="#e9edf1" stroke="#a6b4c2" stroke-width="1.6"/>
+<text x="600.0" y="693" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Linux kernel</text>
+<polyline points="48,746 1152,746" fill="none" stroke="#a6b4c2" stroke-width="2" stroke-linejoin="round"/>
+<text x="48" y="774" font-family="DejaVu Sans,Arial,sans-serif" font-size="13" font-weight="400" fill="#526579" text-anchor="start">nobby-agents-harness  •  main snapshot 9a0abb3  •  0.8.1 development</text>
+<text x="1152" y="774" font-family="DejaVu Sans,Arial,sans-serif" font-size="13" font-weight="400" fill="#526579" text-anchor="end">Architecture / December 2026</text>
+</svg>
