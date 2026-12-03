@@ -1,0 +1,100 @@
+# A limited network: the hosts an agent may reach
+
+Decided by the maintainer 2026-12-02. Built, in 0.8.1, not released.
+
+An agent in the sandbox could reach any host. An agent that is limited reaches this machine and
+the hosts on a list of its own, and no other machine. `nobby-agent adopt` limits an agent unless
+its owner says open.
+
+## What its owner types
+
+    sudo nobby-agent adopt NAME ... -- COMMAND        asks: limited or open; Enter takes limited
+    sudo nobby-hosts limit NAME [HOST...]             limit an agent that exists
+    sudo nobby-hosts allow NAME api.example.com       add a host; nothing is started again
+    sudo nobby-hosts deny NAME api.example.com
+    sudo nobby-hosts watch NAME                       let every host through for a day, written down
+    nobby-hosts list NAME                             its list, and each host it asked for today
+    sudo nobby-hosts open NAME                        take the limit away
+
+## How the limit is enforced
+
+Two parts. The unit blocks every direct route; the way out decides which hosts get through.
+
+1. The agent's unit. A drop-in sets `IPAddressDeny=any` and allows 127.0.0.1, ::1 and one more
+   address of this machine, the agent's own (127.0.1.N). systemd enforces it for every process
+   of the unit. The same drop-in sets the proxy variables to the agent's own address.
+2. The way out, `nobby-host-proxy.service`. It listens at each limited agent's address, lets a
+   request through when the host is on that agent's list, and refuses it otherwise. It runs as
+   its own user, holds no key, and may write nowhere.
+
+The way out knows which agent is asking by the address it was asked at. An agent's unit may reach
+no other agent's address, so it cannot use another agent's list.
+
+## Decided
+
+| Question | Decision | Why |
+|---|---|---|
+| The name service | Shut for a limited agent; opened for one agent with `limit --resolver`, or by its agent file | An agent can send data out in the names it looks up. The way out looks names up, so most agents need no name service |
+| How the way out knows the agent | An address for each agent, enforced by the agent's unit | Another agent cannot claim it. A program outside the harness can ask at any address; such a program is not confined by the harness at all |
+| The first list | Empty. No list is shipped | A shipped list is policy, and goes out of date. `watch` is how a list is made |
+| `watch` | An explicit choice, 24 hours unless told, 168 at most; ends by itself | A watch left on by mistake would leave the agent open |
+| `adopt` | Asks limited or open. Enter and `--yes` take limited. It says what the limit means before it writes | The default is the limited network |
+| One service or two | Two. The way out is not the key proxy: its own unit, its own user, no keys | The service that carries every agent's traffic holds no keys |
+| The list | Exact names and `*.name` of two parts or more. No line allows everything | A line that allows everything removes the limit |
+| Ports | 443 and 80 for a listed host; another port is written with the host | |
+| A numeric address | Reached only when written out | |
+| A name that leads to a private address | Refused | Otherwise a listed name could be pointed at a machine on the private network |
+
+## An agent the harness knows
+
+An agent's file in `nobby_harness/agents` may say two things about the network:
+
+- `network(way)`: the agent's own commands that send a part of it through the way out, where that
+  part does not go by the proxy variables.
+- `RESOLVER = True`: it looks names up itself, so its unit lets it reach the name service.
+
+OpenClaw's file has both. Its browser is given the way out as an argument and OpenClaw's own
+setting that lets it browse through a proxy; and OpenClaw looks a page's name up before its
+browser opens it. Hermes Agent's file has neither: its parts go by the variables.
+
+## What the way out writes
+
+One line for each connection: the agent, the host and port, and whether it was allowed, watched
+or refused and why. Never a path, a header or any content.
+
+## What it does not prevent
+
+- An agent sending what it holds to a host on its own list.
+- A command run inside the agent with `nobby-agent in`: it is not a process of the unit.
+- An agent whose name service is open sending data out in the names it looks up.
+- A program on this machine that is not a limited agent asking at an agent's address.
+- While an agent is watched, it is not limited to its list.
+- A limited agent still reaches everything that listens on 127.0.0.1 of this machine.
+
+## Proven
+
+In a virtual machine, from the built package, with OpenClaw 2026.11.12 and Hermes Agent 0.23.5:
+
+- From inside a limited agent: a direct request by name and by address, another agent's way
+  out, and a name lookup are each refused. Its own way out answers for a listed host.
+- With an empty list, the work that fetches a page fails and the rest passes. After
+  `allow`, all five kinds of work pass, with nothing started again.
+- `watch` lets an unlisted host through and writes it down; after `watch --stop` it is refused.
+- `adopt --yes` limits both agents before their first start. OpenClaw is given its browser's
+  settings and the name service; `open` takes the settings back.
+- The way out, inside its unit, may write to no folder and no file, and cannot read a key or
+  the key proxy's tokens.
+
+## Not proven
+
+- The question `adopt` asks, typed at a terminal. The offline tests cover it.
+- A model service on another machine given with `--model`. The offline tests cover it.
+- A direct request from inside an agent after `open`.
+- Any agent but the two named, and any machine but the virtual one.
+
+## Not built
+
+- A model service on the owner's own network, reached by name, is refused by the way out,
+  because the name leads to a private address. It has to be listed by its numeric address.
+  `adopt` does not say so yet.
+- `nobby-agent new` does not ask about the network: an agent it makes is open.
