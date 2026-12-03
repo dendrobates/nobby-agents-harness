@@ -652,6 +652,15 @@ class Network(Adopt):
         status, out, err = self.agent('adopt', 'bot9', '--copy', '--model', 'near', '--yes', '--no-run', *self.command)
         self.assertEqual((status, err), (0, '')); self.assertIn('The model service near is on this machine', out)
 
+    def test_remove_takes_its_list_away_and_stops_the_way_out_when_no_agent_is_limited_any_more(self):
+        for name in ('bot', 'bot2'): self.agent('adopt', name, '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        os.remove(self.asked)
+        status, out, _ = self.agent('remove', 'bot', '--yes')
+        self.assertEqual(status, 0); self.assertIn('its list of hosts', out); self.assertIsNone(self.hosts()); self.assertIsNotNone(self.hosts('bot2'))
+        self.assertNotIn('disable --now nobby-host-proxy.service', self.lines(self.asked), 'another agent is limited: the way out stays')
+        self.agent('remove', 'bot2', '--yes')
+        self.assertEqual(self.lines(self.asked)[-1], 'disable --now nobby-host-proxy.service')
+
     def test_a_no_at_write_it_limits_nothing(self):
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', 'you', '', '', 'finishes', '', 'daily', 'n']) + '\n')
         self.assertEqual(status, 1); self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), [])

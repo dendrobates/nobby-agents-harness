@@ -66,7 +66,8 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     given the way out as an argument and OpenClaw's own setting that lets
     it browse through a proxy. open takes them back.
   * A limited agent's unit also lets it reach ::1.
-  * nobby-agent remove also takes away the agent's list of hosts.
+  * nobby-agent remove also takes away the agent's list of hosts, and stops
+    the way out when no agent is limited any more.
   * After an upgrade systemd reads the unit files again. Before, a unit
     started after an upgrade ran with the older unit's settings until
     systemctl daemon-reload was run by hand.

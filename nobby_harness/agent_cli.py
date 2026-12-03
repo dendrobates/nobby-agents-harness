@@ -688,6 +688,9 @@ def remove(name, purge, sure, out, stdin):
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a link: the link goes and what it points at stays
     _systemctl('daemon-reload')
+    if any(p == hosts for p, _ in going):
+        from . import host_proxy, hosts_cli
+        if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby-hosts open does
     say(f'Removed the agent "{name}".')
     if held: say(f'Its unit held these private items, which are left in {paths.etc("private")}: {", ".join(held)}.')
     return 0
