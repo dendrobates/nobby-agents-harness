@@ -24,10 +24,14 @@ class Base(unittest.TestCase):
         self.write(os.path.join(ETC, 'models', 'local.conf'), '[service]\nform = openai-chat\nurl = http://127.0.0.1:8080/v1\n')
         self.write(os.path.join(ETC, 'private', 'model-anthropic'), REAL + '\n')
         self.calls, self.active, self.journal = [], False, ''
+        self.restart, self.state = (0, ''), 'active'          # what systemd answers a restart of an agent, and the state it then gives
         class Done:
-            def __init__(s, code): s.returncode, s.stdout = code, ''
+            def __init__(s, code, out='', err=''): s.returncode, s.stdout, s.stderr = code, out, err
         def systemctl(*argv):
-            self.calls.append(argv); return Done(0 if argv[0] != 'is-active' or self.active else 3)
+            self.calls.append(argv)
+            if argv[0] == 'restart' and argv[1].startswith('agent-'): return Done(self.restart[0], '', self.restart[1])
+            if argv[0] == 'show': return Done(0, self.state + '\n') if self.state is not None else Done(1)
+            return Done(0 if argv[0] != 'is-active' or self.active else 3)
         saved = {n: getattr(keys_cli, n) for n in ('_root', '_owner', '_systemctl', '_journal', 'DROPINS')}
         self.addCleanup(lambda: [setattr(keys_cli, n, v) for n, v in saved.items()])
         keys_cli._root, keys_cli._owner = (lambda: True), (lambda: (os.getuid(), os.getgid()))
@@ -219,6 +223,30 @@ class Give(Base):
         self.assertNotIn(made, out); self.assertIn('given to the agent, not shown', out)
         self.assertNotIn('it had for', out, 'it had none before')
         self.assertIn(('restart', 'agent-bot.service'), self.calls)
+
+    def test_an_agent_that_does_not_come_up_again_is_said_so_with_status_1_and_what_was_done_stands(self):
+        self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); first = self.ran[-1][2].strip()
+        for restart, state, word in (((1, 'Job for agent-bot.service failed.\nSee the journal.'), 'active', 'systemd could not start it again: See the journal. The 1 token'),
+                                     ((0, ''), 'failed', 'systemd says it is "failed"'), ((0, ''), 'activating', 'systemd says it is "activating"'),
+                                     ((0, ''), None, 'systemd did not say whether it runs')):
+            self.restart, self.state = restart, state
+            status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); made = self.ran[-1][2].strip()
+            self.assertEqual(status, 1, word); self.assertIn(word, err)
+            self.assertNotIn('started again, to read them', out + err); self.assertNotIn('now asks', out)
+            self.assertIn('did not come up again to read them', err); self.assertIn('The 1 token it had for anthropic before was taken away.', err)
+            self.assertIn('If it still runs, it has not read them, and the proxy refuses the token it holds.', err)
+            self.assertIn('Start it again:  sudo systemctl restart agent-bot.service', err)
+            self.assertNotIn(made, out + err); self.assertNotIn(first, out + err)
+            self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'}, 'the new token stands and the one before is gone')
+        self.restart, self.state = (0, ''), 'active'
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        self.assertEqual((status, err), (0, '')); self.assertIn('It was started again, to read them. The 1 token it had for anthropic before was taken away.', out)
+
+    def test_the_first_token_of_an_agent_that_does_not_come_up_again_says_nothing_of_a_token_it_holds(self):
+        self.restart = (1, '')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        self.assertEqual(status, 1); self.assertIn('systemd could not start it again: status 1.', err)
+        self.assertIn('If it still runs, it has not read them. Start it again', err); self.assertNotIn('taken away', err)
 
     def test_given_a_second_time_the_tokens_it_had_for_that_service_are_taken_away_and_those_for_another_are_not(self):
         self.keys('setup', 'anthropic', 'local', '--port', '9555')

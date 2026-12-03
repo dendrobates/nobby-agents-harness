@@ -520,6 +520,20 @@ class Adopt(Base):
             self.assertEqual(status, 1, more); self.assertIn(word, err); self.assertIn('Nothing was written', err)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
 
+    def test_keys_for_an_agent_that_does_not_come_up_again_says_it_was_given_its_token_and_one_that_was_refused_says_it_was_not(self):
+        from nobby_harness import keys_cli
+        saved = (keys_cli.ready, keys_cli.give); self.addCleanup(lambda: (setattr(keys_cli, 'ready', saved[0]), setattr(keys_cli, 'give', saved[1])))
+        keys_cli.ready = lambda *a, **k: None
+        def give(*a, **k): raise self.fault
+        keys_cli.give = give
+        self.fault = keys_cli.NotUp('the agent "bot" was given a token of its own, and did not come up again to read them: systemd says it is "failed".')
+        status, out, err = self.stays('--keys', 'anthropic', '--as', 'openclaw', '--yes')
+        self.assertEqual(status, 1); self.assertIn('It is adopted, and the agent "bot" was given a token of its own, and did not come up again', out)
+        self.assertNotIn('was not given a token', out); self.assertNotIn('with the key it had', out)
+        self.fault = keys_cli.Refused('its own command failed')
+        status, out, err = self.agent('adopt', 'bot2', '--in-place', '--no-model', '--stays-up', '--keys', 'anthropic', '--as', 'openclaw', '--yes', *self.command)
+        self.assertEqual(status, 1); self.assertIn('It is adopted and runs, with the key it had: it was not given a token. its own command failed', out)
+
     def test_groups_is_refused_for_one_that_finishes_and_for_a_name_that_is_not_a_group_name(self):
         for argv in (['adopt', 'bot', '--in-place', '--no-model', '--groups', 'gateway', '--yes', '--no-run', *self.command],
                      ['adopt', 'bot', '--in-place', '--no-model', '--stays-up', '--groups', 'a/b', '--yes', '--no-run', *self.command]):

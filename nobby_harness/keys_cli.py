@@ -56,6 +56,8 @@ DROPIN = '10-keys.conf'
 PORT = 9400
 
 class Refused(Exception): pass
+class NotUp(Refused):
+    """The agent was given its token, and did not come up again to read it."""
 
 def dropin(): return os.path.join(DROPINS, UNIT + '.d', DROPIN)
 def _root(): return os.geteuid() == 0
@@ -65,6 +67,11 @@ def _owner():
     except KeyError: raise Refused(f'there is no user {USER}: the package makes it when it is installed') from None
     return u.pw_uid, u.pw_gid
 def _systemctl(*argv): return subprocess.run(['systemctl', *argv], capture_output=True, text=True)
+def _property(name, which):
+    """One property of a unit as systemd holds it now. None when systemd did not answer: an
+    answer that was not given is never read as one."""
+    r = _systemctl('show', name, '-p', which, '--value')
+    return (r.stdout or '').strip() if r.returncode == 0 else None
 def _journal():
     """The proxy's own lines since the day began."""
     return subprocess.run(['journalctl', '-u', UNIT, '-o', 'cat', '--no-pager', '--since', 'today'], capture_output=True, text=True).stdout
@@ -196,11 +203,21 @@ def give(agent, name, kind, program, provider, out, command=None):
         key_proxy.revoke(key_proxy.tokens_file(), agent, only=made)
         raise
     older = key_proxy.revoke(key_proxy.tokens_file(), agent, service=name, keep=made)   # it holds the new one now
-    _systemctl('restart', f'agent-{agent}.service')
+    before = f' The {older} token{"" if older == 1 else "s"} it had for {name} before {"was" if older == 1 else "were"} taken away.' if older else ''
+    # It reads the address and the token when it starts. That it started again is systemd's to say, not this command's.
+    service = f'agent-{agent}.service'
+    r = _systemctl('restart', service)
+    state = _property(service, 'ActiveState') if r.returncode == 0 else None
+    if state != 'active':
+        if r.returncode: why = 'systemd could not start it again: ' + ((getattr(r, 'stderr', '') or '').strip().splitlines() or [f'status {r.returncode}'])[-1][:200].rstrip('.')
+        else: why = f'systemd says it is "{state}"' if state else 'systemd did not say whether it runs'
+        raise NotUp(f'the agent "{agent}" ({recipe.SUMMARY}) was given the address of the key proxy and a token of its own for {name}, and did not come up again to read them: {why}.'
+                    f'{before} If it still runs, it has not read them{", and the proxy refuses the token it holds" if older else ""}.'
+                    f' Start it again:  sudo systemctl restart {service}')
     print(f'The agent "{agent}" ({recipe.SUMMARY}) now asks {name} through the key proxy, with a token of its own.', file=out)
     print(f'  address   {address}    given to it as the address of its provider "{provider}"', file=out)
     print('  token     given to the agent, not shown; only its SHA-256 is kept', file=out)
-    print('It was started again, to read them.' + (f' The {older} token{"" if older == 1 else "s"} it had for {name} before {"was" if older == 1 else "were"} taken away.' if older else ''), file=out)
+    print('It was started again, to read them.' + before, file=out)
     print('A key the agent held before is still in its files: change that key where it was made.', file=out)
     print(f'Take the token away:  sudo nobby-keys revoke {agent}', file=out)
     return 0

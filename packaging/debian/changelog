@@ -11,6 +11,13 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     was sent, so /SERVICE/v1/%2e%2e/admin passed and went on to the model
     service. An encoded slash that makes no such piece is still sent on, as
     it came, because model names are written that way.
+  * nobby-keys give says that the agent was started again only when systemd
+    says so. When the agent does not come up again it ends with status 1 and
+    says what was done: the agent was given its token, the tokens it had
+    before for that model service were taken away, and it has to be started
+    again, with the command for that. Before, the answer of the restart was
+    not looked at, and the command said it was started again and ended with
+    status 0. nobby-agent adopt --keys says the same.
 
  -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 14:50:33 -0500
 

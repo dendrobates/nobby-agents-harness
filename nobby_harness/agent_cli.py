@@ -557,6 +557,8 @@ def adopt(name, command, given, out, stdin):
             if keys is not None:
                 say()
                 try: keys_cli.give(name, keys, kind, None, given.get('provider'), out, command=command)
+                except keys_cli.NotUp as e:
+                    say(f'It is adopted, and {e}'); return 1
                 except (keys_cli.Refused, keys_cli.config.ConfigError, model.Error) as e:
                     say(f'It is adopted and runs, with the key it had: it was not given a token. {e}')
                     say(f'To try again:  sudo nobby-keys give {name} {keys} --as {kind}')
