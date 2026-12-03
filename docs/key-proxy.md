@@ -1,0 +1,84 @@
+# The key proxy: an agent asks a model without holding its key
+
+Decided by the maintainer 2026-12-01. Built, in 0.8.1, not released.
+
+An agent granted a model service with `--model` holds that service's key (`model-access.md`). The
+key proxy holds the key in the agent's place. The agent's own client is pointed at the proxy and
+given a token; the proxy puts the real key in and sends the request on.
+
+## What its owner types
+
+    sudo nobby-keys setup anthropic deepseek --cap 200     which model services it holds the keys of
+    sudo systemctl enable --now nobby-key-proxy.service
+    sudo nobby-keys give AGENT SERVICE --as KIND           make a token and give it to the agent itself
+    sudo nobby-keys token AGENT SERVICE                    make a token and show it once, for any agent
+    sudo nobby-keys revoke AGENT                           take its tokens away, at once
+    nobby-keys list                                        each agent's requests today, by service
+
+    sudo nobby-agent adopt NAME ... --keys SERVICE --as KIND -- COMMAND
+
+## What it is
+
+`nobby-key-proxy.service`, running as its own user, listening on 127.0.0.1. It gets the keys as
+private items of its unit. A request for `/SERVICE/...` with a token it gave is sent to that
+service's own address, under that address's path, with the service's key.
+
+## Decided
+
+| Question | Decision | Why |
+|---|---|---|
+| What comes first, holding keys or limiting hosts | Holding keys | A key an agent holds can be copied and used anywhere |
+| How an agent is known to the proxy | A token for each agent, sent in place of the key, to a local port | The agent's own client needs no change but an address and a key |
+| What is kept of a token | Its SHA-256. The token is shown once, or never when `give` hands it to the agent | The proxy's files give nobody a usable token |
+| What a token is good for | One agent and one model service | A token for one service cannot spend another's key |
+| A second `give` | Replaces the agent's older tokens for that service | Old tokens do not pile up |
+| A limit | A most number of requests a day for each agent, kept across a restart | A stolen or runaway token spends a bounded amount |
+| How a token begins | As keys of that kind begin, from a fixed list; nothing else of the key | Some agents go by how a key begins. Hermes Agent takes a bare `sk-ant-` key for a sign-in token |
+| Agents the harness knows | One file each in `nobby_harness/agents`: the agent's own commands for its address and its key | A new agent is a new file |
+
+## What it refuses
+
+A request with no token or a token it did not give; one for another model service than the token
+was made for; one for a service it does not serve; one past the agent's limit for the day; one
+larger than 32 MB. Nothing is sent on for any of these.
+
+## What it writes
+
+One line for each request: the agent, the model service, the path, the status, the sizes and the
+time. Never a key, a token, a header or any content. `nobby-keys list` counts those lines.
+
+## What it does not prevent
+
+- The agent spending the key through the proxy, up to its limit.
+- A program that runs as the same user as the agent reading the agent's token.
+- An agent whose network is open going round the proxy to any host (`private-network.md`).
+- A key the agent held before it was given a token is still in the agent's files. It has to be
+  changed where it was made.
+- The limit counts requests. It does not count tokens or money.
+
+## Proven
+
+In a virtual machine, from the built package, against the real services:
+
+- OpenClaw 2026.11.12 on Anthropic and Hermes Agent 0.23.5 on DeepSeek, each given its token by
+  `nobby-keys give` and by `adopt --keys`, did their five kinds of work through the proxy.
+- A request without a token, and the real key offered as a token, were refused.
+- An agent past its limit was refused until the limit was raised.
+- No key and no token appears in the proxy's lines.
+
+By `tests/test_key_proxy.py` and `tests/test_keys_cli.py`, with stand-ins: every refusal, a
+token taken away refused at the next request, a token for one service refused at another, the
+count kept across a restart, and that no key or token is in any message.
+
+## Not proven
+
+- Any agent but the two named, and any provider but the two named.
+- A person typing `nobby-keys token` and giving an agent its token by hand.
+
+## Not built
+
+- `--keys` is for an agent that stays up. An agent that runs and finishes is given a token by hand.
+- Hermes Agent's own probes, which the service answers 404, count against its limit.
+- Hermes Agent takes its token as an argument of its own command, where other programs of the
+  same user could read it while the command runs.
+- A request that ends because the agent hung up is listed with the service's failures.

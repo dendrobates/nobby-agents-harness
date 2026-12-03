@@ -156,7 +156,7 @@ does not name.
 ## What it does not do
 
 - An agent can read the key it is granted: the key is in its environment, and in the environment
-  of every command the agent starts. The key proxy keeps a key away from an agent (`nobby-keys`,
+  of every command the agent starts. The key proxy keeps a key away from an agent (`key-proxy.md`,
   in 0.8.1): the agent is given a token of its own in place of the key.
 - A call an agent makes with its own client is not recorded by the harness.
 - No names of your own for models beyond each service's one `model`, no usage across agents, no

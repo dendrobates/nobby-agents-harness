@@ -126,7 +126,7 @@ Still open inside the sandbox:
 
 0.8.1, not yet released. The maintainer chose what it holds: an agent that manages itself
 (`agent-that-stays-up.md`); the key proxy, which holds a model service's key so that an agent
-holds none (`nobby-keys`); and a limited network for each agent (`private-network.md`).
+holds none (`key-proxy.md`); and a limited network for each agent (`private-network.md`).
 
 The last one, 0.8.0, held the feature the maintainer chose on 2026-11-26: `nobby-agent adopt` for
 an agent that stays up, such as a gateway that listens (`agent-that-stays-up.md`). It was shown
@@ -158,8 +158,7 @@ To build, in this order:
   (`model-access.md`). Built, in 0.6.0: `nobby-model setup`, `list` and `ask`, `model.ask`,
   and `sandbox --model`, which lets an agent's own client work unchanged.
 - Keeping a key away from the agent that uses it. Built, in 0.8.1: the key proxy (`nobby-keys`)
-  holds the key, and an agent is given a token of its own in place of it. It has no design
-  note yet.
+  holds the key, and an agent is given a token of its own in place of it (`key-proxy.md`).
 - A service that acts for an agent, such as sending a message, behind an approval.
 
 ### 2. Knowing what an agent has done

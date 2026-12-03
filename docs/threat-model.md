@@ -126,7 +126,7 @@ command the agent starts, and the agent can use it for anything the key allows. 
 one the unit granted and no other, the agent sees that service's file and no other, and a key
 is on no command line. An agent that is not granted a service gets nothing. That one agent
 cannot read another's key rests on the sandbox, as for every private item. Keeping a key away
-from the agent that uses it is the key proxy's work (`nobby-keys`, in 0.8.1). An agent given a
+from the agent that uses it is the key proxy's work (`key-proxy.md`, in 0.8.1). An agent given a
 token in place of the key needs no key: it can ask that one model service through the proxy, up
 to a number of requests a day, until its owner takes the token away. A key it held before is
 still in its files until its owner changes that key where it was made. An agent granted the
