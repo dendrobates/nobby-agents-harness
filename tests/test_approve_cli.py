@@ -51,6 +51,67 @@ class Listing(Cli):
         with open(os.path.join(approval.folder('mailer', 'requests'), r['id'] + '.json'), 'w') as f: json.dump(r, f)
         self.assertEqual(approval.all_requests(), [])
 
+class WhatAnAgentWrote(Cli):
+    """An agent writes its own request files, so one can hold anything. What is not a request as
+    ask() writes one is shown to nobody, cannot be answered, and holds up no other request."""
+    def write(self, record, agent='scheduler', name=None):
+        import json
+        path = os.path.join(approval.folder(agent, 'requests'), name or f'{record["id"]}.json')
+        with open(path, 'w') as f: json.dump(record, f)
+        return path
+
+    def test_a_file_that_shows_one_thing_and_carries_the_hash_of_another_is_not_listed_and_cannot_be_answered(self):
+        a = self.ask(summary='Wire the money', detail='all of it')
+        r = self.request(); r['summary'], r['detail'] = 'Reply with three meeting times', ''      # the hash is still that of the first
+        self.write(r)
+        self.assertEqual(approval.all_requests(), [])
+        self.assertEqual(self.run_cli('yes', a.id), 1)
+        with self.assertRaises(approval.Refused): approval.decide(r, 'approved', 'owner')
+        self.assertEqual(os.listdir(approval.folder('scheduler', 'decisions')), [])
+
+    def test_an_id_that_is_a_path_never_names_a_decision(self):
+        self.ask(); r = self.request(); os.unlink(os.path.join(approval.folder('scheduler', 'requests'), r['id'] + '.json'))
+        other = self.ask(agent='mailer', key='m1'); theirs = self.request(agent='mailer', key='m1')
+        r['id'], r['hash'] = f'../../mailer/decisions/{theirs["id"]}', theirs['hash']      # a yes to this would be written as the mailer's
+        self.write(r, name='x.json')
+        self.assertEqual([q['id'] for q in approval.all_requests()], [other.id])
+        with self.assertRaises(approval.Refused): approval.decide(r, 'approved', 'owner')
+        self.assertEqual(os.listdir(approval.folder('mailer', 'decisions')), [])
+        self.assertTrue(self.ask(agent='mailer', key='m1').pending)
+
+    def test_a_request_is_read_only_from_the_file_its_id_names(self):
+        self.ask(); r = self.request(); self.write(r, name='copy.json')
+        self.assertEqual(len(approval.all_requests()), 1)
+
+    def test_files_that_are_not_requests_do_not_hold_up_the_requests_of_any_agent(self):
+        good = self.ask(agent='mailer', key='m1'); self.ask(); r = self.request()
+        os.unlink(os.path.join(approval.folder('scheduler', 'requests'), r['id'] + '.json'))
+        d = approval.folder('scheduler', 'requests')
+        for n, change in enumerate(({'expires_at': 'soon'}, {'asked_at': True}, {'effects': 'cannot-undo'}, {'effects': [['cannot-undo']]}, {'effects': []},
+                                    {'detail': 5}, {'summary': None}, {'action': 'a.b'}, {'key': ''}, {'withdrawn_at': 'yes'}, {'hash': 7}, {'id': 12})):
+            self.write({**r, **change}, name=f'wrong-{n}.json')
+        self.write([r], name='a-list.json')
+        with open(os.path.join(d, 'no-json.json'), 'w') as f: f.write('{')
+        with open(os.path.join(d, 'too-large.json'), 'w') as f: f.write(' ' * (approval.MOST + 1))
+        os.mkfifo(os.path.join(d, 'a-pipe.json'))                       # reading it as a file would never return
+        os.symlink(os.path.join(approval.folder('mailer', 'requests'), good.id + '.json'), os.path.join(d, good.id + '.json'))
+        closed = self.write({**r, 'key': 'closed'}, name='closed.json'); os.chmod(closed, 0)
+        self.assertEqual([q['id'] for q in approval.all_requests()], [good.id])
+        self.assertEqual(approval.unread(), {'scheduler': 18})
+        self.assertEqual(self.run_cli('list'), 0); self.assertEqual(len(self.out.getvalue().splitlines()), 1); self.assertIn('mailer', self.out.getvalue())
+        self.assertEqual(self.run_cli('yes', good.id), 0)
+
+    def test_check_says_how_many_files_of_an_agent_are_not_requests(self):
+        self.ask(); r = self.request(); self.write({**r, 'expires_at': 'soon'}, name='wrong.json')
+        self.assertEqual(self.run_cli('check'), 1)
+        self.assertIn('scheduler: 1 file(s) in', self.out.getvalue()); self.assertIn('are not requests as an agent files them', self.out.getvalue())
+
+    def test_a_request_no_person_could_be_shown_is_refused_when_it_is_asked(self):
+        for detail in ('x' * approval.MOST, 5, None, ['text']):
+            with self.assertRaises(approval.Refused): self.ask(detail=detail)
+        self.assertEqual(os.listdir(approval.folder('scheduler', 'requests')), [])
+        self.assertTrue(self.ask(detail='x' * 100_000).pending)
+
 class Showing(Cli):
     def test_everything_the_owner_needs_to_decide(self):
         a = self.ask(detail='Dear Sam,\nTuesday at 10?')

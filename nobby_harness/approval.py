@@ -47,13 +47,14 @@ shown: change the summary, the detail or the effects and the question is open ag
 This first form is cooperative. It organizes agents that ask; it does not stop one that acts
 without asking. See "The destination" in the design.
 """
-import hashlib, json, os, re, time
+import hashlib, json, os, re, stat, time
 from . import config, notify, paths
 
 EFFECTS = ('leaves-machine', 'reaches-outside', 'cannot-undo', 'spends', 'personal-data', 'deletes')
 WORDS = ('ask', 'approve', 'deny')
 SETTINGS = 'approvals'
 _UNIT = {'m': 60, 'h': 3600, 'd': 86400}
+MOST = 1 << 20      # the most bytes in one request file
 _now = time.time     # tests replace this
 
 class Refused(ValueError):
@@ -160,6 +161,8 @@ def ask(agent, action, key, effects, summary, detail='', expires=None, priority=
     if not req or req.get('hash') != digest:    # new, or the agent now asks for something different
         req = {'id': id, 'agent': agent, 'action': action, 'key': key, 'effects': effects, 'summary': summary,
                'detail': detail, 'hash': digest, 'asked_at': now, 'expires_at': now + open_for}
+        if not _reads(req, agent) or len(json.dumps(req, indent=1)) > MOST - 4096:     # room for what a later ask adds
+            raise Refused('the request is not one a person could be shown: the detail is text, and all of it is under a megabyte')
         _write(path, req)
     result = _stands(req, rules, now)
     # The request keeps the last ruling of the rules only as a record. The rules themselves are read
@@ -221,19 +224,64 @@ def withdraw(agent, action, key):
 class NotAllowed(PermissionError):
     """The person running the command may not read the requests or write a decision."""
 
-def all_requests():
-    """Every request on this machine, oldest first. A file that names an agent other than the
-    one whose folder it is in is left out: the folder is what says who asked."""
+def _number(value): return isinstance(value, int) and not isinstance(value, bool)
+
+def _reads(r, agent):
+    """Whether a record is a request of this agent as ask() writes one. An agent writes its own
+    request files, so one can hold anything; this is what stands between such a file and the
+    person who answers. Every part has its kind. The id is the one its agent, action and key give,
+    so it is sixteen characters of 0-9 and a-f and safe as a file's name. The hash is worked out
+    again from what the person is shown, so a decision carries the hash of that and no other."""
+    try:
+        return (isinstance(r, dict) and r.get('agent') == agent
+                and all(isinstance(r.get(k), str) for k in ('id', 'action', 'key', 'summary', 'detail', 'hash'))
+                and bool(config.NAME.match(r['action'])) and '.' not in r['action'] and bool(r['key']) and bool(r['summary'].strip())
+                and isinstance(r.get('effects'), list) and bool(r['effects']) and all(isinstance(e, str) and e in EFFECTS for e in r['effects'])
+                and _number(r.get('asked_at')) and _number(r.get('expires_at'))
+                and (r.get('withdrawn_at') is None or _number(r['withdrawn_at']))
+                and r['id'] == request_id(agent, r['action'], r['key'])
+                and r['hash'] == content_hash(agent, r['action'], r['key'], r['effects'], r['summary'], r['detail']))
+    except (TypeError, ValueError): return False       # text that cannot be written out, for one
+
+def _request(path, agent):
+    """One request file of an agent -> the request, or None when it is not one. Only a plain file
+    is read, and no more of it than a request can be: a link, a pipe that never answers and a
+    file without end are each left unread."""
+    try: fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError: return None        # also a file its agent closed to everyone: it holds up no other
+    try:
+        with os.fdopen(fd, 'rb') as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MOST: return None
+            r = json.loads(f.read(MOST + 1))
+    except (OSError, ValueError): return None
+    return r if _reads(r, agent) and os.path.basename(path) == r['id'] + '.json' else None
+
+def _files():
+    """Every request file on this machine -> [(agent, its file's name, the request or None)]."""
     out, root = [], paths.approvals()
     try:
         for agent in sorted(os.listdir(root)) if os.path.isdir(root) else []:
             d = folder(agent, 'requests')
             for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-                r = _read(os.path.join(d, name)) if name.endswith('.json') else None
-                if isinstance(r, dict) and r.get('agent') == agent and all(k in r for k in ('id', 'action', 'effects', 'hash', 'expires_at')): out.append(r)
+                if name.endswith('.json'): out.append((agent, name, _request(os.path.join(d, name), agent)))
     except PermissionError:
         raise NotAllowed('you may not read the requests') from None
-    return sorted(out, key=lambda r: r.get('asked_at', 0))
+    return out
+
+def all_requests():
+    """Every request on this machine, oldest first. A file that is not a request as ask() writes
+    one is left out, by itself: the other requests, of its agent and of every other, are not held
+    up by it. So is a file that names an agent other than the one whose folder it is in: the
+    folder is what says who asked."""
+    return sorted((r for _, _, r in _files() if r is not None), key=lambda r: r['asked_at'])
+
+def unread():
+    """How many request files of each agent are not requests, and are shown to nobody -> {agent: n}."""
+    out = {}
+    for agent, _, r in _files():
+        if r is None: out[agent] = out.get(agent, 0) + 1
+    return out
 
 def stands(req):
     """How a request stands now -> Result."""
@@ -243,6 +291,7 @@ def decide(req, decision, by, reason=None):
     """Write a person's answer to a request: 'approved' or 'denied'. A later answer replaces an
     earlier one for as long as the request is still open."""
     if decision not in ('approved', 'denied'): raise Refused('an answer is approved or denied')
+    if not _reads(req, req.get('agent') if isinstance(req, dict) else None): raise Refused('this is not a request as an agent files one: there is nothing to answer')
     now = int(_now()); state = _stands(req, policy(), now)
     if state.state in ('withdrawn', 'used', 'expired'): raise Refused(f'this request is {state.state}: there is nothing left to answer')
     if state.state == 'denied' and state.by == 'policy': raise Refused(f'the rules deny this ({state.rule}); a yes would not count until that rule is changed')

@@ -14,6 +14,17 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     was looked for along the agent's PATH, so an agent could have a program
     of its own run as root outside its sandbox. nobby-keys give and
     nobby-hosts limit --as run commands the same way.
+  * nobby-approve and the approval service read a request file only when it
+    is a request as the library writes one. An agent writes its own request
+    files. Before, a file could show a person one summary and carry the hash
+    of another request, so a yes to the one counted for the other; its id
+    was used as a file's name as it stood, so a decision could be written
+    into another agent's folder; and one file with a part of the wrong kind,
+    or a pipe in place of a file, stopped nobby-approve list for every
+    agent. Such a file is now shown to nobody, cannot be answered, and holds
+    up no other request. nobby-approve check counts them.
+  * approval.ask() refuses a request whose detail is not text or whose file
+    would be larger than a megabyte.
   * No agent can be named "hosts". The harness keeps every agent's list of
     hosts in a folder of that name, and nobby-agent remove hosts --purge
     would have taken them all away.

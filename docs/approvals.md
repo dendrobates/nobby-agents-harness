@@ -221,6 +221,12 @@ it does not belong to, and the owner's own login cannot reach it at all.
 - A decision names the request and carries a hash of the request's action, key, effects, summary
   and detail. The library accepts a decision only when the hash matches what the agent is asking
   now. That is what makes an approval cover exactly what was shown.
+- An agent writes its own request files, so a file there can hold anything. `nobby-approve` and
+  the approval service read a file as a request only when it is one as the library writes it:
+  every part of its kind, its id the one its agent, action and key give, and its hash the one
+  worked out again from the parts a person is shown. A decision therefore carries the hash of
+  what was shown, and is written under no name an agent chose. A file that is not a request is
+  shown to nobody and holds up no other request; `nobby-approve check` counts such files.
 - Requests and decisions are kept after they are settled. They are the record of what was asked,
   what was answered and when.
 

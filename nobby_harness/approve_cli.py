@@ -145,6 +145,8 @@ def check(out):
     if not os.path.isdir(root): bad(f'{root} does not exist'); agents = []
     else: agents = sorted(a for a in os.listdir(root) if os.path.isdir(paths.approvals(a)))
     if os.path.isdir(root) and not agents: ok('no agent is set up to ask yet (nobby-approve setup AGENT)')
+    try: not_requests = approval.unread()
+    except approval.NotAllowed: not_requests = {}
     for agent in agents:
         before = len(wrong)
         for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.folder(agent, 'decisions')):
@@ -158,6 +160,7 @@ def check(out):
             if f'--rw {req}' not in unit: bad(f'{agent}: its unit does not grant --rw {req}, so it cannot ask')
             if os.path.exists(paths.etc(RULES)) and paths.etc(RULES) not in unit:
                 bad(f'{agent}: its unit does not show it {paths.etc(RULES)}, so it sees no rules and a deny meant for it becomes ask')
+        if not_requests.get(agent): bad(f'{agent}: {not_requests[agent]} file(s) in {req} are not requests as an agent files them. They are shown to nobody and cannot be answered')
         if len(wrong) == before: ok(f'{agent}: folders in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to look at'))
     there = [approval.folder(a, 'decisions') for a in agents if os.path.isdir(approval.folder(a, 'decisions'))]
     if there:
