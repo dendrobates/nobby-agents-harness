@@ -21,8 +21,13 @@ from nobby_harness import agent_cli
 ETC = os.environ['NOBBY_AGENTS_ETC']
 DASH_P = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], capture_output=True).returncode == 0 if os.path.exists('/usr/bin/python3') else False
 
+# What the stand-in systemctl answers when nobby-hosts asks whether a unit holds its limit and runs.
+SHOWS = 'case "$*" in show*IPAddressDeny*) echo "::/0 0.0.0.0/0";; show*ActiveState*) echo inactive;; show*Monotonic*) echo 0;; esac\n'
+
 class Base(unittest.TestCase):
     def setUp(self):
+        from nobby_harness import hosts_cli
+        self.addCleanup(setattr, hosts_cli, '_enforced', hosts_cli._enforced); hosts_cli._enforced = lambda: True
         shutil.rmtree(TOP, ignore_errors=True)
         self.units, self.code, self.bin = (os.path.join(TOP, d) for d in ('units', 'code', 'bin'))
         for d in (self.units, self.code, self.bin, os.path.join(ETC, 'models'), os.path.join(ETC, 'private')): os.makedirs(d)
@@ -30,7 +35,7 @@ class Base(unittest.TestCase):
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS = self.units, self.code, os.path.join(REPO, 'starters')
         os.environ['PATH'] = self.bin + os.pathsep + self.was[3]
         self.asked, self.ran = os.path.join(TOP, 'asked'), os.path.join(TOP, 'ran')
-        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n')
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n' + SHOWS)
         self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 0\n')
 
     def tearDown(self):

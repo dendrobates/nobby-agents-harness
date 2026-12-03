@@ -27,6 +27,13 @@ Two parts. The unit blocks every direct route; the way out decides which hosts g
    request through when the host is on that agent's list, and refuses it otherwise. It runs as
    its own user, holds no key, and may write nowhere.
 
+`nobby-hosts limit` says an agent is limited only when systemd confirms it. Before it writes
+anything it tries whether this machine enforces a unit's address rules, with a short transient
+unit that may reach no address; systemd accepts the rules on a machine that cannot enforce them.
+After it writes, it asks systemd whether it read its units again, whether it holds the limit for
+the agent's unit, and whether an agent that runs began again. Where one is not so, it says the
+agent is not limited yet, and why.
+
 The way out knows which agent is asking by the address it was asked at. An agent's unit may reach
 no other agent's address, so it cannot use another agent's list.
 

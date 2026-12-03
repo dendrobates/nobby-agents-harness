@@ -14,6 +14,14 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     was looked for along the agent's PATH, so an agent could have a program
     of its own run as root outside its sandbox. nobby-keys give and
     nobby-hosts limit --as run commands the same way.
+  * nobby-hosts limit says an agent is limited only when systemd confirms
+    it: that it read its units again, that it holds the limit for the
+    agent's unit, and that an agent that runs began again. Before, none of
+    these was checked, and an agent whose limit was not in force was called
+    limited. It also tries, before it writes anything, whether this machine
+    enforces a unit's address rules at all, and limits no agent where it
+    does not. A run that is under way is said to be unlimited, not ended.
+    nobby-agent adopt limits through the same command.
   * nobby-approve and the approval service read a request file only when it
     is a request as the library writes one. An agent writes its own request
     files. Before, a file could show a person one summary and carry the hash

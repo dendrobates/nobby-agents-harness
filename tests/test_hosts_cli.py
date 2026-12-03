@@ -21,15 +21,31 @@ class Base(unittest.TestCase):
         for a in ('bot', 'other'): self.write(os.path.join(self.units, f'agent-{a}.service'), '[Service]\n')
         self.calls, self.active, self.journal = [], {hosts_cli.UNIT}, ''
         class Done:
-            def __init__(s, code): s.returncode, s.stdout = code, ''
+            def __init__(s, code, said=''): s.returncode, s.stdout = code, said
+        # systemd as a stand-in. It holds a unit's limit once it has read its units again while the
+        # drop-in was there; a unit that runs has a time it began, which a restart moves on.
+        self.held, self.began, self.under_way = set(), {}, set()
+        self.way_starts = self.reload_works = self.restart_works = self.restart_moves_on = self.reads_drop_ins = True
         def systemctl(*argv):
             self.calls.append(argv)
             if argv[0] == 'enable' and self.way_starts: self.active.add(argv[-1])
+            if argv[0] == 'daemon-reload':
+                if not self.reload_works: return Done(1)
+                self.held = {a for a in ('bot', 'other') if self.reads_drop_ins and os.path.exists(hosts_cli.dropin(a))}
+            if argv[0] == 'restart':
+                if not self.restart_works: self.active.discard(argv[-1]); return Done(1)
+                if self.restart_moves_on: self.began[argv[-1]] = self.began.get(argv[-1], 0) + 1
+            if argv[0] == 'show':
+                name, which = argv[1], argv[3]
+                if which == 'IPAddressDeny': return Done(0, '::/0 0.0.0.0/0\n' if name[len('agent-'):-len('.service')] in self.held else '\n')
+                if which == 'ActiveState': return Done(0, 'activating\n' if name in self.under_way else 'active\n' if name in self.active else 'inactive\n')
+                if which == 'ExecMainStartTimestampMonotonic': return Done(0, f'{self.began.get(name, 0)}\n')
             return Done(0 if argv[0] != 'is-active' or argv[-1] in self.active else 3)
-        self.way_starts = True
-        saved = {n: getattr(hosts_cli, n) for n in ('_root', '_systemctl', '_journal', '_now', 'DROPINS')}
+        self.enforced = True
+        saved = {n: getattr(hosts_cli, n) for n in ('_root', '_systemctl', '_journal', '_now', 'DROPINS', '_enforced')}
         self.addCleanup(lambda: [setattr(hosts_cli, n, v) for n, v in saved.items()])
         hosts_cli._root, hosts_cli._systemctl, hosts_cli._journal = (lambda: True), systemctl, (lambda: self.journal)
+        hosts_cli._enforced = lambda: self.enforced
         hosts_cli._now, hosts_cli.DROPINS = (lambda: NOW), self.units
 
     def write(self, path, text):
@@ -70,6 +86,44 @@ class Limit(Base):
         self.assertEqual(hosts_cli.state('bot')['names'], ['*.example.org', 'api.example.com', 'example.net:8443'])
         self.assertEqual(self.did('restart'), [('restart', 'agent-bot.service')])
         self.assertIn('It was started again, to be limited.', out)
+
+    def says_not_limited(self, *why):
+        status, out, err = self.hosts('limit', 'bot')
+        self.assertEqual((status, err), (1, ''), out)
+        self.assertEqual(out.splitlines()[0], 'The agent "bot" is not limited yet.'); self.assertNotIn('is limited:', out)
+        for said in why: self.assertIn(said, out)
+        return out
+
+    def test_it_is_not_called_limited_when_systemd_could_not_read_its_units_again(self):
+        self.active.add('agent-bot.service'); self.reload_works = False
+        self.says_not_limited('systemd could not read its units again', 'sudo nobby-hosts limit bot')
+        self.assertEqual(self.did('restart'), [], 'started again, it would run as before and be called limited')
+
+    def test_it_is_not_called_limited_when_systemd_does_not_hold_the_limit_for_its_unit(self):
+        self.reads_drop_ins = False          # as when another drop-in, read after this one, takes the limit away
+        self.says_not_limited('systemd does not hold the limit for its unit', 'systemctl show agent-bot.service -p IPAddressDeny')
+
+    def test_it_is_not_called_limited_when_it_runs_and_was_not_started_again(self):
+        self.active.add('agent-bot.service'); self.restart_moves_on = False     # systemctl restart said yes, and the same process runs
+        self.says_not_limited('It could not be started again, and what runs now is not limited')
+
+    def test_a_run_that_is_under_way_is_said_to_be_unlimited_and_is_not_ended(self):
+        self.under_way.add('agent-bot.service')
+        self.says_not_limited('A run of it is under way, and that run is not limited', 'sudo systemctl stop agent-bot.service')
+        self.assertEqual(self.did('restart', 'stop'), [])
+
+    def test_one_that_was_stopped_and_did_not_start_again_is_limited_and_said_to_be_down(self):
+        self.active.add('agent-bot.service'); self.restart_works = False
+        status, out, err = self.hosts('limit', 'bot')
+        self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out)
+        self.assertIn('It was stopped to be limited and did not start again', out)
+
+    def test_a_machine_that_does_not_enforce_address_rules_limits_no_agent_and_nothing_is_written(self):
+        for answer, said in ((False, 'does not enforce a unit\'s address rules'), (None, 'could not be tried')):
+            self.enforced = answer
+            self.assertIn(said, self.no('limit', 'bot'))
+            self.assertFalse(os.path.exists(hosts_cli.dropin('bot'))); self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
+            self.assertEqual(self.calls, [])
 
     def test_each_agent_gets_an_address_of_its_own_and_keeps_it(self):
         self.ok('limit', 'bot'); self.ok('limit', 'other', 'example.com')

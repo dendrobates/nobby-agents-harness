@@ -55,6 +55,13 @@ is for an agent the harness knows
 A part of such an agent that does not go by the proxy variables, as OpenClaw's browser, is told of
 the way out with the agent's own commands, run inside it while it runs; the agent is then started
 again. The kind is kept with the list.
+.IP
+It says the agent is limited only when systemd confirms it. Before it writes anything it tries
+whether this machine enforces a unit's address rules, with a short transient unit that may reach
+no address; where that unit reaches one, no agent is limited here. After it writes, it asks
+systemd whether it read its units again, whether it holds the limit for the agent's unit, and
+whether an agent that runs began again. Where one is not so, it says the agent is not limited
+yet, and why, and ends with status 1. A run that is under way is not ended.
 .TP
 .B open
 Takes the limit away: the drop-in and the list. The agent is started again when it runs, and

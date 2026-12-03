@@ -18,6 +18,14 @@ starts and enables the way out, and starts the agent again when it runs. The lis
 names are given. Given again for an agent that is limited, it keeps the agent's address and list,
 adds the names, and writes the drop-in again.
 
+limit says an agent is limited only when systemd confirms it. Before it writes anything it tries
+whether this machine enforces a unit's address rules, with a short transient unit that may reach
+no address: where that unit reaches one, no agent is limited here and nothing is written. After
+it writes, it asks systemd whether it read its units again, whether it holds the limit for the
+agent's unit, and whether an agent that runs began again. Where one of them is not so it says
+"is not limited yet" and why, and ends with status 1. A run of an agent that is under way is not
+ended: limit says that run is not limited.
+
 The name service is shut for a limited agent: the way out looks names up. --resolver opens it
 (127.0.0.53 and 127.0.0.54), for an agent that looks a name up itself before it asks, as a
 browser does. An agent whose name service is open can send a little out in the names it looks up.
@@ -50,7 +58,7 @@ variables reaches no other machine at all.
 Run them as root; list may be run by anyone who may read the journal. Exit status: 1 when
 something could not be done, 2 when the command line is wrong.
 """
-import os, re, shlex, subprocess, sys, time
+import os, re, shlex, socket, subprocess, sys, time
 from . import agents, config, host_proxy, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -133,6 +141,37 @@ def _again(agent):
     if not _active(f'agent-{agent}.service'): return False
     _systemctl('restart', f'agent-{agent}.service'); return True
 
+def _property(name, which):
+    """One property of a unit as systemd holds it now; '' when systemd does not say."""
+    r = _systemctl('show', name, '-p', which, '--value')
+    return (r.stdout or '').strip() if r.returncode == 0 else ''
+def _loaded(agent):
+    """Whether systemd holds the limit for the agent's unit. It is asked of systemd: the drop-in
+    being written says only what systemd will hold once it has read its units again."""
+    deny = _property(f'agent-{agent}.service', 'IPAddressDeny').split()
+    return '0.0.0.0/0' in deny and '::/0' in deny
+
+TRY = ('import socket, sys\ns = socket.socket(); s.settimeout(3)\n'
+       'try: s.connect(("127.0.0.1", int(sys.argv[1]))); print("reached")\nexcept OSError: print("refused")\n')
+def _enforced():
+    """Whether this machine enforces a unit's address rules -> True or False; None when it could
+    not be tried. systemd accepts the rules on a machine whose kernel or control groups cannot
+    enforce them, and runs the unit without them. So it is tried: a short transient unit that may
+    reach no address asks a listener of this machine, and is refused where the rules hold. The
+    same unit without the rule has to reach it, or nothing was shown."""
+    def tried(*rules):
+        argv = ['systemd-run', '--quiet', '--wait', '--pipe', '--collect']
+        for r in rules: argv += ['-p', r]
+        try: return subprocess.run(argv + ['/usr/bin/python3', '-I', '-c', TRY, str(port)], capture_output=True, text=True, timeout=60).stdout.strip()
+        except (OSError, subprocess.SubprocessError): return ''
+    with socket.socket() as listener:
+        try: listener.bind(('127.0.0.1', 0)); listener.listen(8)
+        except OSError: return None
+        port = listener.getsockname()[1]
+        if tried() != 'reached': return None
+        with_rule = tried('IPAddressDeny=any')
+    return True if with_rule == 'refused' else False if with_rule == 'reached' else None
+
 def _until(when): return time.strftime('%Y-%m-%d %H:%M', time.localtime(when))
 def _shown(names): return ', '.join(names) if names else 'none: it reaches no other machine'
 
@@ -181,6 +220,9 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     """own False: the caller tells the agent's own parts of the way out itself, once the agent runs."""
     _agent(agent)
     names, port = _names(words), host_proxy.settings()
+    enforced = _enforced()
+    if enforced is False: raise Refused('this machine does not enforce a unit\'s address rules: a unit that may reach no address reached one. An agent cannot be limited here. Nothing was written')
+    if enforced is None: raise Refused('whether this machine enforces a unit\'s address rules could not be tried (systemd-run), so an agent is not limited here. Nothing was written')
     was = state(agent)
     kind = kind or (was or {}).get('kind')
     recipe = _recipe(kind) if kind else None
@@ -190,15 +232,34 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     s['names'] = sorted(set(s['names']) | set(names)); s['resolver'] = resolver
     save(agent, s)
     _write(dropin(agent), dropin_text(s['address'], port, resolver))
-    _systemctl('daemon-reload')
+    # What was written is not yet what holds. systemd is asked: that it read its units again, that
+    # it holds the limit for this unit, and, for an agent that runs, that it was started again.
+    service = f'agent-{agent}.service'
+    reloaded = _systemctl('daemon-reload').returncode == 0
     _systemctl('enable', '--now', UNIT)
-    way, again = _active(UNIT), _again(agent)
+    way, loaded = _active(UNIT), _loaded(agent)       # what systemd holds, whatever daemon-reload said: enabling a unit reads them again too
+    runs, began = _property(service, 'ActiveState'), _property(service, 'ExecMainStartTimestampMonotonic')
+    again = stopped = False
+    if loaded and runs in ('active', 'reloading'):
+        again = _systemctl('restart', service).returncode == 0 and _property(service, 'ExecMainStartTimestampMonotonic') != began
+        runs = _property(service, 'ActiveState')
+        stopped = not again and runs in ('inactive', 'failed')
+    unlimited = not again and runs in ('active', 'reloading', 'activating', 'deactivating')     # something of it runs as it ran before
+    if not loaded or unlimited:
+        print(f'The agent "{agent}" is not limited yet.', file=out)
+        if not reloaded: print('  systemd could not read its units again (systemctl daemon-reload), so the limit written for its unit is not in force.', file=out)
+        elif not loaded: print(f'  systemd does not hold the limit for its unit. See: systemctl show {service} -p IPAddressDeny', file=out)
+        elif runs in ('activating', 'deactivating'): print(f'  A run of it is under way, and that run is not limited. The limit holds from its next start. To end the run now: sudo systemctl stop {service}', file=out)
+        else: print(f'  It could not be started again, and what runs now is not limited. See: systemctl status {service}', file=out)
+        print(f'  Its list and the drop-in of its unit are written. Once that is put right:  sudo nobby-hosts limit {agent}', file=out)
+        return 1
     print(f'The agent "{agent}" is limited: it reaches this machine and the hosts on its list, and no other.', file=out)
     print(f'  way out   http://{s["address"]}:{port}    the agent\'s own address; its unit may reach no other agent\'s', file=out)
     print(f'  list      {host_proxy.file_of(agent)}    {_shown(s["names"])}', file=out)
     print(f'  unit      {dropin(agent)}', file=out)
     print(f'  The name service is {"open for it: it can send a little out in the names it looks up" if resolver else "shut for it: the way out looks names up"}.', file=out)
-    print('It was started again, to be limited.' if again else 'It is not running: it is limited from its next start.', file=out)
+    print('It was started again, to be limited.' if again else f'It was stopped to be limited and did not start again. See: systemctl status {service}' if stopped
+          else 'It is not running: it is limited from its next start.', file=out)
     if not way: print(f'The way out did not start, so the agent reaches no other machine. See: systemctl status {UNIT}', file=out)
     failed = False
     if own and recipe is not None and hasattr(recipe, 'network'):
@@ -214,7 +275,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     print(f'Add a host:                          sudo nobby-hosts allow {agent} NAME...', file=out)
     print(f'See what it asks for, and refused:   nobby-hosts list {agent}', file=out)
     print(f'Let all through for a day, to see:   sudo nobby-hosts watch {agent}', file=out)
-    return 0 if way and not failed else 1
+    return 0 if way and not failed and not stopped else 1
 
 def open_(agent, out):
     _agent(agent)
