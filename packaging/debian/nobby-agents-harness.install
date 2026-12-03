@@ -12,6 +12,7 @@ bin/nobby-telemetry usr/bin/
 bin/nobby-model usr/bin/
 bin/nobby-agent usr/bin/
 bin/nobby-keys usr/bin/
+bin/nobby-hosts usr/bin/
 libexec/key-proxy usr/libexec/nobby-agents-harness/
 units/nobby-key-proxy.service usr/lib/systemd/system/
 libexec/host-proxy usr/libexec/nobby-agents-harness/

@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""nobby-hosts (nobby_harness/hosts_cli.py). systemd, the journal, root and the clock are
+stand-ins, and every path is under a temporary folder. So these prove what the command writes
+and says, not that systemd then limits the agent: that is proven on a machine."""
+import io, os, shutil, sys, tempfile, unittest
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOP = tempfile.mkdtemp(prefix='nobby-hosts-cli-test-')
+ETC = os.path.join(TOP, 'etc')
+os.environ['NOBBY_AGENTS_ETC'] = ETC
+sys.path.insert(0, REPO)
+from nobby_harness import host_proxy, hosts_cli
+
+NOW = 1_800_000_000
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.units = os.path.join(TOP, 'systemd')
+        for d in (ETC, self.units): os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, TOP, True)
+        for a in ('bot', 'other'): self.write(os.path.join(self.units, f'agent-{a}.service'), '[Service]\n')
+        self.calls, self.active, self.journal = [], {hosts_cli.UNIT}, ''
+        class Done:
+            def __init__(s, code): s.returncode, s.stdout = code, ''
+        def systemctl(*argv):
+            self.calls.append(argv)
+            if argv[0] == 'enable' and self.way_starts: self.active.add(argv[-1])
+            return Done(0 if argv[0] != 'is-active' or argv[-1] in self.active else 3)
+        self.way_starts = True
+        saved = {n: getattr(hosts_cli, n) for n in ('_root', '_systemctl', '_journal', '_now', 'DROPINS')}
+        self.addCleanup(lambda: [setattr(hosts_cli, n, v) for n, v in saved.items()])
+        hosts_cli._root, hosts_cli._systemctl, hosts_cli._journal = (lambda: True), systemctl, (lambda: self.journal)
+        hosts_cli._now, hosts_cli.DROPINS = (lambda: NOW), self.units
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f: f.write(text)
+    def read(self, path):
+        with open(path) as f: return f.read()
+    def hosts(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        return hosts_cli.main(list(argv), out, err), out.getvalue(), err.getvalue()
+    def ok(self, *argv):
+        status, out, err = self.hosts(*argv)
+        self.assertEqual((status, err), (0, ''), out)
+        return out
+    def no(self, *argv, status=1):
+        got, out, err = self.hosts(*argv)
+        self.assertEqual((got, out), (status, ''), err)
+        return err
+    def did(self, *verbs): return [c for c in self.calls if c[0] in verbs]
+
+class Limit(Base):
+    def test_it_gives_an_address_an_empty_list_and_a_drop_in_and_starts_the_way_out(self):
+        self.active.discard(hosts_cli.UNIT)
+        out = self.ok('limit', 'bot')
+        self.assertEqual(hosts_cli.state('bot'), {'address': '127.0.1.2', 'names': [], 'watch': 0, 'resolver': False})
+        d = self.read(hosts_cli.dropin('bot'))
+        self.assertIn('IPAddressDeny=any\nIPAddressAllow=127.0.0.1 127.0.1.2\n', d)
+        for v in ('HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy'): self.assertIn(f'{v}=http://127.0.1.2:9401', d)
+        self.assertIn('NO_PROXY=127.0.0.1,localhost', d); self.assertIn('NODE_USE_ENV_PROXY=1', d)
+        self.assertNotIn('127.0.0.53', d)
+        self.assertEqual(self.did('daemon-reload', 'enable', 'restart'), [('daemon-reload',), ('enable', '--now', hosts_cli.UNIT)], 'an agent that is not running is not started')
+        for said in ('none: it reaches no other machine', 'shut for it', 'limited from its next start', 'nobby-agent in is not limited'): self.assertIn(said, out)
+        self.assertEqual(os.stat(host_proxy.file_of('bot')).st_mode & 0o777, 0o644)
+
+    def test_a_running_agent_is_started_again_and_names_given_are_its_list(self):
+        self.active.add('agent-bot.service')
+        out = self.ok('limit', 'bot', 'API.Example.com', '*.example.org', 'example.net:8443')
+        self.assertEqual(hosts_cli.state('bot')['names'], ['*.example.org', 'api.example.com', 'example.net:8443'])
+        self.assertEqual(self.did('restart'), [('restart', 'agent-bot.service')])
+        self.assertIn('It was started again, to be limited.', out)
+
+    def test_each_agent_gets_an_address_of_its_own_and_keeps_it(self):
+        self.ok('limit', 'bot'); self.ok('limit', 'other', 'example.com')
+        self.assertEqual((hosts_cli.state('bot')['address'], hosts_cli.state('other')['address']), ('127.0.1.2', '127.0.1.3'))
+        self.ok('open', 'bot'); self.ok('limit', 'bot')
+        self.assertEqual(hosts_cli.state('bot')['address'], '127.0.1.2', 'the address that came free')
+        self.ok('limit', 'other', 'example.org')
+        self.assertEqual((hosts_cli.state('other')['address'], hosts_cli.state('other')['names']), ('127.0.1.3', ['example.com', 'example.org']), 'given again: the same address, the list kept and added to')
+
+    def test_the_name_service_is_opened_only_when_asked_and_shut_again_without(self):
+        out = self.ok('limit', 'bot', '--resolver')
+        self.assertIn('IPAddressAllow=127.0.0.1 127.0.1.2 127.0.0.53 127.0.0.54\n', self.read(hosts_cli.dropin('bot')))
+        self.assertTrue(hosts_cli.state('bot')['resolver']); self.assertIn('open for it', out)
+        self.ok('limit', 'bot')
+        self.assertNotIn('127.0.0.53', self.read(hosts_cli.dropin('bot'))); self.assertFalse(hosts_cli.state('bot')['resolver'])
+
+    def test_the_port_is_the_way_outs_own(self):
+        self.write(os.path.join(ETC, 'host-proxy.conf'), '[host-proxy]\nport = 9555\n')
+        self.ok('limit', 'bot')
+        self.assertIn('HTTPS_PROXY=http://127.0.1.2:9555', self.read(hosts_cli.dropin('bot')))
+
+    def test_a_way_out_that_does_not_start_is_said_and_is_a_failure(self):
+        self.active.discard(hosts_cli.UNIT); self.way_starts = False
+        status, out, err = self.hosts('limit', 'bot')
+        self.assertEqual(status, 1); self.assertIn('The way out did not start, so the agent reaches no other machine', out)
+
+    def test_what_is_refused_writes_nothing(self):
+        self.assertIn('there is no agent "ghost"', self.no('limit', 'ghost'))
+        for bad, why in (('*', 'every host'), ('*.com', 'two parts or more'), ('exa mple', 'not the name of a host'), ('a.b:99999', 'a port is')):
+            self.assertIn(why, self.no('limit', 'bot', bad))
+        self.assertEqual(sorted(os.listdir(self.units)), ['agent-bot.service', 'agent-other.service'])
+        self.assertFalse(os.path.exists(host_proxy.file_of('bot'))); self.assertFalse(os.path.exists(hosts_cli.dropin('bot')))
+        self.assertEqual(self.calls, [])
+
+    def test_a_list_that_does_not_read_stops_a_new_address_being_given(self):
+        self.write(host_proxy.file_of('other'), '[hosts]\naddress = 10.0.0.1\n')
+        self.assertIn('"address" is an address of this machine', self.no('limit', 'bot'))
+        self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
+
+    def test_only_root_and_only_a_command_line_that_reads(self):
+        hosts_cli._root = lambda: False
+        self.assertIn('run it as root', self.no('limit', 'bot'))
+        hosts_cli._root = lambda: True
+        for argv in ((), ('limit',), ('limit', 'bot', '--stop'), ('allow', 'bot'), ('watch', 'bot', '--hours', '0'), ('watch', 'bot', '--hours', '169'),
+                     ('watch', 'bot', '--hours'), ('watch', 'bot', '--hours', '2', '--stop'), ('open', 'bot', 'x'), ('allow', 'bot', '--all'), ('list', 'a', 'b'), ('frob', 'bot')):
+            self.assertIn('nobby-hosts limit AGENT', self.no(*argv, status=2), argv)
+
+class Change(Base):
+    def setUp(self):
+        super().setUp(); self.ok('limit', 'bot', 'example.com'); self.calls.clear()
+
+    def test_allow_and_deny_change_the_list_and_start_nothing(self):
+        out = self.ok('allow', 'bot', 'pypi.org', 'Example.com', '*.example.org')
+        self.assertIn('may now reach: pypi.org, *.example.org', out)
+        self.assertEqual(hosts_cli.state('bot')['names'], ['*.example.org', 'example.com', 'pypi.org'])
+        self.assertIn('Already on the list', self.ok('allow', 'bot', 'pypi.org'))
+        self.ok('deny', 'bot', 'pypi.org', 'example.com')
+        self.assertEqual(hosts_cli.state('bot')['names'], ['*.example.org'])
+        self.assertEqual(self.calls, [], 'the way out reads the file again by itself')
+        self.assertEqual(hosts_cli.state('bot')['address'], '127.0.1.2')
+
+    def test_deny_of_a_name_that_is_not_there_changes_nothing(self):
+        self.assertIn('not on the list of the agent "bot": pypi.org', self.no('deny', 'bot', 'example.com', 'pypi.org'))
+        self.assertEqual(hosts_cli.state('bot')['names'], ['example.com'])
+
+    def test_no_line_lets_everything_through(self):
+        for bad in ('*', '*.', '*.com', '*.*.com'): self.no('allow', 'bot', bad)
+        self.assertEqual(hosts_cli.state('bot')['names'], ['example.com'])
+
+    def test_an_agent_that_is_not_limited_is_told_how(self):
+        for argv in (('allow', 'other', 'example.com'), ('deny', 'other', 'example.com'), ('watch', 'other'), ('list', 'other')):
+            self.assertIn('sudo nobby-hosts limit other', self.no(*argv))
+
+    def test_watch_is_a_day_unless_told_and_ends_by_itself_or_when_stopped(self):
+        out = self.ok('watch', 'bot')
+        self.assertEqual(hosts_cli.state('bot')['watch'], NOW + 24 * 3600); self.assertIn('for 24 hours', out); self.assertIn('not limited to its list', out)
+        self.ok('watch', 'bot', '--hours', '168'); self.assertEqual(hosts_cli.state('bot')['watch'], NOW + 168 * 3600)
+        self.assertEqual(host_proxy.read('bot')['watch'], NOW + 168 * 3600, 'the way out reads the same time')
+        self.assertIn('watched until', self.ok('list')); self.assertIn('every host is let through', self.ok('deny', 'bot', 'example.com'))
+        self.assertIn('not watched any more', self.ok('watch', 'bot', '--stop')); self.assertEqual(hosts_cli.state('bot')['watch'], 0)
+        self.ok('watch', 'bot', '--hours', '1'); hosts_cli._now = lambda: NOW + 3601
+        self.assertNotIn('watched until', self.ok('list'), 'a watch that has ended is not shown')
+        self.assertEqual([c for c in self.calls if c[0] != 'is-active'], [], 'nothing is started again')
+
+    def test_open_takes_the_limit_away_and_stops_the_way_out_when_no_agent_is_left(self):
+        self.ok('limit', 'other'); self.active.add('agent-bot.service'); self.calls.clear()
+        out = self.ok('open', 'bot')
+        self.assertFalse(os.path.exists(hosts_cli.dropin('bot'))); self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
+        self.assertFalse(os.path.exists(os.path.dirname(hosts_cli.dropin('bot'))), 'its empty drop-in folder goes too')
+        self.assertEqual(self.did('daemon-reload', 'restart', 'disable'), [('daemon-reload',), ('restart', 'agent-bot.service')], 'another agent is limited: the way out stays')
+        self.assertIn('reaches any host', out); self.assertIn('It was started again.', out)
+        self.ok('open', 'other')
+        self.assertEqual(self.did('disable'), [('disable', '--now', hosts_cli.UNIT)])
+        self.assertIn('is not limited', self.no('open', 'bot'))
+
+    def test_open_leaves_other_drop_ins_of_the_unit(self):
+        mine = os.path.join(os.path.dirname(hosts_cli.dropin('bot')), '50-mine.conf'); self.write(mine, '[Service]\n')
+        self.ok('open', 'bot'); self.assertTrue(os.path.exists(mine))
+
+class List(Base):
+    LINES = ('the way out, on port 9401 at each agent\'s own address\n'
+             'agent=bot host=example.com:443 allowed in=10 out=20\nagent=bot host=example.com:443 allowed in=1 out=2\n'
+             'agent=bot host=pypi.org:443 refused=not-listed\nagent=bot host=pypi.org:443 refused=not-listed\nagent=bot host=10.0.0.5:443 refused=address-not-written-out\n'
+             'agent=bot host=models.dev:443 watched in=5 out=6\nagent=bot host=example.com:80 watched in=5 out=6\n'
+             'agent=other host=example.org:443 allowed in=1 out=1\nagent=bot unread=ConfigError\n')
+
+    def test_the_lines_are_counted_by_agent_and_host(self):
+        t = hosts_cli.tally(self.LINES)
+        self.assertEqual(t['bot'], {'allowed': {'example.com:443': 2}, 'watched': {'models.dev:443': 1, 'example.com:80': 1},
+                                    'refused': {'pypi.org:443': {'not-listed': 2}, '10.0.0.5:443': {'address-not-written-out': 1}}})
+        self.assertEqual(t['other']['allowed'], {'example.org:443': 1})
+
+    def test_every_limited_agent_and_one_agents_hosts(self):
+        self.ok('limit', 'bot', 'example.com'); self.ok('limit', 'other'); self.journal = self.LINES
+        hosts_cli._root = lambda: False                          # list is not root's alone
+        out = self.ok('list')
+        self.assertIn('The way out is running: on port 9401', out)
+        self.assertRegex(out, r'bot +127\.0\.1\.2 +1 name +today: 2 allowed, 2 watched, 3 refused')
+        self.assertRegex(out, r'other +127\.0\.1\.3 +0 names +today: 1 allowed, 0 watched, 0 refused')
+        out = self.ok('list', 'bot')
+        self.assertIn('through the way out at 127.0.1.2:\n  example.com\n', out); self.assertIn('The name service is shut for it.', out)
+        self.assertRegex(out, r'allowed +example\.com:443 +2\n'); self.assertRegex(out, r'watched +models\.dev:443 +1 +not on its list\n')
+        self.assertRegex(out, r'watched +example\.com:80 +1\n'); self.assertRegex(out, r'refused +pypi\.org:443 +2 +not-listed\n')
+        self.assertIn('its list is empty', self.ok('list', 'other'))
+
+    def test_what_is_wrong_is_said(self):
+        self.active.discard(hosts_cli.UNIT)
+        self.assertIn('The way out is not running', self.ok('list')); self.assertIn('No agent is limited.', self.ok('list'))
+        self.active.add(hosts_cli.UNIT); self.ok('limit', 'bot'); os.unlink(hosts_cli.dropin('bot'))
+        self.assertIn('its unit has no limit: sudo nobby-hosts limit bot', self.ok('list'))
+        self.assertIn('Its unit has no limit, so it reaches any host', self.ok('list', 'bot'))
+        self.assertIn('Today: it asked for no host.', self.ok('list', 'bot'))
+        self.write(host_proxy.file_of('other'), '[hosts]\nnames = *\n')
+        self.assertIn('its list does not read, so it reaches no other machine', self.ok('list'))
+
+if __name__ == '__main__': unittest.main()

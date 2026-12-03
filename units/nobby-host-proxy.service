@@ -3,9 +3,11 @@
 # The way out: the one path from a limited agent to the hosts on that agent's list
 # (nobby_harness/host_proxy.py). It runs as its own user, holds no key and no private item, and
 # writes no file: it reads each agent's list in /etc/nobby-agents/hosts and writes one line for
-# each connection to the journal. It is not started while no agent has a list.
+# each connection to the journal. It is not started while no agent has a list. nobby-hosts limit
+# starts and enables it (man nobby-hosts).
 [Unit]
 Description=The way out: a limited agent reaches the hosts on its list and no other
+Documentation=man:nobby-hosts(1)
 After=network-online.target
 Wants=network-online.target
 ConditionDirectoryNotEmpty=/etc/nobby-agents/hosts

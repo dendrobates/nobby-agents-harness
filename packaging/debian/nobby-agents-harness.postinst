@@ -75,6 +75,11 @@ if [ "$1" = "configure" ]; then
             nobby-hosts
     fi
     [ -d /etc/nobby-agents/hosts ] || install -d -o root -g root -m 0755 /etc/nobby-agents/hosts
+    # systemd reads the unit files again, so that a unit started after an upgrade is the new one.
+    # Nothing is started or stopped by this: the owner starts a service again to get the new code.
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
 fi
 
 #DEBHELPER#

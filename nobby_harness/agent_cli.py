@@ -578,7 +578,8 @@ def remove(name, purge, sure, out, stdin):
     unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
     dropins, code = unit + '.d', os.path.join(CODE, name)
     kept = [(paths.etc(name), 'its settings'), (paths.state(name), 'its state')]
-    going = [(unit, 'its unit'), (timer, 'its timer'), (dropins, 'drop-ins of its unit'), (code, 'its code')] + (kept if purge else [])
+    hosts = os.path.join(paths.etc('hosts'), f'{name}.conf')          # nobby-hosts limit wrote it; the limit itself is a drop-in
+    going = [(unit, 'its unit'), (timer, 'its timer'), (dropins, 'drop-ins of its unit'), (hosts, 'its list of hosts'), (code, 'its code')] + (kept if purge else [])
     going = [(p, what) for p, what in going if os.path.lexists(p)]
     if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
     for p, _ in going:

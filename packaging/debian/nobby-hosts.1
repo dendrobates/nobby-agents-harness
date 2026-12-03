@@ -1,0 +1,105 @@
+.TH NOBBY-HOSTS 1 "December 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-hosts \- which hosts an agent may reach
+.SH SYNOPSIS
+.B nobby-hosts limit
+.I AGENT
+.RI [ NAME ...]
+.RB [ \-\-resolver ]
+.br
+.B nobby-hosts open
+.I AGENT
+.br
+.B nobby-hosts allow
+.I AGENT NAME\fR...
+.br
+.B nobby-hosts deny
+.I AGENT NAME\fR...
+.br
+.B nobby-hosts watch
+.I AGENT
+.RB [ \-\-hours
+.IR N " | "
+.BR \-\-stop ]
+.br
+.B nobby-hosts list
+.RI [ AGENT ]
+.SH DESCRIPTION
+An agent that is limited reaches this machine and the hosts on its list, and no other machine.
+Two things do it. The agent's unit lets its processes reach 127.0.0.1 and one more address of
+this machine, the agent's own, and nothing else. At that address listens the way out,
+.BR nobby-host-proxy.service ,
+which lets a request through when the host is on that agent's list and refuses it otherwise.
+The agent's programs are told of the way out by the usual variables (HTTPS_PROXY, HTTP_PROXY,
+NO_PROXY and their lower-case forms, and NODE_USE_ENV_PROXY).
+.PP
+The way out runs as its own user, holds no key, and may write nowhere. It knows which agent is
+asking by the address it was asked at, and an agent's unit may reach no other agent's address.
+.SH COMMANDS
+.TP
+.B limit
+Gives the agent an address of its own (127.0.1.N), writes its list and a drop-in of its unit,
+starts and enables the way out, and starts the agent again when it runs. The list is empty
+unless names are given. Given again for a limited agent, it keeps the address and the list, adds
+the names and writes the drop-in again.
+.B \-\-resolver
+opens the name service for the agent; without it the name service is shut, also when it was
+open before.
+.TP
+.B open
+Takes the limit away: the drop-in and the list. The agent is started again when it runs, and
+reaches any host.
+.TP
+.BR allow ", " deny
+Add names to the agent's list, or take them off. The change holds at once; nothing is started
+again.
+.TP
+.B watch
+Lets every host through for a time and writes each one down, for the list to be made from. 24
+hours unless
+.B \-\-hours
+says another number; 168 at most. It ends by itself.
+.B \-\-stop
+ends it now. While it watches, the agent is not limited to its list.
+.TP
+.B list
+Each limited agent, its address, and how many requests were allowed, watched and refused today.
+With an agent: its list, and each host it asked for today.
+.SH NAMES
+A name is a host,
+.IR api.example.com ,
+or "*." and a name of two parts or more for every host under it,
+.IR *.example.com .
+No line lets every host through. A host is reached on ports 443 and 80; another port is written
+with it,
+.IR example.com:8443 .
+A numeric address is reached only when it is written out. A name that leads to an address of
+this machine or of a private network is refused.
+.SH THE NAME SERVICE
+The way out looks names up, so a limited agent needs no name service and has none. An agent
+that looks a name up itself before it asks, as a browser does, needs it:
+.B limit \-\-resolver
+lets the agent's unit reach 127.0.0.53 and 127.0.0.54. Such an agent can send a little out in the
+names it looks up.
+.SH WHAT THE WAY OUT WRITES
+One line for each connection: the agent, the host and port, and whether it was allowed, watched
+or refused and why. Never a path, a header or any content.
+.SH WHAT IT DOES NOT PREVENT
+A command run inside the agent with
+.B nobby-agent in
+is not one of the unit's processes and is not limited. An agent sending what it holds to a host
+on its own list. A program on this machine that is not a limited agent asking at an agent's
+address. A program that does not go by the proxy variables is not let out another way: it reaches
+no other machine.
+.SH EXIT STATUS
+1 when something could not be done, 2 when the command line is wrong.
+.SH FILES
+.I /etc/nobby-agents/hosts/AGENT.conf
+.br
+.I /etc/systemd/system/agent-AGENT.service.d/20-hosts.conf
+.br
+.I /etc/nobby-agents/host-proxy.conf
+(optional: [host-proxy] port, 9401 unless set)
+.SH SEE ALSO
+.BR nobby-agent (1),
+.BR nobby-keys (1)

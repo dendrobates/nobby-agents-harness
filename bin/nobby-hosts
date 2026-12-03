@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# nobby-hosts: which hosts an agent may reach (nobby_harness/hosts_cli.py, man nobby-hosts).
+exec /usr/bin/python3 -P -c 'import sys
+from nobby_harness import hosts_cli
+sys.exit(hosts_cli.main(sys.argv[1:]))' "$@"
