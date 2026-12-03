@@ -1,7 +1,7 @@
 # Nobby
 
 Nobby runs AI agents as ordinary Linux services: scheduled, confined, handed only the secrets
-they need, logged, and installed with apt.
+they need, and logged.
 
 An agent is a daemon. Linux already has the means to schedule one, hand it only the secrets it
 needs, limit what it can see and use, collect its logs, and install and update it. Nobby uses
@@ -54,7 +54,7 @@ What it does today:
 - `sudo nobby-agent new NAME` makes an agent that already runs, confined and recording what it
   does.
 - `sudo nobby-agent adopt NAME -- COMMAND` puts the harness on an agent that already exists,
-  without changing it, whether it runs and finishes or stays up. Shown with OpenClaw and Hermes
+  without changing it, whether it runs and finishes or stays up. Tested with OpenClaw and Hermes
   Agent.
 - `sudo nobby-model setup` sets up the model an agent asks.
 - `nobby-keys` holds a model service's key outside the agent, which gets a token of its own.
@@ -63,7 +63,7 @@ What it does today:
 An agent's unit is a plain systemd unit file, written by `nobby-agent` or by hand. Ubuntu comes
 first; nothing in the code is meant to be specific to it, and ports are welcome. What each part
 is for and where it stands is in `docs/direction.md`; what the sandbox does and does not prevent
-is in `docs/threat-model.md`. Each design note says what has been shown, and on what.
+is in `docs/threat-model.md`. Each design note says what has been tested, and on which machines.
 
 ## Layout
 
