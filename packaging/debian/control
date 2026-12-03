@@ -46,3 +46,8 @@ Description: run AI agents as ordinary system services
  It also provides approvals: an agent asks before an action with an effect
  outside itself, and the owner answers with nobby-approve or, through the
  approval service (installed, not enabled), from Slack.
+ .
+ It also provides the key proxy, which holds the key of a model service so
+ that an agent holds a token of its own in its place (nobby-keys), and a
+ limit on the hosts an agent may reach, with a list for each agent
+ (nobby-hosts). Both are installed and not enabled.

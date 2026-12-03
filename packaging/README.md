@@ -5,8 +5,9 @@ is specific to one distribution lives in a folder here.
 
 - `debian/` for Debian and Ubuntu. Two binary packages from one source:
   `python3-nobby-harness` (the library) and `nobby-agents-harness` (the sandbox, the helpers, the
-  commands, the approval service's unit; it creates the service users, the group
-  `nobby-approvers` and the state and configuration roots).
+  commands, and the units of the approval service, the key proxy and the way out; it creates
+  the agents' user, a user for each of those three services, the groups `nobby-approvers` and
+  `nobby-callers`, and the state and configuration roots).
 
 Another distribution gets its own folder beside it.
 
@@ -30,8 +31,8 @@ That is a test build of HEAD, unsigned, with a version just below the release's 
 released build replaces it. The packages land in a folder beside the checkout (`OUT=` chooses
 another). Nothing an earlier build left there is deleted; it is moved into `prev/`.
 
-The packages install nothing that runs on its own: the approval service is installed and never
-enabled or started by the package.
+The packages install nothing that runs on its own: the approval service, the key proxy and the
+way out are installed and never enabled or started by the package.
 
 ## When to release
 
@@ -60,7 +61,10 @@ It does a whole release in order and stops at the first thing that fails:
    what it can reach, and removes it again. Then it adopts an agent that exists, both ways it
    can run, and removes those. Then it adopts one that stays up, stops it and sees that it shut
    down, kills it and sees systemd start it again, and removes it. This is the only test that
-   runs as root from the installed package, and every release gets it.
+   runs as root from the installed package, and every release gets it. Since 0.8.1 an agent
+   adopted with `--yes` has a limited network (`docs/private-network.md`), so these checks
+   also start the way out, and stop it again when they remove the last limited agent on the
+   machine.
 6. Signs the source package and uploads it, after one typed yes. It shows what changed in the
    maintainer scripts since the release before, so that they are read first.
 7. Pushes the branch and the tag, and attaches the packages to a release on the code host.
@@ -126,5 +130,7 @@ installing from them.
 - Idempotent. A folder that exists keeps the owner and mode the administrator gave it.
 - Purge removes what the package created and nothing an agent package owns. Users and groups
   stay, so that a reused id cannot inherit files.
+- After an upgrade the package has systemd read the unit files again (`systemctl daemon-reload`).
+  It starts and stops nothing.
 - A running unit is never stopped by an upgrade. Read every maintainer script in the built
   package before a release, and compare the units that are active before and after an install.
