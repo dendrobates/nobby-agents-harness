@@ -226,7 +226,16 @@ it does not belong to, and the owner's own login cannot reach it at all.
   every part of its kind, its id the one its agent, action and key give, and its hash the one
   worked out again from the parts a person is shown. A decision therefore carries the hash of
   what was shown, and is written under no name an agent chose. A file that is not a request is
-  shown to nobody and holds up no other request; `nobby-approve check` counts such files.
+  shown to nobody and holds up no other request; `nobby-approve check` counts such files. The
+  same holds for a file nested deeper than the reader goes, and for one whose times this machine
+  cannot show.
+- An agent owns its requests folder and can close it. To someone who may answer that agent's
+  requests, a folder that cannot be listed is that agent's alone: none of its requests is shown,
+  the other agents' are, and `nobby-approve check` names it. Whether the person may answer is
+  told by the agent's decisions folder, which belongs to root.
+- `nobby-approve` prints an agent's summary and detail so that the person reads the text the hash
+  covers. A character that steers a terminal or turns the order of the text around is written
+  out, as `\x1b` or `\u202e`, and does nothing. Every other character is shown as it is.
 - Requests and decisions are kept after they are settled. They are the record of what was asked,
   what was answered and when.
 

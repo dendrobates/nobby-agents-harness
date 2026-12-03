@@ -225,6 +225,12 @@ class NotAllowed(PermissionError):
     """The person running the command may not read the requests or write a decision."""
 
 def _number(value): return isinstance(value, int) and not isinstance(value, bool)
+def _time(value):
+    """Whether a value is a time this machine can show: a whole number that time.localtime takes.
+    Nothing is said here about how long a request may stay open."""
+    if not _number(value): return False
+    try: time.localtime(value); return True
+    except (OverflowError, OSError, ValueError): return False
 
 def _reads(r, agent):
     """Whether a record is a request of this agent as ask() writes one. An agent writes its own
@@ -237,8 +243,8 @@ def _reads(r, agent):
                 and all(isinstance(r.get(k), str) for k in ('id', 'action', 'key', 'summary', 'detail', 'hash'))
                 and bool(config.NAME.match(r['action'])) and '.' not in r['action'] and bool(r['key']) and bool(r['summary'].strip())
                 and isinstance(r.get('effects'), list) and bool(r['effects']) and all(isinstance(e, str) and e in EFFECTS for e in r['effects'])
-                and _number(r.get('asked_at')) and _number(r.get('expires_at'))
-                and (r.get('withdrawn_at') is None or _number(r['withdrawn_at']))
+                and _time(r.get('asked_at')) and _time(r.get('expires_at'))
+                and (r.get('withdrawn_at') is None or _time(r['withdrawn_at']))
                 and r['id'] == request_id(agent, r['action'], r['key'])
                 and r['hash'] == content_hash(agent, r['action'], r['key'], r['effects'], r['summary'], r['detail']))
     except (TypeError, ValueError): return False       # text that cannot be written out, for one
@@ -254,19 +260,28 @@ def _request(path, agent):
             st = os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size > MOST: return None
             r = json.loads(f.read(MOST + 1))
-    except (OSError, ValueError): return None
+    except (OSError, ValueError, RecursionError): return None      # RecursionError: brackets nested deeper than the reader goes
     return r if _reads(r, agent) and os.path.basename(path) == r['id'] + '.json' else None
 
 def _files():
-    """Every request file on this machine -> [(agent, its file's name, the request or None)]."""
+    """Every request file on this machine -> [(agent, its file's name, the request or None)].
+    An agent owns its requests folder and can close it. A folder that cannot be listed by someone
+    who may answer that agent's requests is the agent's doing and that agent's alone: it is
+    (agent, None, None) here, and the folders of the other agents are read. Whether the caller
+    may answer is told by the agent's decisions folder, which belongs to root and which no agent
+    can change."""
     out, root = [], paths.approvals()
-    try:
-        for agent in sorted(os.listdir(root)) if os.path.isdir(root) else []:
-            d = folder(agent, 'requests')
-            for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-                if name.endswith('.json'): out.append((agent, name, _request(os.path.join(d, name), agent)))
-    except PermissionError:
-        raise NotAllowed('you may not read the requests') from None
+    try: agents = sorted(os.listdir(root)) if os.path.isdir(root) else []
+    except PermissionError: raise NotAllowed('you may not read the requests') from None
+    for agent in agents:
+        d = folder(agent, 'requests')
+        if not os.path.isdir(d): continue
+        try: names = sorted(os.listdir(d))
+        except OSError:
+            if not os.access(folder(agent, 'decisions'), os.W_OK): raise NotAllowed('you may not read the requests') from None
+            out.append((agent, None, None)); continue
+        for name in names:
+            if name.endswith('.json'): out.append((agent, name, _request(os.path.join(d, name), agent)))
     return out
 
 def all_requests():
@@ -279,9 +294,13 @@ def all_requests():
 def unread():
     """How many request files of each agent are not requests, and are shown to nobody -> {agent: n}."""
     out = {}
-    for agent, _, r in _files():
-        if r is None: out[agent] = out.get(agent, 0) + 1
+    for agent, name, r in _files():
+        if r is None and name is not None: out[agent] = out.get(agent, 0) + 1
     return out
+
+def closed():
+    """The agents whose requests folder cannot be listed, so that none of their requests is shown."""
+    return [agent for agent, name, _ in _files() if name is None]
 
 def stands(req):
     """How a request stands now -> Result."""

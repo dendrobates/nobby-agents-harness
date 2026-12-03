@@ -55,7 +55,14 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     into another agent's folder; and one file with a part of the wrong kind,
     or a pipe in place of a file, stopped nobby-approve list for every
     agent. Such a file is now shown to nobody, cannot be answered, and holds
-    up no other request. nobby-approve check counts them.
+    up no other request. nobby-approve check counts them. So are a file
+    nested deeper than the reader goes and one whose times the machine
+    cannot show. A requests folder its agent has closed holds up no other
+    agent either, for an approver who is not root and for the approval
+    service; check names it.
+  * nobby-approve writes out a character in an agent's summary or detail
+    that would steer the terminal or turn the order of the text around, so
+    that the person reads the text the hash covers.
   * approval.ask() refuses a request whose detail is not text or whose file
     would be larger than a megabyte.
   * No agent can be named "hosts". The harness keeps every agent's list of

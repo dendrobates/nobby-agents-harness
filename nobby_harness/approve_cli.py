@@ -13,7 +13,7 @@ The rules for what counts are in approval.py; this file reads arguments and prin
 ID is the id from list, or the start of it. Answering needs root or membership of the group
 nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
-import grp, json, os, pwd, subprocess, sys, time
+import grp, json, os, pwd, subprocess, sys, time, unicodedata
 from . import approval, config, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -57,6 +57,17 @@ def _span(seconds):
 
 def _when(t): return time.strftime('%Y-%m-%d %H:%M', time.localtime(t))
 
+# Characters that turn the order of what a terminal shows around, so that text reads as other text.
+_TURNS = '\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c\u2028\u2029'
+def _plain(text, lines=False):
+    """An agent's text as it can be printed for a person to decide from. The hash covers the
+    text; what the person reads has to be that text too. A character that steers a terminal
+    (moves the cursor, clears a line, hides what follows) or turns the order of the text around
+    is written out, as \\x1b or \\u202e, and does nothing. Every other character is left as it
+    is. lines: a new line is kept, for the detail."""
+    return ''.join(c if (c == '\n' and lines) or c == '\t' or not (unicodedata.category(c) in ('Cc', 'Cs') or c in _TURNS)
+                   else c.encode('unicode_escape').decode() for c in str(text))
+
 def _find(id):
     found = [r for r in approval.all_requests() if str(r['id']).startswith(id)]
     if len(id) < 4 or not found: raise approval.Refused(f'no request has an id starting "{id}" (give at least 4 characters)')
@@ -69,7 +80,7 @@ def list_(everything, out):
         s = approval.stands(r)
         if everything or s.pending:
             closes = f'closes in {_span(r["expires_at"] - now)}' if s.pending else s.state + (f' by {s.by}' if s.by else '')
-            rows.append((str(r['id'])[:8], r['agent'], r['action'], closes, str(r.get('summary', ''))[:70]))
+            rows.append((str(r['id'])[:8], r['agent'], r['action'], closes, _plain(r.get('summary', ''))[:70]))
     if not rows: print('nothing is waiting for an answer' if not everything else 'no requests', file=out); return
     widths = [max(len(row[i]) for row in rows) for i in range(4)]
     for row in rows: print('  '.join(row[i].ljust(widths[i]) for i in range(4)) + '  ' + row[4], file=out)
@@ -86,10 +97,10 @@ def show(req, out):
     print(f'rules    {word} ({rule})', file=out)
     print(f'stands   {s.state}' + (f' by {s.by}' if s.by else '') + (f' at {_when(s.at)}' if s.at and s.state != 'pending' else '')
           + (f': {s.reason}' if s.reason else ''), file=out)
-    print(f'summary  {req.get("summary", "")}', file=out)
+    print(f'summary  {_plain(req.get("summary", ""))}', file=out)
     if str(req.get('detail') or '').strip():
         print('detail', file=out)
-        for line in str(req['detail']).splitlines(): print('  | ' + line, file=out)
+        for line in _plain(req['detail'], lines=True).split('\n'): print('  | ' + line, file=out)
 
 def answer(req, decision, reason, out):
     before = approval.stands(req)
@@ -145,8 +156,8 @@ def check(out):
     if not os.path.isdir(root): bad(f'{root} does not exist'); agents = []
     else: agents = sorted(a for a in os.listdir(root) if os.path.isdir(paths.approvals(a)))
     if os.path.isdir(root) and not agents: ok('no agent is set up to ask yet (nobby-approve setup AGENT)')
-    try: not_requests = approval.unread()
-    except approval.NotAllowed: not_requests = {}
+    try: not_requests, shut = approval.unread(), approval.closed()
+    except approval.NotAllowed: not_requests, shut = {}, []
     for agent in agents:
         before = len(wrong)
         for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.folder(agent, 'decisions')):
@@ -160,6 +171,7 @@ def check(out):
             if f'--rw {req}' not in unit: bad(f'{agent}: its unit does not grant --rw {req}, so it cannot ask')
             if os.path.exists(paths.etc(RULES)) and paths.etc(RULES) not in unit:
                 bad(f'{agent}: its unit does not show it {paths.etc(RULES)}, so it sees no rules and a deny meant for it becomes ask')
+        if agent in shut: bad(f'{agent}: {req} cannot be listed. Its agent owns it and has closed it, so none of its requests is shown or can be answered')
         if not_requests.get(agent): bad(f'{agent}: {not_requests[agent]} file(s) in {req} are not requests as an agent files them. They are shown to nobody and cannot be answered')
         if len(wrong) == before: ok(f'{agent}: folders in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to look at'))
     there = [approval.folder(a, 'decisions') for a in agents if os.path.isdir(approval.folder(a, 'decisions'))]

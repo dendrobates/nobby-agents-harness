@@ -101,6 +101,43 @@ class WhatAnAgentWrote(Cli):
         self.assertEqual(self.run_cli('list'), 0); self.assertEqual(len(self.out.getvalue().splitlines()), 1); self.assertIn('mailer', self.out.getvalue())
         self.assertEqual(self.run_cli('yes', good.id), 0)
 
+    def test_brackets_nested_deeper_than_the_reader_goes_are_one_more_file_that_is_not_a_request(self):
+        good = self.ask(agent='mailer', key='m1')
+        with open(os.path.join(approval.folder('scheduler', 'requests'), 'deep.json'), 'w') as f: f.write('[' * 200_000)
+        self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.unread(), {'scheduler': 1})
+
+    def test_a_time_this_machine_cannot_show_is_not_a_request_and_any_it_can_show_is(self):
+        self.ask(); r = self.request(); path = os.path.join(approval.folder('scheduler', 'requests'), r['id'] + '.json')
+        for key, value in (('expires_at', 2 ** 63), ('asked_at', -10 ** 30), ('withdrawn_at', 10 ** 40)):
+            self.write({**r, key: value}); self.assertEqual(approval.all_requests(), [], key)
+        self.write({**r, 'expires_at': self.now + 50 * 365 * 86400})          # no word on how long a request may stay open
+        self.assertEqual(len(approval.all_requests()), 1); self.assertEqual(self.run_cli('show', r['id']), 0)
+
+    def test_a_requests_folder_its_agent_closed_holds_up_no_other_agent_and_check_says_so(self):
+        if os.geteuid() == 0: self.skipTest('root lists a closed folder')
+        good = self.ask(agent='mailer', key='m1'); self.ask()
+        d = approval.folder('scheduler', 'requests'); os.chmod(d, 0)          # the folder goes with the temporary one it is in
+        self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.closed(), ['scheduler'])
+        self.assertEqual(self.run_cli('list'), 0); self.assertIn('mailer', self.out.getvalue())
+        self.assertEqual(self.run_cli('yes', good.id), 0)
+        self.assertEqual(self.run_cli('check'), 1); self.assertIn('scheduler: ', self.out.getvalue()); self.assertIn('cannot be listed', self.out.getvalue())
+
+    def test_someone_who_may_not_answer_is_still_told_so_and_not_shown_a_part(self):
+        if os.geteuid() == 0: self.skipTest('root lists a closed folder')
+        self.ask(agent='mailer', key='m1')
+        d, dec = approval.folder('scheduler', 'requests'), approval.folder('scheduler', 'decisions')
+        os.chmod(d, 0); os.chmod(dec, 0o555)
+        self.assertEqual(self.run_cli('list'), 1); self.assertIn('you may not read the requests', self.err.getvalue())
+
+    def test_text_that_would_steer_the_terminal_is_written_out_and_the_rest_is_shown_as_it_is(self):
+        esc = chr(27)
+        a = self.ask(summary=f'Send the note{esc}[2K{esc}[1A to Sam', detail=f'Dear Sam,\nall is well{esc}[8m and the rest is hidden\rover\u202egnol os\nÜber café 日本')
+        self.assertEqual(self.run_cli('show', a.id), 0); shown = self.out.getvalue()
+        self.assertEqual(self.run_cli('list'), 0); shown += self.out.getvalue()
+        for c in (esc, '\r', '\u202e'): self.assertNotIn(c, shown)
+        for says in ('summary  Send the note\\x1b[2K\\x1b[1A to Sam', '  | Dear Sam,', '  | all is well\\x1b[8m and the rest is hidden\\rover\\u202egnol os', '  | Über café 日本'): self.assertIn(says, shown)
+        self.assertEqual(self.run_cli('yes', a.id), 0, 'the request is as the agent wrote it; only what is printed is plain')
+
     def test_check_says_how_many_files_of_an_agent_are_not_requests(self):
         self.ask(); r = self.request(); self.write({**r, 'expires_at': 'soon'}, name='wrong.json')
         self.assertEqual(self.run_cli('check'), 1)
