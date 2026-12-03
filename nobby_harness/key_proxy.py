@@ -239,7 +239,16 @@ class Proxy:
         if svc is None: raise Refused(404, 'no-service', 'there is no such model service here')
         url = urllib.parse.urlsplit(svc['url'])
         rest, base = '/' + rest, url.path.rstrip('/')
-        if '/../' in rest + '/' or '/./' in rest + '/' or (base and not (rest == base or rest.startswith(base + '/'))):
+        # The check reads the path as a model service would: decoded until it no longer changes, with
+        # a backslash taken for a slash. What is sent on is the path as it came.
+        seen = rest
+        for _ in range(8):
+            once = urllib.parse.unquote(seen)
+            if once == seen: break
+            seen = once
+        else: raise Refused(404, 'outside', 'that path is not under the address of this model service')
+        dots = any(piece in ('.', '..') for piece in seen.replace('\\', '/').split('/'))
+        if dots or (base and not (rest == base or rest.startswith(base + '/'))):
             raise Refused(404, 'outside', 'that path is not under the address of this model service')
         return svc, url, rest + ('?' + parts.query if parts.query else '')
 

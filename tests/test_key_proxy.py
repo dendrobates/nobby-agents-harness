@@ -114,6 +114,15 @@ class Refuses(Base):
         self.refused('/openai/v1/../admin', status=404)
         self.refused('/', status=404)
 
+    def test_a_dot_piece_is_refused_however_it_is_written_and_an_encoded_slash_without_one_is_sent_on_as_it_came(self):
+        for path in ('/openai/v1/%2e%2e/admin', '/openai/v1/%2E%2E/admin', '/openai/v1/.%2e/admin', '/openai/v1/%2e./admin',
+                     '/openai/v1/%2e%2e%2fadmin', '/openai/v1/models%2f..%2f..%2fadmin', '/openai/v1/%252e%252e/admin',
+                     '/openai/v1/%25252e%25252e/admin', '/openai/v1/..%5cadmin', '/openai/v1/..\\admin', '/openai/v1/%2e/admin',
+                     '/openai/v1/./admin', '/openai/v1/..', '/openai/v1/%2e%2e', '/openai/v1/' + ('%' + '25' * 9 + '2e') * 2 + '/admin'):
+            self.refused(path, status=404)
+        self.assertEqual(self.ask('/openai/v1/models/meta-llama%2FLlama-3?a=%2e%2e')[0], 200)
+        self.assertEqual(Upstream.seen[-1]['path'], '/v1/models/meta-llama%2FLlama-3?a=%2e%2e', 'sent on as it came')
+
     def test_a_token_made_for_one_model_service_is_refused_for_another_and_one_made_for_none_is_good_for_each(self):
         one = key_proxy.issue(self.tokens, 'narrow', 'sk-', service='openai')
         self.assertEqual(self.ask('/openai/v1/chat/completions', {'Authorization': f'Bearer {one}'})[0], 200); Upstream.seen.clear()
