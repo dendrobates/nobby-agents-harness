@@ -85,9 +85,10 @@ from . import model, paths
 USAGE = __doc__.split('\n\n')[1]
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 # Names the harness uses itself for folders under the configuration and state roots. An agent by
-# one of them would have the private items, the model services or the usage logs as its own
-# settings or state, and removing it with --purge would take them away.
-RESERVED = {'private', 'models', 'harness'}
+# one of them would have the private items, the model services, every agent's list of hosts or the
+# usage logs as its own settings or state, and removing it with --purge would take them away.
+# A folder the harness comes to use there is added here: a test reads the code for them.
+RESERVED = {'private', 'models', 'hosts', 'harness'}
 UNITS = '/etc/systemd/system'                   # where an administrator's own units go
 CODE = '/usr/local/share/nobby-agents'          # where an administrator's own agents go
 STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-harness/starters'

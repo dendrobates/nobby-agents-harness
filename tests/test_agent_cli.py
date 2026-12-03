@@ -265,12 +265,24 @@ class Remove(Base):
         item = os.path.join(ETC, 'private', 'model-hosted')
         with open(item, 'w') as f: f.write('k\n')
         os.makedirs(os.path.join(TOP, 'state', 'harness'))
-        for name in ('private', 'models', 'harness'):
-            for argv in (['remove', name, '--purge', '--yes'], ['new', name, '--no-run']):
+        os.makedirs(os.path.join(ETC, 'hosts')); other = os.path.join(ETC, 'hosts', 'another-agent.conf')
+        with open(other, 'w') as f: f.write('[hosts]\naddress = 127.0.1.2\nnames = example.com\n')
+        for name in ('private', 'models', 'hosts', 'harness'):
+            for argv in (['remove', name, '--purge', '--yes'], ['new', name, '--no-run'], ['adopt', name, '--yes', '--no-run', '--', '/bin/true']):
                 status, out, err = self.agent(*argv)
                 self.assertEqual((status, out), (2, ''), argv); self.assertIn('a name the harness uses', err)
         self.assertTrue(os.path.exists(item)); self.assertTrue(os.path.exists(os.path.join(ETC, 'models', 'hosted.conf')))
         self.assertTrue(os.path.isdir(os.path.join(TOP, 'state', 'harness')))
+        self.assertTrue(os.path.exists(other), 'another agent\'s list of hosts was taken away')
+
+    def test_every_folder_the_code_keeps_under_the_configuration_and_state_roots_is_a_name_no_agent_can_have(self):
+        import glob, re
+        used = set()
+        for path in glob.glob(os.path.join(REPO, 'nobby_harness', '*.py')):
+            with open(path) as f: used.update(re.findall(r"""paths\.(?:etc|state)\(['"]([a-z0-9-]+)['"]""", f.read()))
+        self.assertIn('hosts', used, 'the code is no longer read as this test expects')
+        self.assertEqual(used - agent_cli.RESERVED, set(), 'a folder of the harness\'s own that an agent could be named after')
+        self.assertIn('harness', agent_cli.RESERVED)        # paths.harness_state(): the usage logs
 
     def test_an_agent_that_is_not_there_is_said_so_and_nothing_is_asked(self):
         status, out, err = self.agent('remove', 'nothing', typed='y\n')

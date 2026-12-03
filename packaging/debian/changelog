@@ -14,6 +14,9 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
     was looked for along the agent's PATH, so an agent could have a program
     of its own run as root outside its sandbox. nobby-keys give and
     nobby-hosts limit --as run commands the same way.
+  * No agent can be named "hosts". The harness keeps every agent's list of
+    hosts in a folder of that name, and nobby-agent remove hosts --purge
+    would have taken them all away.
   * nobby-agent adopt --groups NAME, for an agent that stays up and keeps the
     processes it starts in control groups of its own: the unit starts it in
     the group NAME (DelegateSubgroup), and sandbox --groups shows it the
