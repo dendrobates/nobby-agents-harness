@@ -116,6 +116,10 @@ be made slow to answer. Each was shown to go wrong on the build before the chang
 - Of two requests on one connection, the first was answered and the connection closed.
 - Hermes Agent's five kinds of work, its model asked through the proxy at DeepSeek with one
   request for each connection: 23 requests, each answered 200.
+- On the last build, `nobby-keys give` for OpenClaw on Anthropic and for Hermes Agent on
+  DeepSeek, each while it ran: each got a new token, and the one it had was taken away. Then
+  each did its five kinds of work with that token, one request for each connection: 18 requests
+  of OpenClaw and 22 of Hermes Agent, each answered 200.
 
 By `tests/test_key_proxy.py`, with a stand-in for the tokens file changing between two readings:
 whose a token is and what it is good for come from one reading.
@@ -124,8 +128,6 @@ whose a token is and what it is good for come from one reading.
 
 - Any agent but the two named, and any provider but the two named.
 - A person typing `nobby-keys token` and giving an agent its token by hand.
-- OpenClaw with one request for each connection. Its work through the proxy was shown before
-  that change and not after.
 - The tokens file changing between two readings on a machine. The time between them is too
   short to hit on purpose; the offline test stands in for it.
 

@@ -215,5 +215,5 @@ before it.
   agent that ignores the request to stop it waited the 90 seconds the unit gives and then removed
   it. On the build before, it said "Removed" in both cases with the process still running. The
   stop that fails was brought about by a program put first on root's PATH for that one command.
-
-Not proven: `nobby-keys give` after these changes. It runs commands through the same function.
+- `nobby-keys give`, which runs an agent's own commands the same way and hands it the token as
+  text to read, gave OpenClaw and Hermes Agent each a new token while they ran.
