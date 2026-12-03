@@ -26,6 +26,7 @@ Architecture: all
 Depends: adduser,
          bubblewrap,
          curl,
+         python3:any,
          python3-nobby-harness (= ${binary:Version}),
          python3-websocket,
          systemd,
