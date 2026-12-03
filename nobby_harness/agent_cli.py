@@ -60,7 +60,8 @@ when it stops, with only what the unit adds back inside it.
 in runs a command inside the sandbox of an agent that is running, as the agent's user, with the
 agent's environment and in its folder: the agent's own commands then see the agent they
 manage. Root may run it, and so may the user the agent runs as. The command is not held by
-the unit's limits.
+the unit's limits. The process entered is checked to be one of the agent's unit, and is held
+while it is looked at; root enters the namespaces that were looked at, by open files of them.
 A limited agent whose model service is on another machine has that service's host on its list from
 the start. When that host is a name that leads to a private network, which the way out refuses,
 adopt says so and says what to change. adopt says what the limit means for the agent before it asks to write anything. When
@@ -70,7 +71,9 @@ and moves no secret of the agent's; its own client finds a model service through
 
 remove lists what it will take away and asks for a yes. It stops and disables the agent's
 timer, stops the agent (and disables it, when it is one that stays up), and removes its unit,
-its timer, any drop-ins of the unit and its code.
+its timer, any drop-ins of the unit and its code. Nothing is taken away until systemd says that
+neither the agent nor its timer runs: when one could not be stopped, remove says so, removes
+nothing, and ends with status 1.
 Its settings and its state are left unless --purge is given. A model service and a private item
 are never touched: it names the private items the unit held, so that they can be dealt with.
 --yes asks nothing, for a script.
@@ -79,7 +82,7 @@ Run them as root. Exit status: for new with a run, and for run and see, the agen
 something could not be made, there is no such agent, or the answer was not yes; 2 when the
 command line is wrong.
 """
-import grp, ipaddress, os, pwd, re, shutil, socket, subprocess, sys, time, urllib.parse
+import grp, ipaddress, os, pwd, re, shutil, signal, socket, subprocess, sys, time, urllib.parse
 from . import model, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -610,14 +613,34 @@ def agent_process(main, proc='/proc'):
         pid = below[0]
     return None
 
-def enter_argv(pid, uid, gid, caller):
+SPACES = ('mount', 'pid', 'ipc', 'uts')         # the namespaces of the sandbox that are entered
+
+def enter_argv(pid, spaces, uid, gid, caller):
     """The nsenter command that enters the sandbox of process pid, which runs as uid and gid, for
-    a caller with that effective uid. Root enters and becomes the agent's user; the agent's user
-    enters through the sandbox's own user namespace. Anyone else is refused."""
-    spaces = ['--mount', '--pid', '--ipc', '--uts']
-    if caller == 0: return [NSENTER, '--target', str(pid)] + spaces + ['--setuid', str(uid), '--setgid', str(gid)]
-    if caller == uid: return [NSENTER, '--target', str(pid), '--user', '--preserve-credentials'] + spaces
+    a caller with that effective uid. spaces: {the name of a namespace: the number of an open file
+    of it}. Anyone but root and the agent's user is refused.
+
+    Root enters and becomes the agent's user. For root the namespaces are named by those open
+    files and never by the number of the process, so that the sandbox entered is the one that was
+    looked at: root is the caller a mistaken process would matter for.
+
+    The agent's user enters through the sandbox's own user namespace, and for that the process
+    is named by its number. The sandbox's user namespace lies inside another, which owns the
+    other namespaces; they can be entered together with it, as nsenter does for a process it is
+    given, and not one after the other, as it does for files. The process was held and found
+    still there a moment before, and this caller gains nothing by entering a process of its own."""
+    def of(name): return f'--{name}=/proc/self/fd/{spaces[name]}'
+    if caller == 0: return [NSENTER] + [of(n) for n in SPACES] + ['--setuid', str(uid), '--setgid', str(gid)]
+    if caller == uid: return [NSENTER, '--target', str(pid), '--user', '--preserve-credentials'] + [f'--{n}' for n in SPACES]
     raise Refused('only root and the user the agent runs as can run a command inside it')
+
+def _of_unit(pid, unit, proc='/proc'):
+    """Whether a process is one of a unit's: its control group is the unit's, or one inside it."""
+    try:
+        group = subprocess.run(['systemctl', 'show', unit, '-p', 'ControlGroup', '--value'], capture_output=True, text=True).stdout.strip()
+        with open(f'{proc}/{pid}/cgroup') as f: mine = [line.strip().split(':', 2)[2] for line in f if line.startswith('0::')]
+    except (OSError, IndexError): return False
+    return bool(group) and bool(mine) and (mine[0] == group or mine[0].startswith(group.rstrip('/') + '/'))
 
 def inside(name, command, input=None, capture=False):
     """in: run a command inside the sandbox of a running agent, as its user, with its environment
@@ -634,19 +657,37 @@ def inside(name, command, input=None, capture=False):
     main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
     pid = agent_process(main) if main.isdigit() and main != '0' else None
     if pid is None: raise Refused(f'the agent "{name}" is not running: there is no sandbox to run a command in')
-    st = os.stat(f'/proc/{pid}')
-    argv = enter_argv(pid, st.st_uid, st.st_gid, os.geteuid())
+    # A process is known here by its number, and a number can come to mean another process once
+    # the first has ended. So the process is held open first; its user, environment, folder and
+    # namespaces are read and opened; and then the kernel is asked whether the process held is
+    # still there. If it is, everything read was read of that one process, and the namespaces
+    # entered are the ones opened, by their open files and not by the number.
+    opened = []
     try:
-        with open(f'/proc/{pid}/environ', 'rb') as f: environment = f.read()
-        folder = os.readlink(f'/proc/{pid}/cwd')
-    except OSError as e: raise Refused(f'the agent\'s process could not be read: {e.strerror}') from None
-    held = os.memfd_create('agent-environment')
-    try:
+        try: process = os.pidfd_open(pid); opened.append(process)
+        except OSError: raise Refused(f'the agent "{name}" is not running: its process ended') from None
+        if not _of_unit(pid, unit): raise Refused(f'the process found for the agent "{name}" is not one of its unit\'s. Nothing was run.')
+        try:
+            st = os.stat(f'/proc/{pid}')
+            caller = os.geteuid()
+            if caller != 0 and caller != st.st_uid: raise Refused('only root and the user the agent runs as can run a command inside it')
+            with open(f'/proc/{pid}/environ', 'rb') as f: environment = f.read()
+            folder = os.readlink(f'/proc/{pid}/cwd')
+            spaces = {}
+            for space in SPACES if caller == 0 else ():
+                spaces[space] = os.open(f'/proc/{pid}/ns/{"mnt" if space == "mount" else space}', os.O_RDONLY); opened.append(spaces[space])
+        except OSError as e: raise Refused(f'the agent\'s process could not be read: {e.strerror}') from None
+        try: signal.pidfd_send_signal(process, 0)
+        except OSError: raise Refused(f'the agent "{name}" ended while it was being looked at. Nothing was run.') from None
+        argv = enter_argv(pid, spaces, st.st_uid, st.st_gid, caller)
+        held = os.memfd_create('agent-environment'); opened.append(held)
         os.write(held, environment); os.lseek(held, 0, os.SEEK_SET)
-        r = subprocess.run(argv + [f'--wdns={folder}', '--', '/usr/bin/python3', '-I', '-c', START, str(held)] + command, pass_fds=(held,),
-                           input=input, capture_output=capture, text=True if capture or input is not None else None)
-    except OSError as e: raise Refused(f'{NSENTER} could not be run ({e.strerror})') from None
-    finally: os.close(held)
+        try:
+            r = subprocess.run(argv + [f'--wdns={folder}', '--', '/usr/bin/python3', '-I', '-c', START, str(held)] + command, pass_fds=[held] + list(spaces.values()),
+                               input=input, capture_output=capture, text=True if capture or input is not None else None)
+        except OSError as e: raise Refused(f'{NSENTER} could not be run ({e.strerror})') from None
+    finally:
+        for fd in opened: os.close(fd)
     return (r.returncode, (r.stdout or '') + (r.stderr or '')) if capture else r.returncode
 
 def _stays(unit):
@@ -668,10 +709,16 @@ def follow(name, out):
     except OSError as e: print(f'journalctl could not be run ({e.strerror}). The agent was started.', file=out)
     return 0
 
-def _systemctl(*argv):
+def _systemctl(*argv, wait=60):
     """Ask systemd for something that may well not apply -> whether it was done. Never raises."""
-    try: return subprocess.run(['systemctl', *argv], capture_output=True, timeout=60).returncode == 0
+    try: return subprocess.run(['systemctl', *argv], capture_output=True, timeout=wait).returncode == 0
     except (OSError, subprocess.SubprocessError): return False
+
+def _state(name):
+    """What systemd says of a unit: active, inactive, failed and so on. None when it does not say."""
+    try: r = subprocess.run(['systemctl', 'show', name, '-p', 'ActiveState', '--value'], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError): return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
 
 def remove(name, purge, sure, out, stdin):
     def say(text=''): print(text, file=out, flush=True)
@@ -702,8 +749,17 @@ def remove(name, purge, sure, out, stdin):
         if not stdin.readline().strip().lower().startswith('y'):
             say(); say('Nothing was removed.')
             return 1
+    # It is stopped first, and nothing is taken away until systemd says that neither it nor its
+    # timer runs: its unit, its code and its state are not removed from under a process that is
+    # still there. A stop may take as long as the unit gives its agent to shut down.
     if os.path.lexists(timer): _systemctl('disable', '--now', f'agent-{name}.timer')
-    if os.path.lexists(unit): _systemctl(*(('disable', '--now') if stays else ('stop',)), f'agent-{name}.service')
+    if os.path.lexists(unit): _systemctl(*(('disable', '--now') if stays else ('stop',)), f'agent-{name}.service', wait=150)
+    for what in (f'agent-{name}.service', f'agent-{name}.timer'):
+        runs = _state(what)
+        if runs not in ('inactive', 'failed'):
+            say(); say(f'{what} could not be stopped: systemd ' + (f'says it is {runs}' if runs else 'did not say whether it runs') + '. Nothing was removed.')
+            say(f'See: systemctl status {what}    then    sudo nobby-agent remove {name}')
+            return 1
     for p, _ in going:
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a link: the link goes and what it points at stays

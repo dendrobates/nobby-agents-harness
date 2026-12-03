@@ -23,9 +23,10 @@ DASH_P = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], capture_output
 
 # What the stand-in systemctl answers when nobby-hosts asks whether a unit holds its limit and runs.
 def shows(asked):
-    """What it says of a unit: its limit as nobby-hosts wrote it, and active once it was asked to start it."""
+    """What it says of a unit: its limit as nobby-hosts wrote it; and whether it runs, by what it was last asked
+    to do with it: active after a start, inactive after a stop and when it was never started."""
     return ('case "$*" in show*IPAddressDeny*) echo "::/0 0.0.0.0/0";; show*IPAddressAllow*) echo "127.0.0.1/32 ::1/128";; show*InvocationID*) echo;; '
-            f'show*ActiveState*) if grep -qE "^(re)?start $2\\$" "{asked}"; then echo active; else echo inactive; fi;; esac\n')
+            f'show*ActiveState*) case "$(grep -E "^((re)?start|stop|disable --now) $2\\$" "{asked}" | tail -1)" in start*|restart*) echo active;; *) echo inactive;; esac;; esac\n')
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -38,7 +39,7 @@ class Base(unittest.TestCase):
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS = self.units, self.code, os.path.join(REPO, 'starters')
         os.environ['PATH'] = self.bin + os.pathsep + self.was[3]
         self.asked, self.ran = os.path.join(TOP, 'asked'), os.path.join(TOP, 'ran')
-        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n' + shows(self.asked))
+        self.script('systemctl', f'case "$1" in show) ;; *) printf "%s\\n" "$*" >> "{self.asked}";; esac\n' + shows(self.asked))      # what it is asked to do is written down; what it is asked about is not
         self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 0\n')
 
     def tearDown(self):
@@ -561,6 +562,20 @@ class Adopt(Base):
         status, _, _ = self.agent('run', 'bot')
         self.assertEqual((status, self.lines(self.ran), self.lines(self.asked)), (0, ['bot'], ['daemon-reload']))
 
+    def test_remove_takes_nothing_away_from_under_an_agent_that_could_not_be_stopped(self):
+        self.stays('--yes')
+        # A systemd that says yes to a stop and goes on saying the agent runs.
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in show*ActiveState*) echo active;; esac\n')
+        status, out, err = self.agent('remove', 'bot', '--purge', '--yes')
+        self.assertEqual(status, 1); self.assertIn('agent-bot.service could not be stopped: systemd says it is active. Nothing was removed.', out)
+        self.assertTrue(os.path.exists(os.path.join(self.units, 'agent-bot.service'))); self.assertNotIn('Removed the agent', out)
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in show*) exit 1;; esac\n')          # and one that does not answer
+        status, out, err = self.agent('remove', 'bot', '--yes')
+        self.assertEqual(status, 1); self.assertIn('systemd did not say whether it runs. Nothing was removed.', out)
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n' + shows(self.asked))
+        status, out, err = self.agent('remove', 'bot', '--yes')
+        self.assertEqual(status, 0); self.assertIn('Removed the agent "bot"', out)
+
     def test_remove_stops_and_disables_one_that_stays_up(self):
         self.stays('--yes', '--no-run')
         status, out, _ = self.agent('remove', 'bot', '--yes')
@@ -610,19 +625,27 @@ class Inside(unittest.TestCase):
         self.assertIsNone(agent_cli.agent_process(10, self.tmp.name))
         self.assertIsNone(agent_cli.agent_process(99, self.tmp.name))
 
+    SPACES = {'mount': 7, 'pid': 8, 'ipc': 9, 'uts': 10}       # open files of a sandbox's namespaces, by their numbers
+
     def test_root_enters_and_becomes_the_agents_user(self):
-        argv = agent_cli.enter_argv(12, 1000, 1001, 0)
-        self.assertEqual(argv[:3], ['/usr/bin/nsenter', '--target', '12'])
+        argv = agent_cli.enter_argv(12, self.SPACES, 1000, 1001, 0)
+        self.assertEqual(argv[0], '/usr/bin/nsenter')
         self.assertEqual(argv[-4:], ['--setuid', '1000', '--setgid', '1001'])
-        self.assertNotIn('--user', argv)
-        for space in ('--mount', '--pid', '--ipc', '--uts'): self.assertIn(space, argv)
+        self.assertFalse(any(w.startswith('--user') for w in argv))
+        for space, n in (('mount', 7), ('pid', 8), ('ipc', 9), ('uts', 10)): self.assertIn(f'--{space}=/proc/self/fd/{n}', argv)
+
+    def test_for_root_a_sandbox_is_named_by_open_files_of_its_namespaces_and_never_by_the_number_of_a_process(self):
+        argv = agent_cli.enter_argv(12, self.SPACES, 1000, 1001, 0)
+        self.assertNotIn('--target', argv); self.assertNotIn('12', argv)
+        self.assertFalse(any(w in ('-t', '--mount', '--pid', '--ipc', '--uts', '--user') for w in argv), argv)
 
     def test_the_agents_user_enters_through_the_sandboxs_user_namespace_and_stays_that_user(self):
-        argv = agent_cli.enter_argv(12, 1000, 1001, 1000)
-        self.assertIn('--user', argv); self.assertIn('--preserve-credentials', argv); self.assertNotIn('--setuid', argv)
+        argv = agent_cli.enter_argv(12, {}, 1000, 1001, 1000)
+        self.assertEqual(argv[:5], ['/usr/bin/nsenter', '--target', '12', '--user', '--preserve-credentials']); self.assertNotIn('--setuid', argv)
+        for space in ('--mount', '--pid', '--ipc', '--uts'): self.assertIn(space, argv)
 
     def test_anyone_else_is_refused(self):
-        with self.assertRaises(agent_cli.Refused): agent_cli.enter_argv(12, 1000, 1001, 1002)
+        with self.assertRaises(agent_cli.Refused): agent_cli.enter_argv(12, self.SPACES, 1000, 1001, 1002)
 
     def entered(self, command, **more):
         """Run inside() on a stand-in agent: a real process whose environment names a folder of its
@@ -644,17 +667,31 @@ class Inside(unittest.TestCase):
                 if f.read(): break
             time.sleep(0.01)
         real = subprocess.run
+        with open(f'/proc/{agent.pid}/cgroup') as f: its_group = next(line.strip().split(':', 2)[2] for line in f if line.startswith('0::'))
         def run(argv, *a, **k):
-            if argv[0] == 'systemctl': return subprocess.CompletedProcess(argv, 0, stdout=f'{agent.pid}\n')
+            if argv[0] == 'systemctl':          # systemd's two answers: the unit's main process, and the unit's control group
+                return subprocess.CompletedProcess(argv, 0, stdout=(self.group or its_group) + '\n' if 'ControlGroup' in argv else f'{agent.pid}\n')
             self.words = argv
             return real(argv, *a, **k)
-        was = (agent_cli.UNITS, agent_cli.NSENTER, agent_cli.enter_argv)
-        self.addCleanup(lambda: (setattr(agent_cli, 'UNITS', was[0]), setattr(agent_cli, 'NSENTER', was[1]), setattr(agent_cli, 'enter_argv', was[2]), setattr(subprocess, 'run', real)))
+        was = (agent_cli.UNITS, agent_cli.NSENTER)
+        self.addCleanup(lambda: (setattr(agent_cli, 'UNITS', was[0]), setattr(agent_cli, 'NSENTER', was[1]), setattr(subprocess, 'run', real)))
         agent_cli.UNITS, agent_cli.NSENTER, subprocess.run = units, os.path.join(top, 'nsenter'), run
-        agent_cli.enter_argv = lambda pid, uid, gid, caller: was[2](pid, uid, gid, uid)      # as the agent's user, whoever runs the test
         got = agent_cli.inside('bot', command, **more)
         with open(os.path.join(top, 'had')) as f: had = dict(l.rstrip('\n').split('=', 1) for l in f if '=' in l)
         return got, had, os.path.exists(os.path.join(top, 'own-ran'))
+
+    group = None          # the control group systemd says the unit has; None: the stand-in agent's own
+
+    def test_a_process_that_is_not_one_of_the_units_is_not_entered(self):
+        self.group = '/system.slice/agent-another.service'
+        with self.assertRaises(agent_cli.Refused) as c: self.entered(['/bin/true'], capture=True)
+        self.assertIn('is not one of its unit', str(c.exception)); self.assertFalse(os.path.exists(os.path.join(self.tmp.name, 'had')), 'nsenter was not run')
+
+    def test_the_namespaces_root_enters_are_open_files_of_the_process_that_was_looked_at(self):
+        if os.geteuid() != 0: self.skipTest('the agent\'s user enters the process by its number; this is root\'s way')
+        self.entered(['/bin/true'], capture=True)
+        named = [w for w in self.words if w.startswith('--') and '=/proc/self/fd/' in w]
+        self.assertEqual(sorted(w.split('=')[0] for w in named), ['--ipc', '--mount', '--pid', '--uts']); self.assertNotIn('--target', self.words)
 
     def test_nsenter_is_run_by_its_full_path_with_the_callers_environment_and_never_the_agents(self):
         _, had, own_ran = self.entered(['/bin/true'], capture=True)

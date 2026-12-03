@@ -100,6 +100,16 @@ nobby-agents-harness (0.8.1-0ppa1) UNRELEASED; urgency=medium
   * No agent can be named "hosts". The harness keeps every agent's list of
     hosts in a folder of that name, and nobby-agent remove hosts --purge
     would have taken them all away.
+  * nobby-agent remove takes nothing away until systemd says that neither
+    the agent nor its timer runs. Before, it went on after a stop that had
+    failed or had not finished, and took the unit, the code and the state
+    from under a process that was still there.
+  * nobby-agent in holds the agent's process while it reads its user,
+    environment and folder, and checks that it is one of the agent's unit.
+    Run as root, it enters the namespaces by open files of them. Before,
+    the process was known by its number from first to last, and a number
+    can come to mean another process. Run as the agent's user it still
+    gives nsenter the number, after the same checks.
   * nobby-agent adopt --groups NAME, for an agent that stays up and keeps the
     processes it starts in control groups of its own: the unit starts it in
     the group NAME (DelegateSubgroup), and sandbox --groups shows it the
