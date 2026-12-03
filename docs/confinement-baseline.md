@@ -61,7 +61,8 @@ The sandbox unshared the mount and user namespaces before. It adds:
   and sees its own cgroup as the root.
 
 Not the network namespace. That is the roadmap's "network default deny" step and needs a way to
-grant a host by name first.
+grant a host by name first. Since 0.8.1 there is one, and it does not use a network namespace:
+`private-network.md`.
 
 One exception. `direction.md` records that an agent that needs the user's systemd manager cannot
 have its own PID namespace. So `--systemd` keeps the host's process view, and a new option,
@@ -83,7 +84,7 @@ sign-in is done on that machine and is not part of this repository.
 ## 4. Read-only code
 
 Agent code under `/usr/share` or `/usr/local/share` is inside the read-only system view. It is
-writable only when a unit adds it with `--rw`, or when the code root sits inside a folder a unit
+writable only when a unit adds it with `--rw`, or when the code root is inside a folder a unit
 added with `--rw`, such as code kept in the state folder.
 
 The sandbox does not refuse that; where code lives is the owner's decision. The probe prints
@@ -177,7 +178,7 @@ branch installed, and eight agents:
 - A watcher whose unit adds back the system bus socket: `systemctl --failed` answers from inside
   the sandbox, in the agent's own PID namespace.
 - One real run each. Claude Code completes a call, which also shows that a hostname resolves.
-  An agent that uses Google's client library runs clean. An agent reaches a browser on a
+  An agent that uses Google's client library runs without an error. An agent reaches a browser on a
   localhost port.
 - One agent failed in its real run for a reason outside the sandbox: a web session it depends
   on was signed out. What it does after that point is not proven.

@@ -162,7 +162,7 @@ attempts, with what came back and what a working filter gives.
   it.
 - It does not give each agent a user of its own.
 - It does not hide approval requests from other agents. It counts them.
-- It changes nothing in shared services. The start-up window recorded in `services.md` stays
+- It changes nothing in shared services. The start-up interval recorded in `services.md` stays
   as recorded.
 - It changes no agent's unit and installs nothing on any machine. Both belong to the owner.
 

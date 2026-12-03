@@ -2,7 +2,7 @@
 
 Status: a design proposal, first drafted 2026-11-14 and revised the same day so that a rule can
 be stated about what an action does, not only about which agent does it. Its open questions were
-decided that day (see "Decided" at the end). Being built in steps on the `approvals` branch.
+decided that day (see "Decided" at the end). The first form is built, released in 0.2.0.
 
 ## The problem
 

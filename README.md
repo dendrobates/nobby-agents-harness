@@ -56,9 +56,9 @@ describe themselves to.
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
   and digest pair; an example shared service; and example model services in `examples/models/`
 - `docs/` design notes; `docs/direction.md` is what the project is for and what is decided; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` and
-  `docs/approval-service.md` are decided and being built; `docs/notifications.md` is the design of the alerts;
+  `docs/approval-service.md` are decided, built and released; `docs/notifications.md` is the design of the alerts;
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
-  decided and being built; `docs/threat-model.md` is decided, and says what is enforced, what
+  decided, and its first three steps are built and released in 0.4.0; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
   decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/agent-that-stays-up.md` are decided, built and released;
   `docs/key-proxy.md` and `docs/private-network.md` are decided and built, in 0.8.1, not released

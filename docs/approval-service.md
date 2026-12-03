@@ -1,6 +1,6 @@
 # The approval service: answering from Slack
 
-Status: decided by the owner 2026-11-14 (see "Decided"). Not built. It is the next form named in
+Status: decided by the owner 2026-11-14 (see "Decided"). Built, released in 0.2.0. It is the next form named in
 `approvals.md`: something that listens for the owner's answer when it does not come from a
 terminal on the machine.
 
@@ -22,7 +22,7 @@ One small process, outside every agent, that does three things:
 1. Shows each request that waits for a person on a surface the owner can answer from.
 2. Takes the owner's answer from that surface and writes the decision file, the same file
    `nobby-approve` writes.
-3. Keeps what it showed true: when a request is answered another way, expires or is withdrawn,
+3. Keeps what it showed up to date: when a request is answered another way, expires or is withdrawn,
    it says so on the surface.
 
 It decides nothing. The rules, the hash, expiry and what counts as approved stay in
@@ -152,7 +152,7 @@ person is shown, not the decision file. Three rules follow, and the design depen
   written for another.
 - **A click counts only on a message the service posted.** Agents may post alerts to Slack
   through webhooks. A webhook can post a message with buttons that belong to the same app, next
-  to any text. Rule 3 under "What a click does" is what makes such a button worthless.
+  to any text. Rule 3 under "What a click does" is why such a button does nothing.
 - **Agents get no webhook into the approvals channel.** Alerts go to other channels. The
   approvals channel shows only what the service posted.
 
@@ -201,7 +201,7 @@ Each step stops for review.
 
 1. The Socket Mode client and the Slack surface module, with tests against a stand-in for
    Slack. No service yet.
-2. The service: showing, answering, keeping messages true, reminders. Tests with the stand-in.
+2. The service: showing, answering, keeping messages up to date, reminders. Tests with the stand-in.
 3. Packaging: the user, the unit (shipped disabled), the settings, `nobby-approve check`.
 4. First run against the real workspace with a proof request, then with the first agent.
 

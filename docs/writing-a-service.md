@@ -65,7 +65,7 @@ In Python, with the harness's helper:
 - **One function per operation**, and exactly the operations the declaration lists. The service
   does not start if the two differ.
 - **`agent`** is the name of the agent that asked. It comes from the socket the call arrived on,
-  never from what the agent sent. It is as strong as the agents' sandbox and no stronger: all
+  never from what the agent sent. It can be relied on only as far as the agents' sandbox can: all
   agents run as one user, so an agent's unit that does not use the sandbox, or that adds back
   more than its own socket folder, can be taken for any agent. `nobby-service check` reports
   such a unit. Decide what an agent may do by this name, and say in your documentation that
@@ -96,7 +96,7 @@ exception reaches the agent as `failed` and nothing more.
 
 No message of any exception is sent to an agent or written to the log. The log gets one line
 per refused or failed call: the service, the agent, the operation, and the word. So a secret
-that ends up in an error message goes nowhere, and you find the cause of a `failed` by the
+that ends up in an error message is not sent and not logged, and you find the cause of a `failed` by the
 exception's type in that line.
 
 ### Limits you should know

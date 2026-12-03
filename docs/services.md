@@ -2,7 +2,7 @@
 
 Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Steps 1 to 3 of
 the build order are built, and the example service has run under its unit on a real machine
-(see "Proven"). Nothing is released.
+(see "Proven"). Released in 0.4.0.
 
 ## The problem
 
@@ -254,7 +254,7 @@ to copy.
   `check` does not look for one yet.
 - **A call while the service is starting.** A service makes its sockets after it starts. An
   agent that calls in that moment, or in the 30 seconds before a service that failed is started
-  again, is answered `unavailable`. It fails safe, and nothing here closes that window. Closing
+  again, is answered `unavailable`. It fails safe, and nothing here removes that interval. Removing
   it means systemd owning the sockets, which is to be decided together with a user per agent.
 - **A service that ignores the owner's rules.** A service holds the means to act. Nothing here
   checks an approval before an operation runs. The helper checks the effects a declaration
@@ -262,7 +262,7 @@ to copy.
   agent calls. A service that needs the owner's yes has to look for it itself.
 - **Every operation to a granted agent.** In this form an agent granted a service may ask for
   every operation it has. Grants per operation can follow.
-- **A flood.** The helper limits the size and time of one call, not how many an agent makes.
+- **Many calls.** The helper limits the size and time of one call, not how many an agent makes.
 - **A mistyped service grant going unseen at start.** `--ro-try` adds nothing for a path that is
   not there, whether the service is off or the path is wrong. `nobby-service check` is what
   catches the wrong path.
@@ -345,7 +345,7 @@ installed, 2026-11-16:
 - `nobby-service setup` makes the example service's user and writes its drop-in.
   `nobby-service check` reads the machine's real agent units and finds the setup in agreement.
 - Before the service has ever started, the example agent runs under systemd and is answered
-  `unavailable`. That is `--ro-try` doing its job: the folder was not there.
+  `unavailable`. That is what `--ro-try` is for: the folder was not there.
 - The template starts the service as its own user under the confinement. Its socket folder and
   socket belong to `nobby-callers`, and the service's user is not a member.
 - The example agent, in its sandbox, is answered by both operations: with its own name, which
@@ -358,8 +358,8 @@ installed, 2026-11-16:
 On the same machine, 2026-11-23, a test build with the socket folder made by `systemd-tmpfiles`:
 
 - The form before it failed here: on the first start after a restart of the machine, the unit
-  could not start, because the folder was gone and the unit could not make it. `--ro-try` did
-  its part: the agent ran and was answered `unavailable`.
+  could not start, because the folder was gone and the unit could not make it. `--ro-try`
+  worked as intended: the agent ran and was answered `unavailable`.
 - With this form, after a restart of the machine: the socket folder is there, with the
   service's user, the group `nobby-callers` and the bit that gives that group to what is made
   inside. The enabled unit starts on its own. The example agent is answered by both operations.
