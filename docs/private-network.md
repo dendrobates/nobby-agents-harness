@@ -1,6 +1,6 @@
 # A limited network: the hosts an agent may reach
 
-Decided by the maintainer 2026-12-02. Built, in 0.8.1, not released.
+Decided by the maintainer 2026-12-02. Built and released in 0.8.1.
 
 An agent in the sandbox could reach any host. An agent that is limited reaches this machine and
 the hosts on a list of its own, and no other machine. `nobby-agent adopt` limits an agent unless

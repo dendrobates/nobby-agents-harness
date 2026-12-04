@@ -1,6 +1,6 @@
 # The key proxy: an agent asks a model without holding its key
 
-Decided by the maintainer 2026-12-01. Built, in 0.8.1, not released.
+Decided by the maintainer 2026-12-01. Built and released in 0.8.1.
 
 An agent granted a model service with `--model` holds that service's key (`model-access.md`). The
 key proxy holds the key in the agent's place. The agent's own client is pointed at the proxy and

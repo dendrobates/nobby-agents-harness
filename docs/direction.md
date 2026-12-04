@@ -122,13 +122,13 @@ Still open inside the sandbox:
   (`private-network.md`).
 - The systemd version floor across Ubuntu 24.04 and 26.04.
 
-## The next release
+## Release 0.8.1
 
-0.8.1, not yet released. The maintainer chose what it holds: an agent that manages itself
+The maintainer chose what 0.8.1 holds: an agent that manages itself
 (`agent-that-stays-up.md`); the key proxy, which holds a model service's key so that an agent
 holds none (`key-proxy.md`); and a limited network for each agent (`private-network.md`).
 
-The last one, 0.8.0, held the feature the maintainer chose on 2026-11-26: `nobby-agent adopt` for
+The previous release, 0.8.0, held the feature the maintainer chose on 2026-11-26: `nobby-agent adopt` for
 an agent that stays up, such as a gateway that listens (`agent-that-stays-up.md`). It was shown
 with a stand-in, and since with OpenClaw and Hermes Agent. The one before, 0.7.0, put the
 harness on an agent that already exists (`existing-agent.md`).
