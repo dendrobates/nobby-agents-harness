@@ -9,7 +9,9 @@
 # It opens two listeners on loopback addresses, starts short transient units that try to
 # connect to them under different address rules, and says for each whether the result is the
 # one a working filter gives. For the last two cases it writes one unit and one drop-in under
-# /run/systemd/system, and removes them. It writes nowhere else and nothing leaves the machine.
+# /run/systemd/system, under a name of this run's own, and removes them. It writes over nothing
+# that is already there and removes only what it made. It writes nowhere else and nothing leaves
+# the machine.
 #
 # Exit status: 0 every case came out as a working filter gives it; 1 at least one did not;
 # 77 it could not run here, and then nothing was proven.
@@ -25,15 +27,24 @@ run_agent=$here/../../../bin/nobby-run-agent
 
 A=127.0.0.2                  # the address the rules name
 B=127.0.0.1                  # another address of the same machine
-name=address-filter-test     # the unit of the last two cases: agent-$name.service
+# The unit of the last two cases, agent-$name.service. The name is this run's own, so that a unit
+# already on the machine is never taken for it and two runs at once do not meet.
+name=address-filter-test-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 unit=/run/systemd/system/agent-$name.service
-tmp=$(mktemp -d); listener=; wrote=
+[ ! -e "$unit" ] && [ ! -e "$unit.d" ] && ! systemctl cat "agent-$name.service" >/dev/null 2>&1 || skip "a unit named agent-$name.service is already here, and it is not touched"
+tmp=$(mktemp -d); listener=; made_unit=; made_dir=; made_conf=
 cleanup() {
   [ -n "$listener" ] && kill "$listener" 2>/dev/null
   rm -rf "$tmp"
-  if [ -n "$wrote" ]; then rm -rf "$unit" "$unit.d"; systemctl daemon-reload; fi
+  # Only what this run made: one file, one file in one folder, and the folder when it is empty.
+  [ -n "$made_conf" ] && rm -f "$unit.d/deny.conf"
+  [ -n "$made_dir" ] && rmdir "$unit.d" 2>/dev/null
+  [ -n "$made_unit" ] && rm -f "$unit"
+  if [ -n "$made_unit$made_dir$made_conf" ]; then systemctl daemon-reload; fi
 }
 trap cleanup EXIT
+# make FILE TEXT: the file, only when nothing of that name is there. It never writes over one.
+make() { ( set -o noclobber; printf "$2" > "$1" ) 2>/dev/null; }
 
 # Two listeners: one on address A only, one on the wildcard address. They accept and close.
 python3 -c '
@@ -87,11 +98,11 @@ expect reachable "localhost denied and $A allowed, the listener on $A" "$(try $A
 expect blocked   "localhost denied and $A allowed, the wildcard listener through $B" "$(try $B "$P_EVERY" IPAddressDeny=localhost IPAddressAllow=$A)"
 
 # A manual run through nobby-run-agent, of a unit whose rule is only in a drop-in.
-wrote=1
-printf '[Unit]\nDescription=Made by the address-filter test; safe to remove\n[Service]\nType=oneshot\nExecStart=/bin/true\n' > "$unit"
+make "$unit" '[Unit]\nDescription=Made by the address-filter test; safe to remove\n[Service]\nType=oneshot\nExecStart=/bin/true\n' && made_unit=1 || skip "$unit appeared while the test ran, and it was not written over"
 systemctl daemon-reload
 expect reachable "nobby-run-agent, the unit with no drop-in, the listener on $A" "$("$run_agent" "$name" -- /usr/bin/python3 -c "$connect" $A "$P_ONE" 2>/dev/null || echo not-run)"
-mkdir "$unit.d"; printf '[Service]\nIPAddressDeny=%s\n' "$A" > "$unit.d/deny.conf"
+mkdir "$unit.d" 2>/dev/null && made_dir=1 || skip "$unit.d appeared while the test ran, and nothing was written into it"
+make "$unit.d/deny.conf" "[Service]\nIPAddressDeny=$A\n" && made_conf=1 || skip "$unit.d/deny.conf appeared while the test ran, and it was not written over"
 systemctl daemon-reload
 expect blocked   "nobby-run-agent, $A denied in a drop-in, the listener on $A" "$("$run_agent" "$name" -- /usr/bin/python3 -c "$connect" $A "$P_ONE" 2>/dev/null || echo not-run)"
 

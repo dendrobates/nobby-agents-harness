@@ -24,6 +24,11 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     says that it was started again and that systemd did not say it is up,
     with the state, and ends with status 1. Before, it said such an agent
     was stopped and did not start again.
+  * The package test address-filter gives the unit it writes under
+    /run/systemd/system a name of its own for each run, writes over nothing
+    that is already there and removes only what it made. Before, the name
+    was fixed, a unit of that name was written over, and the unit and its
+    whole drop-in folder were removed at the end.
 
  -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 14:50:33 -0500
 
