@@ -287,15 +287,15 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     # Whether it runs, and which start of it this is: systemd gives every start an id of its own.
     # Only an answer systemd gave counts. One it did not give is not "it does not run".
     runs, start = _property(service, 'ActiveState'), _property(service, 'InvocationID')
-    again = stopped = False
+    again = stopped = unsure = False
     if loaded and not beyond and beyond is not None and runs in ('active', 'reloading'):
         _systemctl('restart', service)                 # what it says is not gone by: systemd is asked what came of it
         runs, now = _property(service, 'ActiveState'), _property(service, 'InvocationID')
-        again = bool(start) and bool(now) and now != start              # another start of it: what ran before is gone
-        stopped = not again and runs in DOWN
-        again = again and runs == 'active'
-        stopped = stopped or (not again and bool(start) and bool(now) and now != start)      # started again, and not up now
-    unlimited = not again and not stopped and runs not in DOWN         # something of it may run as it ran before
+        fresh = bool(start) and bool(now) and now != start              # another start of it: what ran before is gone
+        again = fresh and runs == 'active'
+        stopped = runs in DOWN                                          # down only when systemd gave a down state
+        unsure = fresh and not again and not stopped                    # another start, and systemd did not say it is up or down
+    unlimited = not again and not stopped and not unsure and runs not in DOWN         # something of it may run as it ran before
     if not loaded or beyond or beyond is None or unlimited:
         print(f'The agent "{agent}" is not limited yet.', file=out)
         if not loaded and not reloaded: print('  systemd could not read its units again (systemctl daemon-reload), so the limit written for its unit is not in force.', file=out)
@@ -313,6 +313,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     print(f'  unit      {dropin(agent)}', file=out)
     print(f'  The name service is {"open for it: it can send a little out in the names it looks up" if resolver else "shut for it: the way out looks names up"}.', file=out)
     print('It was started again, to be limited.' if again else f'It was stopped to be limited and did not start again. See: systemctl status {service}' if stopped
+          else f'It was started again, to be limited. systemd did not say that it is up ({"state: " + runs if runs else "systemd did not answer"}). See: systemctl status {service}' if unsure
           else 'It is not running: it is limited from its next start.', file=out)
     if not way: print(f'The way out did not start, so the agent reaches no other machine. See: systemctl status {UNIT}', file=out)
     failed = False
@@ -330,7 +331,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     print(f'Add a host:                          sudo nobby-hosts allow {agent} NAME...', file=out)
     print(f'See what it asks for, and refused:   nobby-hosts list {agent}', file=out)
     print(f'Let all through for a day, to see:   sudo nobby-hosts watch {agent}', file=out)
-    return 0 if way and not failed and not stopped else 1
+    return 0 if way and not failed and not stopped and not unsure else 1
 
 def open_(agent, out):
     _agent(agent)

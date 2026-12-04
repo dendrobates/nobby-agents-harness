@@ -18,6 +18,12 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     again, with the command for that. Before, the answer of the restart was
     not looked at, and the command said it was started again and ended with
     status 0. nobby-agent adopt --keys says the same.
+  * nobby-hosts limit says that an agent was stopped only when systemd gives
+    its state as inactive or failed. For an agent that was started again and
+    whose state systemd gives as neither up nor down, or does not give, it
+    says that it was started again and that systemd did not say it is up,
+    with the state, and ends with status 1. Before, it said such an agent
+    was stopped and did not start again.
 
  -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 14:50:33 -0500
 

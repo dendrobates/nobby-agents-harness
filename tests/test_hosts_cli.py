@@ -27,6 +27,7 @@ class Base(unittest.TestCase):
         # drop-in was there; a unit that runs has a time it began, which a restart moves on.
         self.held, self.began, self.under_way = set(), {}, set()
         self.says_nothing_of, self.also_allowed, self.down_after_restart = set(), '', None      # faults, each for one test
+        self.restarted, self.state_after_restart = set(), None          # what systemd says of a unit's state once it was restarted; '' is no answer
         self.way_starts = self.reload_works = self.restart_works = self.restart_moves_on = self.reads_drop_ins = True
         def systemctl(*argv):
             self.calls.append(argv)
@@ -37,6 +38,7 @@ class Base(unittest.TestCase):
             if argv[0] == 'restart':
                 if not self.restart_works: self.active.discard(argv[-1]); return Done(1)
                 if self.restart_moves_on: self.began[argv[-1]] = self.began.get(argv[-1], 0) + 1
+                self.restarted.add(argv[-1])
                 if self.down_after_restart is not None:
                     if self.down_after_restart == 0: self.active.discard(argv[-1])
                     self.down_after_restart -= 1
@@ -48,6 +50,8 @@ class Base(unittest.TestCase):
                 if which == 'IPAddressAllow':
                     line = next((l for l in self.read(hosts_cli.dropin(agent)).splitlines() if l.startswith('IPAddressAllow=')), '=') if agent in self.held else '='
                     return Done(0, ' '.join(a + ('/128' if ':' in a else '/32') for a in line.split('=', 1)[1].split()) + self.also_allowed + '\n')
+                if which == 'ActiveState' and self.state_after_restart is not None and name in self.restarted:
+                    return Done(0, self.state_after_restart + '\n') if self.state_after_restart else Done(1)
                 if which == 'ActiveState': return Done(0, 'activating\n' if name in self.under_way else 'active\n' if name in self.active else 'inactive\n')
                 if which == 'InvocationID': return Done(0, f'start-{self.began.get(name, 0)}\n' if name in self.active or name in self.under_way else '\n')
             return Done(0 if argv[0] != 'is-active' or argv[-1] in self.active else 3)
@@ -145,6 +149,15 @@ class Limit(Base):
         self.active.add('agent-bot.service'); self.down_after_restart = 0
         status, out, err = self.hosts('limit', 'bot')
         self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out); self.assertIn('did not start again', out)
+
+    def test_one_started_again_whose_state_systemd_does_not_give_as_up_or_down_is_not_said_to_be_stopped(self):
+        for state, said in (('', 'systemd did not answer'), ('activating', 'state: activating'), ('deactivating', 'state: deactivating')):
+            self.restarted.clear(); self.active.add('agent-bot.service'); self.state_after_restart = state
+            status, out, err = self.hosts('limit', 'bot')
+            self.assertEqual((status, err), (1, ''), out); self.assertIn('The agent "bot" is limited', out)
+            self.assertIn(f'It was started again, to be limited. systemd did not say that it is up ({said}). See: systemctl status agent-bot.service', out)
+            self.assertNotIn('did not start again', out); self.assertNotIn('It was stopped', out)
+            self.assertEqual(len(self.did('restart')), 1); self.calls.clear()
 
     def test_the_try_of_the_machine_takes_only_no_answer_or_not_permitted_at_every_address_as_kept_from_it(self):
         import subprocess, types
