@@ -49,7 +49,7 @@ confirmed by the maintainer).
 - bwrap is kept, beside systemd's own confinement.
 - The harness's shared services stay consistent with the direction of a declarative way to
   state what an agent may do: the owner states what, the platform honours it. Settings are
-  written so that such a declaration can later be compiled into them. See `approvals.md`.
+  written so that such a declaration can later be compiled into them. See `design/approvals.md`.
 - The confinement baseline is on for every agent: an empty `/run` and the agent's own PID, IPC,
   UTS and cgroup namespaces. An agent that needs something back says so in its unit. See
   `confinement-baseline.md`.

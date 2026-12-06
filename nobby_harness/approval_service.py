@@ -6,7 +6,7 @@ writes the owner's answer as the same decision file nobby-approve writes.
 It decides nothing. What counts as approved, the hash, expiry and the owner's rules are in
 approval.py, and every answer goes through approval.decide(). A request this service never saw
 is still answered from the terminal, and when the service is stopped nothing is approved.
-The design is docs/approval-service.md.
+The design is docs/design/approval-service.md.
 
 A click counts only when all of these hold:
   1. The person who clicked is on the owner's list ([approvers]).

@@ -7,10 +7,10 @@ something here disagrees with a chat's memory, this wins.
 
 1. `README.md` for what exists.
 2. `docs/direction.md` for what the project is for, what is decided and what is not.
-3. The design note of whatever you are about to touch: `docs/approvals.md`,
-   `docs/approval-service.md`, `docs/oversight.md`, `docs/confinement-baseline.md`,
-   `docs/services.md`. Where the doc of a feature is a guide,
+3. The design note of whatever you are about to touch: `docs/oversight.md`,
+   `docs/confinement-baseline.md`, `docs/services.md`. Where the doc of a feature is a guide,
    its decisions are in `docs/design/` and its dated test runs in `docs/trials/`:
+   `docs/design/approvals.md`, `docs/design/approval-service.md`,
    `docs/design/key-proxy.md`, `docs/design/notifications.md`,
    `docs/design/private-network.md`.
 4. `packaging/README.md` before a build or a release.

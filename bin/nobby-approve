@@ -4,7 +4,7 @@
 # nobby-approve list [--all] | show ID | yes ID | no ID [REASON...] | setup AGENT | check
 #
 # A person sees what agents are asking to do and answers. Agents ask through
-# nobby_harness.approval; the design is docs/approvals.md.
+# nobby_harness.approval; the design is docs/design/approvals.md.
 #
 # Answering needs root or membership of the group nobby-approvers. No agent is in that group, so
 # no agent can answer a request, its own or another's.

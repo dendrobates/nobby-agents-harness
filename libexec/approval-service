@@ -5,7 +5,7 @@
 #
 # The approval service: shows agents' waiting requests on a surface the owner can answer from
 # (Slack first) and records the owner's answer. Started by nobby-approval-service.service, as its
-# own user. It decides nothing; nobby_harness/approval.py does. Design: docs/approval-service.md.
+# own user. It decides nothing; nobby_harness/approval.py does. Design: docs/design/approval-service.md.
 #
 # Settings: /etc/nobby-agents/approval-service.conf, and the surface's secrets as a private item
 # granted to the unit (LoadCredential=approval-slack:/etc/nobby-agents/private/approval-slack).

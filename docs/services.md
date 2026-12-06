@@ -66,7 +66,7 @@ Three things, all found by the service's name:
   the service declares secret is accepted only in the private item.
 - `[ops]` lists what an agent may ask for, each with its effects in the words `approvals.md`
   fixes. An operation with no effect outside the machine lists none. The service that performs
-  an action declares what the action does. That is the later form `approvals.md` names: the
+  an action declares what the action does. That is the later form `design/approvals.md` names: the
   agent no longer declares the effect.
 
 Everything else follows from the name, so nothing is declared twice and `paths.py` has one
@@ -288,7 +288,7 @@ to copy.
 5. A grant is recorded in the agent's unit line and in the owner's `services.conf`, with `check`
    comparing them, until the manifest exists.
 6. The first real service is the notifier, so that the first one tests the contract and nothing
-   else. Sending mail follows as the first service that performs an action, as `approvals.md`
+   else. Sending mail follows as the first service that performs an action, as `design/approvals.md`
    decided.
 
 2026-11-16:

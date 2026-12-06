@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""Approvals: an agent asks its owner before it acts. Design: docs/approvals.md.
+"""Approvals: an agent asks its owner before it acts. Design: docs/design/approvals.md.
 
     from nobby_harness import approval
 

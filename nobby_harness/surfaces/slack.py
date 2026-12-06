@@ -5,7 +5,7 @@
 This file knows Slack and nothing about deciding. It builds the message for a request, posts and
 updates it, and reads a click into plain facts. Whether the click counts (who clicked, whether
 this is the message that was posted, whether the request is still open) is the approval
-service's to decide, not this file's. The design is docs/approval-service.md.
+service's to decide, not this file's. The design is docs/design/approval-service.md.
 
 Rules this file keeps:
 - What an agent wrote is shown as plain text, never as Slack markup. A summary or an email

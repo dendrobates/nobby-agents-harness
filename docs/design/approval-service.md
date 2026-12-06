@@ -1,7 +1,8 @@
 # The approval service: answering from Slack
 
-Status: decided by the owner 2026-11-14 (see "Decided"). Built, released in 0.2.0. It is the next form named in
-`approvals.md`: something that listens for the owner's answer when it does not come from a
+Status: decided by the maintainer 2026-11-14 (see "Decided"). Built, released in 0.2.0. The
+guide is `approvals.md`, under "Answer from Slack". It is the next form named in
+`design/approvals.md`: something that listens for the owner's answer when it does not come from a
 terminal on the machine.
 
 ## What it is for

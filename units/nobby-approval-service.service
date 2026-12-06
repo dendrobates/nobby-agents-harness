@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The approval service. Installed, never enabled or started by the package: the owner sets it up
-# (docs/approval-service.md) and enables it.
+# (docs/design/approval-service.md) and enables it.
 [Unit]
 Description=Approval service: shows agents' requests to the owner and records the answers
 Documentation=man:nobby-approve(1)

@@ -135,7 +135,8 @@ service with `--model` still holds the key.
 ## Not verified
 
 - Everything in the table is from reading the code and the units. Nothing has been run beyond
-  what `confinement-baseline.md`, `approvals.md` and `private-network.md` record as proven.
+  what `confinement-baseline.md`, `trials/approvals.md` and `trials/private-network.md` record as
+  proven.
 - That a local service outside the sandbox can be used to read files across agents. It follows
   from the layout and has not been tried.
 - Whether an agent outside its sandbox can read another running agent's private items.
