@@ -105,6 +105,20 @@ def _content():
 
 
 TEXT = 256                         # the most characters of a name or of a text value that are sent
+MODEL_NAME = 128                   # the most characters of a model's name as a service reports it
+
+def _model_name(value):
+    """A service's own name for the model that answered, or None when what it gave is not a name.
+
+    A model server on a machine can report the path of the file it loaded, and a path names a
+    user and the folders of that machine. That is not sent. Not a name: anything but text, text
+    longer than MODEL_NAME, whitespace or a character that does not print, a backslash, or a
+    start that makes it a path (/, ~, a dot, or a drive letter). A slash inside is allowed:
+    hosted services name models that way (vendor/model)."""
+    if not isinstance(value, str) or not value or len(value) > MODEL_NAME: return None
+    if '\\' in value or any(c.isspace() or not c.isprintable() for c in value): return None
+    if value[0] in '/~.' or value[1:3] == ':/': return None
+    return value
 
 def _hex(value, length):
     """value when it is `length` hex digits and not all zero, else None."""
@@ -309,7 +323,8 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
     The record's `error` text is never sent: it can hold a child process's output. A failure
     carries `error_type`, a fixed class. `model` is the record's own model field;
     gen_ai.request.model is `request_model` when the caller named one, else `model`;
-    gen_ai.response.model is `response_model`."""
+    gen_ai.response.model is `response_model` when it reads as a model's name, and is left out
+    when it does not (_model_name): the service wrote it, and it can be a path on its machine."""
     try:
         ok = bool(rec.get('ok'))
         etype = None if ok else (rec.get('error_type') or 'error')
@@ -323,7 +338,7 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
         prompt_tokens = (rec.get('input_tokens') + cache) if rec.get('input_tokens') is not None and cache else rec.get('input_tokens')
         attrs = {'agent': rec.get('agent'), 'gen_ai.agent.name': rec.get('agent'),
                  'model': model, 'gen_ai.request.model': req_model,
-                 'gen_ai.response.model': rec.get('response_model'),
+                 'gen_ai.response.model': _model_name(rec.get('response_model')),
                  'gen_ai.response.finish_reasons': rec.get('finish_reasons') or None,
                  'provider': provider, 'gen_ai.provider.name': GENAI_PROVIDER.get(provider, provider),
                  'gen_ai.operation.name': 'chat', 'gen_ai.conversation.id': _trace_id, 'call': name,

@@ -1,3 +1,16 @@
+nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
+
+  * Telemetry: the model a service says answered (gen_ai.response.model) is
+    sent only when it reads as a model's name. A model server on a machine
+    can report the path of the file it loaded, and the span carried that
+    path, with a user's name and folders in it, to the backend. A value that
+    begins as a path, holds whitespace or a backslash, or is longer than 128
+    characters is now left out. A name with a slash inside it, as hosted
+    services write them, is sent as before. The model that was asked for is
+    recorded as before.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
+
 nobby-agents-harness (0.8.1.1-0ppa1) resolute; urgency=medium
 
   * nobby-agent remove takes away the tokens of the key proxy that the agent

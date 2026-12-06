@@ -59,6 +59,8 @@ Outside systemd, each process starts its own trace.
 - A failure is a fixed class in `error.type`, such as `timeout`, `auth` or `http_429`.
   Never a message.
 - A step that raises sends the exception's class name, never its text.
+- The model a service says answered is sent only when it reads as a model's name. A model
+  server can report the path of the file it loaded; a path is left out.
 
 The values you pass to `step` and `note` are sent as you gave them. What goes in them is
 your choice. Text longer than 256 characters is cut.

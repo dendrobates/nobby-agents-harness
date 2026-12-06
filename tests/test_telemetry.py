@@ -112,6 +112,19 @@ class Step(Base):
         otel.span('local_call.chat', 1, 2, {'agent': 'mail', 'model': 'm', 'ok': True}, 'local')
         self.assertEqual(self.sent[-1]['parentSpanId'], otel._root_id)
 
+    def test_the_model_a_service_says_answered_is_sent_only_when_it_reads_as_a_name(self):
+        def sent_for(value):
+            otel.span('model.ask', 1, 2, {'agent': 'mail', 'model': 'm', 'ok': True, 'response_model': value}, 'hosted')
+            return attrs(self.sent[-1]).get('gen_ai.response.model')
+        for name in ('served-name', 'vendor/some-model', 'accounts/example/models/some-model', 'some-model:8b', 'm'):
+            self.assertEqual(sent_for(name), name)
+        for not_a_name in ('/home/someone/models/Some-Model/some-model.gguf', '~/models/some-model.gguf', './some-model.gguf',
+                           '../some-model.gguf', 'C:/models/some-model.gguf', 'C:\\models\\some-model.gguf', 'some model',
+                           'some-model\n', 'x' * (otel.MODEL_NAME + 1), '', None, 7, ['some-model']):
+            self.assertIsNone(sent_for(not_a_name), not_a_name)
+        a = attrs(self.sent[-1])        # the call is still recorded, with the model that was asked
+        self.assertEqual((self.sent[-1]['name'], a['gen_ai.request.model'], a['ok']), ('chat m', 'm', True))
+
     def test_a_note_is_one_moment(self):
         otel.note('skipped', reason='nothing-new')
         span, = self.sent
