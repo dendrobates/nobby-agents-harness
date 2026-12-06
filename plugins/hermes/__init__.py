@@ -7,7 +7,8 @@ uses Hermes Agent's hooks and changes nothing in Hermes Agent. It sends spans th
 harness's library (nobby_harness.otel) to the collector the harness's own spans go to:
 
     a turn         invoke_agent {agent}     from pre_llm_call to on_session_end
-    a model call   chat {model}             from post_api_request, which fires when a call succeeded
+    a model call   chat {model}             from post_api_request when the call succeeded, and from
+                                            api_request_error for each try that failed
     a tool call    execute_tool {tool}      from post_tool_call
 
 One trace is one Hermes Agent conversation: its trace id is made from the conversation's id, so
@@ -37,6 +38,7 @@ _work = queue.SimpleQueue()        # spans to send, each a function with no argu
 _thread = None
 _conversation = {}                 # a session's id -> its conversation's id
 _turns = {}                        # (session id, turn id) -> the turn's span id and when it began
+_tried = {}                        # (session id, turn id) -> when its last failed try of a model call ended
 
 
 def _library():
@@ -125,6 +127,25 @@ def _ids(session, turn):
                           'hermes.turn_id': turn or None}, (seen or {}).get('id')
 
 
+def _began(session, turn, end, seconds, failed):
+    """When a try of a model call began. Hermes Agent gives the time since the call's first try,
+    so a try after one that failed begins where that one ended, and the tries do not overlap."""
+    began = end - int(seconds * 1e9)
+    last = _tried.pop((session, turn), None)
+    if last and began < last < end: began = last
+    if failed: _keep(_tried, (session, turn), end)
+    return began
+
+
+def _turn(session, turn, seen, end, more, ok, error):
+    """Send a turn's span."""
+    conversation, values, _unused = _ids(session, turn)
+    agent = os.environ.get('NOBBY_AGENT')
+    values.update({'gen_ai.operation.name': 'invoke_agent', **more})
+    _later(lambda: otel.record(otel.trace_for(conversation), f'invoke_agent {agent}' if agent else 'invoke_agent',
+                               seen['start'], end, values, ok=ok, error=error, span_id=seen['id']))
+
+
 @_hook
 def turn_begins(session_id='', turn_id='', parent_session_id='', **_):
     # A session that continues another, after a compression or in a delegated agent, is in the
@@ -138,15 +159,13 @@ def turn_begins(session_id='', turn_id='', parent_session_id='', **_):
 def turn_ends(session_id='', turn_id='', completed=None, failed=None, interrupted=None, turn_exit_reason=None,
               model=None, platform=None, **_):
     now = time.time_ns()
-    conversation, values, _unused = _ids(session_id, turn_id)
     seen = _turns.pop((session_id, turn_id), None) or {'id': None, 'start': now}
-    agent = os.environ.get('NOBBY_AGENT')
-    values.update({'gen_ai.operation.name': 'invoke_agent', 'gen_ai.request.model': otel._model_name(model),
-                   'hermes.platform': _code(platform), 'hermes.completed': completed if isinstance(completed, bool) else None,
-                   'hermes.interrupted': interrupted if isinstance(interrupted, bool) else None,
-                   'hermes.turn_exit_reason': _code(turn_exit_reason)})
-    _later(lambda: otel.record(otel.trace_for(conversation), f'invoke_agent {agent}' if agent else 'invoke_agent',
-                               seen['start'], now, values, ok=not failed, error='failed', span_id=seen['id']))
+    _tried.pop((session_id, turn_id), None)
+    _turn(session_id, turn_id, seen, now,
+          {'gen_ai.request.model': otel._model_name(model), 'hermes.platform': _code(platform),
+           'hermes.completed': completed if isinstance(completed, bool) else None,
+           'hermes.interrupted': interrupted if isinstance(interrupted, bool) else None,
+           'hermes.turn_exit_reason': _code(turn_exit_reason)}, not failed, 'failed')
 
 
 @_hook
@@ -169,8 +188,29 @@ def model_call_ended(session_id='', turn_id='', api_request_id=None, model=None,
                    'gen_ai.usage.cache_read.input_tokens': cached, 'gen_ai.usage.cache_creation.input_tokens': written,
                    'hermes.reasoning_tokens': _number(usage.get('reasoning_tokens')),
                    'hermes.api_request_id': _code(api_request_id)})
+    began = _began(session_id, turn_id, end, took, False)
     _later(lambda: otel.record(otel.trace_for(conversation), f'chat {asked}' if asked else 'chat',
-                               end - int(took * 1e9), end, values, parent=turn, client=True))
+                               began, end, values, parent=turn, client=True))
+
+
+@_hook
+def model_call_failed(session_id='', turn_id='', api_request_id=None, model=None, provider=None, api_duration=None,
+                      status_code=None, reason=None, retry_count=None, retryable=None, **_):
+    # One try that failed. Hermes Agent may try again: each try is a span of its own. Why it
+    # failed is Hermes Agent's own word for it, or the HTTP status. The error's text is not read.
+    end = time.time_ns()
+    took = api_duration if isinstance(api_duration, (int, float)) and api_duration >= 0 else 0
+    conversation, values, turn = _ids(session_id, turn_id)
+    asked = otel._model_name(model)
+    status = _number(status_code)
+    values.update({'gen_ai.operation.name': 'chat', 'gen_ai.request.model': asked, 'gen_ai.provider.name': _code(provider),
+                   'http.response.status_code': status, 'hermes.retry_count': _number(retry_count),
+                   'hermes.retryable': retryable if isinstance(retryable, bool) else None,
+                   'hermes.api_request_id': _code(api_request_id)})
+    began = _began(session_id, turn_id, end, took, True)
+    _later(lambda: otel.record(otel.trace_for(conversation), f'chat {asked}' if asked else 'chat',
+                               began, end, values, ok=False,
+                               error=_code(reason) or (f'http_{status}' if status else 'error'), parent=turn, client=True))
 
 
 @_hook
@@ -197,5 +237,6 @@ def register(ctx):
     ctx.register_hook('pre_llm_call', turn_begins)
     ctx.register_hook('on_session_end', turn_ends)
     ctx.register_hook('post_api_request', model_call_ended)
+    ctx.register_hook('api_request_error', model_call_failed)
     ctx.register_hook('post_tool_call', tool_call_ended)
     atexit.register(drain)

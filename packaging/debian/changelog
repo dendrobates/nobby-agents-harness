@@ -21,8 +21,9 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
   * Hermes Agent plugin, step 1 of three (docs/design/hermes-plugin.md): the
     source holds a plugin for Hermes Agent, plugins/hermes, that sends a span
     for each turn, model call and tool call, one trace for each conversation,
-    with no content. The package does not install it yet, and no command puts
-    it into an agent.
+    with no content. A model call that failed sends a span for each try, with
+    Hermes Agent's own word for why and no error text. The package does not
+    install it yet, and no command puts it into an agent.
   * The library: otel.record sends one span in a trace the caller names, and
     otel.trace_for makes a trace id from a conversation's id. For code inside
     a long-running agent, whose run has no end. Such a span carries

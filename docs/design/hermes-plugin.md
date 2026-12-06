@@ -71,7 +71,8 @@ was taken as a refusal; Hermes Agent loaded the plugin without a restart.
 - How the rules file says "the rest run" for one agent.
 - Whether `nobby-agent` can read the agent's kind from where `adopt --as` recorded it.
 - What Hermes Agent's own OTLP export sends.
-- Which hook gives a model call that failed. The one step 1 uses fires when a call succeeded.
+- Which of Hermes Agent's hooks fires when a turn is cut off by a stop. Today such a turn's
+  span is never sent, and its model calls and tool calls name a parent that no span has (#33).
 
 Step 1 answered two that were here: Hermes Agent works with a plugin folder it cannot write,
 and the harness's library loads inside Hermes Agent's own Python (`trials/hermes-plugin.md`).

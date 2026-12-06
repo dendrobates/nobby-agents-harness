@@ -6,5 +6,6 @@ description: Telemetry for the owner of this machine, from the nobby-agents-harn
 provides_hooks:
   - pre_llm_call
   - post_api_request
+  - api_request_error
   - post_tool_call
   - on_session_end

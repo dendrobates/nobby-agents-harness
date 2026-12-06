@@ -46,12 +46,31 @@ Afterwards the plugin was disabled and removed, the unit was put back, and Herme
 stopped. Hermes Agent's own `plugins disable` leaves the plugin's name in a `disabled:` list
 in its settings.
 
-## Found in this run
+### 2026-12-06: a model call that failed
+
+The same machine, build and stand-in collector, with the plugin as it was after the change
+that records a failed model call. The key proxy was stopped, so that every model call failed,
+and Hermes Agent was given one task with a 40 second limit. It was then stopped while the
+turn was still trying.
+
+- Hermes Agent made 9 tries. Each was sent as a `chat MODEL` span marked as an error, with
+  `error.type` `timeout`, Hermes Agent's own word, its retry number and that it could be tried
+  again. No error text and no marker word was in a span.
+- Each try began where the one before ended. In a first run they overlapped: Hermes Agent
+  gives a failed try's duration as the time since the call's first try.
+- A task before, and a task after the key proxy and Hermes Agent were started again, gave the
+  spans of step 1.
+- The turn's own span was not sent: Hermes Agent was stopped before the turn ended. The 9
+  spans name a parent that no span has. Sending open turns when the process ends was tried
+  and did not happen: Hermes Agent does not end in a way that runs it.
+
+## Found in the first run
 
 - Hermes Agent's `on_session_end` hook fires at the end of every turn. The `invoke_agent` span
   is a turn, and a conversation's trace has one such span for each turn.
 - The hook the plugin uses for a model call, `post_api_request`, fires when a call succeeded.
-  A model call that failed sends no span.
+  A model call that failed sent no span. Since the second run each failed try sends one, from
+  `api_request_error`.
 - Hermes Agent gives a conversation's id on tool calls only. The plugin learns a session's
   conversation from its first tool call, or from the session it continues.
 - `hermes.turn_exit_reason` was not sent: what Hermes Agent gave did not read as a fixed word.
@@ -61,7 +80,8 @@ in its settings.
 - Two turns of one conversation in one trace. Each request to Hermes Agent's API began a new
   conversation. The offline tests cover it.
 - A session that replaces another after a compression, and a delegated agent.
-- A model call that failed, a turn that failed, and a turn that was interrupted.
+- A turn that failed and ended, and a turn that was interrupted.
+- A failed model call that carries an HTTP status. The one shown had none.
 - A real collector and a backend.
 - The package installing the plugin, and a command adding the unit's line.
 - A Hermes Agent version other than 0.23.5.

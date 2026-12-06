@@ -103,6 +103,26 @@ class Plugin(Base):
         self.assertEqual(first['kind'], otel.KIND_CLIENT)
         self.assertEqual(attrs(second)['gen_ai.usage.input_tokens'], 120)
 
+    def test_a_model_call_that_failed_is_an_error_span_for_each_try_with_a_fixed_word_and_no_error_text(self):
+        h = self.hermes
+        h.fire('pre_llm_call', session_id='s1', turn_id='t1')
+        for n, (status, reason, word) in enumerate(((429, 'rate_limit', 'rate_limit'), (503, None, 'http_503'), (None, 'two words', 'error'))):
+            h.fire('api_request_error', session_id='s1', turn_id='t1', api_request_id=f'r{n}', model='deepseek-flash', provider='deepseek',
+                   api_duration=0.25, status_code=status, reason=reason, retry_count=n, max_retries=3, retryable=True,
+                   error='the provider said: ' + SECRET, request={'x': SECRET})
+        h.fire('on_session_end', session_id='s1', turn_id='t1', completed=False, failed=True)
+        *tries, turn = self.spans()
+        self.assertEqual([s['name'] for s in tries], ['chat deepseek-flash'] * 3)
+        self.assertEqual([(attrs(s)['ok'], attrs(s)['error.type'], attrs(s).get('http.response.status_code'), attrs(s)['hermes.retry_count']) for s in tries],
+                         [(False, 'rate_limit', 429, 0), (False, 'http_503', 503, 1), (False, 'error', None, 2)])
+        self.assertEqual({s['parentSpanId'] for s in tries}, {turn['spanId']})
+        self.assertEqual({s['status']['code'] for s in tries}, {otel.STATUS_ERROR})
+        self.assertEqual(int(tries[0]['endTimeUnixNano']) - int(tries[0]['startTimeUnixNano']), 250_000_000)
+        # Hermes Agent counts each try's time from the first try: a later try begins where the one before ended.
+        self.assertEqual(tries[1]['startTimeUnixNano'], tries[0]['endTimeUnixNano'])
+        self.assertEqual(tries[2]['startTimeUnixNano'], tries[1]['endTimeUnixNano'])
+        self.assertNotIn(SECRET, repr(tries)); self.assertNotIn('the provider said', repr(tries))
+
     def test_a_tool_call_carries_the_tools_name_its_id_and_how_long_it_took(self):
         self.turn()
         tool = self.spans()[1]
@@ -170,7 +190,7 @@ class Plugin(Base):
         self.assertLess(time.monotonic() - start, 0.5)
 
     def test_it_registers_no_hook_that_decides_about_a_tool_call(self):
-        self.assertEqual(sorted(self.hermes.hooks), ['on_session_end', 'post_api_request', 'post_tool_call', 'pre_llm_call'])
+        self.assertEqual(sorted(self.hermes.hooks), ['api_request_error', 'on_session_end', 'post_api_request', 'post_tool_call', 'pre_llm_call'])
         with open(os.path.join(PLUGIN, 'plugin.yaml')) as f:
             listed = [l.split('-', 1)[1].strip() for l in f if l.startswith('  - ')]
         self.assertEqual(sorted(listed), sorted(self.hermes.hooks))
