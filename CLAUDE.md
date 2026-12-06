@@ -32,8 +32,13 @@ something here disagrees with a chat's memory, this wins.
 - **Dependencies** are the Python standard library, or a package in the distribution's archive.
 - **Say what is proven and what is not.** Tested against a stand-in is not tested against the
   real service; say which.
-- **Plain writing.** Short, direct, no figurative phrasing, no em dashes. Docs say what a thing
-  does and what it does not prevent.
+- **Plain writing.** Short, direct, no figurative phrasing, no em dashes. Use the standard
+  technical term when one exists: remove, revoke, egress proxy, secret, span. Do not invent a
+  phrase for a thing that has a name. Two names are fixed: "owner" for the person who runs the
+  machine, and "egress proxy" for `nobby-host-proxy.service`. Docs say what a thing does and
+  what it does not prevent.
+- **Guides and records are separate.** A doc a user follows says what to type and what happens.
+  Decision dates and dated test runs go in the design note or the commit, not in the guide.
 - **Commit messages.** A commit made with an AI assistant ends with its `Co-Authored-By`
   line. No `Claude-Session` line and no other link to a private conversation: a reader
   cannot open it, and the repository is the record.
