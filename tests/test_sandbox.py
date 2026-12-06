@@ -213,7 +213,7 @@ def started_under(pid):
     return found
 
 class Stop(Base):
-    """docs/agent-that-stays-up.md: what a stop does to an agent that takes a moment to shut
+    """docs/long-running-agents.md: what a stop does to an agent that takes a moment to shut
     down. Every process is signalled at once, as systemd does with a unit by default. That is
     imitated here with signals; it is not a run under systemd."""
     def finishes(self, *options):
@@ -285,7 +285,7 @@ class HandedToBwrap(unittest.TestCase):
         return r.stdout.split('\n')
 
 class TiedHandedToBwrap(HandedToBwrap):
-    """docs/agent-that-stays-up.md: whether the agent is tied to the sandbox. Stop proves what
+    """docs/long-running-agents.md: whether the agent is tied to the sandbox. Stop proves what
     that does, where bwrap runs."""
     def test_without_the_option_bwrap_is_asked_to_kill_the_agent_when_the_sandbox_ends(self):
         self.assertEqual(self.given().count('--die-with-parent'), 1)

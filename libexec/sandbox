@@ -35,7 +35,7 @@
 #   --groups     for an agent that keeps the processes it starts in control groups of its own,
 #                under a unit with Delegate=yes: it sees the unit's real group path and may
 #                write the unit's own group folder, and no other. Outside a unit it does nothing.
-#   --stays-up   for an agent that stays running under a systemd unit (docs/agent-that-stays-up.md).
+#   --stays-up   for an agent that stays running under a systemd unit (docs/long-running-agents.md).
 #                Without it the agent is killed the moment the sandbox ends, so that a manual run
 #                leaves nothing behind; a stop then kills the agent before it can shut down. With
 #                it the agent is not tied to the sandbox: systemd signals every process of the

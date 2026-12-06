@@ -490,7 +490,7 @@ class Adopt(Base):
             self.assertEqual(self.agent(*argv)[0], 2, argv)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
 
-    # An agent that stays up (docs/agent-that-stays-up.md).
+    # An agent that stays up (docs/long-running-agents.md).
     def stays(self, *options, typed=''):
         return self.agent('adopt', 'bot', '--in-place', '--no-model', '--stays-up', *options, *self.command, typed=typed)
 

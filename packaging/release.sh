@@ -156,7 +156,7 @@ for x in "$b" "$c"; do sudo nobby-agent remove "$x" --purge --yes > "$log" 2>&1 
 rm -rf "$work"
 echo "   ok both removed; the folder the agent was in to begin with was not touched"
 
-# An agent that stays up (docs/agent-that-stays-up.md), adopted in place. The stand-in takes a
+# An agent that stays up (docs/long-running-agents.md), adopted in place. The stand-in takes a
 # second to shut down and leaves a file when it has, and writes a line each time it starts.
 work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
 d="release-stays-$$"

@@ -1,71 +1,8 @@
-# An agent that stays up
+# OpenClaw and Hermes Agent: trial record
 
-Decided by the maintainer 2026-11-26. Built, released in 0.8.0.
-
-Some agents do not run and finish. They start, listen, and stay: OpenClaw's gateway and Hermes
-Agent's gateway are two that many people run. `nobby-agent adopt` gives such an agent a unit
-that keeps it running, in the same sandbox, and changes nothing in the agent.
-
-## What its owner types
-
-    sudo nobby-agent adopt openclaw --stays-up -- /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
-
-Without the option, `adopt` asks one more fact, before the timer question:
-
-    Does it run and finish, or stay up? "finishes" or "stays" [finishes]: stays
-    The most memory it may use [2G]:
-
-For an agent that stays up it does not ask how often. Every other question is as it is in
-`existing-agent.md`. It shows the unit, asks `Write it? [y/N]`, writes it, starts the agent,
-waits a few seconds, and says whether it is still running.
-
-`--stays-up` gives the first fact as an option and `--memory SIZE` the second. `--yes` takes
-"finishes" when `--stays-up` is not given.
-
-## What the unit holds
-
-The unit of an agent that finishes is unchanged. The unit of one that stays differs in these
-lines:
-
-| Today | For an agent that stays | Why |
-|---|---|---|
-| `Type=oneshot` | `Type=exec` | systemd waits for a oneshot to exit |
-| `TimeoutStartSec=600` | left out | a oneshot still running after ten minutes is killed |
-| `MemoryMax=512M` | what its owner said, `2G` unless told | OpenClaw used about 1.5 GB at start |
-| no restart | `Restart=always`, `RestartSec=5` | it is meant to be up. `on-failure` until 0.8.0: an agent that ends by itself to be started again then stayed down |
-| a timer, not enabled | no timer; `WantedBy=multi-user.target`, not enabled | it starts with the machine once its owner enables it |
-| | `Delegate=yes` | OpenClaw asks for it, to isolate what it runs; harmless to an agent that does not |
-| | `TimeoutStopSec=90` | time to shut down before systemd kills it |
-| `sandbox \` | `sandbox --stays-up \` | the clean stop, below |
-
-## A clean stop
-
-Today a stop kills the agent before it can shut down. The sandbox starts bubblewrap with
-`--die-with-parent`; on a stop bubblewrap exits and the agent is killed with it. An agent that
-keeps databases is then stopped uncleanly every time.
-
-`sandbox --stays-up` leaves that one option out. systemd signals every process of the unit, the
-agent shuts down, and systemd kills whatever is left after `TimeoutStopSec`. The option is off
-by default, so a manual run and an agent on a timer behave as now.
-
-## The other commands
-
-- `nobby-agent run NAME` restarts it and follows its output until Ctrl-C. The agent keeps
-  running.
-- `nobby-agent see NAME` is unchanged.
-- `nobby-agent remove NAME` stops it, disables it and removes the unit, as now.
-- At the end `adopt` prints `sudo systemctl enable --now agent-NAME.service` in place of the
-  timer line.
-
-## What it does not do
-
-- It does not record or limit the port the agent listens on. Every port on 127.0.0.1 is open to
-  every agent, whether or not its network is limited (`private-network.md`); a port in the unit
-  would grant and deny nothing.
-- It does not take away the service the agent installed for itself. OpenClaw and Hermes Agent
-  each write a user unit of their own; `adopt` says it is still there.
-- It does not install Node, Python or the agent.
-- `nobby-agent new` does not make an agent that stays up. That is a starter of its own, later.
+The dated runs behind `long-running-agents.md`: what was tested, on what, and what was not.
+The text below is as it was written at the time of each run. It says "an agent that stays up"
+for a long-running agent, and "an agent that finishes" for a scheduled one.
 
 ## Proven, and not
 

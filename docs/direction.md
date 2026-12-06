@@ -131,11 +131,11 @@ exhaustive.
 
 ## Released
 
-- 0.8.1: an agent that manages itself (`agent-that-stays-up.md`); the key proxy, which holds a
+- 0.8.1: an agent that manages itself (`long-running-agents.md`); the key proxy, which holds a
   model service's key so that an agent holds none (`key-proxy.md`); and a limited network for
   each agent (`private-network.md`).
 - 0.8.0: `nobby-agent adopt` for an agent that stays up, such as a gateway that listens
-  (`agent-that-stays-up.md`). It was shown with a stand-in, and since with OpenClaw and Hermes
+  (`long-running-agents.md`). It was shown with a stand-in, and since with OpenClaw and Hermes
   Agent.
 - 0.7.0: `nobby-agent adopt` for an agent that already exists (`existing-agent.md`).
 
@@ -187,4 +187,4 @@ already runs a unit: the sandbox, a timer, a model service its own client finds,
 run. It asks its owner for facts and looks at nothing, shows the unit before writing it, and
 changes nothing in the agent. Since 0.8.0 it also takes an agent that does not run and finish
 but stays up: `--stays-up` gives it a unit that keeps it running and lets it shut down on a stop
-(`agent-that-stays-up.md`).
+(`long-running-agents.md`).

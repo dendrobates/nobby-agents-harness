@@ -52,7 +52,7 @@ and each can be given as an option in place of the question:
                     of the way out with its own settings, where a part of it needs that
     --yes           write the unit without asking; --no-run starts nothing
 An agent that stays up gets a unit that keeps it running and no timer, and is started in place
-of a first run (docs/agent-that-stays-up.md). systemd starts it again whenever it ends, also
+of a first run (docs/long-running-agents.md). systemd starts it again whenever it ends, also
 when it ends by itself in order to be started again; only a stop keeps it down.
 An agent that runs as a person gets an empty home folder it may write, kept in memory and gone
 when it stops, with only what the unit adds back inside it.
@@ -127,7 +127,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     None. grants: (option, path) pairs for the sandbox, in order; by default the agent's settings
     read-only and its state writable. state: whether systemd makes it a state folder under the
     harness's state root, which only the service user can reach. code_note: one line saying where
-    its code is and who can read it. stays: the agent stays up (docs/agent-that-stays-up.md), so
+    its code is and who can read it. stays: the agent stays up (docs/long-running-agents.md), so
     its unit keeps it running and lets it shut down on a stop; memory is then the most it may use.
     groups: the control group such an agent starts in when it keeps groups of its own, or None."""
     state_folder, etc = paths.state(name), paths.etc(name)

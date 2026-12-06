@@ -46,7 +46,7 @@ Use your existing launch command and paths. This example keeps OpenClaw's own mo
 configuration and leaves its network open. Review the code directory and the read-only and
 writable paths when prompted. You may need to restore environment variables, grant access to
 configuration or state, or change agent settings. See the
-[persistent agent guide](docs/agent-that-stays-up.md) for the OpenClaw and Hermes Agent trials,
+[long-running agents guide](docs/long-running-agents.md) for OpenClaw and Hermes Agent,
 including OpenClaw's browser setting, and the
 [adoption guide](docs/existing-agent.md) for grants and troubleshooting.
 
@@ -150,7 +150,7 @@ discussion, an integration report, a bug or a proposal.
   `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
   decided, and its first three steps are built and released in 0.4.0; `docs/threat-model.md` is decided, and says what is enforced, what
   holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/agent-that-stays-up.md` are decided, built and released;
+  decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/long-running-agents.md` are decided, built and released;
   `docs/key-proxy.md` and `docs/private-network.md` are decided, built and released in 0.8.1
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
