@@ -48,6 +48,20 @@ or
 is sent as one; anything else is sent as text, cut at 256 characters. What
 goes in a value is the author's choice: nothing is sent that the agent did
 not give.
+.PP
+A step is a plain span unless it is given
+.BI operation= NAME\c
+\&, the kind of work it is, such as
+.B retrieval
+or
+.BR invoke_workflow .
+The step is then sent with the OpenTelemetry GenAI attribute
+.B gen_ai.operation.name
+and its span is named
+.IR "NAME STEP" ,
+so that a backend's view of an agent's run shows it beside the model calls.
+A value that is not lower-case letters, underscores and dots, or is longer
+than 64 characters, is not used. A note has no operation.
 .SH ENVIRONMENT
 .TP
 .B NOBBY_AGENT

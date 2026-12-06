@@ -60,6 +60,27 @@ class Step(Base):
         self.assertGreaterEqual(int(span['endTimeUnixNano']) - int(span['startTimeUnixNano']), 10_000_000)
         self.assertEqual(span['status'], {})
 
+    def test_a_step_is_a_plain_span_until_its_author_says_what_kind_of_work_it_is(self):
+        with otel.step('triage'): pass
+        self.assertNotIn('gen_ai.operation.name', attrs(self.sent[-1]))
+        with otel.step('mailbox', operation='retrieval', messages=14): pass
+        span = self.sent[-1]; a = attrs(span)
+        self.assertEqual((span['name'], a['gen_ai.operation.name'], a['step'], a['operation'], a['messages']),
+                         ('retrieval mailbox', 'retrieval', 'mailbox', 'retrieval', 14))
+        with otel.step('later') as s: s.set(operation='invoke_workflow')
+        self.assertEqual((self.sent[-1]['name'], attrs(self.sent[-1])['gen_ai.operation.name']), ('invoke_workflow later', 'invoke_workflow'))
+
+    def test_an_operation_that_is_not_a_name_leaves_the_step_a_plain_span(self):
+        for not_a_name in ('Retrieval', 'two words', 'x' * 65, '', 7, True, None, 'tool-call', 'a/b', 'café'):
+            with otel.step('work', operation=not_a_name): pass
+            span = self.sent[-1]
+            self.assertEqual(span['name'], 'work', not_a_name); self.assertNotIn('gen_ai.operation.name', attrs(span), not_a_name)
+
+    def test_a_note_is_never_given_an_operation(self):
+        otel.note('skipped', operation='retrieval')
+        span, = self.sent; a = attrs(span)
+        self.assertEqual((span['name'], a['operation']), ('skipped', 'retrieval')); self.assertNotIn('gen_ai.operation.name', a)
+
     def test_a_step_belongs_to_the_runs_root_span_which_is_sent_when_the_process_ends(self):
         self.load(NOBBY_AGENT='mail')
         with otel.step('one'): pass
@@ -209,6 +230,11 @@ class Cli(Base):
         self.assertEqual((bad['name'], a['size'], a['exit_status'], a['ok'], a['error.type'], a['step']), ('fetch', 3, 3, False, 'exit_3', 'fetch'))
         self.assertEqual((attrs(good)['exit_status'], attrs(good)['ok']), (0, True))
         self.assertFalse(otel._root['registered'])
+
+    def test_step_takes_the_kind_of_work_as_a_value_named_operation(self):
+        self.assertEqual(self.cli('step', 'mailbox', 'operation=retrieval', '--', '/bin/true'), 0)
+        span, = self.sent; a = attrs(span)
+        self.assertEqual((span['name'], a['gen_ai.operation.name'], a['step']), ('retrieval mailbox', 'retrieval', 'mailbox'))
 
     def test_step_gives_the_command_the_trace_and_itself_as_the_span_to_belong_under(self):
         self.load(INVOCATION_ID=RUN)

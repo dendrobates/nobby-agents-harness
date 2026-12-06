@@ -8,6 +8,16 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     characters is now left out. A name with a slash inside it, as hosted
     services write them, is sent as before. The model that was asked for is
     recorded as before.
+  * Telemetry: a step can say what kind of work it is. otel.step('mailbox',
+    operation='retrieval') and nobby-telemetry step mailbox
+    operation=retrieval send the step with gen_ai.operation.name, and its
+    span is named "retrieval mailbox". A backend's view of an agent's run
+    shows such a step beside the model calls; before, it showed the run and
+    the model calls and left every step out. A step with no operation is a
+    plain span, as before, and a note has none. The harness chooses no
+    operation for a step. A step that was already given a value named
+    operation now also carries it as gen_ai.operation.name, when the value
+    is lower-case letters, underscores and dots.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

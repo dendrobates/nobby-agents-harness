@@ -43,6 +43,27 @@ In a shell script, or any other language:
 records itself is nested under that step. `step` exits with the command's own status.
 `note` always exits 0: telemetry never stops an agent.
 
+## Say what kind of work a step is
+
+A step is a plain span. It is in the run's trace. A backend's view of an agent's run, such as
+a GenAI timeline, shows the run and its model calls and leaves a plain step out.
+
+To have a step shown there, name its operation:
+
+    with otel.step('mailbox', operation='retrieval'):
+        ...
+
+    nobby-telemetry step mailbox operation=retrieval -- ./fetch.sh
+
+The step is then sent with `gen_ai.operation.name`, and the span is named
+`retrieval mailbox`. The OpenTelemetry GenAI conventions name these operations: `chat`,
+`create_agent`, `embeddings`, `execute_tool`, `generate_content`, `invoke_agent`,
+`invoke_workflow`, `retrieval`, `text_completion`. Another name is sent as you gave it. A value
+that is not lower-case letters, `_` and `.`, or is longer than 64 characters, is not used, and
+the step stays a plain span.
+
+The harness never chooses an operation for a step. A note has none.
+
 ## One run, one trace
 
 systemd gives every process of a run the same invocation id, and the harness uses it as

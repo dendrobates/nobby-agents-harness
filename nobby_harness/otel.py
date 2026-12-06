@@ -120,6 +120,16 @@ def _model_name(value):
     if value[0] in '/~.' or value[1:3] == ':/': return None
     return value
 
+def _operation(value):
+    """What kind of work a step is, as its author named it, or None when it is not a name.
+
+    The author's word, sent as gen_ai.operation.name. The GenAI conventions name these:
+    chat, create_agent, embeddings, execute_tool, generate_content, invoke_agent,
+    invoke_workflow, retrieval, text_completion; they allow others. A name here is at most 64
+    lower-case letters, with _ and . between them. Nothing here chooses one for a step."""
+    if not isinstance(value, str) or not value or len(value) > 64: return None
+    return value if all(c in '_.' or (c.isascii() and c.islower()) for c in value) else None
+
 def _hex(value, length):
     """value when it is `length` hex digits and not all zero, else None."""
     value = (value or '').strip().lower()
@@ -261,6 +271,12 @@ def _emit(kind, name, start_ns, end_ns, values, ok=True, error=None, span_id=Non
         attrs = {str(k)[:TEXT]: (v[:TEXT] if isinstance(v, str) else v) for k, v in (values or {}).items()}
         attrs.update({'agent': _root['agent'], 'gen_ai.agent.name': _root['agent'], 'gen_ai.conversation.id': _trace_id,
                       'call': kind, kind: name, 'ok': ok, 'outcome': 'ok' if ok else 'error', 'error.type': error})
+        # A step whose author said what kind of work it is: the conventions' attribute, and
+        # their span name, `{operation} {name}`. The step's own name stays in `step`.
+        operation = _operation((values or {}).get('operation')) if kind == 'step' else None
+        if operation:
+            attrs['gen_ai.operation.name'] = operation
+            name = f'{operation} {name}'[:TEXT]
         if root:
             parent = parent or _root_id
             _root['steps'] += 1
@@ -305,7 +321,12 @@ class _Step:
 def step(name, /, **values):
     """A piece of the agent's work: `with otel.step('triage', messages=14) as s:`. Records how long
     the block took and whether it raised, with the values given here and any added with s.set().
-    Steps may be inside steps. Never raises and never keeps an exception from the agent."""
+    Steps may be inside steps. Never raises and never keeps an exception from the agent.
+
+    A step is a plain span unless its author says what kind of work it is:
+    `otel.step('mailbox', operation='retrieval')` also sends gen_ai.operation.name, and the span
+    is named `retrieval mailbox`. A backend's view of an agent's run shows such a step beside
+    the model calls; a plain step is in the trace only. See _operation."""
     return _Step(name, values)
 
 
