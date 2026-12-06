@@ -17,7 +17,7 @@ gap this fills.
 It is a platform with two halves:
 
 - **Containment.** The sandbox, per-unit grants, private items, the service user, and a limited
-  network for each agent.
+  network for each agent (`private-network.md`, in 0.8.1).
 - **Shared services for agents.** Model calls, telemetry, settings, notifications, approvals.
 
 The rule for every shared service: an agent asks for it and never learns how it is delivered. A
@@ -71,8 +71,6 @@ Raise a conflict with the maintainer; do not silently pick.
 - Upstream source and packaging stay separate (`packaging/`). Standard install paths. No
   Debian-only assumptions in harness code. Python standard library only where possible; a
   dependency must be in the distribution's archive.
-- bwrap is one confinement backend, for installs that run as user units. It stops being the
-  foundation once agents run as system units.
 
 ## What this means for decisions now
 
@@ -80,11 +78,13 @@ Raise a conflict with the maintainer; do not silently pick.
   and in a regular form. A later tool has to read it. No policy hidden in wrapper scripts or
   scattered across drop-ins.
 - A third-party agent will be a separate package that drops its definition into a directory the
-  harness owns, with the administrator's overrides in `/etc`. Lay out directories so that is
+  harness owns, with the owner's overrides in `/etc`. Lay out directories so that is
   possible without a redesign.
 - Agent code is read-only at run time; state is in a separate writable location.
-- Agents do not hold the owner's model sign-in. The service user has its own. `claude_call.py`
-  and `local_call.py` stay the single path for model calls.
+- Agents do not hold the owner's model sign-in. The service user has its own. An agent reaches
+  a model through a model service its unit names, with its own client or `model.ask`
+  (`model-access.md`). `claude_call.py` and `local_call.py` remain for agents that already use
+  them.
 - The service user is in no privileged group. It is a member of `nobby-callers`, which grants
   one thing: connecting to the sockets of shared services.
 - Telemetry (OpenTelemetry GenAI spans, journald) stays on by default and stays in the harness,
@@ -122,16 +122,22 @@ Still open inside the sandbox:
   (`private-network.md`).
 - The systemd version floor across Ubuntu 24.04 and 26.04.
 
-## Release 0.8.1
+## The next release
 
-The maintainer chose what 0.8.1 holds: an agent that manages itself
-(`agent-that-stays-up.md`); the key proxy, which holds a model service's key so that an agent
-holds none (`key-proxy.md`); and a limited network for each agent (`private-network.md`).
+0.8.2. The maintainer chose its feature: a plugin that gives an adopted Hermes Agent telemetry,
+approvals and alerts through Hermes's own plugin interface (issue #12). Its design note is not
+yet in the repository. Fixes go out with it; the changelog lists them. This list is not
+exhaustive.
 
-The previous release, 0.8.0, held the feature the maintainer chose on 2026-11-26: `nobby-agent adopt` for
-an agent that stays up, such as a gateway that listens (`agent-that-stays-up.md`). It was shown
-with a stand-in, and since with OpenClaw and Hermes Agent. The one before, 0.7.0, put the
-harness on an agent that already exists (`existing-agent.md`).
+## Released
+
+- 0.8.1: an agent that manages itself (`agent-that-stays-up.md`); the key proxy, which holds a
+  model service's key so that an agent holds none (`key-proxy.md`); and a limited network for
+  each agent (`private-network.md`).
+- 0.8.0: `nobby-agent adopt` for an agent that stays up, such as a gateway that listens
+  (`agent-that-stays-up.md`). It was shown with a stand-in, and since with OpenClaw and Hermes
+  Agent.
+- 0.7.0: `nobby-agent adopt` for an agent that already exists (`existing-agent.md`).
 
 ## What the harness is for, and where each part stands
 
@@ -146,19 +152,19 @@ Built and released:
 
 - Telemetry. One line in Python (`otel.step`, `otel.note`), one command for anything else
   (`nobby-telemetry`). The harness records its own parts without being asked.
-- Model calls, through the library, with usage and one record per call. Two providers today.
+- Model access for any model, local or remote, with no address and no key in an agent's code
+  (`model-access.md`, in 0.6.0): `nobby-model setup`, `list` and `ask`, `model.ask`, and
+  `sandbox --model`, which lets an agent's own client work unchanged. A call made through the
+  library is one telemetry record.
+- Keeping a key away from the agent that uses it (`key-proxy.md`, in 0.8.1): the key proxy
+  (`nobby-keys`) holds the key, and an agent is given a token of its own in place of it.
 - Alerts to a person, on the channels that person chooses.
 - Approvals. An agent asks before an action with an effect outside itself.
 - Settings and private items, one format and one loader.
 - A contract for adding a service: a declaration and a program, no change to the harness.
 
-To build, in this order:
+To build:
 
-- Model access for any model, local or remote, with no address and no key in an agent's code
-  (`model-access.md`). Built, in 0.6.0: `nobby-model setup`, `list` and `ask`, `model.ask`,
-  and `sandbox --model`, which lets an agent's own client work unchanged.
-- Keeping a key away from the agent that uses it. Built, in 0.8.1: the key proxy (`nobby-keys`)
-  holds the key, and an agent is given a token of its own in place of it (`key-proxy.md`).
 - A service that acts for an agent, such as sending a message, behind an approval.
 
 ### 2. Knowing what an agent has done
@@ -182,7 +188,3 @@ run. It asks its owner for facts and looks at nothing, shows the unit before wri
 changes nothing in the agent. Since 0.8.0 it also takes an agent that does not run and finish
 but stays up: `--stays-up` gives it a unit that keeps it running and lets it shut down on a stop
 (`agent-that-stays-up.md`).
-
-### After these
-
-Network limits per agent. Built, in 0.8.1 (`private-network.md`).
