@@ -1,14 +1,10 @@
-# A new agent that already runs
+# Write your first agent
 
-Decided by the maintainer 2026-11-24. Built: `new`, `run` and `see` in 0.6.0, `remove` and the
-shorter `see` in 0.6.1.
+`nobby-agent new` creates a working agent in one command. It is sandboxed, it records
+telemetry, and it calls a model if you have one set up. You start from an agent that runs
+and edit it.
 
-The slow part of writing an agent was never its own code. It was the unit: the user, the
-sandbox grants, the private items, the limits, the timer; then putting the code where the unit
-expects it, and finding out by trial what the sandbox lets it reach. `nobby-agent new` does that
-part, and leaves a working agent to change.
-
-## What its author types
+## Create it
 
     sudo nobby-agent new digest
 
@@ -25,118 +21,100 @@ part, and leaves a working agent to change.
     the model answered: ready
     status 0, 5.6 seconds
 
-    Edit the code, then:    sudo nobby-agent run digest
-    See what it can reach:  sudo nobby-agent see digest
-    Schedule it:            sudo systemctl enable --now agent-digest.timer
+Options:
 
-## What it makes
+- `--shell` creates a shell script instead of Python.
+- `--model NAME` picks the model service. The default is the first one set up.
+- `--no-run` creates the agent without running it.
 
-- **The code**, one file. It runs as it is: it prints a line, asks a model when a model service
-  is granted, and records one step and one moment of telemetry. The file and its folder belong
-  to the person who ran the command, so editing needs no root. The agent reads it and cannot
-  write it. `--shell` makes a shell script in place of the Python one.
-- **The unit.** The agent runs as the service user, in the sandbox, and may see two folders
-  beyond the read-only system: its settings, read-only, and its state, which it may write.
-  Every grant is one line with a comment above it, and the lines to add a folder, a private item
-  or a model service are there to copy. It has a memory limit and a time limit.
-- **A timer**, hourly, not enabled. Its comments give the other forms.
-- **The settings folder.** Its state folder is made by systemd when it first runs.
+If the name is already in use, the command stops and changes nothing.
 
-It asks the first model service that is set up, or the one `--model NAME` names, and its unit
-is granted that service's key. With no service set up the agent is made without one, and says
-how to add one. `--no-run` makes it and starts nothing.
+## The code
 
-Nothing that is there already is replaced. A name that is taken, by code or by a unit, is
-refused, and what is there is not touched.
+    from nobby_harness import model, otel, paths
 
-## Running it again, and seeing what it reaches
+    STATE = paths.state('digest')       # the one folder the agent can write; it persists between runs
+    SETTINGS = paths.etc('digest')      # settings the owner edits; read-only to the agent
+
+    def main():
+        print('hello from digest')
+        if model.names():
+            with otel.step('ask'):
+                answer = model.ask('Reply with the single word: ready')
+            print('the model answered:', answer.strip())
+        otel.note('done')
+
+- `model.ask(prompt)` calls the model service named in the unit and returns the reply.
+- `otel.step(name)` records one span: how long the block took and whether it failed.
+- `otel.note(text)` records one event.
+- You own the file, so you edit it without sudo. The agent can read it and cannot change it.
+
+## Edit and run
 
     sudo nobby-agent run digest
 
-runs the unit's own command now, in a transient unit with the unit's settings, with its output
-on the terminal, and then says its exit status and how long it took. It is `nobby-run-agent
-digest`, which now runs the unit's own command when none is given.
+This runs the agent now, with the same sandbox and settings as its unit, and prints its
+output, exit status and run time.
+
+## Give it access
+
+The agent can read the system, read its settings folder and write its state folder. It
+cannot see `/home` or anything else until you grant it. Grants are lines in the unit's
+`ExecStart`, and the unit has a commented example of each:
+
+    --ro PATH      a file or folder it can read
+    --rw PATH      a file or folder it can write
+    --tmp PATH     an empty writable folder, discarded when the run ends
+    --model NAME   a model service it can call (see `nobby-model list`)
+
+A secret is a `LoadCredential=` line in the same unit. After an edit:
+
+    sudo systemctl daemon-reload
+    sudo nobby-agent run digest
+
+## Check what it can reach
 
     sudo nobby-agent see digest
 
-prints what the sandbox lets the agent see and reach: the probe, started the same way. Every
-line is the probe's own, but for two kinds a machine can have a hundred of. The local listeners
-and the abstract sockets are counted, one line each:
+This runs a probe inside the agent's sandbox and lists what the agent can read, write and
+connect to. Use it when a run fails on a missing file: the sandbox hides a path by making
+it absent, so a denied path and a missing one look the same from inside. `--all` prints
+every local listener and socket instead of a count.
 
-    listen 103 reachable, 4 no-answer, on 24 ports of this machine; nobby-agent see digest --all lists them
-    abstract 30 sockets visible; nobby-agent see digest --all lists them
+## Schedule it
 
-An agent reaches them all unless its network is limited, and then still those on 127.0.0.1
-(`private-network.md`). So the list says little about one agent's grants, and it hid the folders
-and grants that do. `--all` prints every line.
+    sudo systemctl enable --now agent-digest.timer
 
-## Taking it away
+The timer is hourly. Its comments show the other forms.
+
+## Remove it
 
     sudo nobby-agent remove digest
 
-    This removes the agent "digest":
-      /etc/systemd/system/agent-digest.service    its unit
-      /etc/systemd/system/agent-digest.timer    its timer
-      /usr/local/share/nobby-agents/digest/    its code
-    and leaves, unless --purge is given:
-      /etc/nobby-agents/digest/    its settings
-      /var/lib/nobby-agents/digest/    its state
-    Remove it? [y/N]:
+This lists what it will delete and asks first. It deletes the unit, the timer and the
+code, and revokes the agent's key proxy tokens. It keeps settings and state unless you add
+`--purge`. `--yes` skips the question.
 
-It lists what it will take away and removes nothing without a yes. On a yes it stops and
-disables the timer, stops the agent, removes the unit, the timer, any drop-ins of the unit and
-the code, and tells systemd. The settings and the state stay unless `--purge` is given. A model
-service and a private item are never touched; it names the private items the unit held, so that
-they can be dealt with. The tokens of the key proxy that the agent was given are taken away, with
-or without `--purge`, before anything is removed; when they cannot be, nothing is removed
-(`key-proxy.md`). `--yes` asks nothing, for a script. Any agent whose unit is in
-`/etc/systemd/system` can be removed this way, whoever made it.
+## Defaults and limits
 
-## What it does not do
-
-- It does not say what an agent was refused. The sandbox hides a path by making it absent, so a
-  refusal looks like a missing file. `see` shows what is there.
+- **The network is open.** A new agent can reach any host until you run
+  `sudo nobby-hosts limit digest` (`private-network.md`).
+- 512 MB of memory and 10 minutes per run. Both are lines in the unit.
+- It creates system units, so it needs root.
 - It does not package an agent for other people.
-- It does not put the harness on an agent that exists. That is `nobby-agent adopt`
-  (`existing-agent.md`).
-- It does not ask about the network. An agent it makes reaches any host until its owner limits
-  it with `nobby-hosts limit` (`private-network.md`).
-- It makes system units only, so it is run as root.
+- For an agent that already exists, use `nobby-agent adopt` (`existing-agent.md`).
 
-## How it is extended
+## Add a starter
 
-A starter is a folder holding one file, in `/usr/share/nobby-agents-harness/starters`. The
-package ships two, `python` and `shell`. `@NAME@` in the file becomes the agent's name.
+A starter is a folder with one file in `/usr/share/nobby-agents-harness/starters`. The
+package ships `python` and `shell`. `@NAME@` in the file is replaced with the agent's name.
 
-## Proven, and not
+## Tested
 
-Proven by `tests/test_agent_cli.py` and `tests/test_run_agent.py`, with stand-ins for systemd:
-what `new` writes and with which modes, which model service and key the unit names, that a name
-that is taken changes nothing, what `run` and `see` start, and that both starters run as plain
-programs.
+- Offline tests: `tests/test_agent_cli.py` and `tests/test_run_agent.py`, with systemd
+  stubbed.
+- On a real machine, as root, from the installed package: `new`, `run`, `see`, and
+  `remove --purge --yes`. Every release repeats this.
 
-Shown on one machine from a checkout, 2026-11-24, in folders made for the run and not as root:
-`new` made both kinds of agent with a model service named in the unit; `systemd-analyze verify`
-accepted the unit and the timer; and each starter, run by hand in the real sandbox with the
-grants its unit gives it, printed its line and the answer of a model server on that machine.
-
-Shown on the same machine with the 0.6.0 packages installed, as root through sudo: `new` made
-an agent and ran it once, and it printed its line and a model's answer. Its code belonged to the
-person who ran the command, who changed it without root, and `run` showed the change. `see`
-showed the agent its settings folder and one model service's file read-only, its state folder
-writable, no private item, no sign-in, its code read-only, and every local listener reachable,
-which is the open network `threat-model.md` describes.
-
-That run showed one thing to put right, since done: `see` printed the probe whole, and on a
-machine with many listeners the folders and grants were followed by a hundred lines of them.
-
-Shown on the same machine by the release of 0.6.1, as root from the installed package: an agent
-was made, systemd started the agent's own unit, it was run and looked at, and
-`remove --purge --yes` took it away and left nothing of it. Every release repeats this.
-
-Not verified:
-
-- The unit started by its timer.
-- `remove` answered at a terminal, without `--yes`.
-- `--shell` as root with the package installed.
-- An agent whose model service has a key.
+Not tested: the unit started by its timer, `remove` answered at a terminal, `--shell` as
+root from the package, and an agent whose model service has a key.
