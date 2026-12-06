@@ -124,9 +124,11 @@ Still open inside the sandbox:
 
 ## The next release
 
-0.8.2. The maintainer chose its feature: a plugin that gives an adopted Hermes Agent telemetry,
-approvals and alerts through Hermes's own plugin interface (issue #12). Its design note is not
-yet in the repository. This list is not exhaustive.
+0.8.2. The maintainer chose its features. This list is not exhaustive.
+
+- A plugin that gives an adopted Hermes Agent telemetry, approvals and alerts through Hermes's
+  own plugin interface (issue #12). Its design note is not yet in the repository. Not built.
+- `--help` and `--version` for every command (issue #22). Not built.
 
 ## Released
 
