@@ -4,6 +4,11 @@ Status: decided by the maintainer 2026-11-14 (see "Decided" at the end). The fir
 released in 0.2.0. It began as a design proposal, and the text below is as it was written then.
 The guide is `approvals.md`; the dated test runs are in `trials/approvals.md`.
 
+Since this was written: the per-agent manifest and the model broker were taken out of the
+project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
+(`key-proxy.md`) now keeps a model key away from an agent.
+
+
 ## The problem
 
 An agent that may only prepare work is safe and limited. An agent that may act on its own is

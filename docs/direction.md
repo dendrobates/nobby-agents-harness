@@ -188,6 +188,5 @@ terminal, and `nobby-agent see` prints what its sandbox lets it reach.
 Built, in 0.7.0 (`existing-agent.md`). `nobby-agent adopt NAME -- COMMAND` gives an agent that
 already runs a unit: the sandbox, a timer, a model service its own client finds, and a first
 run. It asks its owner for facts and looks at nothing, shows the unit before writing it, and
-changes nothing in the agent. Since 0.8.0 it also takes an agent that does not run and finish
-but stays up: `--stays-up` gives it a unit that keeps it running and lets it shut down on a stop
-(`long-running-agents.md`).
+changes nothing in the agent. Since 0.8.0 it also takes a long-running agent: `--stays-up` gives
+it a unit that keeps it running and lets it shut down on a stop (`long-running-agents.md`).

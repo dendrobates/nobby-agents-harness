@@ -50,5 +50,5 @@ state and configuration roots):
 The example service has steps of its own, in `echo-service/README.md`.
 
 An agent meant for other people would be its own package that installs under `/usr/share` and
-`/usr/lib/systemd/system`; `/usr/local` and `/etc/systemd/system` are where an administrator
+`/usr/lib/systemd/system`; `/usr/local` and `/etc/systemd/system` are where an owner
 puts things by hand.

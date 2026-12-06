@@ -7,7 +7,7 @@ and released in 0.8.1. The guide is `private-network.md`.
 
 | Question | Decision | Why |
 |---|---|---|
-| The name service | Shut for a limited agent; opened for one agent with `limit --resolver`, or by its agent file | An agent can send data out in the names it looks up. The egress proxy looks names up, so most agents need no name service |
+| DNS | Closed for a limited agent; opened for one agent with `limit --resolver`, or by its agent file | An agent can send data out in the names it looks up. The egress proxy looks names up, so most agents need no name service |
 | How the egress proxy knows the agent | An address for each agent, enforced by the agent's unit | Another agent cannot claim it. A program outside the harness can ask at any address; such a program is not confined by the harness at all |
 | The first list | Empty. No list is shipped | A shipped list is policy, and goes out of date. `watch` is how a list is made |
 | `watch` | An explicit choice, 24 hours unless told, 168 at most; ends by itself | A watch left on by mistake would leave the agent open |
@@ -24,7 +24,7 @@ An agent's file in `nobby_harness/agents` may say two things about the network:
 
 - `network(way)`: the agent's own commands that send a part of it through the egress proxy, where that
   part does not go by the proxy variables.
-- `RESOLVER = True`: it looks names up itself, so its unit lets it reach the name service.
+- `RESOLVER = True`: it looks names up itself, so its unit lets it reach DNS.
 
 OpenClaw's file has both. Its browser is given the egress proxy as an argument and OpenClaw's own
 setting that lets it browse through a proxy; and OpenClaw looks a page's name up before its

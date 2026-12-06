@@ -4,6 +4,11 @@ Status: decided by the maintainer 2026-11-15 and 2026-11-16 (see "Decided"). Ste
 the build order are built, and the example service has run under its unit on a real machine
 (see "Proven"). Released in 0.4.0.
 
+Since this was written: the per-agent manifest and the model broker were taken out of the
+project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
+(`key-proxy.md`) now keeps a model key away from an agent.
+
+
 ## The problem
 
 Agents will need many services: sending mail, writing to a calendar, model calls through a

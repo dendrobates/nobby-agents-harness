@@ -11,6 +11,12 @@ Written from the repository alone. `direction.md` said a fix for the first three
 been tested and not yet applied". That fix is not in this repository and this note was written
 without it. Where the two differ, the tested one decides.
 
+Since this was written: the per-agent manifest and the model broker were taken out of the
+project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
+(`key-proxy.md`) now keeps a model key away from an agent. "The roadmap" it cites no longer
+exists: `direction.md` lists what is built and what is next.
+
+
 ## What it is for
 
 Before this step `direction.md` listed what an agent could reach inside the sandbox:
