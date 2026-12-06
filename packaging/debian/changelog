@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.1.1-0ppa1) UNRELEASED; urgency=medium
 
   * nobby-agent remove takes away the tokens of the key proxy that the agent
     was given, with or without --purge, once the agent is stopped and before
@@ -29,6 +29,15 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     that is already there and removes only what it made. Before, the name
     was fixed, a unit of that name was written over, and the unit and its
     whole drop-in folder were removed at the end.
+  * The documentation is rewritten as guides that say what to type and what
+    happens: docs/new-agent.md, docs/existing-agent.md,
+    docs/long-running-agents.md (it was docs/agent-that-stays-up.md),
+    docs/model-access.md, docs/key-proxy.md and docs/private-network.md. The
+    decisions behind a feature are in docs/design, and the dated test runs in
+    docs/trials. nobby-host-proxy.service is called the egress proxy in them.
+  * The package installs the documentation, in
+    /usr/share/doc/nobby-agents-harness/docs. Before, it installed README.md
+    and NOTICE only. No program reads anything there.
 
  -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 14:50:33 -0500
 

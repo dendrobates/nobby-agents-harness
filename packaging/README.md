@@ -5,7 +5,7 @@ is specific to one distribution lives in a folder here.
 
 - `debian/` for Debian and Ubuntu. Two binary packages from one source:
   `python3-nobby-harness` (the library) and `nobby-agents-harness` (the sandbox, the helpers, the
-  commands, and the units of the approval service, the key proxy and the way out; it creates
+  commands, and the units of the approval service, the key proxy and the egress proxy; it creates
   the agents' user, a user for each of those three services, the groups `nobby-approvers` and
   `nobby-callers`, and the state and configuration roots).
 
@@ -32,7 +32,11 @@ released build replaces it. The packages land in a folder beside the checkout (`
 another). Nothing an earlier build left there is deleted; it is moved into `prev/`.
 
 The packages install nothing that runs on its own: the approval service, the key proxy and the
-way out are installed and never enabled or started by the package.
+egress proxy are installed and never enabled or started by the package.
+
+The package installs `README.md`, `NOTICE` and the `docs/` folder under
+`/usr/share/doc/nobby-agents-harness/`, as Debian Policy says for additional documentation. No
+program reads anything there, so it may be deleted.
 
 ## When to release
 
@@ -63,7 +67,7 @@ It does a whole release in order and stops at the first thing that fails:
    down, kills it and sees systemd start it again, and removes it. This is the only test that
    runs as root from the installed package, and every release gets it. Since 0.8.1 an agent
    adopted with `--yes` has a limited network (`docs/private-network.md`), so these checks
-   also start the way out, and stop it again when they remove the last limited agent on the
+   also start the egress proxy, and stop it again when they remove the last limited agent on the
    machine.
 6. Signs the source package and uploads it, after one typed yes. It shows what changed in the
    maintainer scripts since the release before, so that they are read first.
