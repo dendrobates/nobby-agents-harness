@@ -127,7 +127,7 @@ Still open inside the sandbox:
 0.8.2. The maintainer chose its features. This list is not exhaustive.
 
 - A plugin that gives an adopted Hermes Agent telemetry, approvals and alerts through Hermes's
-  own plugin interface (issue #12). Its design note is not yet in the repository. Not built.
+  own plugin interface (issue #12). Decided in `design/hermes-plugin.md`. Not built.
 - `--help` and `--version` for every command (issue #22). Not built.
 
 ## Released
