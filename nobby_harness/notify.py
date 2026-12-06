@@ -5,7 +5,7 @@
 An agent says what happened and how urgent it is (priority 1 to 5; 3 default, 4 high, 5 urgent).
 It never names a channel. The owner's settings decide where each priority goes. This module
 knows nothing about any channel: it reads the routes, finds each channel's file by name and
-calls it. Design: docs/notifications.md.
+calls it. Design: docs/design/notifications.md.
 
 Settings, the private item `notify` (read through config.py):
 

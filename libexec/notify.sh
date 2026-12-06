@@ -9,7 +9,7 @@
 # is (3 default, 4 high, 5 urgent); the owner's settings decide which channels it goes to.
 #
 # This file is only the entry point. Routing is nobby_harness/notify.py, each channel is a file in
-# nobby_harness/channels/, and the design is docs/notifications.md.
+# nobby_harness/channels/, and the design is docs/design/notifications.md.
 #
 # Settings: the private item "notify", granted to each alerting agent by its unit
 #     LoadCredential=notify:/etc/nobby-agents/private/notify

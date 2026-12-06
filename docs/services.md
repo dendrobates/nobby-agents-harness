@@ -270,7 +270,7 @@ to copy.
 ## What happens to what exists
 
 - **Notifications** stay in the agent's process until the notifier is built on this contract.
-  `notifications.md` describes that service as a later direction; it is the first real service
+  `design/notifications.md` describes that service as a later direction; it is the first real service
   here.
 - **Approvals** stay as they are. Agents ask through files, not a socket, and that works. The
   approval service keeps its unit and its folders.

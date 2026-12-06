@@ -44,7 +44,7 @@ confirmed by the maintainer).
 - Easy to extend and modular. The core knows nothing about any specific service; each module
   has one job and one documented entry point; a new option never requires a change to an agent
   or a unit; an addition is a new file, not an edit to the core; one shared settings loader, not
-  a parser per feature. First applied in `notifications.md`.
+  a parser per feature. First applied in `design/notifications.md`.
 - No dashboard in the core. It may become an optional add-on.
 - bwrap is kept, beside systemd's own confinement.
 - The harness's shared services stay consistent with the direction of a declarative way to
