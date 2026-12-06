@@ -18,6 +18,15 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     operation for a step. A step that was already given a value named
     operation now also carries it as gen_ai.operation.name, when the value
     is lower-case letters, underscores and dots.
+  * Hermes Agent plugin, step 1 of three (docs/design/hermes-plugin.md): the
+    source holds a plugin for Hermes Agent, plugins/hermes, that sends a span
+    for each turn, model call and tool call, one trace for each conversation,
+    with no content. The package does not install it yet, and no command puts
+    it into an agent.
+  * The library: otel.record sends one span in a trace the caller names, and
+    otel.trace_for makes a trace id from a conversation's id. For code inside
+    a long-running agent, whose run has no end. Such a span carries
+    nobby.run_id, the id systemd gave the run of the unit.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

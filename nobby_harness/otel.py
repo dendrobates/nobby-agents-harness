@@ -59,7 +59,7 @@ endpoint variables, say where spans go (see _endpoint); NOBBY_OTEL_SERVICE or OT
 names the service (default `agents`). NOBBY_OTEL_CONTENT and NOBBY_OTEL_BODIES set what a
 `claude -p` child may export (see _content); the default is structure only.
 """
-import atexit, json, os, secrets, time, urllib.request
+import atexit, hashlib, json, os, secrets, time, urllib.request
 from . import paths
 
 def _endpoint():
@@ -138,6 +138,7 @@ def _hex(value, length):
 _off = os.environ.get('NOBBY_OTEL') == 'off'
 # The run's trace: one the caller names, else the id systemd gave this run of the unit, else new.
 _trace_id = os.environ.get('AGENT_TRACE_ID') or _hex(os.environ.get('INVOCATION_ID'), 32) or secrets.token_hex(16)
+_run_id = _hex(os.environ.get('INVOCATION_ID'), 32)        # this run of the unit, when systemd started it
 _parent = _hex(os.environ.get('AGENT_PARENT_SPAN'), 16)    # the span this process belongs under, if any
 _root_id = secrets.token_hex(8)
 _root_start = time.time_ns()
@@ -334,6 +335,44 @@ def note(name, /, **values):
     """One moment in the agent's work: `otel.note('skipped', reason='nothing-new')`. Never raises."""
     now = time.time_ns()
     _emit('note', name, now, now, values, parent=_open[-1].id if _open else None)
+
+
+def trace_for(conversation):
+    """The trace id for a conversation an agent names: the same 32 hex digits for the same name,
+    in every process. An id that is already 32 hex digits, with or without dashes, is used as it
+    is; anything else is hashed. For record()."""
+    text = str(conversation)
+    return _hex(text.replace('-', ''), 32) or hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def record(trace, name, start_ns, end_ns, values=None, *, ok=True, error=None, span_id=None, parent=None, client=False):
+    """Send one finished span in a trace the caller names. Returns the span's id. Never raises.
+
+    For a long-running agent. Everything else here puts a process's spans in one trace, the run
+    of its unit, and a long-running agent's run has no end: it serves many conversations. Code
+    inside such an agent (the Hermes Agent plugin) names a trace for each conversation with
+    trace_for() and sends each span here. The run of the unit is then an attribute, nobby.run_id,
+    the id systemd gave it: it finds the run's journal and every span of that start of the agent.
+
+    values  the caller's attributes, cut as a step's are. The caller sets the GenAI names.
+    error   a fixed word for what went wrong, when not ok.    parent  the span this one is under.
+    client  True for a call to another service, such as a model call.
+    No root span is sent for the process, and these spans are not counted in one."""
+    span_id = span_id or secrets.token_hex(8)
+    try:
+        error = None if ok else (str(error)[:TEXT] if error else 'error')
+        attrs = {str(k)[:TEXT]: (v[:TEXT] if isinstance(v, str) else v) for k, v in (values or {}).items()}
+        attrs.update({'agent': _root['agent'], 'gen_ai.agent.name': _root['agent'], 'nobby.run_id': _run_id,
+                      'ok': ok, 'outcome': 'ok' if ok else 'error', 'error.type': error})
+        _send([{
+            'traceId': trace, 'spanId': span_id, **({'parentSpanId': parent} if parent else {}),
+            'name': str(name)[:TEXT] or 'span', 'kind': KIND_CLIENT if client else KIND_INTERNAL,
+            'startTimeUnixNano': str(start_ns), 'endTimeUnixNano': str(end_ns),
+            'attributes': [_attr(k, v) for k, v in attrs.items() if v is not None],
+            'status': {} if ok else {'code': STATUS_ERROR, 'message': error}}])
+    except Exception:
+        pass
+    return span_id
 
 
 def span(name, start_ns, end_ns, rec, provider, span_id=None):

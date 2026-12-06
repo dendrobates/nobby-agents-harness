@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+name: nobby
+version: "1"
+description: Telemetry for the owner of this machine, from the nobby-agents-harness. It sends no content.
+provides_hooks:
+  - pre_llm_call
+  - post_api_request
+  - post_tool_call
+  - on_session_end
