@@ -126,10 +126,12 @@ Still open inside the sandbox:
 
 0.8.2. The maintainer chose its features. This list is not exhaustive.
 
-- A plugin that gives an adopted Hermes Agent telemetry, approvals and alerts through Hermes's
-  own plugin interface (issue #12). Decided in `design/hermes-plugin.md`. Step 1 of three is
-  built: telemetry. The package does not install it yet.
-- `--help` and `--version` for every command (issue #22). Not built.
+- A plugin that gives an adopted Hermes Agent telemetry through Hermes's own plugin interface
+  (issue #12). Decided in `design/hermes-plugin.md`. The plugin is built. The package does not
+  install it yet, and no command puts it into an agent. Approvals through it are later (#34).
+- One command, `nobby`, for the owner, in place of eight, and `nobby-agent` for an agent's own
+  code. Decided in `design/commands.md`. Not built. It takes in `--help` and `--version` for
+  every command (issue #22).
 
 ## Released
 

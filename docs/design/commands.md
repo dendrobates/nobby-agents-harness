@@ -1,0 +1,179 @@
+# The command line: design
+
+One command, `nobby`, for the person who owns the machine, and one, `nobby-agent`, for an
+agent's own code (issue #35). Decided by the maintainer 2026-12-06, for 0.8.2. Not built.
+
+## Why
+
+The harness had eight commands: `nobby-agent`, `nobby-hosts`, `nobby-keys`, `nobby-model`,
+`nobby-approve`, `nobby-service`, `nobby-telemetry` and `nobby-run-agent`. An owner had to know
+which of them held what they wanted. `NAME` meant an agent in one, a host in another, a service
+in a third. `setup` did four different things. The command line is what an owner sees of the
+harness, and it has to read as one thing.
+
+## Who types it
+
+- The owner, at a terminal: `nobby`.
+- An agent's own code, inside its sandbox: `nobby-agent`, a second, small command, so that an
+  owner never reads past what is meant for a script.
+
+## The rules
+
+1. One word for one thing. The agent is `AGENT` and comes first. A host is `HOST`. A model
+   service is `SERVICE`.
+2. A verb means the same thing everywhere: `list` (many), `show` (one), `add`, `remove`, `on`,
+   `off`, `check`.
+3. A command is named for what the owner gets, not for how it is done.
+4. A thing is said once. The kind of an agent is said at `adopt` and kept.
+5. What Linux already has is not wrapped. Starting, stopping and logs are `systemctl` and
+   `journalctl`; `nobby show AGENT` prints the commands for that agent.
+6. Every command answers `--help`. `nobby help` lists everything, `nobby help GROUP` one group.
+   `nobby --version` says the version.
+7. Exit status: 0 done, 1 not done, 2 the command line is wrong. A command that needs root
+   says so in one sentence.
+8. A command that changes something says what it changed. One that removes something asks
+   first, and `--yes` answers for a script.
+
+## Decided
+
+| Question | Decision | Why |
+|---|---|---|
+| One command or eight | One, `nobby`. The eight old commands go, with no aliases | One name to remember and one `help`. A feature adds a group, not a program. Nobody outside uses the harness yet, and an alias is one more name to explain |
+| The agent's own command | `nobby-agent` | It reads as what it is: the harness's command for the agent, beside `nobby` for the owner. Until 0.8.2 the name was the owner's command |
+| Whether a command that turns a feature on changes the agent's unit | Yes. `nobby approvals on AGENT` and `nobby telemetry on AGENT` write their grants into the unit's `ExecStart`, and `off` removes them. A unit the code does not recognise is left alone and the lines are printed | A command named `on` that leaves the feature off until a file is edited by hand is a surprise. The unit's `ExecStart` is the one place an agent's policy is kept |
+| `nobby list` and `--json` | `nobby list` is in 0.8.2. `--json` is later | A command line built around `AGENT` needs a way to list the agents. The shape of each output for a script is a design of its own, and nothing needs it yet |
+
+## The shape
+
+    nobby VERB AGENT ...           the agent itself
+    nobby GROUP VERB [AGENT] ...   one feature
+
+### Agents
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby new AGENT [--shell] [--model SERVICE] [--no-run]` | Makes an agent that runs | `nobby-agent new NAME` |
+| `nobby adopt AGENT [OPTIONS] -- COMMAND` | Puts the harness on an agent that exists | `nobby-agent adopt NAME` |
+| `nobby list` | Every agent: its kind, scheduled or long-running, whether it runs, whether its network is limited | none |
+| `nobby show AGENT [--all]` | One agent: its state, what its sandbox lets it reach, what is on for it, and the `systemctl` and `journalctl` commands for it | `nobby-agent see NAME` |
+| `nobby run AGENT [-- COMMAND]` | Runs it now, the way its unit does, or another command the same way | `nobby-agent run NAME`, `nobby-run-agent` |
+| `nobby exec AGENT -- COMMAND` | Runs a command inside a running agent's sandbox | `nobby-agent in NAME` |
+| `nobby remove AGENT [--purge] [--yes]` | Removes the agent, after a yes | `nobby-agent remove NAME` |
+
+Options of `adopt` that change:
+
+| Option | Was | Why |
+|---|---|---|
+| `--kind KIND` | `--as KIND` | It says what it is: the kind of agent (`hermes`, `openclaw`). Kept with the agent, and never given again |
+| `--long-running` | `--stays-up` | The term the guides use |
+| `--network limited` or `--network open` | `--limited`, `--open` | One option for one question |
+| `--keys SERVICE` | `--keys SERVICE --as KIND` | The kind is already known |
+| `--cgroup NAME` | `--groups NAME` | It is a control group, not a Unix group |
+| `--no-telemetry` | none | Declines the telemetry `adopt` offers for a kind that has it |
+
+`--code`, `--in-place`, `--copy`, `--ro`, `--rw`, `--model`, `--no-model`, `--every`,
+`--memory`, `--provider`, `--yes` and `--no-run` stay as they are.
+
+### Network
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby network limit AGENT [HOST...] [--dns]` | The agent reaches this machine and the hosts on its list | `nobby-hosts limit AGENT [NAME...] [--resolver] [--as KIND]` |
+| `nobby network open AGENT` | Removes the limit | `nobby-hosts open` |
+| `nobby network allow AGENT HOST...` | Adds hosts to its list | `nobby-hosts allow` |
+| `nobby network deny AGENT HOST...` | Removes hosts from its list | `nobby-hosts deny` |
+| `nobby network watch AGENT [--hours N \| --stop]` | Lets every host through for a time and records each | `nobby-hosts watch` |
+| `nobby network list` | Each limited agent | `nobby-hosts list` |
+| `nobby network show AGENT` | One agent's list and the hosts it reached today | `nobby-hosts list AGENT` |
+
+### Keys
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby keys add SERVICE... [--cap N] [--port PORT]` | The key proxy holds the keys of these model services | `nobby-keys setup` |
+| `nobby keys grant AGENT SERVICE [--show]` | Gives the agent a token in place of the key. For a kind the harness knows, it puts the token into the agent. Otherwise, and with `--show`, it prints the token once | `nobby-keys give`, `nobby-keys token` |
+| `nobby keys revoke AGENT` | Revokes the agent's tokens | `nobby-keys revoke` |
+| `nobby keys list` | Each agent with a token, and its requests today | `nobby-keys list` |
+
+### Model services
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby model add` | Sets up a model service, by questions | `nobby-model setup` |
+| `nobby model list [--no-check]` | Each service, and whether it answers | `nobby-model list` |
+| `nobby model ask [SERVICE] [--model ID] [--input FILE] TEXT` | Asks a model and prints its answer | `nobby-model ask` |
+
+### Telemetry
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby telemetry on AGENT` | Turns on telemetry from inside an adopted agent of a kind that has it. For Hermes Agent: puts the plugin in, mounts it read-only, enables it (`hermes-plugin.md`) | none |
+| `nobby telemetry off AGENT` | Turns it off and removes what `on` put in | none |
+
+### Approvals
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby approvals list [--all]` | Requests waiting for an answer | `nobby-approve list` |
+| `nobby approvals show ID` | One request in full | `nobby-approve show` |
+| `nobby approvals approve ID` | Approves it | `nobby-approve yes` |
+| `nobby approvals deny ID [REASON]` | Denies it | `nobby-approve no` |
+| `nobby approvals on AGENT` | Makes the agent able to ask: its folders, and the two grants in its unit | `nobby-approve setup AGENT`, and two lines added by hand |
+| `nobby approvals off AGENT` | Removes the two grants | none |
+
+### Shared services and notifications
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby services list` | The declared shared services, whether each runs, and for whom | `nobby-service list` |
+| `nobby services add NAME` | Makes a service's user, socket folder and drop-in | `nobby-service setup NAME` |
+| `nobby notify test [PRIORITY]` | Sends a labeled test to every channel | `notify.sh --test` |
+
+### The whole machine
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby check` | Looks for what is set up wrong, in every part | `nobby-approve check`, `nobby-service check`, `notify.sh --check` |
+| `nobby help [GROUP]` | Every command, or one group's | none |
+
+## For an agent's own code: `nobby-agent`
+
+What an agent's code calls from inside its sandbox.
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby-agent step NAME [KEY=VALUE...] -- COMMAND` | Runs a command and records it | `nobby-telemetry step` |
+| `nobby-agent note NAME [KEY=VALUE...]` | Records one moment | `nobby-telemetry note` |
+| `nobby-agent notify TITLE [MESSAGE] [PRIORITY]` | Sends the owner a notification | `notify.sh` |
+| `nobby-agent ask [SERVICE] TEXT` | Asks a model | `nobby-model ask` |
+
+Issue #21 adds to it: asking for an approval, and calling a shared service.
+
+## What does not change
+
+The package's name, the library `nobby_harness`, the `NOBBY_*` variables, the paths under
+`/etc/nobby-agents` and `/var/lib/nobby-agents`, the names of units (`agent-AGENT.service`,
+`nobby-key-proxy.service`, `nobby-host-proxy.service`), and the helpers in
+`/usr/libexec/nobby-agents-harness` that units call. An agent adopted before 0.8.2 keeps
+running.
+
+## Where later work goes
+
+| Later | Command |
+|---|---|
+| The agent store | `nobby store search`, `nobby store install AGENT` |
+| A collector for telemetry (#23) | `nobby telemetry setup` |
+| Approvals for an adopted agent (#34) | `nobby approvals ask AGENT TOOL...` |
+| Another kind of agent | nothing new: `--kind` at `adopt` |
+| Output for scripts | `--json` on every `list` and `show` |
+| Completion in the shell | a completion file the package installs |
+
+## Order of work
+
+1. `nobby` itself: `help`, `--version`, and every existing command moved under it with what it
+   does unchanged. The old commands go. Every test passes.
+2. The renamed options, and the kind kept with the agent.
+3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`.
+4. The guides, the man pages, the README.
+
+Each step stops for review, and each is shown in the trial machine before the next.
