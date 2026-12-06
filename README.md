@@ -24,6 +24,9 @@ sudo apt update
 sudo apt install nobby-agents-harness
 ```
 
+`add-apt-repository` asks for Enter before it adds the PPA. The dated test run is in
+[docs/trials/install.md](docs/trials/install.md).
+
 ## Run an agent you already have
 
 Use `sudo nobby-agent adopt NAME -- COMMAND` for an agent that runs and finishes.
