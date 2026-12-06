@@ -14,9 +14,9 @@ It decides nothing about how a gap is closed. Each gap gets its own note.
 
 ## The parties
 
-- **The administrator.** Whoever is root on the machine. The administrator controls unit files,
-  installed software, settings and rules. The other notes call this person the owner.
-- **An approver.** A person the administrator adds to the group that may answer approval
+- **The owner.** Whoever is root on the machine. The owner controls unit files, installed
+  software, settings and rules.
+- **An approver.** A person the owner adds to the group that may answer approval
   requests. An approver can answer a request from any agent and can change nothing else.
 - **The harness.** The packaged code, and what its install script and its setup commands make as
   root.
@@ -58,7 +58,7 @@ A property marked enforced holds only if these can be trusted:
 - bubblewrap, wherever the sandbox is what holds a property.
 - The owner's unit files and settings. A grant written there is given.
 - Each shared service's code, with that service's secret and with everything agents send it.
-- The key proxy, with the keys it holds, and the way out, with each agent's list of hosts.
+- The key proxy, with the keys it holds, and the egress proxy, with each agent's list of hosts.
 - The login of every person who may answer an approval.
 - The surface an approval is answered from: the outside chat service, the application
   registered there, and each approver's account on it. Whoever controls one of those can answer.
@@ -84,7 +84,7 @@ A property marked enforced holds only if these can be trusted:
 | An agent reaches only the files it was granted | Enforced inside the sandbox | The sandbox's file view | Nothing inside the sandbox: the state and configuration roots are hidden whether or not the unit names them (`measured-baseline.md`). The approvals root is not hidden; that is in the row on another agent's state. |
 | An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's process view | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
 | An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. A limited network does not change this: a limited agent still reaches 127.0.0.1. |
-| An agent reaches only the outside hosts it was granted | Enforced for an agent whose network is limited. Open for one whose network is not. | The unit's address rules, which systemd enforces, and the way out (`private-network.md`) | An agent is limited only when its owner limits it: `nobby-agent adopt` does unless told otherwise, `nobby-agent new` does not. A limited agent can send what it holds to a host on its own list. A command run with `nobby-agent in` is not limited. An agent whose name service is open can send data out in the names it looks up. |
+| An agent reaches only the outside hosts it was granted | Enforced for an agent whose network is limited. Open for one whose network is not. | The unit's address rules, which systemd enforces, and the egress proxy (`private-network.md`) | An agent is limited only when its owner limits it: `nobby-agent adopt` does unless told otherwise, `nobby-agent new` does not. A limited agent can send what it holds to a host on its own list. A command run with `nobby-agent in` is not limited. An agent whose name service is open can send data out in the names it looks up. |
 | An agent cannot read another agent's state or secrets | Enforced by the sandbox only | The sandbox's file view | All agents run as one user, so the kernel's file permissions separate nothing. Anything running outside the sandbox as that user, and anything it can be asked to do over a local port, is not separated at all. Approval requests are not separated even inside the sandbox: every agent's requests folder belongs to the shared user and the sandbox does not hide the approvals root, so any agent can read another agent's pending requests, the text of outgoing mail included. The shared model sign-in is writable by every agent that calls the model, so one agent can change the credential the others use; that does not enlarge what the credential permits. |
 | An agent cannot widen its own authority | Enforced, with one exception | Unit files and the private items store belong to root; units set no-new-privileges | Code that another unit runs, where a unit makes it writable to an agent: that agent gains the other unit's grants. The probe reports writable code; the sandbox does not refuse it. |
 | An agent cannot change its own code | Enforced where the code is under the read-only system view. Open where a unit makes it writable. | The sandbox's read-only view | Writable code gives the agent no new access. It changes what the agent attempts, and it lets one steering outlast the run. |

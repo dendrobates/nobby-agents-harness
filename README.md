@@ -137,7 +137,7 @@ discussion, an integration report, a bug or a proposal.
 - `nobby_harness/` the Python library agents import
 - `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`, `approval-service`,
   `run-service`, `key-proxy`, `host-proxy`
-- `units/` the harness's own units: the approval service, the key proxy, the way out, and one
+- `units/` the harness's own units: the approval service, the key proxy, the egress proxy, and one
   template for every shared service
 - `bin/` commands for a person: `nobby-agent`, `nobby-run-agent`, `nobby-approve`, `nobby-service`, `nobby-model`,
   `nobby-keys`, `nobby-hosts`;
