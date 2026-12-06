@@ -34,7 +34,7 @@ another). Nothing an earlier build left there is deleted; it is moved into `prev
 The packages install nothing that runs on its own: the approval service, the key proxy and the
 egress proxy are installed and never enabled or started by the package.
 
-The package installs `README.md`, `NOTICE` and the `docs/` folder under
+The package installs `README.md`, `NOTICE`, the `docs/` folder and the `examples/` folder under
 `/usr/share/doc/nobby-agents-harness/`, as Debian Policy says for additional documentation. No
 program reads anything there, so it may be deleted.
 

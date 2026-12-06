@@ -36,8 +36,9 @@ nobby-agents-harness (0.8.1.1-0ppa1) UNRELEASED; urgency=medium
     decisions behind a feature are in docs/design, and the dated test runs in
     docs/trials. nobby-host-proxy.service is called the egress proxy in them.
   * The package installs the documentation, in
-    /usr/share/doc/nobby-agents-harness/docs. Before, it installed README.md
-    and NOTICE only. No program reads anything there.
+    /usr/share/doc/nobby-agents-harness/docs, and the examples, in
+    /usr/share/doc/nobby-agents-harness/examples. Before, it installed
+    README.md and NOTICE only. No program reads anything there.
 
  -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 14:50:33 -0500
 
