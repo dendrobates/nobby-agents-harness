@@ -124,19 +124,18 @@ Still open inside the sandbox:
 
 ## The next release
 
-0.8.1.1. It holds what was fixed since 0.8.1 and the rewritten documentation, which the package
-now installs. The changelog lists the fixes. The maintainer chose it on 2026-12-06.
-
-After it, 0.8.2. The maintainer chose its feature: a plugin that gives an adopted Hermes Agent
-telemetry, approvals and alerts through Hermes's own plugin interface (issue #12). Its design
-note is not yet in the repository. This list is not exhaustive.
+0.8.2. The maintainer chose its feature: a plugin that gives an adopted Hermes Agent telemetry,
+approvals and alerts through Hermes's own plugin interface (issue #12). Its design note is not
+yet in the repository. This list is not exhaustive.
 
 ## Released
 
+- 0.8.1.1: what was fixed since 0.8.1, the documentation rewritten as guides, and a package
+  that installs the documentation and the examples.
 - 0.8.1: an agent that manages itself (`long-running-agents.md`); the key proxy, which holds a
   model service's key so that an agent holds none (`key-proxy.md`); and a limited network for
   each agent (`private-network.md`).
-- 0.8.0: `nobby-agent adopt` for an agent that stays up, such as a gateway that listens
+- 0.8.0: `nobby-agent adopt` for a long-running agent, such as a gateway that listens
   (`long-running-agents.md`). It was shown with a stand-in, and since with OpenClaw and Hermes
   Agent.
 - 0.7.0: `nobby-agent adopt` for an agent that already exists (`existing-agent.md`).

@@ -112,7 +112,7 @@ application, and approval enforcement by services that hold the capability is pl
 
 ## Status
 
-Early, and in use. It runs its author's own agents. Release 0.8.1 is packaged for Ubuntu.
+Early, and in use. It runs its author's own agents. Release 0.8.1.1 is packaged for Ubuntu.
 An agent runs from a plain systemd unit, written by `nobby-agent` or by hand.
 
 Independent key and egress proxy logs are implemented. Approvals are cooperative today, and
@@ -145,13 +145,12 @@ discussion, an integration report, a bug or a proposal.
 - `starters/` the agents `nobby-agent new` begins from, one file each
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
   and digest pair; an example shared service; and example model services in `examples/models/`
-- `docs/` design notes; `docs/direction.md` is what the project is for and what is decided; `docs/oversight.md` is a proposal, not built; `docs/approvals.md` and
-  `docs/approval-service.md` are decided, built and released; `docs/notifications.md` is the design of the alerts;
-  `docs/confinement-baseline.md` is decided, built and released in 0.3.0; `docs/services.md` is
-  decided, and its first three steps are built and released in 0.4.0; `docs/threat-model.md` is decided, and says what is enforced, what
-  holds only by an agent's good behaviour and what is open; `docs/measured-baseline.md` is
-  decided and built; `docs/model-access.md`, `docs/new-agent.md`, `docs/existing-agent.md` and `docs/long-running-agents.md` are decided, built and released;
-  `docs/key-proxy.md` and `docs/private-network.md` are decided, built and released in 0.8.1
+- `docs/` guides: what to type and what happens. `docs/direction.md` is what the project is for
+  and what is decided. `docs/threat-model.md` says what is enforced, what holds only by an
+  agent's good behaviour and what is open
+- `docs/design/` the decisions behind a feature, and `docs/trials/` the dated test runs. The
+  notes on approvals, notifications, shared services and confinement are design notes that
+  are not yet split this way; `docs/oversight.md` is a proposal, not built
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`
