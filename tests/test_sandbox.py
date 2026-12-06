@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of libexec/sandbox: what an agent can reach under /run, which processes and
-namespaces it has (docs/confinement-baseline.md), and which roots are hidden whether or not a
-unit names them (docs/measured-baseline.md).
+namespaces it has (docs/design/confinement-baseline.md), and which roots are hidden whether or not a
+unit names them (docs/design/measured-baseline.md).
 
 These run the real sandbox, with bwrap, on this machine, and look from inside with
 libexec/sandbox-probe. Where bwrap cannot run, every test is skipped and nothing is proven. A
@@ -379,7 +379,7 @@ class RootsInside(Base):
         self.assertEqual(self.below(state, '--ro', os.path.join(state, 'mine')), [os.path.join(state, 'mine'), os.path.join(state, 'mine', 'token')])
 
 class LocalListeners(Base):
-    """docs/measured-baseline.md: what the probe reports about the network from inside."""
+    """docs/design/measured-baseline.md: what the probe reports about the network from inside."""
     def test_a_listener_outside_the_sandbox_is_reachable_from_inside_and_the_probe_says_so(self):
         s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(4); self.addCleanup(s.close); port = s.getsockname()[1]
         a = socket.socket(socket.AF_UNIX); a.bind('\0nobby-sandbox-test-' + str(os.getpid())); a.listen(1); self.addCleanup(a.close)

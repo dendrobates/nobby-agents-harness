@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """The command line of nobby-service: a person sees which shared services are declared, sets one
 up, and looks for what is wrong. What a service is, is in service.py; this file reads arguments
-and prints. Design: docs/services.md.
+and prints. Design: docs/design/services.md.
 
     nobby-service list                  the declared services, whether each runs, and for whom
     nobby-service setup NAME            make the service's user, socket folder and drop-in (root)

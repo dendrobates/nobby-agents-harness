@@ -1,4 +1,4 @@
-# The folder each shared service's socket folder is made under (docs/services.md). /run is empty
+# The folder each shared service's socket folder is made under (docs/design/services.md). /run is empty
 # after a boot, so systemd-tmpfiles makes it again each time. A service's own folder is a line
 # of its own, written by nobby-service setup, because its user is only known then.
 d /run/nobby-agents-harness 0755 root root -

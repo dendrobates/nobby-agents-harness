@@ -19,7 +19,7 @@ What every example has in common:
 - **The sandbox starts closed.** Inside it `/run`, `/home`, `/srv` and the harness's state and
   configuration roots are empty, and the agent sees only its own processes. The unit adds back
   what its agent needs, by path. The network is not limited: an agent reaches every localhost
-  port. `docs/confinement-baseline.md` says what the sandbox does and does not prevent.
+  port. `docs/design/confinement-baseline.md` says what the sandbox does and does not prevent.
 - **Code, state and configuration are separate.** Code is read-only at run time. State is under
   `/var/lib/nobby-agents/<agent>`. What the owner edits is under `/etc/nobby-agents/<agent>`.
   Agents find all three through `nobby_harness.paths`, never by a fixed path.

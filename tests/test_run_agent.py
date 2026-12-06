@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of bin/nobby-run-agent: which settings and sandbox options it takes from a unit and its
-drop-ins (docs/measured-baseline.md, change 1).
+drop-ins (docs/design/measured-baseline.md, change 1).
 
 systemctl and systemd-run are stand-ins here, first on the path. The stand-in for systemctl
 prints a text the test wrote, in the form `systemctl cat` prints a unit and its drop-ins. The

@@ -19,7 +19,7 @@ checkout, set the variables.
 A path under a root is the same wherever the root is: state('mail/state') is
 /var/lib/nobby-agents/mail/state unless NOBBY_AGENTS_STATE says otherwise.
 
-Shared services (docs/services.md) have four roots, and everything a service has is found under
+Shared services (docs/design/services.md) have four roots, and everything a service has is found under
 them by the service's name, so a new service adds no line here:
 
   NOBBY_HARNESS_SERVICES        /usr/share/nobby-agents-harness/services        declarations a package ships

@@ -5,7 +5,7 @@
 #
 # Starts the shared service declared as NAME: reads its declaration, refuses one that does not
 # read, and runs the program it names with NOBBY_SERVICE=NAME. Started by
-# nobby-service@NAME.service, as the service's own user. Design: docs/services.md.
+# nobby-service@NAME.service, as the service's own user. Design: docs/design/services.md.
 #
 # Exit status 2 means the declaration is wrong or the program cannot be run: starting again would
 # not help, and the unit does not try.

@@ -148,9 +148,8 @@ discussion, an integration report, a bug or a proposal.
 - `docs/` guides: what to type and what happens. `docs/direction.md` is what the project is for
   and what is decided. `docs/threat-model.md` says what is enforced, what holds only by an
   agent's good behaviour and what is open
-- `docs/design/` the decisions behind a feature, and `docs/trials/` the dated test runs. The
-  notes on approvals, notifications, shared services and confinement are design notes that
-  are not yet split this way; `docs/oversight.md` is a proposal, not built
+- `docs/design/` the decisions behind each feature, and `docs/trials/` the dated test runs.
+  `docs/design/oversight.md` is a proposal, not built
 - `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
   Ubuntu. It is not part of the source tarball; see `packaging/README.md`

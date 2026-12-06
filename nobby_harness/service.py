@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""Shared services that run outside the sandbox, and how an agent calls one. Design: docs/services.md.
+"""Shared services that run outside the sandbox, and how an agent calls one. Design: docs/design/services.md.
 
 An agent:
 

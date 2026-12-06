@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of libexec/sandbox-probe: the lines docs/confinement-baseline.md and
-docs/measured-baseline.md add.
+"""Tests of libexec/sandbox-probe: the lines docs/design/confinement-baseline.md and
+docs/design/measured-baseline.md add.
 
 The probe is run as it is, outside any sandbox, against folders made for the test. So these
 prove what the probe prints. They prove nothing about the sandbox. The listeners the probe
@@ -329,7 +329,7 @@ class Substituted(Net):
         self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable']); self.assertEqual(self.lines('abstract'), ['abstract none'])
 
 class Roots(Base):
-    """docs/measured-baseline.md: the probe walks the roots the sandbox hides."""
+    """docs/design/measured-baseline.md: the probe walks the roots the sandbox hides."""
     def paths(self, **more):
         return [l.split(' ', 2)[2] for l in self.probe(**more) if l[:2] in ('d ', 'f ', 'l ', 's ')]
 

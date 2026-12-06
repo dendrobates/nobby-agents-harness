@@ -81,7 +81,7 @@ A property marked enforced holds only if these can be trusted:
 
 | Property | State | Held by | What is missing |
 |---|---|---|---|
-| An agent reaches only the files it was granted | Enforced inside the sandbox | The sandbox's file view | Nothing inside the sandbox: the state and configuration roots are hidden whether or not the unit names them (`measured-baseline.md`). The approvals root is not hidden; that is in the row on another agent's state. |
+| An agent reaches only the files it was granted | Enforced inside the sandbox | The sandbox's file view | Nothing inside the sandbox: the state and configuration roots are hidden whether or not the unit names them (`design/measured-baseline.md`). The approvals root is not hidden; that is in the row on another agent's state. |
 | An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's process view | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
 | An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. A limited network does not change this: a limited agent still reaches 127.0.0.1. |
 | An agent reaches only the outside hosts it was granted | Enforced for an agent whose network is limited. Open for one whose network is not. | The unit's address rules, which systemd enforces, and the egress proxy (`private-network.md`) | An agent is limited only when its owner limits it: `nobby-agent adopt` does unless told otherwise, `nobby-agent new` does not. A limited agent can send what it holds to a host on its own list. A command run with `nobby-agent in` is not limited. An agent whose name service is open can send data out in the names it looks up. |
@@ -109,7 +109,7 @@ Three things need care in reading:
 
 ## With the shared-service contract
 
-Under the shared-service contract on `main` (`services.md`) a service runs as its own user and
+Under the shared-service contract on `main` (`design/services.md`) a service runs as its own user and
 holds its own private item. That changes one row when a service that acts is built on it and
 checks the approval itself: the agent no longer holds the credential, so acting without the
 control stops being possible for that one capability. The contract as it stands does not do the
@@ -135,7 +135,7 @@ service with `--model` still holds the key.
 ## Not verified
 
 - Everything in the table is from reading the code and the units. Nothing has been run beyond
-  what `confinement-baseline.md`, `trials/approvals.md` and `trials/private-network.md` record as
+  what `design/confinement-baseline.md`, `trials/approvals.md` and `trials/private-network.md` record as
   proven.
 - That a local service outside the sandbox can be used to read files across agents. It follows
   from the layout and has not been tried.

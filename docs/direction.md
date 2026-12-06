@@ -52,12 +52,12 @@ confirmed by the maintainer).
   written so that such a declaration can later be compiled into them. See `design/approvals.md`.
 - The confinement baseline is on for every agent: an empty `/run` and the agent's own PID, IPC,
   UTS and cgroup namespaces. An agent that needs something back says so in its unit. See
-  `confinement-baseline.md`.
+  `design/confinement-baseline.md`.
 - A shared service that runs outside the sandbox is a declaration and a program in a directory
   the harness owns. Agents call it over a socket under `/run` that their unit adds back, one
-  socket per agent. See `services.md`.
+  socket per agent. See `design/services.md`.
 - The sandbox hides the state and configuration roots whether or not a unit names them. A unit
-  adds back what its agent needs. See `measured-baseline.md`.
+  adds back what its agent needs. See `design/measured-baseline.md`.
 
 ## Design rules (direction accepted; not each rule signed off)
 
@@ -96,7 +96,7 @@ Stated plainly so nobody relies on more than is there. `threat-model.md` is the 
 for each property an owner would expect, whether it is enforced, held only by an agent's good
 behaviour, or open.
 
-Since the confinement baseline (`confinement-baseline.md`) the sandbox gives an agent an empty
+Since the confinement baseline (`design/confinement-baseline.md`) the sandbox gives an agent an empty
 `/run` and its own PID, IPC, UTS and cgroup namespaces. The sockets under `/run`, the system
 D-Bus socket among them, and the host's processes are out of its reach unless its unit adds them
 back. That is tested with bwrap on Ubuntu 24.04 in a container, and with real agents on one
@@ -107,7 +107,7 @@ Still open inside the sandbox:
 - An agent's network is open unless its owner limits it (`private-network.md`, in 0.8.1).
   `nobby-agent adopt` limits an agent unless told otherwise; `nobby-agent new` does not ask.
 - Every port on 127.0.0.1 and every abstract socket is open to every agent, limited or not.
-  The probe lists what each agent reaches (`measured-baseline.md`).
+  The probe lists what each agent reaches (`design/measured-baseline.md`).
 - There is no seccomp filter.
 - Every agent that calls Claude can read and change the service user's sign-in.
 - An agent that needs the user's systemd manager cannot have its own PID namespace, so

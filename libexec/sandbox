@@ -9,7 +9,7 @@
 # empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
 # harness state and configuration roots. The roots are the packaged ones, /var/lib/nobby-agents
 # and /etc/nobby-agents, whether or not the unit names them, and any other folder that
-# $NOBBY_AGENTS_STATE or $NOBBY_AGENTS_ETC names (docs/measured-baseline.md). Only the listed
+# $NOBBY_AGENTS_STATE or $NOBBY_AGENTS_ETC names (docs/design/measured-baseline.md). Only the listed
 # paths are added back:
 #   --ro PATH    visible, read-only
 #   --ro-try PATH  the same when PATH exists, and nothing when it does not. For a shared service's
@@ -54,7 +54,7 @@
 #
 # So one agent never sees another agent's state, tokens or configuration unless its unit says
 # so, and it reaches no socket under /run (the system D-Bus, journald, other daemons) unless its
-# unit adds that path back. What this does not prevent is in docs/confinement-baseline.md.
+# unit adds that path back. What this does not prevent is in docs/design/confinement-baseline.md.
 #
 # Why bwrap: it needs no privilege, so the same file view applies in a system unit, a user unit
 # and a manual run. It does need unprivileged user namespaces; Ubuntu allows them to bwrap

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# One unit for every shared service (docs/services.md): nobby-service@NAME.service runs the
+# One unit for every shared service (docs/design/services.md): nobby-service@NAME.service runs the
 # service declared as NAME. Installed, never enabled or started by the package: the owner sets a
 # service up (nobby-service setup NAME) and enables it.
 [Unit]

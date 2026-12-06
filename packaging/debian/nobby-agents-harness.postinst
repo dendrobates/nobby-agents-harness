@@ -43,7 +43,7 @@ if [ "$1" = "configure" ]; then
     fi
     adduser --quiet nobby-approvals nobby-approvers
     [ -d /var/lib/nobby-agents-harness/approval-service ] || install -d -o nobby-approvals -g nobby-approvers -m 0750 /var/lib/nobby-agents-harness/approval-service
-    # Shared services (docs/services.md). An agent connects to a service's socket as a member of
+    # Shared services (docs/design/services.md). An agent connects to a service's socket as a member of
     # this group, and the group grants nothing else. Its only member is the agents' user. A
     # service's own user is never added, so a service cannot connect to another service's sockets.
     # Each service keeps its state in a folder of its own under the root made here; systemd makes

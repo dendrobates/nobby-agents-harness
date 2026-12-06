@@ -1,6 +1,6 @@
 # Writing a shared service
 
-For someone adding a service of their own. The design and its reasons are in `services.md`. A
+For someone adding a service of their own. The design and its reasons are in `design/services.md`. A
 complete example to copy is `examples/echo-service/`.
 
 A shared service does something for agents that an agent should not hold the means to do

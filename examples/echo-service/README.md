@@ -9,7 +9,7 @@ useful. It is here to be read and copied, and to show every part of the contract
 | `serve` | The whole service, about twenty lines |
 | `call.py`, `agent-echo-caller.service` | An agent that calls it once and prints what it answers |
 
-`docs/writing-a-service.md` explains each part. `docs/services.md` is the design.
+`docs/writing-a-service.md` explains each part. `docs/design/services.md` is the design.
 
 ## What it shows
 

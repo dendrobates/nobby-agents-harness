@@ -24,7 +24,7 @@ else
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
   rt=$XDG_RUNTIME_DIR
 fi
-# The unit file and then every drop-in, as systemd reads them (docs/measured-baseline.md).
+# The unit file and then every drop-in, as systemd reads them (docs/design/measured-baseline.md).
 text=$(systemctl "${scope[@]}" cat --no-pager "$name" 2>/dev/null) || text=
 if [ -z "$text" ]; then echo "nobby-run-agent: no unit $name" >&2; exit 2; fi
 kept=(); sandbox=(); mine=(); in=0

@@ -9,12 +9,12 @@
 # skipping .venv, .git and caches), and under /run (depth 2):
 # type, r/w access, path.
 # Then the user, the security label, the private items granted, and whether the system is
-# writable. Then what docs/confinement-baseline.md asks for:
+# writable. Then what docs/design/confinement-baseline.md asks for:
 #   system-bus reachable | not reachable   the system D-Bus socket is there and writable, or not
 #   processes N pid1 NAME                   how many processes are visible, and the first one's name
 #   signin PATH r|rw home|not-home          each Claude sign-in that can be read; "signin none"
 #   code read-only|CODE WRITABLE|absent PATH   the agent code root and the harness library
-# Then what docs/measured-baseline.md asks for:
+# Then what docs/design/measured-baseline.md asks for:
 #   listen ADDRESS PORT reachable|refused|no-answer [ERROR]
 #                                           each TCP listener the kernel lists for this network
 #                                           namespace, and what a connection to it came to. One on

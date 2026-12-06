@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # address-filter: does systemd's IPAddressDeny= and IPAddressAllow= apply to traffic that never
-# leaves the machine? Later stages rest on it (docs/measured-baseline.md, change 4).
+# leaves the machine? Later stages rest on it (docs/design/measured-baseline.md, change 4).
 #
 #   sudo packaging/debian/tests/address-filter
 #

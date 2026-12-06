@@ -4,7 +4,7 @@
 # nobby-service list | setup NAME | check
 #
 # A person sees which shared services are declared, sets one up, and looks for what is wrong.
-# A shared service runs outside the sandbox and agents call it; the design is docs/services.md.
+# A shared service runs outside the sandbox and agents call it; the design is docs/design/services.md.
 #
 # setup needs root: it makes the service's own user and writes a drop-in for its unit. It starts
 # and enables nothing.

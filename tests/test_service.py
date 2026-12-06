@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of nobby_harness/service.py and libexec/run-service: declarations, the owner's file,
-calls between an agent and a service, and starting a service's program (docs/services.md).
+calls between an agent and a service, and starting a service's program (docs/design/services.md).
 
 A service here is serve() running in a thread of this process, on sockets in a temporary folder.
 So these prove the library and the launcher. They prove nothing about a service's unit or the

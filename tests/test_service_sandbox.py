@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of a shared service called from inside the sandbox: which agent the service takes a
-caller for (docs/services.md, "Who is asking").
+caller for (docs/design/services.md, "Who is asking").
 
 A service here is serve() in a thread of this process, on sockets in a temporary folder. The
 caller is a program run through the real libexec/sandbox, with bwrap, on this machine. So these
