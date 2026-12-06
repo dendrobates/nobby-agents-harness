@@ -66,6 +66,12 @@ The starter runs once in its sandbox. Use `sudo nobby-agent run NAME` to run it 
 Use `sudo nobby-model setup` to configure a shared model. See the
 [new agent guide](docs/new-agent.md).
 
+## Documentation
+
+All guides are in [docs/](docs/README.md): running agents, network limits, the key proxy,
+approvals, model access, telemetry and notifications. Installed, they are under
+`/usr/share/doc/nobby-agents-harness/docs/`.
+
 ## What Nobby provides
 
 | Capability | Mechanism |

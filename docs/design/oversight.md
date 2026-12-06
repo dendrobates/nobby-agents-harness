@@ -7,7 +7,6 @@ Since this was written: the per-agent manifest and the model broker were taken o
 project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
 (`key-proxy.md`) now keeps a model key away from an agent.
 
-
 ## The problem
 
 An agent's behavior is not fixed by its code or its prompt. The same agent on the same input can

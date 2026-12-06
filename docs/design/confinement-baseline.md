@@ -16,7 +16,6 @@ project's direction on 2026-11-24. Where the text names them, read "not planned"
 (`key-proxy.md`) now keeps a model key away from an agent. "The roadmap" it cites no longer
 exists: `direction.md` lists what is built and what is next.
 
-
 ## What it is for
 
 Before this step `direction.md` listed what an agent could reach inside the sandbox:

@@ -21,7 +21,6 @@ It has four changes and one document:
 Since this was written: the project stopped numbering its work in stages. "Stage 0" is the name
 this work had; nothing later is called a stage.
 
-
 ## What is true before it
 
 Read from `main` after the shared-service contract was merged.

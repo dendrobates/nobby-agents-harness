@@ -8,7 +8,6 @@ Since this was written: the per-agent manifest and the model broker were taken o
 project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
 (`key-proxy.md`) now keeps a model key away from an agent.
 
-
 ## The problem
 
 An agent that may only prepare work is safe and limited. An agent that may act on its own is
