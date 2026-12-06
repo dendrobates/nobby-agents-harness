@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.1.1-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.1.1-0ppa1) resolute; urgency=medium
 
   * nobby-agent remove takes away the tokens of the key proxy that the agent
     was given, with or without --purge, once the agent is stopped and before
@@ -40,7 +40,7 @@ nobby-agents-harness (0.8.1.1-0ppa1) UNRELEASED; urgency=medium
     /usr/share/doc/nobby-agents-harness/examples. Before, it installed
     README.md and NOTICE only. No program reads anything there.
 
- -- Rick Clark <dendrocloud@gmail.com>  Thu, 03 Dec 2026 14:50:33 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 00:26:43 -0500
 
 nobby-agents-harness (0.8.1-0ppa1) resolute; urgency=medium
 
