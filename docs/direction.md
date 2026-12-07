@@ -212,9 +212,44 @@ To build:
 
 ### 2. Knowing what an agent has done
 
-One run of an agent is one trace, and the same id finds the run's journal. Released in 0.5.1.
-Shown on one machine, run from a checkout as a user unit. Not shown: a system unit, a run
-through the sandbox, Ubuntu 24.04.
+There are two sources, and they are kept apart: what the agent's own process sends, and what
+the harness's processes record outside the sandbox.
+
+Sent by the agent's own process. Released:
+
+- One run of a unit is one trace. The trace id is the id systemd gives the run, and
+  `journalctl _SYSTEMD_INVOCATION_ID=ID` finds the run's log (0.5.1).
+- Spans with the OpenTelemetry GenAI attribute names: model calls made through the library,
+  and steps and notes from `otel.step`, `otel.note`, `nobby-agent step` and `note` (0.5.1).
+- For an adopted Hermes Agent, a plugin sends a span for each turn, model call and tool call.
+  One conversation is one trace (0.8.2).
+
+Recorded outside the sandbox. Released:
+
+- The key proxy writes one journald entry for each model API request, and the egress proxy
+  one for each connection (0.8.1). They are not spans and are in no trace.
+
+Built, in 0.8.3 (#23):
+
+- The telemetry proxy listens on `127.0.0.1:4318` and keeps each span as one journald entry.
+  Before it, a span was dropped unless the owner ran a collector.
+- `nobby telemetry list` and `show AGENT` read those entries. `nobby telemetry export BACKEND`
+  sends each request on to an OTLP backend, with the backend's key held outside every agent.
+
+Not built:
+
+- A span for each run, sent by a program systemd starts after the run and marked as the
+  harness's own (#27, `design/run-span.md`). For 0.8.3.
+- The agent's name on every span (#28). For 0.8.3.
+- Spans from the key proxy and the egress proxy, in the agent's trace (#13). After 0.8.3, and
+  after #46 is decided.
+
+Open: an agent can send a span under another agent's name. The telemetry proxy does not check
+the name (`threat-model.md`).
+
+Shown in one virtual machine, Ubuntu 26.04.1: a Python agent started by systemd, and Hermes
+Agent with the plugin, each kept by the telemetry proxy (`trials/telemetry-proxy.md`). Honeycomb
+accepted both agents' spans unchanged (`trials/honeycomb.md`). Not shown: Ubuntu 24.04.
 
 ### 3. An easy way to write a new agent
 
