@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# The telemetry proxy: what listens where every agent sends its spans, 127.0.0.1:4318, and keeps
+# each span as one entry in the journal (nobby_harness/telemetry_proxy.py). It runs as its own
+# user, holds no key and no private item, and writes no file. The package enables and starts it,
+# so that telemetry is kept with nothing to set up. When the port is already in use, by a
+# collector the owner runs, it ends with status 3 and is not started again.
+# Turn it off:  sudo systemctl disable --now nobby-telemetry-proxy.service
+[Unit]
+Description=The telemetry proxy: keeps each span an agent sends in the journal
+Documentation=man:nobby-telemetry(1)
+After=systemd-journald.socket
+
+[Service]
+Type=simple
+User=nobby-telemetry
+Group=nobby-telemetry
+ExecStart=/usr/libexec/nobby-agents-harness/telemetry-proxy
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=3
+ProtectSystem=strict
+ProtectHome=yes
+# Nowhere it may write: ProtectSystem=strict leaves /run, the temporary folders and the shared
+# memory folders writable, so each is made read-only or an empty read-only folder here. The
+# journal's socket under /run still takes entries: a read-only folder does not close a socket.
+ReadOnlyPaths=/run
+TemporaryFileSystem=/tmp:ro /var/tmp:ro /dev/shm:ro /dev/mqueue:ro
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+# It sends nothing on, so it reaches no address but this machine's own.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

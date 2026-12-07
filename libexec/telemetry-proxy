@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# telemetry-proxy: what nobby-telemetry-proxy.service starts (nobby_harness/telemetry_proxy.py).
+exec /usr/bin/python3 -P -c 'import sys
+from nobby_harness import telemetry_proxy
+sys.exit(telemetry_proxy.run())'

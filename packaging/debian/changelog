@@ -1,3 +1,20 @@
+nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
+
+  * Telemetry is kept with nothing to set up. The package starts a telemetry
+    proxy, nobby-telemetry-proxy.service, which listens where every agent
+    sends its spans, 127.0.0.1:4318, and keeps each span as one entry in the
+    journal: its ids, name, times and status, every attribute as a field of
+    its own, and the span as it was sent. Before, nothing listened there
+    unless the owner ran a collector, and every span was dropped. It runs as
+    a user of its own, nobby-telemetry, holds no key, writes no file and
+    sends nothing on. When the port is already in use it does not start, and
+    the program that has the port goes on receiving. Protobuf, logs and
+    metrics are answered and counted, and not kept. This is the first
+    service the package enables and starts by itself. Turn it off with
+    systemctl disable --now nobby-telemetry-proxy.service. (#23, step 1)
+
+ -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
+
 nobby-agents-harness (0.8.2-0ppa1) resolute; urgency=medium
 
   * Telemetry: the model a service says answered (gen_ai.response.model) is
