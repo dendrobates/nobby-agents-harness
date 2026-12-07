@@ -65,8 +65,9 @@ whether the network is limited, the restart count, peak memory.
 ## What it does not prevent
 
 - **An agent sending a span with the run's span id first.** The id can be worked out, and
-  every local port is open to every agent. Both spans are kept, and nothing on them says which
-  one the harness sent. Spans from the two proxies (#13) have the same limit.
+  every local port is open to every agent. Both spans are kept, and as designed above nothing
+  on them says which one the harness sent. Decision 5 is about that. Spans from the two
+  proxies (#13) have the same limit.
 - **A run that leaves no span.** When the telemetry proxy is not running the send fails and
   nothing is kept. The run's own log in the journal is unaffected.
 
@@ -95,6 +96,10 @@ whether the network is limited, the restart count, peak memory.
 | 2 | What the span carries beyond the result (#43) | Decide with #43, before step 2 | One list, documented once | The result alone in 0.8.3 |
 | 3 | A unit named `agent-*` that the harness did not write | Send for it too | It is an agent's unit by its name, and #28 gives it a name | Send only when `NOBBY_AGENT` is set |
 | 4 | A run with `NOBBY_OTEL=off` in its unit | No span | The owner turned telemetry off for that agent | Send it anyway |
+| 5 | How a reader tells a span the harness wrote from one an agent sent | The program runs with systemd's own privilege, not as the agent's user, and hands its span to the telemetry proxy by a path no agent can reach. The entry it keeps is marked as the harness's | A record that an agent could have written proves nothing about the agent. A check of what an agent did against what its owner declared needs a record the agent did not write. The same path serves the key proxy and the egress proxy (#13) | Leave it as a stated limit: the program runs as the agent's user and posts to the port every agent can reach |
+
+Decision 5 has to be made before step 1 is built: it changes which user the program runs as
+and how the span reaches the telemetry proxy.
 
 ## Build order
 
@@ -116,6 +121,8 @@ time. `systemctl show` gave it the start time, the restart count, peak memory an
 Not shown:
 
 - A memory stop and a timeout.
+- A program started by the drop-in with systemd's own privilege, and a path to the telemetry
+  proxy that an agent in the sandbox cannot reach.
 - A send to port 4318 from `ExecStopPost`, for an agent with a limited network.
 - The start time to better than a second.
 - A long-running agent, and a restart.
