@@ -1,6 +1,6 @@
 # A span for the run, for an agent in any language
 
-Status: a proposal for issue #27, written 2026-12-07. Two decisions are made (see "Decided");
+Status: a proposal for issue #27, written 2026-12-07. Three decisions are made (see "Decided");
 the rest are open. Nothing is built. It is a feature of 0.8.3.
 
 ## The problem
@@ -63,7 +63,8 @@ The same socket is for the key proxy and the egress proxy, when they send spans 
 ## The agent's name
 
 The program takes the name from the unit: `agent-NAME.service` gives `NAME`. `NOBBY_AGENT`
-wins when the unit sets it. So the run's span always has a name (part of #28).
+wins when the unit sets it. So the run's span always has a name (part of #28). That holds for
+a unit the harness did not write too (decision 3).
 
 ## A long-running agent
 
@@ -116,14 +117,18 @@ whether the network is limited, the restart count, peak memory.
    did, and a check of what an agent did against what its owner declared needs that evidence.
    The other choices were a mark on the machine only, and a stated limit. The cost: the
    telemetry proxy now refuses something on the port, where before it took every request.
+3. Every unit named `agent-*.service` gets the run's span, whoever wrote the unit. A unit an
+   owner wrote by hand is observed with nothing to set up, and a run always has a name, the
+   unit's. The other choice was to send only for a unit that sets `NOBBY_AGENT`. The cost: a
+   unit of other software that has such a name is listed as an agent. Whether its owner can
+   turn that off in the unit is decision 5.
 
 ## Decisions still to make
 
 | # | Question | Recommendation | Why | Other choice |
 |---|---|---|---|---|
-| 2 | What the span carries beyond the result (#43) | Decide with #43, before step 2 | One list, documented once | The result alone in 0.8.3 |
-| 3 | A unit named `agent-*` that the harness did not write | Send for it too | It is an agent's unit by its name, and #28 gives it a name | Send only when `NOBBY_AGENT` is set |
-| 4 | A run with `NOBBY_OTEL=off` in its unit | No span | The owner turned telemetry off for that agent | Send it anyway |
+| 4 | What the span carries beyond the result (#43) | Decide with #43, before step 2 | One list, documented once | The result alone in 0.8.3 |
+| 5 | A run with `NOBBY_OTEL=off` in its unit | No span | The owner turned telemetry off for that agent | Send it anyway |
 
 ## Build order
 
