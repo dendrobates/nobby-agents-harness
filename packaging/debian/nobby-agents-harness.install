@@ -15,4 +15,6 @@ libexec/host-proxy usr/libexec/nobby-agents-harness/
 units/nobby-host-proxy.service usr/lib/systemd/system/
 starters/python/agent.py usr/share/nobby-agents-harness/starters/python/
 starters/shell/agent.sh usr/share/nobby-agents-harness/starters/shell/
+plugins/hermes/plugin.yaml usr/share/nobby-agents-harness/plugins/hermes/
+plugins/hermes/__init__.py usr/share/nobby-agents-harness/plugins/hermes/
 examples/models/*.conf usr/share/nobby-agents-harness/models/

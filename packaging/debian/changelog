@@ -70,8 +70,19 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
   * nobby check: a part the owner never set up, such as notifications with
     no settings, is said to be not set up and no longer makes the check
     end with 1.
+  * nobby telemetry on AGENT turns on telemetry from inside an adopted
+    agent of a kind the harness has a plugin for, which is Hermes Agent:
+    it copies the plugin into the agent's own plugins folder, grants that
+    folder read-only in the agent's unit, starts the agent again, and
+    enables the plugin with the agent's own command. nobby telemetry off
+    AGENT takes all of it back, with the agent's own command for removing
+    a plugin. The package installs the plugin's files under
+    /usr/share/nobby-agents-harness/plugins. nobby list says whether
+    telemetry is on. The plugin's files are written by way of folders
+    opened without following a link, since the folder is the agent's own.
   * Not yet: the man pages and the guides still name the old commands and
-    options. nobby telemetry on and off are not built.
+    options. nobby adopt does not offer telemetry, and nobby remove does
+    not take the plugin out.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

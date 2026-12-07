@@ -19,7 +19,7 @@ the status is 0. A command line that is wrong gets the usage of its own part on 
 error and status 2. Exit status otherwise: 0 done, 1 not done.
 """
 import os, subprocess, sys
-from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli
+from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_feature
 
 # The agent itself: the verb typed -> the word agent_cli knows it by.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'in', 'remove': 'remove'}
@@ -31,6 +31,7 @@ GROUPS = {
     'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'what agents ask a person before they do'),
     'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
+    'telemetry': (telemetry_feature, {'on': 'on', 'off': 'off'}, 'telemetry from inside an adopted agent'),
 }
 NOTIFY = '    nobby notify test [PRIORITY]                             send a labeled test to every notification channel'
 WHOLE = ('    nobby check                                              look for what is set up wrong, in every part\n'

@@ -57,7 +57,7 @@ harness, and it has to read as one thing.
 |---|---|---|
 | `nobby new AGENT [--shell] [--model SERVICE] [--no-run]` | Makes an agent that runs | `nobby-agent new NAME` |
 | `nobby adopt AGENT [OPTIONS] -- COMMAND` | Puts the harness on an agent that exists | `nobby-agent adopt NAME` |
-| `nobby list` | Every agent: its kind, scheduled or long-running, whether it runs, whether its network is limited | none |
+| `nobby list` | Every agent: its kind, scheduled or long-running, whether it runs, whether its network is limited, whether telemetry from inside it is on | none |
 | `nobby show AGENT [--all]` | One agent: its state, what its sandbox lets it reach, what is on for it, and the `systemctl` and `journalctl` commands for it | `nobby-agent see NAME` |
 | `nobby run AGENT [-- COMMAND]` | Runs it now, the way its unit does, or another command the same way | `nobby-agent run NAME`, `nobby-run-agent` |
 | `nobby exec AGENT -- COMMAND` | Runs a command inside a running agent's sandbox | `nobby-agent in NAME` |
@@ -176,8 +176,9 @@ running.
 1. `nobby` itself: `help`, `--version`, and every existing command moved under it with what it
    does unchanged. The old commands go. Every test passes. Built.
 2. The renamed options, and the kind kept with the agent. Built.
-3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`. Built:
-   `list`, `check`, and `approvals on` and `off`. Not built: `telemetry on` and `off`.
+3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`. Built,
+   but for two things: `adopt` does not yet offer telemetry, and `remove` does not yet take the
+   plugin out.
 4. The guides, the man pages, the README.
 
 Each step stops for review, and each is shown in the trial machine before the next.

@@ -2,8 +2,8 @@
 
 A plugin that gives an adopted Hermes Agent telemetry through Hermes Agent's own plugin
 interface (issue #12). Decided by the maintainer 2026-12-04 and 2026-12-06. It is a feature of
-0.8.2. The plugin is built and sends telemetry from a read-only folder. The package does not
-install it yet, and no command puts it into an agent. The dated runs are in
+0.8.2. The plugin is built and sends telemetry from a read-only folder. The package installs
+it, and `nobby telemetry on AGENT` puts it into an agent. `nobby adopt` does not offer it yet. The dated runs are in
 `trials/hermes-plugin.md`.
 
 Changed on 2026-12-06, after the first decisions:

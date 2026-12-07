@@ -13,9 +13,9 @@ import io, os, re, subprocess, sys, tempfile, unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO)
 import nobby_harness
-from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli
+from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature
 
-PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli)
+PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature)
 
 class Base(unittest.TestCase):
     """Each part's main is replaced by one that writes down what it was handed and returns 0."""
@@ -47,7 +47,8 @@ class Owner(Base):
                                    (('approvals', 'approve', 'ab12'), 'approve_cli', ['yes', 'ab12']),
                                    (('approvals', 'deny', 'ab12', 'not', 'now'), 'approve_cli', ['no', 'ab12', 'not', 'now']),
                                    (('approvals', 'on', 'mail'), 'approve_cli', ['setup', 'mail']), (('approvals', 'off', 'mail'), 'approve_cli', ['off', 'mail']),
-                                   (('services', 'add', 'echo'), 'service_cli', ['setup', 'echo']),
+                                   (('services', 'add', 'echo'), 'service_cli', ['setup', 'echo']), (('telemetry', 'on', 'hermes'), 'telemetry_feature', ['on', 'hermes']),
+                                   (('telemetry', 'off', 'hermes'), 'telemetry_feature', ['off', 'hermes']),
                                    (('notify', 'test', '4'), 'notify_cli', ['--test', '4'])):
             self.handed.clear()
             self.assertEqual(self.nobby(*typed), 0, typed)
@@ -89,8 +90,8 @@ class Owner(Base):
                 self.addCleanup(setattr, part, name, getattr(part, name)); setattr(part, name, to)
             self.assertEqual(self.nobby('list'), 0)
             rows = [line.split() for line in self.out.getvalue().splitlines()]
-            self.assertEqual(rows[:3], [['AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK'], ['hermes', 'hermes', 'long-running', 'active', 'limited'],
-                                        ['mail', '-', 'scheduled', 'inactive', 'open']])
+            self.assertEqual(rows[:3], [['AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK', 'TELEMETRY'], ['hermes', 'hermes', 'long-running', 'active', 'limited', '-'],
+                                        ['mail', '-', 'scheduled', 'inactive', 'open', '-']])
             self.assertEqual(len(rows), 4)                # and one line that says where to look next
             self.assertEqual(self.nobby('list', 'mail'), 2)
         self.out.truncate(0); self.out.seek(0)

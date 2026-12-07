@@ -3,7 +3,11 @@
 """Hermes Agent. Its gateway is started as: <code>/bin/hermes gateway run; that program is also
 its command line. It takes the address as model.base_url and keeps keys in a pool: the key it
 held is taken out of the pool and the token put in. For its Anthropic provider it accepts only an
-address that looks like one of Anthropic's, which one that ends in /anthropic does."""
+address that looks like one of Anthropic's, which one that ends in /anthropic does.
+
+It takes plugins: a folder under plugins/ in its own folder, ~/.hermes, enabled and removed with
+its own commands. The harness's plugin for it is plugins/hermes (docs/design/hermes-plugin.md),
+and nobby telemetry on puts it in. Which plugins are enabled is a list in its config.yaml."""
 import os
 SUMMARY = 'Hermes Agent'
 
@@ -20,3 +24,32 @@ def wrong(address, provider):
         return ('Hermes Agent uses an address for its Anthropic provider only when it ends in /anthropic: '
                 'the model service has to be named "anthropic" for it')
     return ''
+
+
+PLUGIN = 'nobby'                   # the name of the harness's plugin, as Hermes Agent knows it
+
+def plugin_home(grants):
+    """Hermes Agent's own folder, from the grants of the agent's unit: the one it may write
+    that is named .hermes. None when no grant is."""
+    for option, path in grants:
+        if option == '--rw' and path and os.path.basename(path.rstrip('/')) == '.hermes': return path.rstrip('/')
+    return None
+
+def plugin_parts(): return ('plugins', PLUGIN)       # where the plugin goes, under that folder
+
+def plugin_on(): return [(['plugins', 'enable', PLUGIN], False)]     # (words of its own command, may fail)
+
+def plugin_off(): return [(['plugins', 'remove', PLUGIN], False)]    # removes the folder and its name from the settings
+
+def plugin_enabled(home):
+    """Whether Hermes Agent's settings list the plugin as enabled: under "plugins:" in its
+    config.yaml, the list "enabled:". False when the file cannot be read."""
+    try:
+        with open(os.path.join(home, 'config.yaml')) as f: lines = f.read().splitlines()
+    except OSError: return False
+    for i, line in enumerate(lines):
+        if line.rstrip() == '  enabled:':
+            for below in lines[i + 1:]:
+                if not below.startswith('    - '): break
+                if below[6:].strip().strip('"\'') == PLUGIN: return True
+    return False

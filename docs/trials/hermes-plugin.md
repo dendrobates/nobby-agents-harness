@@ -64,6 +64,27 @@ turn was still trying.
   spans name a parent that no span has. Sending open turns when the process ends was tried
   and did not happen: Hermes Agent does not end in a way that runs it.
 
+### 2026-12-06: `nobby telemetry on` and `off`
+
+The same machine, a test build of 0.8.2 that installs the plugin's files under
+`/usr/share/nobby-agents-harness/plugins/hermes`, and the stand-in collector. Hermes Agent's
+unit already had its kind.
+
+| What was run | What happened |
+|---|---|
+| `sudo nobby telemetry on hermes`, the agent not running | Status 1. The plugin's files and the unit's grant were written, and it said the plugin is enabled once the agent runs. `nobby list` said `partly` |
+| `sudo nobby telemetry off hermes`, the agent not running | The unit was byte for byte as before and the folder was gone. It said Hermes Agent's own settings were not changed |
+| `sudo nobby telemetry on hermes`, the agent running | Status 0. The unit gained one line, `--ro` and the plugin's folder, after the grant for `~/.hermes`. The files were the package's and belonged to the agent's user. Hermes Agent's settings listed the plugin as enabled. The agent was started again once. `nobby list` said `on` |
+| A write to the plugin's file from inside the sandbox, and one by the agent with its terminal tool | Both failed with "Read-only file system" |
+| Two tasks through Hermes Agent's API | The collector was sent 8 spans in 2 traces: 2 `invoke_agent`, 4 `chat`, 2 `execute_tool`. A marker word in the prompts was in none |
+| `sudo nobby telemetry on hermes` again | Status 0, nothing changed, and the agent was not started again |
+| `sudo nobby telemetry off hermes`, the agent running | Status 0. The unit and Hermes Agent's settings were byte for byte as before `on`, and the folder was gone. `nobby list` said `off`, and the agent answered a task afterwards |
+
+In a first run of `on` the plugin was enabled after the agent was started again and the agent
+was not started a second time: the collector was sent nothing. Hermes Agent loads a plugin
+that was just enabled when it next starts. `on` now enables the plugin first and starts the
+agent again once, after the grant is written.
+
 ## Found in the first run
 
 - Hermes Agent's `on_session_end` hook fires at the end of every turn. The `invoke_agent` span
@@ -83,5 +104,5 @@ turn was still trying.
 - A turn that failed and ended, and a turn that was interrupted.
 - A failed model call that carries an HTTP status. The one shown had none.
 - A real collector and a backend.
-- The package installing the plugin, and a command adding the unit's line.
+- `nobby adopt` offering telemetry, and `nobby remove` taking the plugin out: neither is built.
 - A Hermes Agent version other than 0.23.5.
