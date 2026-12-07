@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # sandbox-probe: prints what a sandboxed agent can see and write, for comparing sandboxes.
 # Run it the way the agent runs:
-#   nobby-run-agent AGENT -- /usr/libexec/nobby-agents-harness/sandbox-probe
+#   nobby run AGENT -- /usr/libexec/nobby-agents-harness/sandbox-probe
 # Prints one line per path under /home, /srv, the runtime folder and the harness state and
 # configuration roots, the packaged ones and any other the unit's variables name (depth 5,
 # skipping .venv, .git and caches), and under /run (depth 2):

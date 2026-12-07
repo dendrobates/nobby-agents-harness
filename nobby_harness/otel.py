@@ -11,7 +11,7 @@ An agent says what it is doing in one line, and writes no other telemetry code:
         s.set(kept=3)
     otel.note('skipped', reason='nothing-new')      # one moment
 
-A shell script, or an agent in any other language, uses the command nobby-telemetry for the same
+A shell script, or an agent in any other language, uses the command nobby-agent for the same
 two things (telemetry_cli.py). Model calls made through the library record themselves:
 
 claude_call.run() and local_call.chat() call span() right after they log, and model.ask() calls it
@@ -47,13 +47,13 @@ choice. Text longer than TEXT characters is cut. The harness's own attributes wi
 of the same name.
 
 One run of a unit is one trace, with nothing to set up: systemd gives every process of a run the
-same INVOCATION_ID, and that is the trace id. So a Python agent and every nobby-telemetry command
+same INVOCATION_ID, and that is the trace id. So a Python agent and every nobby-agent command
 in the same run land in one trace, and the trace id finds the run's journal
 (journalctl _SYSTEMD_INVOCATION_ID=<id>). Outside systemd each process starts a trace of its own.
 
 Environment: NOBBY_AGENT names the agent on every step and note; a unit sets it once.
 AGENT_TRACE_ID (32 hex) joins an existing trace and wins over INVOCATION_ID. AGENT_PARENT_SPAN
-(16 hex) is the span this process's spans belong under; `nobby-telemetry step` sets both for the
+(16 hex) is the span this process's spans belong under; `nobby-agent step` sets both for the
 command it runs. NOBBY_OTEL=off disables sending. NOBBY_OTEL_ENDPOINT, or the standard OTEL_EXPORTER_OTLP_*
 endpoint variables, say where spans go (see _endpoint); NOBBY_OTEL_SERVICE or OTEL_SERVICE_NAME
 names the service (default `agents`). NOBBY_OTEL_CONTENT and NOBBY_OTEL_BODIES set what a
@@ -264,7 +264,7 @@ def _emit(kind, name, start_ns, end_ns, values, ok=True, error=None, span_id=Non
     error   a fixed word for what went wrong, when not ok.
     root    True for a span of this process's own run: it goes under `parent`, or else under the
             run's root span, which is then sent when the process ends. False for the command
-            nobby-telemetry, which is not the run: its span goes under `parent` when there is
+            nobby-agent, which is not the run: its span goes under `parent` when there is
             one, and no root is sent for it."""
     try:
         name = str(name)[:TEXT] or kind

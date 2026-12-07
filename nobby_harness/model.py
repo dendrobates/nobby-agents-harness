@@ -22,7 +22,7 @@ url    the service's address, as the form's official clients take it.
 key    the name of the private item that holds the key, never the key. Left out when the
        service has none.
 model  the model asked when a call names none. The administrator's choice.
-summary  a line about the service, for a person. `nobby-model setup` shows it for a template.
+summary  a line about the service, for a person. `nobby model add` shows it for a template.
 [request]  settings sent with every request to this service, as written: whatever its model
        needs or the administrator wants. A whole number, a decimal number, true and false are
        sent as such, anything else as text.
@@ -81,7 +81,7 @@ def names():
 def form_names():
     return sorted(m.name.replace('_', '-') for m in pkgutil.iter_modules(forms.__path__))
 
-def form(name, source='nobby-model'):
+def form(name, source='nobby model'):
     """A form's file, by the form's name. Raises Error when there is none."""
     module = None
     if FORM.match(name or ''):
@@ -92,13 +92,13 @@ def form(name, source='nobby-model'):
     return module
 
 def sketch(name, form_name, url, headers=None):
-    """A service that has no file yet, for `nobby-model setup` to ask before it writes one: the
+    """A service that has no file yet, for `nobby model add` to ask before it writes one: the
     same shape service() gives, with no key item, no model and no request settings."""
     return {'name': name, 'source': 'what was entered', 'form': form_name, 'module': form(form_name), 'url': url, 'key': None,
             'model': None, 'request': {}, 'headers': dict(headers or {}), 'env': {}}
 
 def templates():
-    """Services `nobby-model setup` offers to start from -> {name: sections}. One file each, in the
+    """Services `nobby model add` offers to start from -> {name: sections}. One file each, in the
     format of a service's file, in $NOBBY_HARNESS_MODELS or /usr/share/nobby-agents-harness/models.
     A new one is a new file. A file that does not read is left out."""
     d = os.environ.get('NOBBY_HARNESS_MODELS') or '/usr/share/nobby-agents-harness/models'

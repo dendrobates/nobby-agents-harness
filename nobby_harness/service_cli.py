@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-service: a person sees which shared services are declared, sets one
+"""The command line of nobby services: a person sees which shared services are declared, sets one
 up, and looks for what is wrong. What a service is, is in service.py; this file reads arguments
 and prints. Design: docs/design/services.md.
 
-    nobby-service list                  the declared services, whether each runs, and for whom
-    nobby-service setup NAME            make the service's user, socket folder and drop-in (root)
-    nobby-service check                 look for what is wrong with the setup
+    nobby services list                                      the declared services, whether each runs, and for whom
+    nobby services add NAME                                  make the service's user, socket folder and drop-in (root)
 
 setup starts nothing and enables nothing. Exit status: 0 done, 1 not done or check found
 something wrong, 2 the command line is wrong.
@@ -123,7 +122,7 @@ def list_(out):
     rows = []
     for name in service.declared():
         try: decl = _declaration(name); state = 'running' if _active(unit(name)) else 'not running'; summary = decl['summary']
-        except config.ConfigError: state, summary = 'WRONG', 'its declaration does not read (nobby-service check)'
+        except config.ConfigError: state, summary = 'WRONG', 'its declaration does not read (nobby check)'
         try: agents = ' '.join(service.served(name)) or 'nobody'
         except config.ConfigError: agents = '?'
         rows.append((name, state, 'serves ' + agents, summary))
@@ -132,12 +131,12 @@ def list_(out):
     for row in rows: print('  '.join(row[i].ljust(widths[i]) for i in range(3)) + '  ' + row[3], file=out)
 
 def _dropin_text(name, private):
-    return (f'# Written by nobby-service setup {name}, from the service\'s declaration. The next setup writes\n'
+    return (f'# Written by nobby services add {name}, from the service\'s declaration. The next setup writes\n'
             f'# it again, so a change made here is lost: change the declaration.\n'
             f'[Service]\nLoadCredential={private}:{item(private)}\n')
 
 def _tmpfile_text(name):
-    return (f'# Written by nobby-service setup {name}. The socket folder of the shared service {name}: its\n'
+    return (f'# Written by nobby services add {name}. The socket folder of the shared service {name}: its\n'
             f'# own user, the group agents connect through, and the bit that gives that group to what is\n'
             f'# made inside. /run is empty after a boot; systemd-tmpfiles makes the folder again.\n'
             f'd {paths.service("run", name)} 2750 {user(name)} {CALLERS} -\n')
@@ -210,18 +209,18 @@ def check(out):
         try:
             with open(tmpfile(name)) as f: lines = f.read()
         except OSError: lines = None
-        if not _user(user(name)): bad(f'{name}: there is no user {user(name)} (sudo nobby-service setup {name})')
-        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not make its socket folder, so the service cannot start after a boot (sudo nobby-service setup {name})')
+        if not _user(user(name)): bad(f'{name}: there is no user {user(name)} (sudo nobby services add {name})')
+        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not make its socket folder, so the service cannot start after a boot (sudo nobby services add {name})')
         path = dropin(name)
         try:
             with open(path) as f: written = f.read()
         except OSError: written = None
         if decl['private']:
-            if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the private item "{decl["private"]}" (sudo nobby-service setup {name})')
+            if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the private item "{decl["private"]}" (sudo nobby services add {name})')
             if _there(item(decl['private'])) is False: bad(f'{name}: the private item {item(decl["private"])} does not exist')
             shared = _shared(name, decl)
             if shared: bad(f'{name}: the private item "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold an item of its own')
-        elif written is not None: bad(f'{name}: {path} grants a private item the declaration no longer names (sudo nobby-service setup {name})')
+        elif written is not None: bad(f'{name}: {path} grants a private item the declaration no longer names (sudo nobby services add {name})')
         try: agents = service.served(name)
         except config.ConfigError as e: bad(str(e)); agents = []
         root = paths.service('run', name)
@@ -252,5 +251,5 @@ def main(argv, out=None, err=None):
         if cmd == 'setup' and len(rest) == 1: setup(rest[0], out); return 0
         if cmd == 'check' and not rest: return 0 if check(out) else 1
     except (Refused, config.ConfigError) as e:
-        print(f'nobby-service: {e}', file=err); return 1
+        print(f'nobby services: {e}', file=err); return 1
     return usage()

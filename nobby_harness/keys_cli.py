@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-keys: the key proxy for a person (nobby_harness/key_proxy.py).
+"""The command line of nobby keys: the key proxy for a person (nobby_harness/key_proxy.py).
 
-    nobby-keys setup SERVICE... [--port PORT] [--cap N]   which model services the proxy holds the keys of
-    nobby-keys token AGENT SERVICE [--like PREFIX]        make an agent's token, and show it this once
-    nobby-keys give AGENT SERVICE --as KIND               make a token and give it to the agent itself
-    nobby-keys revoke AGENT                               take an agent's tokens away, at once
-    nobby-keys list                                       each agent with a token, and its requests today
+    nobby keys add SERVICE... [--port PORT] [--cap N]        the key proxy holds the keys of these model services
+    nobby keys grant AGENT SERVICE [--like PREFIX]           make a token for the agent, and show it this once
+    nobby keys grant AGENT SERVICE --as KIND                 make a token and put it into the agent itself
+    nobby keys revoke AGENT                                  revoke the agent's tokens, at once
+    nobby keys list                                          each agent with a token, and its requests today
 
 The key proxy holds the keys of model services so that an agent holds none. An agent's own client
 is pointed at the proxy and given a token in place of the key; the proxy puts the real key in.
 
 setup writes the proxy's settings, /etc/nobby-agents/key-proxy.conf, and the lines that hand it
 the keys of the services named, as private items of its unit. Each SERVICE is a model service
-there already is (nobby-model list). --cap is the most requests each agent may make in a day. A request the service answers 404 or
+there already is (nobby model list). --cap is the most requests each agent may make in a day. A request the service answers 404 or
 405, an address or a method it has not, is not one of them.
 It starts and enables nothing, and says the command that does. Two more lines may be written in
 the settings by hand, and setup keeps them: requests, the most requests one agent may have under
@@ -103,12 +103,12 @@ def setup(names, port, cap, out):
     services = [model.service(n) for n in names]         # each is checked; one that is not there is refused
     try: given = key_proxy.settings()['given']          # lines a person added by hand are kept
     except config.ConfigError: given = {}
-    lines = (['# Written by nobby-keys setup. The key proxy holds the keys of these model services.',
+    lines = (['# Written by nobby keys add. The key proxy holds the keys of these model services.',
               f'[{key_proxy.SETTINGS}]', f'port = {port}', f'services = {" ".join(names)}'] + ([f'cap = {cap}'] if cap else [])
              + [f'{k} = {v}' for k, v in given.items()])
     _write(paths.etc(key_proxy.SETTINGS + '.conf'), '\n'.join(lines) + '\n', 0o644)
     items = sorted({s['key'] for s in services if s['key']})
-    _write(dropin(), '# Written by nobby-keys setup: the keys the proxy holds, as private items of its unit.\n[Service]\n'
+    _write(dropin(), '# Written by nobby keys add: the keys the proxy holds, as private items of its unit.\n[Service]\n'
            + ''.join(f'LoadCredential={i}:{paths.etc("private", i)}\n' for i in items), 0o644)
     _systemctl('daemon-reload')
     print(f'The key proxy holds the keys of: {", ".join(names)}', file=out)
@@ -120,7 +120,7 @@ def setup(names, port, cap, out):
     print(file=out)
     print(f'{"Start it again, to read this:" if running else "Start it, now and with the machine:"}  '
           f'sudo systemctl {"restart" if running else "enable --now"} {UNIT}', file=out)
-    print('Then, for each agent:                 sudo nobby-keys token AGENT SERVICE', file=out)
+    print('Then, for each agent:                 sudo nobby keys grant AGENT SERVICE', file=out)
     return 0
 
 # How keys are known to begin: the part that says what kind of key it is, which the services
@@ -143,7 +143,7 @@ def _make(agent, name, like):
     """Make a token for an agent -> (the token, the proxy's settings)."""
     s = key_proxy.settings()
     if name not in s['services']:
-        raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby-keys setup SERVICE...')
+        raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby keys add SERVICE...')
     if not key_proxy.AGENT.match(agent): raise Refused('an agent\'s name is lower-case letters, digits and "-"')
     uid, gid = _owner()
     path = key_proxy.tokens_file()
@@ -165,7 +165,7 @@ def token(agent, name, like, out):
     print(file=out)
     print('Give the agent\'s own client that address in place of the service\'s, and the token in place of the key.', file=out)
     print(f'A key the agent held before is still in its files: change that key where it was made.', file=out)
-    print(f'Take the token away:  sudo nobby-keys revoke {agent}', file=out)
+    print(f'Take the token away:  sudo nobby keys revoke {agent}', file=out)
     return 0
 
 def ready(name, kind, command, provider, program=None):
@@ -173,13 +173,13 @@ def ready(name, kind, command, provider, program=None):
     service -> (its file, its own program, the address, the provider). Refused with the reason.
     program: the words of its own program, when the person names it; otherwise it is worked out."""
     try: recipe = agents.recipe(kind)
-    except KeyError: raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. For another, give it by hand: sudo nobby-keys token AGENT SERVICE') from None
+    except KeyError: raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. For another, give it by hand: sudo nobby keys grant AGENT SERVICE') from None
     try: s = key_proxy.settings()
     except config.ConfigError as e: raise Refused(str(e)) from None
     if name not in s['services']:
-        raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby-keys setup SERVICE...')
+        raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby keys add SERVICE...')
     cli = shlex.split(program) if program else recipe.cli(command)
-    if not cli: raise Refused(f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it. Name it: sudo nobby-keys give AGENT {name} --as {kind} --with "PROGRAM"')
+    if not cli: raise Refused(f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it. Name it: sudo nobby keys grant AGENT {name} --as {kind} --with "PROGRAM"')
     address, provider = f'http://127.0.0.1:{s["port"]}/{name}', provider or name
     why = recipe.wrong(address, provider)
     if why: raise Refused(why)
@@ -219,7 +219,7 @@ def give(agent, name, kind, program, provider, out, command=None):
     print('  token     given to the agent, not shown; only its SHA-256 is kept', file=out)
     print('It was started again, to read them.' + before, file=out)
     print('A key the agent held before is still in its files: change that key where it was made.', file=out)
-    print(f'Take the token away:  sudo nobby-keys revoke {agent}', file=out)
+    print(f'Take the token away:  sudo nobby keys revoke {agent}', file=out)
     return 0
 
 def revoke(agent, out):
@@ -294,7 +294,7 @@ def main(argv, out=None, err=None):
         if any(w.startswith('-') for w in rest): return usage()
         if cmd == 'list' and not rest and (port, cap, like) == (None, None, None): return list_(out)
         if not _root():
-            print('nobby-keys: run it as root', file=err); return 1
+            print('nobby keys: run it as root', file=err); return 1
         if cmd == 'setup' and rest and like is None:
             for value, least in ((port, 1024), (cap, 1)):
                 if value is not None and not (value.isdigit() and least <= int(value) <= (65535 if value is port else 10 ** 9)): return usage()
@@ -304,5 +304,5 @@ def main(argv, out=None, err=None):
         if cmd == 'revoke' and len(rest) == 1 and (port, cap, like) == (None, None, None): return revoke(rest[0], out)
     except IndexError: return usage()
     except (Refused, config.ConfigError, model.Error) as e:
-        print(f'nobby-keys: {e}', file=err); return 1
+        print(f'nobby keys: {e}', file=err); return 1
     return usage()

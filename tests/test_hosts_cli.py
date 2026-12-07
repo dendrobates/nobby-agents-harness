@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""nobby-hosts (nobby_harness/hosts_cli.py). systemd, the journal, root and the clock are
+"""nobby network (nobby_harness/hosts_cli.py). systemd, the journal, root and the clock are
 stand-ins, and every path is under a temporary folder. So these prove what the command writes
 and says, not that systemd then limits the agent: that is proven on a machine."""
 import io, os, shutil, sys, tempfile, unittest
@@ -91,7 +91,7 @@ class Limit(Base):
         self.assertIn('NO_PROXY=127.0.0.1,localhost', d); self.assertIn('NODE_USE_ENV_PROXY=1', d)
         self.assertNotIn('127.0.0.53', d)
         self.assertEqual(self.did('daemon-reload', 'enable', 'restart'), [('daemon-reload',), ('enable', '--now', hosts_cli.UNIT)], 'an agent that is not running is not started')
-        for said in ('none: it reaches no other machine', 'shut for it', 'limited from its next start', 'nobby-agent in is not limited'): self.assertIn(said, out)
+        for said in ('none: it reaches no other machine', 'shut for it', 'limited from its next start', 'nobby exec is not limited'): self.assertIn(said, out)
         self.assertEqual(os.stat(host_proxy.file_of('bot')).st_mode & 0o777, 0o644)
 
     def test_a_running_agent_is_started_again_and_names_given_are_its_list(self):
@@ -110,7 +110,7 @@ class Limit(Base):
 
     def test_it_is_not_called_limited_when_systemd_could_not_read_its_units_again(self):
         self.active.add('agent-bot.service'); self.reload_works = False
-        self.says_not_limited('systemd could not read its units again', 'sudo nobby-hosts limit bot')
+        self.says_not_limited('systemd could not read its units again', 'sudo nobby network limit bot')
         self.assertEqual(self.did('restart'), [], 'started again, it would run as before and be called limited')
 
     def test_it_is_not_called_limited_when_systemd_does_not_hold_the_limit_for_its_unit(self):
@@ -235,7 +235,7 @@ class Limit(Base):
         hosts_cli._root = lambda: True
         for argv in ((), ('limit',), ('limit', 'bot', '--stop'), ('allow', 'bot'), ('watch', 'bot', '--hours', '0'), ('watch', 'bot', '--hours', '169'),
                      ('watch', 'bot', '--hours'), ('watch', 'bot', '--hours', '2', '--stop'), ('open', 'bot', 'x'), ('allow', 'bot', '--all'), ('list', 'a', 'b'), ('frob', 'bot')):
-            self.assertIn('nobby-hosts limit AGENT', self.no(*argv, status=2), argv)
+            self.assertIn('nobby network limit AGENT', self.no(*argv, status=2), argv)
 
 class Change(Base):
     def setUp(self):
@@ -261,7 +261,7 @@ class Change(Base):
 
     def test_an_agent_that_is_not_limited_is_told_how(self):
         for argv in (('allow', 'other', 'example.com'), ('deny', 'other', 'example.com'), ('watch', 'other'), ('list', 'other')):
-            self.assertIn('sudo nobby-hosts limit other', self.no(*argv))
+            self.assertIn('sudo nobby network limit other', self.no(*argv))
 
     def test_watch_is_a_day_unless_told_and_ends_by_itself_or_when_stopped(self):
         out = self.ok('watch', 'bot')
@@ -319,7 +319,7 @@ class List(Base):
         self.active.discard(hosts_cli.UNIT)
         self.assertIn('The way out is not running', self.ok('list')); self.assertIn('No agent is limited.', self.ok('list'))
         self.active.add(hosts_cli.UNIT); self.ok('limit', 'bot'); os.unlink(hosts_cli.dropin('bot'))
-        self.assertIn('its unit has no limit: sudo nobby-hosts limit bot', self.ok('list'))
+        self.assertIn('its unit has no limit: sudo nobby network limit bot', self.ok('list'))
         self.assertIn('Its unit has no limit, so it reaches any host', self.ok('list', 'bot'))
         self.assertIn('Today: it asked for no host.', self.ok('list', 'bot'))
         self.write(host_proxy.file_of('other'), '[hosts]\nnames = *\n')
@@ -353,7 +353,7 @@ class AKind(Base):
     def test_one_that_is_not_running_is_limited_and_told_what_is_left(self):
         self.active.discard('agent-bot.service')
         out = self.ok('limit', 'bot', '--as', 'openclaw')
-        self.assertEqual(self.inside, []); self.assertIn('Once it runs:  sudo nobby-hosts limit bot --as openclaw', out)
+        self.assertEqual(self.inside, []); self.assertIn('Once it runs:  sudo nobby network limit bot --as openclaw', out)
 
     def test_the_kind_is_kept_so_limit_again_gives_the_settings_again(self):
         self.ok('limit', 'bot', '--as', 'openclaw'); self.inside.clear()

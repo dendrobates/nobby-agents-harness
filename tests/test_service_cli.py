@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of nobby-service and its command line (nobby_harness/service_cli.py).
+"""Tests of nobby services and its command line (nobby_harness/service_cli.py).
 
 What the command asks the machine (is there such a user, is a unit running, what do the agents'
 units say) and what it does to it (adduser, systemctl daemon-reload) are stand-ins here. So no
@@ -64,7 +64,7 @@ class List(Cli):
         self.declare(DECLARATION.replace('leaves-machine', 'explodes')); self.declare(name='other')
         self.assertEqual(self.run_cli('list'), 0)
         lines = self.out.getvalue().splitlines()
-        self.assertIn('WRONG', lines[0]); self.assertIn('nobby-service check', lines[0]); self.assertIn('not running', lines[1])
+        self.assertIn('WRONG', lines[0]); self.assertIn('nobby check', lines[0]); self.assertIn('not running', lines[1])
 
 class Setup(Cli):
     def test_it_makes_the_services_own_user_reloads_systemd_and_starts_nothing(self):
@@ -135,10 +135,10 @@ class Setup(Cli):
         self.assertEqual(self.err.getvalue().count('\n'), 1); self.assertEqual((self.did, self.out.getvalue()), ([], ''))
 
     def test_it_needs_root(self):
-        self.declare(); self.root = False; self.refused('nobby-service: setup makes a user and writes a unit drop-in: run it with sudo')
+        self.declare(); self.root = False; self.refused('nobby services: setup makes a user and writes a unit drop-in: run it with sudo')
 
     def test_a_service_nobody_declared(self):
-        self.refused('nobby-service: no service named "echo" is declared')
+        self.refused('nobby services: no service named "echo" is declared')
 
     def test_a_declaration_that_does_not_read(self):
         self.declare(DECLARATION.replace('leaves-machine', 'explodes')); self.refused('which is not an effect')
@@ -154,7 +154,7 @@ class Setup(Cli):
     def test_when_the_user_cannot_be_made_nothing_else_is_done(self):
         self.declare(WITH_ITEM); self.fail = 'adduser'
         self.assertEqual(self.run_cli('setup', 'echo'), 1)
-        self.assertEqual(self.err.getvalue(), 'nobby-service: adduser failed: it said no\n')
+        self.assertEqual(self.err.getvalue(), 'nobby services: adduser failed: it said no\n')
         self.assertEqual(self.did, []); self.assertFalse(os.path.exists(self.dropin())); self.assertFalse(os.path.exists(self.tmpfile()))
 
 class Check(Cli):
@@ -186,11 +186,11 @@ class Check(Cli):
 
     def test_a_service_with_no_user(self):
         self.in_order(); self.users.clear()
-        self.wrong('echo: there is no user nobby-svc-echo (sudo nobby-service setup echo)')
+        self.wrong('echo: there is no user nobby-svc-echo (sudo nobby services add echo)')
 
     def test_a_service_whose_socket_folder_nothing_makes_at_boot(self):
         self.in_order(); os.unlink(self.tmpfile())
-        self.wrong(f'echo: {self.tmpfile()} does not make its socket folder, so the service cannot start after a boot (sudo nobby-service setup echo)')
+        self.wrong(f'echo: {self.tmpfile()} does not make its socket folder, so the service cannot start after a boot (sudo nobby services add echo)')
         with open(self.tmpfile(), 'w') as f: f.write('d /run/somewhere-else 0755 root root -\n')
         self.wrong(f'echo: {self.tmpfile()} does not make its socket folder')
         self.run_cli('setup', 'echo'); self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
@@ -275,16 +275,16 @@ class Check(Cli):
 class Usage(Cli):
     def test_usage(self):
         for argv in ((), ('--help',), ('list', 'x'), ('setup',), ('setup', 'a', 'b'), ('check', 'x'), ('start', 'echo')):
-            self.assertEqual(self.run_cli(*argv), 2, argv); self.assertIn('nobby-service setup NAME', self.err.getvalue())
+            self.assertEqual(self.run_cli(*argv), 2, argv); self.assertIn('nobby services add NAME', self.err.getvalue())
         self.assertEqual(self.did, [])
 
 class Script(Base):
-    """bin/nobby-service itself."""
-    SH = os.path.join(HERE, '..', 'bin', 'nobby-service')
+    """bin/nobby itself, for the group services."""
+    SH = os.path.join(HERE, '..', 'bin', 'nobby')
 
     def sh(self, *argv):
         env = {**os.environ, 'PYTHONPATH': os.path.join(HERE, '..'), 'NOBBY_AGENTS_ETC': os.path.join(self.tmp.name, 'etc')}
-        return subprocess.run([self.SH, *argv], env=env, cwd=self.tmp.name, capture_output=True, text=True, timeout=30)
+        return subprocess.run([self.SH, 'services', *argv], env=env, cwd=self.tmp.name, capture_output=True, text=True, timeout=30)
 
     def test_it_is_executable(self):
         self.assertTrue(os.access(self.SH, os.X_OK))
@@ -294,7 +294,7 @@ class Script(Base):
         self.assertEqual(self.sh().returncode, 2)
 
     def test_setup_of_a_service_nobody_declared_changes_nothing(self):
-        r = self.sh('setup', 'echo'); self.assertEqual((r.returncode, r.stdout), (1, '')); self.assertIn('no service named "echo" is declared', r.stderr)
+        r = self.sh('add', 'echo'); self.assertEqual((r.returncode, r.stdout), (1, '')); self.assertIn('no service named "echo" is declared', r.stderr)
 
 if __name__ == '__main__':
     unittest.main()

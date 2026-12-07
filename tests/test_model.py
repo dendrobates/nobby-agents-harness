@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of model access (docs/model-access.md): the service files, the two request forms,
-model.ask, the command nobby-model, and what `sandbox --model` gives an agent's command.
+model.ask, the commands nobby model and nobby-agent ask, and what `sandbox --model` gives an agent's command.
 
 The model services are stand-ins started here on 127.0.0.1, and the configuration root is a
 folder made here. Nothing leaves this machine, and nothing here shows that a real service takes
@@ -17,7 +17,7 @@ for v in ('NOBBY_MODEL', 'NOBBY_AGENT', 'CREDENTIALS_DIRECTORY'): os.environ.pop
 sys.path.insert(0, REPO)
 from nobby_harness import forms, model, model_cli, otel
 
-COMMAND = os.path.join(REPO, 'bin', 'nobby-model')
+COMMAND = os.path.join(REPO, 'bin', 'nobby-agent')
 SANDBOX = os.path.join(REPO, 'libexec', 'sandbox')
 
 def bwrap_runs():
@@ -336,7 +336,7 @@ class TheCommand(Base):
 
     def test_a_failure_is_one_line_on_standard_error_and_status_1_and_a_wrong_command_line_is_2(self):
         status, out, err = self.run_main('ask', 'nowhere', 'hello')
-        self.assertEqual((status, out), (1, '')); self.assertIn('nobby-model: No model service named "nowhere"', err)
+        self.assertEqual((status, out), (1, '')); self.assertIn('nobby model: No model service named "nowhere"', err)
         for argv in ([], ['ask'], ['ask', 'a', 'b', 'c'], ['ask', '--stream', 'x'], ['list', 'x'], ['setup', 'x'], ['remove'],
                      ['ask', '--input'], ['ask', '--model=', 'x'], ['ask', '--input', 'a', '--input', 'b', 'x']):
             self.assertEqual(self.run_main(*argv)[0], 2, argv)
@@ -368,7 +368,7 @@ class TheCommand(Base):
         self.assertEqual(s.seen[0]['body']['messages'][1], {'role': 'user', 'content': '2 and 2'})
 
 class Setup(Base):
-    """nobby-model setup, with the answers a person would type and a stand-in for the service."""
+    """nobby model add, with the answers a person would type and a stand-in for the service."""
     def setUp(self):
         super().setUp()
         self.ports, model_cli.LOCAL_PORTS = model_cli.LOCAL_PORTS, ()       # no test looks at this machine's own ports
@@ -459,7 +459,7 @@ class Setup(Base):
     def test_a_request_that_fails_leaves_the_service_set_up_and_says_how_to_try_again(self):
         s = self.stand_in({'error': {'message': 'no such model'}}, status=404, offers=['a'])
         status, out, _ = self.setup(self.choice('another address'), 'mine', '', s.url + '/v1', '', '1', 'y')
-        self.assertEqual(status, 1); self.assertIn('The request failed', out); self.assertIn('nobby-model ask mine "hello"', out)
+        self.assertEqual(status, 1); self.assertIn('The request failed', out); self.assertIn('nobby model ask mine "hello"', out)
         self.assertTrue(os.path.exists(os.path.join(ETC, 'models', 'mine.conf')))
 
     @unittest.skipIf(os.getuid() == 0, 'root can write anywhere, so being refused cannot be shown')

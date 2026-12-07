@@ -85,7 +85,7 @@ class Showing(unittest.TestCase):
     def test_text_too_long_to_show_gets_no_buttons_and_names_the_command(self):
         _, blocks = slack.waiting(request(detail='z' * 12001))
         self.assertEqual(buttons(blocks), []); self.assertFalse(slack.fits(request(detail='z' * 12001)))
-        self.assertIn('nobby-approve show dc05ffab', ' '.join(texts(blocks, 'mrkdwn')))
+        self.assertIn('nobby approvals show dc05ffab', ' '.join(texts(blocks, 'mrkdwn')))
         self.assertTrue(slack.fits(request(detail='z' * 12000))); self.assertEqual(len(buttons(slack.waiting(request(detail='z' * 12000))[1])), 2)
 
     def test_a_summary_too_long_to_show_gets_no_buttons(self):

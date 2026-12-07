@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """What the harness knows about agents other people make: for each, how its own client is given
-the key proxy's address and a token in place of the key (nobby-keys give, nobby-agent adopt
+the key proxy's address and a token in place of the key (nobby keys grant, nobby adopt
 --keys). One file each, named for the agent. An agent that is not here is given its address and
-token by hand (nobby-keys token).
+token by hand (nobby keys grant).
 
 A file has:
     SUMMARY                      the agent's name, as its makers write it
@@ -13,7 +13,7 @@ A file has:
                                  "{token}" in a word or in the input stands for the token.
     wrong(address, provider)     a sentence when this agent cannot use that address; '' otherwise
 
-And, for an agent whose network is limited (nobby-hosts limit --as, nobby-agent adopt), when it
+And, for an agent whose network is limited (nobby network limit --as, nobby adopt), when it
 needs them:
     network(way) -> steps        what to run, as above, so that a part of the agent that does not go by
                                  the proxy variables goes through the way out; way None: what takes that back

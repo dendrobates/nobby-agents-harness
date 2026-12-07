@@ -73,7 +73,7 @@ def waiting(req, people=()):
     else:
         blocks.append({'type': 'context', 'elements': [_mrkdwn(
             f"This is longer than a message can show, so it cannot be answered here. Closes {_when(req['expires_at'])}. "
-            f"On the machine: `nobby-approve show {_escape(str(req['id'])[:8])}`")]})
+            f"On the machine: `nobby approvals show {_escape(str(req['id'])[:8])}`")]})
     # Slack reads this text as markup, so what the agent wrote is escaped here too.
     return f"{who} Approval needed: {_escape(str(req.get('summary') or '')[:SUMMARY])}".strip(), blocks
 

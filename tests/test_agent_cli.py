@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Tests of nobby-agent (docs/new-agent.md): what `new` makes, that the agent it makes runs as it
+"""Tests of nobby (docs/new-agent.md): what `new` makes, that the agent it makes runs as it
 is, and what `run` and `see` start.
 
-Every folder `new` writes in is one made here. systemctl and nobby-run-agent are stand-ins, first
+Every folder `new` writes in is one made here. systemctl and the helper run-agent are stand-ins, first
 on the path: each writes down what it was asked and runs nothing. So these prove what would be
 written and what systemd would be asked. They do not prove that systemd accepts the unit or
 that the agent runs under it: no systemd runs here. Nothing leaves this machine.
@@ -22,9 +22,9 @@ from nobby_harness import agent_cli
 ETC = os.environ['NOBBY_AGENTS_ETC']
 DASH_P = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], capture_output=True).returncode == 0 if os.path.exists('/usr/bin/python3') else False
 
-# What the stand-in systemctl answers when nobby-hosts asks whether a unit holds its limit and runs.
+# What the stand-in systemctl answers when nobby network asks whether a unit holds its limit and runs.
 def shows(asked):
-    """What it says of a unit: its limit as nobby-hosts wrote it; and whether it runs, by what it was last asked
+    """What it says of a unit: its limit as nobby network wrote it; and whether it runs, by what it was last asked
     to do with it: active after a start, inactive after a stop and when it was never started."""
     return ('case "$*" in show*IPAddressDeny*) echo "::/0 0.0.0.0/0";; show*IPAddressAllow*) echo "127.0.0.1/32 ::1/128";; show*InvocationID*) echo;; '
             f'show*ActiveState*) case "$(grep -E "^((re)?start|stop|disable --now) $2\\$" "{asked}" | tail -1)" in start*|restart*) echo active;; *) echo inactive;; esac;; esac\n')
@@ -40,8 +40,9 @@ class Base(unittest.TestCase):
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS = self.units, self.code, os.path.join(REPO, 'starters')
         os.environ['PATH'] = self.bin + os.pathsep + self.was[3]
         self.asked, self.ran = os.path.join(TOP, 'asked'), os.path.join(TOP, 'ran')
+        self.addCleanup(setattr, agent_cli, 'RUN_AGENT', agent_cli.RUN_AGENT); agent_cli.RUN_AGENT = os.path.join(self.bin, 'run-agent')
         self.script('systemctl', f'case "$1" in show) ;; *) printf "%s\\n" "$*" >> "{self.asked}";; esac\n' + shows(self.asked))      # what it is asked to do is written down; what it is asked about is not
-        self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 0\n')
+        self.script('run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 0\n')
 
     def tearDown(self):
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS, os.environ['PATH'] = self.was
@@ -94,7 +95,7 @@ class New(Base):
         self.assertEqual(self.lines(self.asked), ['daemon-reload'])
 
     def test_it_runs_the_agent_once_through_nobby_run_agent_and_its_status_is_the_agents(self):
-        self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 7\n')
+        self.script('run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 7\n')
         status, out, _ = self.agent('new', 'digest')
         self.assertEqual((status, self.lines(self.ran)), (7, ['digest'])); self.assertIn('status 7,', out)
 
@@ -113,7 +114,7 @@ class TheModel(Base):
 
     def test_with_no_model_service_the_agent_is_made_without_one_and_is_told_how_to_add_one(self):
         _, out, _ = self.agent('new', 'digest')
-        self.assertNotIn('    --model', self.unit()); self.assertIn('none: sudo nobby-model setup', out)
+        self.assertNotIn('    --model', self.unit()); self.assertIn('none: sudo nobby model add', out)
 
     def test_a_service_that_is_set_up_is_named_to_the_sandbox_and_its_key_is_granted(self):
         self.service('hosted', key='model-hosted')
@@ -172,7 +173,7 @@ class Refused(Base):
 
 class RunAndSee(Base):
     def test_run_starts_the_units_own_command_and_gives_its_status_and_how_long_it_took(self):
-        self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 3\n')
+        self.script('run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 3\n')
         status, out, _ = self.agent('run', 'digest')
         self.assertEqual((status, self.lines(self.ran)), (3, ['digest'])); self.assertRegex(out, r'^status 3, \d+\.\d seconds\n$')
 
@@ -183,7 +184,7 @@ class RunAndSee(Base):
 
     def probe(self, lines, status=0):
         body = ''.join(f'echo "{l}"\n' for l in lines)
-        self.script('nobby-run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\n{body}exit {status}\n')
+        self.script('run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\n{body}exit {status}\n')
 
     def test_see_starts_the_probe_the_way_the_unit_would_run_it(self):
         self.probe(self.PROBE)
@@ -194,8 +195,8 @@ class RunAndSee(Base):
         self.probe(self.PROBE)
         _, out, _ = self.agent('see', 'digest')
         self.assertEqual(out.splitlines(), self.PROBE[:7] + [
-            'listen 3 reachable, 1 no-answer, 1 refused, on 4 ports of this machine; nobby-agent see digest --all lists them',
-            'abstract 2 sockets visible; nobby-agent see digest --all lists them'] + self.PROBE[14:])
+            'listen 3 reachable, 1 no-answer, 1 refused, on 4 ports of this machine; nobby show digest --all lists them',
+            'abstract 2 sockets visible; nobby show digest --all lists them'] + self.PROBE[14:])
 
     def test_see_keeps_a_line_that_says_there_are_none_or_that_a_table_was_not_measured_and_any_it_does_not_know(self):
         lines = ['NETWORK DATA SUBSTITUTED: x', 'd r /run', 'listen none', 'listen not-measured tcp6', 'abstract not-measured', 'a new line']
@@ -206,8 +207,8 @@ class RunAndSee(Base):
         self.probe(self.PROBE, status=4)
         self.assertEqual(self.agent('see', 'digest')[0], 4)
         env = dict(os.environ, PYTHONPATH=REPO)
-        r = subprocess.run([sys.executable, '-c', 'import sys; from nobby_harness import agent_cli; sys.exit(agent_cli.main(sys.argv[1:]))',
-                            'see', '--all', 'digest'], env=env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([sys.executable, '-c', 'import sys; from nobby_harness import agent_cli; agent_cli.RUN_AGENT = sys.argv[1]; sys.exit(agent_cli.main(sys.argv[2:]))',
+                            agent_cli.RUN_AGENT, 'see', '--all', 'digest'], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout.splitlines()), (4, self.PROBE))
 
 class Remove(Base):
@@ -464,9 +465,9 @@ class Adopt(Base):
         self.assertIn('OnCalendar=hourly', self.read(self.units, 'agent-bot.timer'))
 
     def test_a_first_run_that_fails_says_how_to_look_and_how_to_add_a_grant(self):
-        self.script('nobby-run-agent', 'exit 1\n')
+        self.script('run-agent', 'exit 1\n')
         status, out, _ = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', *self.command)
-        self.assertEqual(status, 1); self.assertIn('sudo nobby-agent see bot', out); self.assertIn('--ro PATH or --rw PATH', out)
+        self.assertEqual(status, 1); self.assertIn('sudo nobby show bot', out); self.assertIn('--ro PATH or --rw PATH', out)
         self.assertTrue(os.path.isfile(os.path.join(self.units, 'agent-bot.service')))
 
     def test_a_command_a_unit_cannot_carry_is_refused_and_nothing_is_written(self):
@@ -515,7 +516,7 @@ class Adopt(Base):
         base = ['adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run']
         for more, word in ((['--stays-up', '--keys', 'anthropic'], 'go together'), (['--stays-up', '--as', 'openclaw'], 'go together'),
                            (['--keys', 'anthropic', '--as', 'openclaw'], 'stays up'), (['--stays-up', '--keys', 'anthropic', '--as', 'other'], 'knows no agent "other"'),
-                           (['--stays-up', '--keys', 'anthropic', '--as', 'openclaw'], 'nobby-keys setup')):
+                           (['--stays-up', '--keys', 'anthropic', '--as', 'openclaw'], 'nobby keys add')):
             status, out, err = self.agent(*base, *more, *self.command)
             self.assertEqual(status, 1, more); self.assertIn(word, err); self.assertIn('Nothing was written', err)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
@@ -789,7 +790,7 @@ class Inside(unittest.TestCase):
 
 
 class Network(Adopt):
-    """adopt and the agent's network: limited unless the person says open (nobby-hosts). systemctl is
+    """adopt and the agent's network: limited unless the person says open (nobby network). systemctl is
     the stand-in, so these prove what is written, said and asked of systemd, in which order."""
     asks_network = True
 
@@ -804,7 +805,7 @@ class Network(Adopt):
         self.assertIn('address = 127.0.1.2\nnames = \n', self.hosts())
         self.assertIn('IPAddressDeny=any\nIPAddressAllow=127.0.0.1 ::1 127.0.1.2\n', self.read(self.dropin()))
         self.assertLess(out.index('Its network will be limited'), out.index('The agent "bot" has a unit'))
-        for said in ('It is given no model service here', '--keys SERVICE --as KIND', 'sudo nobby-hosts watch bot', 'The agent "bot" is limited'): self.assertIn(said, out)
+        for said in ('It is given no model service here', '--keys SERVICE --as KIND', 'sudo nobby network watch bot', 'The agent "bot" is limited'): self.assertIn(said, out)
         self.assertEqual(self.lines(self.asked)[:3], ['daemon-reload', 'daemon-reload', 'enable --now nobby-host-proxy.service'])
 
     def test_enter_at_its_question_takes_limited_and_open_leaves_the_network_as_it_is(self):
@@ -814,7 +815,7 @@ class Network(Adopt):
         self.assertLess(out.index('Its network will be limited'), out.index('Write it? [y/N]'))
         status, out, _ = self.agent('adopt', 'bot2', '--no-run', *self.command, typed=answers('open'))
         self.assertEqual(status, 0); self.assertIsNone(self.hosts('bot2')); self.assertFalse(os.path.exists(self.dropin('bot2')))
-        self.assertIn('Its network will be open: it reaches any host. To limit it later:  sudo nobby-hosts limit bot2', out)
+        self.assertIn('Its network will be open: it reaches any host. To limit it later:  sudo nobby network limit bot2', out)
 
     def test_a_copy_is_limited_as_one_left_in_place_is(self):
         for more in (['--no-model'], []):                   # no model service, and none set up
@@ -857,7 +858,7 @@ class Network(Adopt):
         _, out, _ = self.agent('adopt', 'bot', '--in-place', '--model', 'house', '--yes', '--no-run', *self.command)
         self.assertEqual(asked, ['models.example.net'])
         self.assertIn('That name leads to an address of a private network, 10.0.0.5. The way out refuses such a name', out)
-        self.assertIn(f'{ETC}/models/house.conf', out); self.assertIn('sudo nobby-hosts allow bot ADDRESS', out)
+        self.assertIn(f'{ETC}/models/house.conf', out); self.assertIn('sudo nobby network allow bot ADDRESS', out)
         self.assertLess(out.index('That name leads'), out.index('The agent "bot" has a unit'))
         with open(os.path.join(ETC, 'models', 'byaddress.conf'), 'w') as f: f.write('[service]\nform = openai-chat\nurl = http://10.0.0.5:8080/v1\nmodel = m\n')
         _, out, _ = self.agent('adopt', 'bot2', '--in-place', '--model', 'byaddress', '--yes', '--no-run', *self.command)
@@ -868,7 +869,7 @@ class Network(Adopt):
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in "is-active --quiet nobby-host-proxy.service") exit 3;; esac\n')
         status, out, _ = self.stays('--yes')
         self.assertEqual(status, 1); self.assertNotIn('start agent-bot.service', self.lines(self.asked))
-        self.assertIn('was not started, so that it does not run with an open network', out); self.assertIn('sudo nobby-hosts limit bot    then    sudo nobby-agent run bot', out)
+        self.assertIn('was not started, so that it does not run with an open network', out); self.assertIn('sudo nobby network limit bot    then    sudo nobby run bot', out)
 
     def test_it_is_limited_before_its_first_start(self):
         status, out, _ = self.stays('--yes')
@@ -885,7 +886,7 @@ class Network(Adopt):
         base = ['--in-place', '--no-model', '--stays-up', '--as', 'openclaw', '--code', self.proj, '--', '/usr/bin/python3', index, 'gateway']
         status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', *base)
         self.assertEqual((status, err, ran), (0, '', [])); self.assertIn('kind = openclaw\n', self.hosts())
-        self.assertIn('Once it runs, tell OpenClaw\'s own part of the way out:  sudo nobby-hosts limit bot --as openclaw', out)
+        self.assertIn('Once it runs, tell OpenClaw\'s own part of the way out:  sudo nobby network limit bot --as openclaw', out)
         status, out, err = self.agent('adopt', 'bot2', '--yes', *base)
         self.assertEqual((status, err), (0, ''))
         self.assertEqual([argv[2:5] for argv in ran], [['config', 'set', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork'], ['config', 'set', 'browser.extraArgs']])

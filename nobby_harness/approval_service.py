@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The approval service: shows waiting requests on a surface the owner can answer from, and
-writes the owner's answer as the same decision file nobby-approve writes.
+writes the owner's answer as the same decision file nobby approvals writes.
 
 It decides nothing. What counts as approved, the hash, expiry and the owner's rules are in
 approval.py, and every answer goes through approval.decide(). A request this service never saw
@@ -150,7 +150,7 @@ class Service:
         return result.state
 
     def status(self):
-        """For nobby-approve check: is it running, connected, and is anything waiting unshown."""
+        """For nobby check: is it running, connected, and is anything waiting unshown."""
         try:
             with open(paths.approval_service('status.json.new'), 'w') as f:
                 json.dump({'pid': os.getpid(), 'at': int(self.now()), 'connected': bool(self.surface.connected),

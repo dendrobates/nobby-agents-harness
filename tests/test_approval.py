@@ -2,7 +2,7 @@
 """Tests of the approval library, nobby_harness/approval.py.
 
 Nothing leaves a temporary folder: the alert that tells the owner an answer is wanted is caught
-here, and "a person's answer" is a decision file this test writes the way nobby-approve will.
+here, and "a person's answer" is a decision file this test writes the way nobby approvals will.
 Run: python3 tests/test_approval.py
 """
 import json, os, sys, tempfile, unittest
@@ -58,7 +58,7 @@ class Asking(Base):
 
     def test_the_owner_is_told_once_with_the_summary_and_where_to_look(self):
         a = self.ask(priority=4)
-        self.assertEqual(self.alerts, [('Approval needed: Reply with three meeting times', f'scheduler asks to send-reply. See it: nobby-approve show {a.id}', 4)])
+        self.assertEqual(self.alerts, [('Approval needed: Reply with three meeting times', f'scheduler asks to send-reply. See it: nobby approvals show {a.id}', 4)])
 
     def test_asking_again_gives_the_same_request_and_no_second_alert(self):
         first = self.ask(); self.now += 600; again = self.ask()

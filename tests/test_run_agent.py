@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of bin/nobby-run-agent: which settings and sandbox options it takes from a unit and its
+"""Tests of libexec/run-agent, which nobby run starts: which settings and sandbox options it takes from a unit and its
 drop-ins (docs/design/measured-baseline.md, change 1).
 
 systemctl and systemd-run are stand-ins here, first on the path. The stand-in for systemctl
@@ -13,7 +13,7 @@ Run: python3 tests/test_run_agent.py
 import os, stat, subprocess, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUN = os.path.abspath(os.path.join(HERE, '..', 'bin', 'nobby-run-agent'))
+RUN = os.path.abspath(os.path.join(HERE, '..', 'libexec', 'run-agent'))
 ROOT = os.geteuid() == 0
 SANDBOX = '/usr/libexec/nobby-agents-harness/sandbox'
 
@@ -173,19 +173,19 @@ class TheUnitsOwnCommand(Base):
 
     def test_a_unit_with_no_command_is_exit_2_and_nothing_is_run(self):
         r = self.run_agent('mail', unit='[Service]\nUser=nobby-agents\n')
-        self.assertEqual((r.returncode, r.stderr), (2, 'nobby-run-agent: agent-mail.service has no command to run\n'))
+        self.assertEqual((r.returncode, r.stderr), (2, 'nobby run: agent-mail.service has no command to run\n'))
         self.assertFalse(os.path.exists(self.ran))
 
 class Refused(Base):
     def test_a_unit_that_is_not_there_is_exit_2_and_nothing_is_run(self):
         r = self.run_agent('mail', '--', '/bin/true')
-        self.assertEqual((r.returncode, r.stdout, r.stderr), (2, '', 'nobby-run-agent: no unit agent-mail.service\n'))
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (2, '', 'nobby run: no unit agent-mail.service\n'))
         self.assertFalse(os.path.exists(self.ran))
 
     def test_wrong_arguments_are_exit_2_with_the_usage_and_nothing_is_asked(self):
         for argv in ((), ('--',), ('',), ('mail', '--'), ('mail', 'x', '/bin/true'), ('mail', 'x')):
             r = self.run_agent(*argv, unit=UNIT)
-            self.assertEqual(r.returncode, 2, argv); self.assertIn('nobby-run-agent AGENT [-- COMMAND', r.stdout)
+            self.assertEqual(r.returncode, 2, argv); self.assertIn('nobby run AGENT [-- COMMAND', r.stdout)
             self.assertIn('together with its drop-ins', r.stdout)
         self.assertFalse(os.path.exists(self.ran)); self.assertFalse(os.path.exists(self.asked))
 

@@ -27,7 +27,7 @@
 #                the command gets the variables a client reads to find the service: the usual
 #                ones of the service's form, and NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL.
 #                So an agent's own client works unchanged, and so do nobby_harness.model and
-#                nobby-model. The unit grants the service's key as a private item. The agent
+#                nobby-agent ask. The unit grants the service's key as a private item. The agent
 #                does not start when the service's file is wrong or its key was not granted.
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
@@ -59,7 +59,7 @@
 # Why bwrap: it needs no privilege, so the same file view applies in a system unit, a user unit
 # and a manual run. It does need unprivileged user namespaces; Ubuntu allows them to bwrap
 # through the AppArmor profile it ships (bwrap-userns-restrict).
-# Units call this in ExecStart; nobby-run-agent applies the same options to manual runs.
+# Units call this in ExecStart; nobby run applies the same options to manual runs.
 set -euo pipefail
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # /run comes first: the runtime folder and the private items are usually inside it.

@@ -1,8 +1,8 @@
 #!/bin/sh
-# @NAME@: an agent made by `nobby-agent new --shell`. It runs as it is. Edit it, then:
+# @NAME@: an agent made by `nobby new --shell`. It runs as it is. Edit it, then:
 #
-#     sudo nobby-agent run @NAME@      run it now, the way its unit does, with its output here
-#     sudo nobby-agent see @NAME@      what its sandbox lets it see and reach
+#     sudo nobby run @NAME@      run it now, the way its unit does, with its output here
+#     sudo nobby show @NAME@      what its sandbox lets it see and reach
 #
 # What it may see, which private items it holds and which model service it asks are in its unit,
 # /etc/systemd/system/agent-@NAME@.service, one line each.
@@ -12,10 +12,10 @@ SETTINGS="${NOBBY_AGENTS_ETC:-/etc/nobby-agents}/@NAME@"         # what the admi
 
 echo "hello from @NAME@"
 if [ -n "${NOBBY_MODEL:-}" ]; then          # a model service the unit granted, by --model
-    # nobby-telemetry step records how long the command took and whether it failed.
-    answer=$(nobby-telemetry step ask -- nobby-model ask "Reply with the single word: ready")
+    # nobby-agent step records how long the command took and whether it failed.
+    answer=$(nobby-agent step ask -- nobby-agent ask "Reply with the single word: ready")
     echo "the model answered: $answer"
 else
-    echo "no model service is granted to this agent: sudo nobby-model setup, then add --model NAME to its unit"
+    echo "no model service is granted to this agent: sudo nobby model add, then add --model NAME to its unit"
 fi
-nobby-telemetry note done                   # one moment, recorded
+nobby-agent note done                   # one moment, recorded

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # One unit for every shared service (docs/design/services.md): nobby-service@NAME.service runs the
 # service declared as NAME. Installed, never enabled or started by the package: the owner sets a
-# service up (nobby-service setup NAME) and enables it.
+# service up (nobby services add NAME) and enables it.
 [Unit]
 Description=Shared service for agents: %i
 After=network-online.target
@@ -9,7 +9,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Its own user, made by nobby-service setup: never the agents' user, so no agent can read what
+# Its own user, made by nobby services add: never the agents' user, so no agent can read what
 # the service holds, and not a member of nobby-callers, so it cannot connect to another
 # service's sockets.
 User=nobby-svc-%i
@@ -17,7 +17,7 @@ Group=nobby-svc-%i
 # Its sockets, one folder per agent the owner lists, under a folder that belongs to this user and
 # to the group the agents' user is in, with the bit that makes everything created inside belong
 # to that group. The service itself never could give it to that group: it is not a member.
-# systemd-tmpfiles makes the folder, at boot and when nobby-service setup is run, from the line
+# systemd-tmpfiles makes the folder, at boot and when nobby services add is run, from the line
 # setup writes in /etc/tmpfiles.d. The unit does not make it. A line of the unit that made it,
 # even one run as root, could not: systemd builds the unit's view of the file system first, and
 # that fails when a path named here is not there. Found on the first start after a restart.
@@ -36,7 +36,7 @@ RestartSec=30
 # Exit status 2 is "the declaration or the settings are wrong": starting again would not help.
 RestartPreventExitStatus=2
 # What it may touch: its sockets and its state. Its private item, when its declaration names
-# one, is granted by a drop-in that nobby-service setup writes; a template cannot read that name.
+# one, is granted by a drop-in that nobby services add writes; a template cannot read that name.
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-telemetry: an agent that is a shell script, or is written in any
+"""The command line of nobby-agent: an agent that is a shell script, or is written in any
 language, says what it is doing. The spans are made in otel.py; this file reads arguments and
 runs the command it is given.
 
-    nobby-telemetry note NAME [KEY=VALUE...]                         record one moment
-    nobby-telemetry step NAME [KEY=VALUE...] -- COMMAND [ARGS...]    run a command and record it
+    nobby-agent step NAME [KEY=VALUE...] -- COMMAND [ARGS...]   run a command and record it
+    nobby-agent note NAME [KEY=VALUE...]                        record one moment
 
 step records how long the command ran and its exit status, and everything the command records
 itself goes under that step. A value that reads as a whole number, a decimal number, true or

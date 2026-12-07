@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""The command line of nobby, the one command for the person who owns the machine
+(docs/design/commands.md). An agent's own code has another, nobby-agent (agent_command.py).
+
+    nobby VERB AGENT ...           the agent itself
+    nobby GROUP VERB [AGENT] ...   one feature
+    nobby check                    look for what is set up wrong, in every part
+    nobby help [GROUP]             every command, or one group's
+    nobby --version                the version of the harness
+
+This file holds no command's work. It finds the part a command belongs to and hands it the
+rest: the agent itself is agent_cli.py, and each group is a file of its own (GROUPS). A verb
+here is the one a person types; where a part still knows it by an earlier word, the table says
+which. So a new group is a line in GROUPS and a file, and no other command changes.
+
+Every command answers --help, and so does every group: the usage goes to standard output and
+the status is 0. A command line that is wrong gets the usage of its own part on standard
+error and status 2. Exit status otherwise: 0 done, 1 not done.
+"""
+import subprocess, sys
+from . import __version__, agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli
+
+# The agent itself: the verb typed -> the word agent_cli knows it by.
+AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'in', 'remove': 'remove'}
+# A group: its name -> (its file, the verb typed -> the word the file knows it by, a line that says what it is).
+GROUPS = {
+    'network': (hosts_cli, {'limit': 'limit', 'open': 'open', 'allow': 'allow', 'deny': 'deny', 'watch': 'watch', 'list': 'list', 'show': 'list'},
+                'which hosts an agent reaches'),
+    'keys': (keys_cli, {'add': 'setup', 'grant': None, 'revoke': 'revoke', 'list': 'list'}, 'keeping a model service\'s key away from an agent'),
+    'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
+    'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup'}, 'what agents ask a person before they do'),
+    'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
+}
+NOTIFY = '    nobby notify test [PRIORITY]                             send a labeled test to every notification channel'
+WHOLE = ('    nobby check                                              look for what is set up wrong, in every part\n'
+         '    nobby help [GROUP]                                       every command, or one group\'s\n'
+         '    nobby --version                                          the version of the harness')
+HELP = ('-h', '--help')
+
+
+def overview():
+    """Every command, a group at a time."""
+    parts = ['Agents', agent_cli.USAGE]
+    for name, (module, verbs, what) in GROUPS.items():
+        parts += [f'\n{name}: {what}', module.USAGE]
+    parts += ['\nnotify: notifications to the owner', NOTIFY, '\nThe whole machine', WHOLE]
+    return '\n'.join(parts)
+
+
+def usage_of(group):
+    """The usage of one group, or of the agent's own verbs; None when there is no such group."""
+    if group in ('agent', 'agents'): return agent_cli.USAGE
+    if group in GROUPS: return GROUPS[group][0].USAGE
+    if group == 'notify': return NOTIFY
+    return None
+
+
+def check(out, err):
+    """Every part's own check, one after another -> 0 when none found anything wrong, else 1."""
+    worst = 0
+    for title, module, argv in (('approvals', approve_cli, ['check']), ('shared services', service_cli, ['check']),
+                                ('notifications', notify_cli, ['--check'])):
+        print(f'== {title}', file=out)
+        worst = max(worst, 1 if module.main(argv, out, err) else 0)
+    return worst
+
+
+def main(argv, out=None, err=None, stdin=None):
+    out, err, stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin
+    def wrong(text):
+        print(text, file=err); return 2
+    if not argv: return wrong(overview())
+    cmd, rest = argv[0], list(argv[1:])
+    if cmd in ('--version', 'version') and not rest:
+        print(f'nobby {__version__}', file=out); return 0
+    if cmd in HELP or cmd == 'help':
+        text = overview() if not rest else usage_of(rest[0]) if len(rest) == 1 else None
+        if text is None: return wrong(overview())
+        print(text, file=out); return 0
+    # --help after a command or a group: its own usage. Not after "--": that is the agent's command.
+    mine = rest[:rest.index('--')] if '--' in rest else rest
+    if any(w in HELP for w in mine):
+        text = usage_of(cmd) if cmd in GROUPS or cmd == 'notify' else agent_cli.USAGE if cmd in AGENT else WHOLE if cmd == 'check' else None
+        if text is None: return wrong(overview())
+        print(text, file=out); return 0
+    if cmd == 'check':
+        return check(out, err) if not rest else wrong(WHOLE)
+    if cmd == 'notify':
+        if not rest or rest[0] != 'test' or len(rest) > 2: return wrong(NOTIFY)
+        return notify_cli.main(['--test', *rest[1:]], out, err)
+    if cmd in AGENT:
+        if cmd == 'run' and '--' in rest:
+            # Another command, run the way the agent's unit runs its own: the helper does it.
+            if rest.index('--') != 1 or len(rest) < 3 or not agent_cli.NAME.match(rest[0]): return wrong(agent_cli.USAGE)
+            try: return subprocess.call([agent_cli.RUN_AGENT, *rest])
+            except OSError as e:
+                print(f'nobby: {agent_cli.RUN_AGENT} could not be run ({e.strerror})', file=err); return 1
+        return agent_cli.main([AGENT[cmd], *rest], out, err, stdin)
+    if cmd in GROUPS:
+        module, verbs, what = GROUPS[cmd]
+        if not rest or rest[0] not in verbs: return wrong(module.USAGE)
+        verb, words = rest[0], rest[1:]
+        if cmd == 'network':
+            # list is every limited agent; show is one. The file knows both as list.
+            if (verb == 'list' and words) or (verb == 'show' and len(words) != 1): return wrong(module.USAGE)
+        if cmd == 'keys' and verb == 'grant':
+            known = 'give' if '--as' in words else 'token'
+        else:
+            known = verbs[verb]
+        if module in (model_cli,): return module.main([known, *words], out, err, stdin)
+        return module.main([known, *words], out, err)
+    return wrong(overview())

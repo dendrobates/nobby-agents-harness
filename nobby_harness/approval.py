@@ -38,7 +38,7 @@ undone by a rule that says yes in general. A `deny` in the rules stands over eve
 
 Files, under paths.approvals(<agent>), a root of its own outside the agents' state:
   requests/<id>.json    written by the agent. What it asked, and how policy settled it if it did.
-  decisions/<id>.json   written by a person, with nobby-approve. No agent can write here.
+  decisions/<id>.json   written by a person, with nobby approvals. No agent can write here.
 Both folders are made for an agent by the administrator, never by the agent: the agent is granted
 its own requests folder to write and its own decisions folder to read, and nothing else there.
 A decision counts only while its hash matches the request, so an approval covers exactly what was
@@ -173,7 +173,7 @@ def ask(agent, action, key, effects, summary, detail='', expires=None, priority=
         else: req.pop('policy', None)
         _write(path, req)
     if result.pending and not req.get('alerted'):    # tell the owner an answer is wanted; try again until one alert is accepted
-        req['alerted'] = bool(notify.send(f'Approval needed: {summary}', f'{agent} asks to {action}. See it: nobby-approve show {id}', priority))
+        req['alerted'] = bool(notify.send(f'Approval needed: {summary}', f'{agent} asks to {action}. See it: nobby approvals show {id}', priority))
         if req['alerted']: _write(path, req)
     return result
 
@@ -218,7 +218,7 @@ def withdraw(agent, action, key):
     if not req.get('withdrawn_at'): req['withdrawn_at'] = int(_now()); _write(path, req)
     return True
 
-# ---- For nobby-approve, the command a person answers with. An agent has no use for these: it
+# ---- For nobby approvals, the command a person answers with. An agent has no use for these: it
 # ---- cannot write a decision, and it is granted only its own folders.
 
 class NotAllowed(PermissionError):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""@NAME@: an agent made by `nobby-agent new`. It runs as it is. Edit it, then:
+"""@NAME@: an agent made by `nobby new`. It runs as it is. Edit it, then:
 
-    sudo nobby-agent run @NAME@      run it now, the way its unit does, with its output here
-    sudo nobby-agent see @NAME@      what its sandbox lets it see and reach
+    sudo nobby run @NAME@      run it now, the way its unit does, with its output here
+    sudo nobby show @NAME@      what its sandbox lets it see and reach
 
 What it may see, which private items it holds and which model service it asks are in its unit,
 /etc/systemd/system/agent-@NAME@.service, one line each.
@@ -19,7 +19,7 @@ def main():
             answer = model.ask('Reply with the single word: ready')
         print('the model answered:', answer.strip())
     else:
-        print('no model service is granted to this agent: sudo nobby-model setup, then add --model NAME to its unit')
+        print('no model service is granted to this agent: sudo nobby model add, then add --model NAME to its unit')
     otel.note('done')                               # one moment, recorded
 
 if __name__ == '__main__':

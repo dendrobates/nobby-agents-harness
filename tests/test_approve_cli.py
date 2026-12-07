@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of nobby-approve (nobby_harness/approve_cli.py) and of the answering half of approval.py.
+"""Tests of nobby approvals (nobby_harness/approve_cli.py) and of the answering half of approval.py.
 
 A request is filed the way an agent files one, then answered the way a person does, and the agent
 asks again. Nothing leaves a temporary folder. Run: python3 tests/test_approve_cli.py
@@ -224,7 +224,7 @@ class Answering(Cli):
 
     def test_usage(self):
         for argv in ((), ('--help',), ('list', 'x'), ('show',), ('yes',), ('yes', 'a', 'b'), ('no',), ('setup',), ('check', 'x'), ('approve', 'abcd')):
-            self.assertEqual(self.run_cli(*argv), 2, argv); self.assertIn('nobby-approve list', self.err.getvalue())
+            self.assertEqual(self.run_cli(*argv), 2, argv); self.assertIn('nobby approvals list', self.err.getvalue())
 
 class Checking(Cli):
     def test_setup_needs_root(self):
@@ -329,13 +329,13 @@ class ServiceStatus(Cli):
 
 class Script(Cli):
     def test_the_command_itself_runs_and_is_executable(self):
-        sh = os.path.join(HERE, '..', 'bin', 'nobby-approve')
+        sh = os.path.join(HERE, '..', 'bin', 'nobby')
         self.assertTrue(os.access(sh, os.X_OK))
         a = self.ask()
         env = {**os.environ, 'PYTHONPATH': os.path.join(HERE, '..'), 'NOBBY_HARNESS_APPROVALS': paths.APPROVALS, 'NOBBY_AGENTS_ETC': paths.ETC}
-        r = subprocess.run([sh, 'list'], env=env, capture_output=True, text=True, timeout=30)
+        r = subprocess.run([sh, 'approvals', 'list'], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual((r.returncode, r.stderr), (0, '')); self.assertIn(a.id[:8], r.stdout)
-        self.assertEqual(subprocess.run([sh], env=env, capture_output=True, text=True, timeout=30).returncode, 2)
+        self.assertEqual(subprocess.run([sh, 'approvals'], env=env, capture_output=True, text=True, timeout=30).returncode, 2)
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-hosts: which hosts an agent may reach (nobby_harness/host_proxy.py).
+"""The command line of nobby network: which hosts an agent may reach (nobby_harness/host_proxy.py).
 
-    nobby-hosts limit AGENT [NAME...] [--resolver] [--as KIND]   the agent reaches this machine and the hosts on its list
-    nobby-hosts open AGENT                            take the limit away
-    nobby-hosts allow AGENT NAME...                   add hosts to the agent's list
-    nobby-hosts deny AGENT NAME...                    take hosts off the agent's list
-    nobby-hosts watch AGENT [--hours N | --stop]      let every host through for a time, and write each down
-    nobby-hosts list [AGENT]                          each limited agent; with AGENT, its list and its hosts today
+    nobby network limit AGENT [HOST...] [--resolver] [--as KIND]   the agent reaches this machine and the hosts on its list
+    nobby network open AGENT                                 remove the limit
+    nobby network allow AGENT HOST...                        add hosts to the agent's list
+    nobby network deny AGENT HOST...                         remove hosts from the agent's list
+    nobby network watch AGENT [--hours N | --stop]           let every host through for a time, and record each
+    nobby network list                                       each limited agent
+    nobby network show AGENT                                 one agent's list, and the hosts it reached today
 
 limit gives the agent an address of this machine of its own (127.0.1.N), writes its list,
 /etc/nobby-agents/hosts/AGENT.conf, and writes a drop-in of its unit. The unit then lets the
@@ -56,7 +57,7 @@ reaches any host, as before limit.
 list reads the way out's own lines for today.
 
 What the limit covers: the processes of the agent's unit. A command run inside the agent with
-nobby-agent in is not one of them and is not limited. A program that does not go by the proxy
+nobby exec is not one of them and is not limited. A program that does not go by the proxy
 variables reaches no other machine at all.
 
 Run them as root; list may be run by anyone who may read the journal. Exit status: 1 when
@@ -67,7 +68,7 @@ from . import agents, config, host_proxy, paths
 
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-host-proxy.service'
-DROPINS = None                         # where an agent's unit and its drop-ins are: nobby-agent's own folder unless set
+DROPINS = None                         # where an agent's unit and its drop-ins are: nobby's own folder unless set
 DROPIN = '20-hosts.conf'
 RESOLVER = ('127.0.0.53', '127.0.0.54')   # where systemd's name service listens
 WATCH, MOST = 24, 168                  # hours a watch lasts unless told, and at most
@@ -117,11 +118,11 @@ def state(agent):
 def _limited(agent):
     _agent(agent)
     s = state(agent)
-    if s is None: raise Refused(f'the agent "{agent}" is not limited. To limit it: sudo nobby-hosts limit {agent}')
+    if s is None: raise Refused(f'the agent "{agent}" is not limited. To limit it: sudo nobby network limit {agent}')
     return s
 
 def save(agent, s):
-    lines = ['# Written by nobby-hosts. The hosts this agent may reach through the way out.', '[hosts]', f'address = {s["address"]}',
+    lines = ['# Written by nobby network. The hosts this agent may reach through the way out.', '[hosts]', f'address = {s["address"]}',
              f'names = {" ".join(s["names"])}'] + (['resolver = open'] if s['resolver'] else []) + ([f'kind = {s["kind"]}'] if s.get('kind') else []) + ([f'watch = {s["watch"]}'] if s['watch'] else [])
     _write(host_proxy.file_of(agent), '\n'.join(lines) + '\n')
 
@@ -134,7 +135,7 @@ def _free():
 
 def dropin_text(address, port, resolver):
     way = f'http://{address}:{port}'
-    return ('# Written by nobby-hosts limit. The agent\'s processes reach this machine at 127.0.0.1, ::1 and the\n'
+    return ('# Written by nobby network limit. The agent\'s processes reach this machine at 127.0.0.1, ::1 and the\n'
             '# agent\'s own address, where the way out listens for it, and no other address.\n'
             '[Service]\nIPAddressDeny=any\n'
             f'IPAddressAllow=127.0.0.1 ::1 {address}{"".join(" " + a for a in RESOLVER) if resolver else ""}\n'
@@ -305,7 +306,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
         elif runs in ('activating', 'deactivating'): print(f'  A run of it is under way, and that run is not limited. The limit holds from its next start. To end the run now: sudo systemctl stop {service}', file=out)
         elif runs is None or runs not in ('active', 'reloading'): print(f'  systemd did not say whether it runs, so it is not known that what runs is limited. See: systemctl status {service}', file=out)
         else: print(f'  It could not be started again, and what runs now is not limited. See: systemctl status {service}', file=out)
-        print(f'  Its list and the drop-in of its unit are written. Once that is put right:  sudo nobby-hosts limit {agent}', file=out)
+        print(f'  Its list and the drop-in of its unit are written. Once that is put right:  sudo nobby network limit {agent}', file=out)
         return 1
     print(f'The agent "{agent}" is limited: it reaches this machine and the hosts on its list, and no other.', file=out)
     print(f'  way out   http://{s["address"]}:{port}    the agent\'s own address; its unit may reach no other agent\'s', file=out)
@@ -324,13 +325,13 @@ def limit(agent, words, resolver, out, kind=None, own=True):
             except Refused as e:
                 failed = True
                 print(f'{recipe.SUMMARY}\'s own parts were not told of the way out, and reach no other machine: {e}', file=out)
-                print(f'To try again:  sudo nobby-hosts limit {agent} --as {kind}', file=out)
-        else: print(f'{recipe.SUMMARY}\'s own parts are told of the way out with its own commands while it runs. Once it runs:  sudo nobby-hosts limit {agent} --as {kind}', file=out)
-    print('A command run inside it with nobby-agent in is not limited.', file=out)
+                print(f'To try again:  sudo nobby network limit {agent} --as {kind}', file=out)
+        else: print(f'{recipe.SUMMARY}\'s own parts are told of the way out with its own commands while it runs. Once it runs:  sudo nobby network limit {agent} --as {kind}', file=out)
+    print('A command run inside it with nobby exec is not limited.', file=out)
     print(file=out)
-    print(f'Add a host:                          sudo nobby-hosts allow {agent} NAME...', file=out)
-    print(f'See what it asks for, and refused:   nobby-hosts list {agent}', file=out)
-    print(f'Let all through for a day, to see:   sudo nobby-hosts watch {agent}', file=out)
+    print(f'Add a host:                          sudo nobby network allow {agent} NAME...', file=out)
+    print(f'See what it asks for, and refused:   nobby network list {agent}', file=out)
+    print(f'Let all through for a day, to see:   sudo nobby network watch {agent}', file=out)
     return 0 if way and not failed and not stopped and not unsure else 1
 
 def open_(agent, out):
@@ -383,8 +384,8 @@ def watch(agent, hours, stop, out):
     s['watch'] = int(_now()) + hours * 3600; save(agent, s)
     print(f'The agent "{agent}" is watched for {hours} hour{"" if hours == 1 else "s"}, until {_until(s["watch"])}.', file=out)
     print('Until then every host is let through and written down. It is not limited to its list.', file=out)
-    print(f'  what it asked for:   nobby-hosts list {agent}', file=out)
-    print(f'  end it now:          sudo nobby-hosts watch {agent} --stop', file=out)
+    print(f'  what it asked for:   nobby network list {agent}', file=out)
+    print(f'  end it now:          sudo nobby network watch {agent} --stop', file=out)
     return 0
 
 LINE = re.compile(r'agent=(\S+) host=(\S+) (allowed|watched|refused=(\S+))')
@@ -419,7 +420,7 @@ def list_(agent, out):
             row = today.get(a, none)
             print(f'  {a:<20} {s["address"]:<12} {len(s["names"])} name{"" if len(s["names"]) == 1 else "s"}    today: {_count(row, "allowed")} allowed, {_count(row, "watched")} watched, {_count(row, "refused")} refused', file=out)
             if s['watch'] > _now(): print(f'  {"":<20} watched until {_until(s["watch"])}: every host is let through', file=out)
-            if not os.path.exists(dropin(a)): print(f'  {"":<20} its unit has no limit: sudo nobby-hosts limit {a}', file=out)
+            if not os.path.exists(dropin(a)): print(f'  {"":<20} its unit has no limit: sudo nobby network limit {a}', file=out)
         return 0
     s, row = _limited(agent), today.get(agent, none)
     print(f'The agent "{agent}" reaches this machine and, through the way out at {s["address"]}:', file=out)
@@ -427,7 +428,7 @@ def list_(agent, out):
     if not s['names']: print('  no host: its list is empty', file=out)
     print(f'The name service is {"open" if s["resolver"] else "shut"} for it.', file=out)
     if s['watch'] > _now(): print(f'It is watched until {_until(s["watch"])}: every host is let through and written down.', file=out)
-    if not os.path.exists(dropin(agent)): print(f'Its unit has no limit, so it reaches any host: sudo nobby-hosts limit {agent}', file=out)
+    if not os.path.exists(dropin(agent)): print(f'Its unit has no limit, so it reaches any host: sudo nobby network limit {agent}', file=out)
     print('Today:' if any(row.values()) else 'Today: it asked for no host.', file=out)
     for h, n in sorted(row['allowed'].items()): print(f'  allowed   {h:<44} {n}', file=out)
     rules = host_proxy.Rules(s['names'])
@@ -458,7 +459,7 @@ def main(argv, out=None, err=None):
         if cmd == 'list' and len(rest) <= 1: return list_(rest[0] if rest else None, out)
         if cmd not in ('limit', 'open', 'allow', 'deny', 'watch') or not rest: return usage()
         if not _root():
-            print('nobby-hosts: run it as root', file=err); return 1
+            print('nobby network: run it as root', file=err); return 1
         if cmd == 'limit': return limit(rest[0], rest[1:], resolver, out, kind=kind)
         if cmd == 'open' and len(rest) == 1: return open_(rest[0], out)
         if cmd == 'allow' and len(rest) > 1: return allow(rest[0], rest[1:], out)
@@ -466,5 +467,5 @@ def main(argv, out=None, err=None):
         if cmd == 'watch' and len(rest) == 1: return watch(rest[0], int(hours or WATCH), stop, out)
     except IndexError: return usage()
     except (Refused, config.ConfigError) as e:
-        print(f'nobby-hosts: {e}', file=err); return 1
+        print(f'nobby network: {e}', file=err); return 1
     return usage()

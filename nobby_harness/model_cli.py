@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-model: set up a model service, see the ones there are, and ask one.
+"""The command line of nobby model: set up a model service, see the ones there are, and ask one.
 
-    nobby-model setup                                     set up a model service, by questions
-    nobby-model list [--no-check]                         each service, and whether it answers
-    nobby-model ask [SERVICE] [--model ID] [--input FILE] TEXT    ask a model and print its answer
+    nobby model add                                          set up a model service, by questions
+    nobby model list [--no-check]                            each service, and whether it answers
+    nobby model ask [SERVICE] [--model ID] [--input FILE] TEXT   ask a model and print its answer
 
 setup asks which service, its address, its key and which model to ask when an agent names none,
 chosen from the list the service itself gives. It stores the key as a private item, writes the
@@ -83,7 +83,7 @@ def setup(out, err, stdin):
         os.makedirs(folder, 0o755, exist_ok=True); os.makedirs(store, 0o700, exist_ok=True)
         if not (os.access(folder, os.W_OK) and os.access(store, os.W_OK)): raise PermissionError
     except OSError:
-        print(f'nobby-model: setup writes in {folder} and {store}. Run it as root.', file=err)
+        print(f'nobby model: setup writes in {folder} and {store}. Run it as root.', file=err)
         return 1
 
     # 1. Which service. A server found on this machine, then the templates, then any address.
@@ -156,7 +156,7 @@ def setup(out, err, stdin):
 
     # 6. Write: the key first, so that the file never names a private item that is not there.
     item = f'model-{name}' if secret else None
-    lines = [f'# Written by nobby-model setup on {datetime.date.today().isoformat()}. docs/model-access.md says what each line means.',
+    lines = [f'# Written by nobby model add on {datetime.date.today().isoformat()}. docs/model-access.md says what each line means.',
              '[service]', f'form = {start["form"]}', f'url = {url}']
     if start.get('summary'): lines.append(f'summary = {start["summary"]}')
     if item: lines.append(f'key = {item}')
@@ -171,7 +171,7 @@ def setup(out, err, stdin):
         say(f'The private item model-{name} from an earlier setup is no longer used. It was left where it is.')
     try: model.service(name)
     except model.Error as e:
-        print(f'nobby-model: {e}', file=err)
+        print(f'nobby model: {e}', file=err)
         return 1
 
     # 7. One short request, if allowed, and the lines a unit needs.
@@ -181,7 +181,7 @@ def setup(out, err, stdin):
     if send:
         try: say(f'It answered: {model.ask(TEST, service=name, timeout=120).strip()}')
         except model.Error as e:
-            say(f'The request failed: {e}'); say(f'The service is set up. When that is put right: nobby-model ask {name} "hello"')
+            say(f'The request failed: {e}'); say(f'The service is set up. When that is put right: nobby model ask {name} "hello"')
             status = 1
     say()
     say("An agent's unit names the service to the sandbox" + (', and is granted its key:' if item else ':'))
@@ -220,10 +220,10 @@ def main(argv, out=None, err=None, stdin=None):
         if rest: return usage()
         try: return setup(out, err, stdin)
         except Stopped as e:
-            print(f'nobby-model: stopped ({e}).', file=err)
+            print(f'nobby model: stopped ({e}).', file=err)
             return 1
         except model.Error as e:
-            print(f'nobby-model: {e}', file=err)
+            print(f'nobby model: {e}', file=err)
             return 1
     if cmd == 'list':
         if rest not in ([], ['--no-check']): return usage()
@@ -243,11 +243,11 @@ def main(argv, out=None, err=None, stdin=None):
             try:
                 with open(source, errors='replace') as f: text = f.read()
             except OSError as e:
-                print(f'nobby-model: {source}: cannot be read ({e.strerror})', file=err)
+                print(f'nobby model: {source}: cannot be read ({e.strerror})', file=err)
                 return 1
         try: answer = model.ask(words[-1], input=text, service=words[0] if len(words) == 2 else None, model=given.get('--model'))
         except model.Error as e:
-            print(f'nobby-model: {e}', file=err)
+            print(f'nobby model: {e}', file=err)
             return 1
         print(answer, file=out)
         return 0

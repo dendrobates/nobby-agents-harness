@@ -25,7 +25,7 @@ if [ "$1" = "configure" ]; then
     # Approvals. The people who may answer an agent's request are the members of this group; it
     # starts empty and the service user is never added to it. The root of the requests and
     # decisions belongs to root, apart from the agents' state, so that no agent can write there.
-    # nobby-approve setup AGENT makes an agent's folders under it.
+    # nobby approvals on AGENT makes an agent's folders under it.
     if ! getent group nobby-approvers >/dev/null; then
         addgroup --system --quiet nobby-approvers
     fi
@@ -33,7 +33,7 @@ if [ "$1" = "configure" ]; then
     [ -d /var/lib/nobby-agents-harness/approvals ] || install -d -o root -g root -m 0755 /var/lib/nobby-agents-harness/approvals
     # The approval service runs as its own user: a member of nobby-approvers, so it may write
     # decisions, and never the agents' user, so no agent can read what the service holds. Its
-    # state folder is readable by nobby-approvers so that nobby-approve check can read its status.
+    # state folder is readable by nobby-approvers so that nobby check can read its status.
     if ! getent passwd nobby-approvals >/dev/null; then
         adduser --system --group --quiet \
             --home /var/lib/nobby-agents-harness/approval-service --no-create-home \

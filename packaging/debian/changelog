@@ -28,6 +28,25 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     otel.trace_for makes a trace id from a conversation's id. For code inside
     a long-running agent, whose run has no end. Such a span carries
     nobby.run_id, the id systemd gave the run of the unit.
+  * One command for the owner, nobby, in place of nobby-agent, nobby-hosts,
+    nobby-keys, nobby-model, nobby-approve, nobby-service and
+    nobby-run-agent (docs/design/commands.md). The agent itself: nobby new,
+    adopt, run, show (was see), exec (was in) and remove. Each feature is a
+    group: nobby network (was nobby-hosts; show AGENT was list AGENT), nobby
+    keys (add was setup; grant was give and token), nobby model (add was
+    setup), nobby approvals (approve and deny were yes and no; on was
+    setup), nobby services (add was setup) and nobby notify test. nobby
+    check runs every part's check. nobby help lists every command, nobby
+    help GROUP one group's, every command answers --help with status 0, and
+    nobby --version says the version. nobby run AGENT -- COMMAND runs
+    another command the way the agent's unit runs its own. The old commands
+    are removed, with no aliases. What each command does, and its options,
+    are as they were.
+  * nobby-agent is now the command of an agent's own code: nobby-agent step
+    and note (were nobby-telemetry), notify, and ask. nobby-telemetry still
+    runs step and note, so that an agent written before keeps running; it
+    is removed in 0.9. The starters call nobby-agent.
+  * Not yet: the man pages and the guides still name the old commands.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

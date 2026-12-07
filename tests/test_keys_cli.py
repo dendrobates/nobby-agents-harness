@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""nobby-keys (nobby_harness/keys_cli.py) and the key proxy's own settings. systemd, the journal,
+"""nobby keys (nobby_harness/keys_cli.py) and the key proxy's own settings. systemd, the journal,
 root and the proxy's user are stand-ins, and every path is under a temporary folder. So these
 prove what the command writes and says, not that systemd then does it."""
 import io, os, shutil, sys, tempfile, unittest
@@ -85,7 +85,7 @@ class Setup(Base):
             self.assertEqual(self.keys(*argv)[0], 2, argv)
         keys_cli._root = lambda: False
         status, out, err = self.keys('setup', 'anthropic')
-        self.assertEqual((status, err), (1, 'nobby-keys: run it as root\n'))
+        self.assertEqual((status, err), (1, 'nobby keys: run it as root\n'))
 
 class Tokens(Base):
     def setUp(self):
@@ -127,7 +127,7 @@ class Tokens(Base):
         self.assertEqual(self.keys('token', 'Bad_Name', 'anthropic')[0], 1)
         os.unlink(os.path.join(ETC, 'key-proxy.conf'))
         status, out, err = self.keys('token', 'bot', 'anthropic')
-        self.assertEqual(status, 1); self.assertIn('sudo nobby-keys setup', err)
+        self.assertEqual(status, 1); self.assertIn('sudo nobby keys add', err)
 
     def test_revoke_takes_every_token_of_that_agent_and_of_no_other(self):
         for a in ('bot', 'bot', 'other'): self.keys('token', a, 'anthropic')
@@ -199,7 +199,7 @@ class Settings(Base):
         self.assertEqual(err.getvalue().count('key-proxy: '), 3); self.assertNotIn(REAL, err.getvalue())
 
 class Give(Base):
-    """nobby-keys give: the agent's own commands are a stand-in that records what it was run with."""
+    """nobby keys grant: the agent's own commands are a stand-in that records what it was run with."""
     def setUp(self):
         super().setUp(); self.keys('setup', 'anthropic', '--port', '9555')
         self.ran, self.failing = [], {}
@@ -287,7 +287,7 @@ class Give(Base):
         agent_cli.inside, keys_cli._inside = refuses, REAL_INSIDE      # the real way in, to an agent that is not there
         status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
         self.assertEqual((status, out), (1, ''))
-        self.assertEqual(err, 'nobby-keys: the agent "bot" is not running: there is no sandbox to run a command in\n')
+        self.assertEqual(err, 'nobby keys: the agent "bot" is not running: there is no sandbox to run a command in\n')
         self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {})
 
     def test_what_cannot_work_is_refused_before_a_token_is_made(self):

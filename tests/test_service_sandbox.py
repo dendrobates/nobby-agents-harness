@@ -57,7 +57,7 @@ class InTheSandbox(Running):
         self.assertEqual(self.call('--ro-try', self.folder('scheduler'), claim='gmail'), 'ERROR unavailable')
 
     def test_an_agent_granted_the_whole_folder_or_one_above_it_is_taken_for_any_agent_it_names(self):
-        # This is what nobby-service check reports: such a grant gives up the separation.
+        # This is what nobby check reports: such a grant gives up the separation.
         for grant in (os.path.join(self.run_root, 'echo'), self.run_root):
             self.assertEqual(self.call('--ro-try', grant, claim='gmail'), 'gmail', grant)
             self.assertEqual(self.call('--ro-try', grant, claim='scheduler'), 'scheduler', grant)

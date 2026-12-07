@@ -38,16 +38,16 @@ Description: run AI agents as ordinary system services
  apt installs and updates it. This package adds what is specific to agents.
  .
  It provides the sandbox that gives each agent its own view of the file
- system, a probe that prints that view, nobby-run-agent for running a
- command exactly as an agent's unit would, and a notification helper. It
+ system, a probe that prints that view, a way to run a command exactly as an
+ agent's unit would (nobby run), and a notification helper. It
  creates the nobby-agents service user and the state and configuration
  roots that agent packages install into.
  .
  It also provides approvals: an agent asks before an action with an effect
- outside itself, and the owner answers with nobby-approve or, through the
+ outside itself, and the owner answers with nobby approvals or, through the
  approval service (installed, not enabled), from Slack.
  .
  It also provides the key proxy, which holds the key of a model service so
- that an agent holds a token of its own in its place (nobby-keys), and a
+ that an agent holds a token of its own in its place (nobby keys), and a
  limit on the hosts an agent may reach, with a list for each agent
- (nobby-hosts). Both are installed and not enabled.
+ (nobby network). Both are installed and not enabled.

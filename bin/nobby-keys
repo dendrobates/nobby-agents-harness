@@ -1,7 +1,0 @@
-#!/bin/sh
-# SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Rick Clark
-# nobby-keys: the key proxy for a person (nobby_harness/keys_cli.py, man nobby-keys).
-exec /usr/bin/python3 -P -c 'import sys
-from nobby_harness import keys_cli
-sys.exit(keys_cli.main(sys.argv[1:]))' "$@"

@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-approve: a person sees what agents are asking and answers.
+"""The command line of nobby approvals: a person sees what agents are asking and answers.
 The rules for what counts are in approval.py; this file reads arguments and prints.
 
-    nobby-approve list [--all]          requests waiting for an answer (--all: every request)
-    nobby-approve show ID               one request in full, and how it stands
-    nobby-approve yes ID                approve it
-    nobby-approve no ID [REASON...]     deny it
-    nobby-approve setup AGENT           make an agent's two folders (root)
-    nobby-approve check                 look for what is wrong with the setup
+    nobby approvals list [--all]                             requests waiting for an answer (--all: every request)
+    nobby approvals show ID                                  one request in full, and how it stands
+    nobby approvals approve ID                               approve it
+    nobby approvals deny ID [REASON...]                      deny it
+    nobby approvals on AGENT                                 make the agent's two folders (root)
 
 ID is the id from list, or the start of it. Answering needs root or membership of the group
 nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
@@ -155,7 +154,7 @@ def check(out):
     except config.ConfigError as e: bad(str(e))
     if not os.path.isdir(root): bad(f'{root} does not exist'); agents = []
     else: agents = sorted(a for a in os.listdir(root) if os.path.isdir(paths.approvals(a)))
-    if os.path.isdir(root) and not agents: ok('no agent is set up to ask yet (nobby-approve setup AGENT)')
+    if os.path.isdir(root) and not agents: ok('no agent is set up to ask yet (nobby approvals on AGENT)')
     try: not_requests, shut = approval.unread(), approval.closed()
     except approval.NotAllowed: not_requests, shut = {}, []
     for agent in agents:
@@ -209,5 +208,5 @@ def main(argv, out=None, err=None):
         if cmd == 'setup' and len(rest) == 1: setup(rest[0], out); return 0
         if cmd == 'check' and not rest: return 0 if check(out) else 1
     except (approval.Refused, approval.NotAllowed, approval.NotSetUp, config.ConfigError) as e:
-        print(f'nobby-approve: {e}', file=err); return 1
+        print(f'nobby approvals: {e}', file=err); return 1
     return usage()

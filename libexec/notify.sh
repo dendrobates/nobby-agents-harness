@@ -18,7 +18,7 @@
 #
 # --check  checks the settings and prints them with secrets masked.
 # --test   sends one labeled message through every configured channel and says how each went.
-# Run both the way an agent would see them:  nobby-run-agent NAME -- .../notify.sh --check
+# Run both the way an agent would see them:  nobby run AGENT -- .../notify.sh --check
 #
 # Environment:
 #   NOBBY_NOTIFY=off      send nothing and exit 0. Any of off, 0, false, no. NOBBY_NTFY=off is

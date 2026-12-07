@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """The way out: the one route to other machines for an agent whose network is limited.
 
-An agent whose unit may reach this machine's own addresses and nothing else (nobby-hosts limit)
+An agent whose unit may reach this machine's own addresses and nothing else (nobby network limit)
 is told of this proxy by the usual variables, and reaches a host only through it. The proxy lets a
 request through when the host is on that agent's list, and refuses it otherwise.
 
@@ -16,7 +16,7 @@ An agent's file, /etc/nobby-agents/hosts/AGENT.conf, section [hosts]:
     watch = 1796300000               optional: until this time (seconds), let every host through
     resolver = open                  optional: the agent's unit lets it reach the name service
     kind = openclaw                  optional: the agent is one the harness knows (nobby_harness/agents)
-The last two are nobby-hosts' own, kept here with the rest; the proxy does not go by them.
+The last two are nobby network' own, kept here with the rest; the proxy does not go by them.
 A name is a host, or "*." and a name of two parts or more for every host under it; never "*" for
 everything. A host is reached on ports 443 and 80; another port is written with it. A numeric
 address is reached only when it is written out. A name that leads to an address of this machine
@@ -51,7 +51,7 @@ addresses; an agent sending what it holds to a host on its own list; and, where 
 the name service for an agent, that agent sending a little out in the names it looks up.
 
 run() is the service, nobby-host-proxy.service: it reads [host-proxy] port, connections and total
-in /etc/nobby-agents/host-proxy.conf. nobby-hosts (hosts_cli.py) is the command for a person.
+in /etc/nobby-agents/host-proxy.conf. nobby network (hosts_cli.py) is the command for a person.
 """
 import http.server, ipaddress, os, re, resource, select, socket, socketserver, sys, threading, time, urllib.parse
 from . import config, paths
@@ -88,7 +88,7 @@ def name(text):
         text, _, p = text.partition(':')
         if not p.isdigit() or not 1 <= int(p) <= 65535: raise ValueError(f'"{text}:{p}": a port is a number from 1 to 65535')
         port = int(p)
-    if text == '*' or text in ('*.', ''): raise ValueError('"*" would let every host through, and no line can: an agent\'s network is opened with nobby-hosts open')
+    if text == '*' or text in ('*.', ''): raise ValueError('"*" would let every host through, and no line can: an agent\'s network is opened with nobby network open')
     if _address(text): return text, port
     if text.startswith('*.'):
         rest = text[2:]
@@ -260,7 +260,7 @@ def _handler(out, agent):
             out.log(f'agent={agent} host={where} {verdict} in={sent} out={back}' + (f' ended={why}' if why else ''))
 
         def refuse(self, why, where, status=403, text=None):
-            body = (text or f'nobby: the agent "{agent}" may not reach this host ({why}). Its list: nobby-hosts list {agent}\n').encode()
+            body = (text or f'nobby: the agent "{agent}" may not reach this host ({why}). Its list: nobby network list {agent}\n').encode()
             self.send_response(status); self.send_header('Content-Type', 'text/plain'); self.send_header('Content-Length', str(len(body)))
             self.send_header('Connection', 'close'); self.end_headers(); self.wfile.write(body); self.close_connection = True
             out.log(f'agent={agent} host={where} refused={why}')

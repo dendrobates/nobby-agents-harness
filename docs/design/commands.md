@@ -38,9 +38,11 @@ harness, and it has to read as one thing.
 
 | Question | Decision | Why |
 |---|---|---|
-| One command or eight | One, `nobby`. The eight old commands go, with no aliases | One name to remember and one `help`. A feature adds a group, not a program. Nobody outside uses the harness yet, and an alias is one more name to explain |
+| One command or eight | One, `nobby`. The old commands go, with no aliases, but for the one in the row on `nobby-telemetry` | One name to remember and one `help`. A feature adds a group, not a program. Nobody outside uses the harness yet, and an alias is one more name to explain |
 | The agent's own command | `nobby-agent` | It reads as what it is: the harness's command for the agent, beside `nobby` for the owner. Until 0.8.2 the name was the owner's command |
 | Whether a command that turns a feature on changes the agent's unit | Yes. `nobby approvals on AGENT` and `nobby telemetry on AGENT` write their grants into the unit's `ExecStart`, and `off` removes them. A unit the code does not recognise is left alone and the lines are printed | A command named `on` that leaves the feature off until a file is edited by hand is a surprise. The unit's `ExecStart` is the one place an agent's policy is kept |
+| Whether `nobby-telemetry` keeps working | Yes, as a second name for `nobby-agent step` and `note`, and it is removed in 0.9. `nobby help` does not list it | It is called from inside agents' own code: the shell starter wrote it into every agent made with `--shell`. The other seven are typed by an owner, and removing them breaks nothing that runs |
+| Where the version comes from | `nobby_harness.__version__`, which a test holds equal to the changelog's | The source says its own version, with nothing read from the packaging system at run time |
 | `nobby list` and `--json` | `nobby list` is in 0.8.2. `--json` is later | A command line built around `AGENT` needs a way to list the agents. The shape of each output for a script is a design of its own, and nothing needs it yet |
 
 ## The shape
@@ -171,7 +173,7 @@ running.
 ## Order of work
 
 1. `nobby` itself: `help`, `--version`, and every existing command moved under it with what it
-   does unchanged. The old commands go. Every test passes.
+   does unchanged. The old commands go. Every test passes. Built.
 2. The renamed options, and the kind kept with the agent.
 3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`.
 4. The guides, the man pages, the README.

@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-# nobby-run-agent AGENT [-- COMMAND [ARGS...]]
+# nobby run AGENT [-- COMMAND [ARGS...]]
 #
 # Runs a command the way agent-AGENT.service runs: same user, working directory, private items
 # (LoadCredential lines), limits and sandbox, in a transient systemd unit. For manual test runs:
-#   nobby-run-agent mail -- /usr/bin/python3 triage.py --dry-run
-#   nobby-run-agent mail -- /usr/libexec/nobby-agents-harness/sandbox-probe
-#   nobby-run-agent mail          the unit's own command, now, with its output here
+#   nobby run mail -- /usr/bin/python3 triage.py --dry-run
+#   nobby run mail -- /usr/libexec/nobby-agents-harness/sandbox-probe
+#   nobby run mail                the unit's own command, now, with its output here
 # Run it as root for a system unit, and as the unit's owner for a user unit.
+# This file is the helper that `nobby run` and `nobby show` start; nobody types its name.
 # It reads the unit file together with its drop-ins, in the order systemd applies them: a
 # setting or a sandbox grant that exists only in a drop-in is applied to the manual run.
 set -euo pipefail
 if [ $# -eq 1 ] && [ -n "$1" ] && [ "$1" != "--" ]; then name="agent-$1.service"; shift 1; own=1
 elif [ $# -ge 3 ] && [ "$2" = "--" ]; then name="agent-$1.service"; shift 2; own=0
-else sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
+else sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
 if [ "$(id -u)" = 0 ]; then
   scope=(--system); rt=/run; home=/root
 else
@@ -26,7 +27,7 @@ else
 fi
 # The unit file and then every drop-in, as systemd reads them (docs/design/measured-baseline.md).
 text=$(systemctl "${scope[@]}" cat --no-pager "$name" 2>/dev/null) || text=
-if [ -z "$text" ]; then echo "nobby-run-agent: no unit $name" >&2; exit 2; fi
+if [ -z "$text" ]; then echo "nobby run: no unit $name" >&2; exit 2; fi
 kept=(); sandbox=(); mine=(); in=0
 while IFS= read -r line; do
   # Only [Service], in every file. A section ends at the next section, never at a comment.
@@ -63,7 +64,7 @@ while IFS= read -r line; do
   esac
 done < <(printf '%s\n' "$text" | sed -e ':a' -e '/\\$/N; s/\\\n *//; ta')
 if [ "$own" = 1 ]; then
-  if [ ${#mine[@]} -eq 0 ]; then echo "nobby-run-agent: $name has no command to run" >&2; exit 2; fi
+  if [ ${#mine[@]} -eq 0 ]; then echo "nobby run: $name has no command to run" >&2; exit 2; fi
   set -- "${mine[@]}"
 fi
 props=(); for p in "${kept[@]}"; do props+=(-p "$p"); done

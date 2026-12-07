@@ -44,7 +44,7 @@ line says so.
 It runs as a service of its own, nobby-key-proxy.service, as its own user. run() is that
 service: it reads its settings, [key-proxy] in /etc/nobby-agents/key-proxy.conf (port, services
 and, when wanted, cap, requests and connections), and its tokens, the file "tokens" in its state folder. The keys reach
-it as private items of its unit. nobby-keys (keys_cli.py) is the command for a person.
+it as private items of its unit. nobby keys (keys_cli.py) is the command for a person.
 
     python3 -m nobby_harness.key_proxy serve --port PORT --tokens FILE [--cap N] SERVICE...
     python3 -m nobby_harness.key_proxy issue --tokens FILE AGENT [PREFIX]
@@ -79,7 +79,7 @@ def settings():
     source = paths.etc(SETTINGS + '.conf')
     try:
         with open(source) as f: sections = config.parse(f.read(), source)
-    except FileNotFoundError: raise config.Missing(f'{source}: there is no such file. Run: sudo nobby-keys setup SERVICE...')
+    except FileNotFoundError: raise config.Missing(f'{source}: there is no such file. Run: sudo nobby keys add SERVICE...')
     except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
     for s in sections:
         if s != SETTINGS: raise config.ConfigError(f'{source}: [{s}] is not a section here; the proxy reads [{SETTINGS}]')

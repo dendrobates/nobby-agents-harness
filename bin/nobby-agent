@@ -1,20 +1,12 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-# nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]
-# nobby-agent adopt NAME [OPTIONS] -- COMMAND [ARGS...]
-# nobby-agent run NAME
-# nobby-agent see NAME [--all]
-# nobby-agent remove NAME [--purge] [--yes]
-#
-# Make a new agent that already runs, run it again, and see what it can reach:
-#   sudo nobby-agent new digest
-#   sudo nobby-agent run digest
-#   sudo nobby-agent see digest
-# docs/new-agent.md says what new makes.
-#
-# This file is only the entry point; the command line is nobby_harness/agent_cli.py.
+# nobby-agent: what an agent's own code calls from inside its sandbox (docs/design/commands.md).
+#   nobby-agent step fetch -- ./fetch.sh     run a command and record it
+#   nobby-agent note done                    record one moment
+# The owner's command is nobby. This file is only the entry point; the command line is
+# nobby_harness/agent_command.py.
 # -P: do not look for modules in the current directory.
 exec /usr/bin/python3 -P -c 'import sys
-from nobby_harness import agent_cli
-sys.exit(agent_cli.main(sys.argv[1:]))' "$@"
+from nobby_harness import agent_command
+sys.exit(agent_command.main(sys.argv[1:]))' "$@"

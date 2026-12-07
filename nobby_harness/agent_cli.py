@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby-agent: make a new agent that already runs, put the harness on one
+"""The command line of nobby: make a new agent that already runs, put the harness on one
 that exists, run it, see what it can reach, and take it away again (docs/new-agent.md,
 docs/existing-agent.md).
 
-    nobby-agent new NAME [--shell] [--model SERVICE] [--no-run]    make an agent, and run it once
-    nobby-agent adopt NAME [OPTIONS] -- COMMAND [ARGS...]  put the harness on an agent that exists
-    nobby-agent run NAME                                  run it now, the way its unit does
-                                                          (one that stays up: start it again)
-    nobby-agent see NAME [--all]                          what its sandbox lets it see and reach
-    nobby-agent in NAME -- COMMAND [ARGS...]              run a command inside a running agent's sandbox
-    nobby-agent remove NAME [--purge] [--yes]             take the agent away, after a yes
+    nobby new AGENT [--shell] [--model SERVICE] [--no-run]   make an agent, and run it once
+    nobby adopt AGENT [OPTIONS] -- COMMAND [ARGS...]         put the harness on an agent that exists
+    nobby run AGENT [-- COMMAND [ARGS...]]                   run it now, the way its unit does, or another command the same way
+                                                             (a long-running agent: start it again)
+    nobby show AGENT [--all]                                 what its sandbox lets it see and reach
+    nobby exec AGENT -- COMMAND [ARGS...]                    run a command inside a running agent's sandbox
+    nobby remove AGENT [--purge] [--yes]                     remove the agent, after a yes
 
 new makes an agent's code, its unit, a timer that is not enabled, and its settings folder, and
 runs it once. The agent it makes works as it is: confined by the sandbox, recording telemetry,
@@ -19,7 +19,7 @@ command, so editing it needs no root; the agent sees it read-only. Nothing that 
 already is replaced: a name that is taken is refused.
 
 run and see start the agent in a transient unit with the settings of its own, through
-nobby-run-agent: run starts its own command and shows its output, see starts the probe. An
+libexec/run-agent: run starts its own command and shows its output, see starts the probe. An
 agent that stays up is not run a second time beside itself: run starts it again in its own unit
 and shows what it says until Ctrl-C, and it keeps running.
 
@@ -43,10 +43,10 @@ and each can be given as an option in place of the question:
     --groups NAME   one that stays up keeps the processes it starts in control groups of its
                     own, and itself starts in the group NAME
     --keys SERVICE --as KIND   once it runs, give it a token of the key proxy in place of its
-                    key for that model service, for an agent the harness knows (nobby-keys give);
+                    key for that model service, for an agent the harness knows (nobby keys grant);
                     --provider NAME when the agent calls the service by another name
     --limited       its network is limited: it reaches this machine and the hosts on a list of its
-                    own, which starts empty (nobby-hosts). This is what Enter and --yes take
+                    own, which starts empty (nobby network). This is what Enter and --yes take
     --open          its network is left as it is: it reaches any host
     --as KIND       without --keys and with a limited network: an agent the harness knows is told
                     of the way out with its own settings, where a part of it needs that
@@ -76,7 +76,7 @@ neither the agent nor its timer runs: when one could not be stopped, remove says
 nothing, and ends with status 1.
 Its settings and its state are left unless --purge is given. A model service and a private item
 are never touched: it names the private items the unit held, so that they can be dealt with.
-The tokens of the key proxy that the agent was given (nobby-keys) are taken away, with or
+The tokens of the key proxy that the agent was given (nobby keys) are taken away, with or
 without --purge: a token is leave to ask a model service with a key the proxy holds, and it
 does not outlast the agent. They go once the agent is stopped and before anything is removed.
 When they cannot be taken away, remove says so, removes nothing, and ends with status 1.
@@ -100,6 +100,7 @@ UNITS = '/etc/systemd/system'                   # where an administrator's own u
 CODE = '/usr/local/share/nobby-agents'          # where an administrator's own agents go
 STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-harness/starters'
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
+RUN_AGENT = os.path.join(LIBEXEC, 'run-agent')    # starts a command the way the agent's unit does
 USER = 'nobby-agents'
 WAIT = 3                                        # seconds between starting an agent that stays up and looking
 NSENTER = '/usr/bin/nsenter'                    # by its full path: it is never looked for along a PATH
@@ -108,7 +109,7 @@ NSENTER = '/usr/bin/nsenter'                    # by its full path: it is never 
 START = ('import os, sys\n'
          'with os.fdopen(int(sys.argv[1]), "rb") as f: items = f.read().split(b"\\0")\n'
          'try: os.execvpe(sys.argv[2], sys.argv[2:], dict(i.split(b"=", 1) for i in items if b"=" in i))\n'
-         'except OSError as e: sys.exit(f"nobby-agent in: {sys.argv[2]}: {e.strerror}")\n')
+         'except OSError as e: sys.exit(f"nobby exec: {sys.argv[2]}: {e.strerror}")\n')
 
 class Refused(Exception):
     """Something that has to be there is not, or something is in the way. Nothing more is made."""
@@ -149,7 +150,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
               '#   --ro PATH      a folder or a file it may read',
               '#   --rw PATH      one it may write',
               '#   --tmp PATH     an empty folder it may write, gone when it stops',
-              '#   --model NAME   a model service it may ask (nobby-model list)',
+              '#   --model NAME   a model service it may ask (nobby model list)',
               code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
               f'ExecStart={LIBEXEC}/sandbox \\']
     if stays: lines.append('    --stays-up \\')
@@ -197,12 +198,12 @@ def _author():
     return (uid, gid) if uid and os.geteuid() == 0 else None
 
 def _run_agent(name, *command, capture=False):
-    """Start the agent through nobby-run-agent -> (exit status, seconds), with its output here;
+    """Start the agent through the helper run-agent -> (exit status, seconds), with its output here;
     or, with capture, (exit status, what it printed)."""
-    tool = shutil.which('nobby-run-agent') or '/usr/bin/nobby-run-agent'
+    tool = RUN_AGENT
     start = time.time()
     try: r = subprocess.run([tool, name] + (['--', *command] if command else []), stdout=subprocess.PIPE if capture else None, text=True)
-    except OSError as e: raise Refused(f'nobby-run-agent could not be run ({e.strerror})') from None
+    except OSError as e: raise Refused(f'{RUN_AGENT} could not be run ({e.strerror})') from None
     return (r.returncode, r.stdout) if capture else (r.returncode, time.time() - start)
 
 def summary(text, name):
@@ -220,7 +221,7 @@ def summary(text, name):
             sockets += 1
         else: out.append(line)
     counts = ', '.join(f'{n} {state}' for state, n in sorted(listeners.items(), key=lambda kv: (kv[0] != 'reachable', kv[0])))
-    more = f'nobby-agent see {name} --all lists them'
+    more = f'nobby show {name} --all lists them'
     return '\n'.join(f'listen {counts}, on {len(ports)} ports of this machine; {more}' if line is None
                      else f'abstract {sockets} sockets visible; {more}' if line is False else line for line in out) + ('\n' if out else '')
 
@@ -258,10 +259,10 @@ def new(name, kind, asked, run, out):
     say(f'  settings  {etc}/')
     say(f'  state     {paths.state(name)}/    made when it first runs')
     say(f'  model     {service["name"]}    the service it asks' if service
-        else '  model     none: sudo nobby-model setup, then add --model NAME to its unit')
+        else '  model     none: sudo nobby model add, then add --model NAME to its unit')
     if not reloaded:
         say(); say('systemd could not be told of the new unit (systemctl daemon-reload). Do that, then: '
-                   f'sudo nobby-agent run {name}')
+                   f'sudo nobby run {name}')
         return 1
     status = 0
     if run:
@@ -269,8 +270,8 @@ def new(name, kind, asked, run, out):
         status, seconds = _run_agent(name)
         say(f'status {status}, {seconds:.1f} seconds')
     say()
-    say(f'Edit the code, then:    sudo nobby-agent run {name}')
-    say(f'See what it can reach:  sudo nobby-agent see {name}')
+    say(f'Edit the code, then:    sudo nobby run {name}')
+    say(f'See what it can reach:  sudo nobby show {name}')
     say(f'Schedule it:            sudo systemctl enable --now agent-{name}.timer')
     return status
 
@@ -433,9 +434,9 @@ def adopt(name, command, given, out, stdin):
         raise ValueError('answer "limited" or "open"')
     if given.get('net') is None and not given.get('yes'):
         say('Its network can be limited: it then reaches this machine and the hosts on a list of its own,')
-        say('which starts empty (nobby-hosts). Open, it reaches any host.')
+        say('which starts empty (nobby network). Open, it reaches any host.')
     limited = asked('net', 'Its network, "limited" or "open"', 'limited', net)
-    # A token of the key proxy in place of its key (nobby-keys give). What can be known to be wrong is found now, before anything is written.
+    # A token of the key proxy in place of its key (nobby keys grant). What can be known to be wrong is found now, before anything is written.
     keys, kind = given.get('keys'), given.get('as')
     if keys is not None and kind is None or kind is not None and keys is None and not limited:
         raise Refused('--keys SERVICE and --as KIND go together; --as KIND alone goes with a limited network. Nothing was written.')
@@ -491,7 +492,7 @@ def adopt(name, command, given, out, stdin):
         if private:
             say(f'  That name leads to an address of a private network, {private}. The way out refuses such a name, so the')
             say(f'  agent gets no answer from {service["name"]}. Name the service by its numeric address in')
-            say(f'  {service["source"]}, then put that address on the list:  sudo nobby-hosts allow {name} ADDRESS')
+            say(f'  {service["source"]}, then put that address on the list:  sudo nobby network allow {name} ADDRESS')
         elif service: say(f'  The model service {service["name"]} is on this machine, so it answers.')
         if keys is not None: say(f'  It asks {keys} through the key proxy, which is on this machine, so that model answers.')
         if not service and keys is None:
@@ -500,9 +501,9 @@ def adopt(name, command, given, out, stdin):
         if recipe is not None and hasattr(recipe, 'network'): say(f'  {recipe.SUMMARY} has a part that is told of the way out with its own settings: that is done once it runs.')
         if recipe is not None and getattr(recipe, 'RESOLVER', False): say(f'  The name service is opened for it, as {recipe.SUMMARY} needs.')
         say('  To find the hosts it needs, let every host through for a day, then see what it asked for:')
-        say(f'      sudo nobby-hosts watch {name}        nobby-hosts list {name}')
+        say(f'      sudo nobby network watch {name}        nobby network list {name}')
     else:
-        say(f'Its network will be open: it reaches any host. To limit it later:  sudo nobby-hosts limit {name}')
+        say(f'Its network will be open: it reaches any host. To limit it later:  sudo nobby network limit {name}')
     if not given.get('yes'):
         say()
         if not ask('Write it? [y/N]').lower().startswith('y'):
@@ -525,7 +526,7 @@ def adopt(name, command, given, out, stdin):
     say('  starts    with the machine once it is enabled; it is not enabled' if stays else f'  timer     {timer}    {every}, not enabled')
     say(f'  model     {service["name"]}' if service else '  model     none')
     if not reloaded:
-        say(); say(f'systemd could not be told of the new unit (systemctl daemon-reload). Do that, then: sudo nobby-agent run {name}')
+        say(); say(f'systemd could not be told of the new unit (systemctl daemon-reload). Do that, then: sudo nobby run {name}')
         return 1
     if limited:
         from . import hosts_cli
@@ -535,7 +536,7 @@ def adopt(name, command, given, out, stdin):
             say(f'Its network could not be limited: {e}'); failed = 1
         if failed:
             say(); say('It has its unit and was not started, so that it does not run with an open network.')
-            say(f'Once that is put right:  sudo nobby-hosts limit {name}' + (f' --as {kind}' if kind else '') + f'    then    sudo nobby-agent run {name}')
+            say(f'Once that is put right:  sudo nobby network limit {name}' + (f' --as {kind}' if kind else '') + f'    then    sudo nobby run {name}')
             return 1
     own = limited and recipe is not None and hasattr(recipe, 'network')
     if stays:
@@ -549,7 +550,7 @@ def adopt(name, command, given, out, stdin):
                 say('It is not running, and was stopped so that it is not started over and over.')
                 say(); say('An agent in the sandbox often fails at first on a folder or file nobody thought to grant.')
                 say(f'What it said:           sudo journalctl -u {service} -n 50')
-                say(f'See what it can reach:  sudo nobby-agent see {name}')
+                say(f'See what it can reach:  sudo nobby show {name}')
                 say(f'Add a line to ExecStart in {unit} (--ro PATH or --rw PATH), then:')
                 say(f'                        sudo systemctl daemon-reload && sudo systemctl start {service}')
                 return 1
@@ -561,7 +562,7 @@ def adopt(name, command, given, out, stdin):
                     say(f'It is adopted, and {e}'); return 1
                 except (keys_cli.Refused, keys_cli.config.ConfigError, model.Error) as e:
                     say(f'It is adopted and runs, with the key it had: it was not given a token. {e}')
-                    say(f'To try again:  sudo nobby-keys give {name} {keys} --as {kind}')
+                    say(f'To try again:  sudo nobby keys grant {name} {keys} --as {kind}')
                     return 1
             if own:
                 say()
@@ -570,14 +571,14 @@ def adopt(name, command, given, out, stdin):
                     say(str(e)); return 1
                 except (hosts_cli.Refused, hosts_cli.config.ConfigError) as e:
                     say(f'It is adopted, runs and is limited. {recipe.SUMMARY}\'s own part was not told of the way out, and reaches no other machine: {e}')
-                    say(f'To try again:  sudo nobby-hosts limit {name} --as {kind}')
+                    say(f'To try again:  sudo nobby network limit {name} --as {kind}')
                     return 1
         elif own:
-            say(); say(f'Once it runs, tell {recipe.SUMMARY}\'s own part of the way out:  sudo nobby-hosts limit {name} --as {kind}')
+            say(); say(f'Once it runs, tell {recipe.SUMMARY}\'s own part of the way out:  sudo nobby network limit {name} --as {kind}')
         say()
         say(f'Keep it up, now and when the machine starts:  sudo systemctl enable --now {service}')
         say(f'What it says:                                 sudo journalctl -u {service} -f')
-        say(f'See what it can reach:                        sudo nobby-agent see {name}')
+        say(f'See what it can reach:                        sudo nobby show {name}')
         say('What started it before, a unit of its own or a cron line, is still there. Take that away once this one runs as it should.')
         return 0
     status = 0
@@ -587,13 +588,13 @@ def adopt(name, command, given, out, stdin):
         say(f'status {status}, {seconds:.1f} seconds')
         if status:
             say(); say('A first run in the sandbox often fails on a folder or file nobody thought to grant.')
-            say(f'See what it can reach:  sudo nobby-agent see {name}')
+            say(f'See what it can reach:  sudo nobby show {name}')
             say(f'Add a line to ExecStart in {unit} (--ro PATH or --rw PATH), then:')
-            say(f'                        sudo systemctl daemon-reload && sudo nobby-agent run {name}')
+            say(f'                        sudo systemctl daemon-reload && sudo nobby run {name}')
             return status
     say()
-    say(f'Run it again:           sudo nobby-agent run {name}')
-    say(f'See what it can reach:  sudo nobby-agent see {name}')
+    say(f'Run it again:           sudo nobby run {name}')
+    say(f'See what it can reach:  sudo nobby show {name}')
     say(f'Schedule it:            sudo systemctl enable --now agent-{name}.timer')
     say(f'What started it before, a cron line or another unit, is still there. Take that away once this one runs as it should.')
     return status
@@ -731,7 +732,7 @@ def remove(name, purge, sure, out, stdin):
     unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
     dropins, code = unit + '.d', os.path.join(CODE, name)
     kept = [(paths.etc(name), 'its settings'), (paths.state(name), 'its state')]
-    hosts = os.path.join(paths.etc('hosts'), f'{name}.conf')          # nobby-hosts limit wrote it; the limit itself is a drop-in
+    hosts = os.path.join(paths.etc('hosts'), f'{name}.conf')          # nobby network limit wrote it; the limit itself is a drop-in
     going = [(unit, 'its unit'), (timer, 'its timer'), (dropins, 'drop-ins of its unit'), (hosts, 'its list of hosts'), (code, 'its code')] + (kept if purge else [])
     going = [(p, what) for p, what in going if os.path.lexists(p)]
     if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
@@ -770,7 +771,7 @@ def remove(name, purge, sure, out, stdin):
         runs = _state(what)
         if runs not in ('inactive', 'failed'):
             say(); say(f'{what} could not be stopped: systemd ' + (f'says it is {runs}' if runs else 'did not say whether it runs') + '. Nothing was removed.')
-            say(f'See: systemctl status {what}    then    sudo nobby-agent remove {name}')
+            say(f'See: systemctl status {what}    then    sudo nobby remove {name}')
             return 1
     # Its tokens go before anything else does. The proxy knows an agent by its token and by
     # nothing else, so a token left behind would still be answered once the agent is gone. When
@@ -778,7 +779,7 @@ def remove(name, purge, sure, out, stdin):
     try: taken = key_proxy.revoke(tokens, name)
     except (OSError, ValueError) as e:
         say(); say(f'Its tokens of the key proxy could not be taken away: {tokens}: {getattr(e, "strerror", None) or "it does not read"}. Nothing was removed.')
-        say(f'The agent is stopped. Once that is put right:  sudo nobby-agent remove {name}')
+        say(f'The agent is stopped. Once that is put right:  sudo nobby remove {name}')
         return 1
     for p, _ in going:
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
@@ -786,7 +787,7 @@ def remove(name, purge, sure, out, stdin):
     _systemctl('daemon-reload')
     if any(p == hosts for p, _ in going):
         from . import host_proxy, hosts_cli
-        if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby-hosts open does
+        if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby network open does
     say(f'Removed the agent "{name}".')
     if taken: say(f'Its {taken} token{"" if taken == 1 else "s"} of the key proxy {"was" if taken == 1 else "were"} taken away. The proxy refuses {"it" if taken == 1 else "them"} from the next request.')
     if held: say(f'Its unit held these private items, which are left in {paths.etc("private")}: {", ".join(held)}.')
@@ -798,7 +799,7 @@ def main(argv, out=None, err=None, stdin=None):
     if len(argv) < 2: return usage()
     cmd, rest = argv[0], argv[1:]
     def reserved(name):
-        print(f'nobby-agent: "{name}" is a name the harness uses for a folder of its own. Choose another.', file=err)
+        print(f'nobby: "{name}" is a name the harness uses for a folder of its own. Choose another.', file=err)
         return 2
     try:
         if cmd == 'see':
@@ -832,7 +833,7 @@ def main(argv, out=None, err=None, stdin=None):
                 else: names.append(word)
             if len(names) != 1 or not command: return usage()
             if not NAME.match(names[0]):
-                print('nobby-agent: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
+                print('nobby: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
                 return 2
             if names[0] in RESERVED: return reserved(names[0])
             return adopt(names[0], command, given, out, stdin)
@@ -863,14 +864,14 @@ def main(argv, out=None, err=None, stdin=None):
                 else: names.append(word)
             if len(names) != 1: return usage()
             if not NAME.match(names[0]):
-                print('nobby-agent: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
+                print('nobby: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
                 return 2
             if names[0] in RESERVED: return reserved(names[0])
             return new(names[0], kind, asked, run, out)
     except Refused as e:
-        print(f'nobby-agent: {e}', file=err)
+        print(f'nobby: {e}', file=err)
         return 1
     except model.Error as e:
-        print(f'nobby-agent: {e}', file=err)
+        print(f'nobby: {e}', file=err)
         return 1
     return usage()

@@ -117,18 +117,22 @@ sudo apt-get install -y --reinstall "${DEBS[@]}" > "$log" 2>&1 || { tail -25 "$l
 echo "   ok $N $V is installed"
 
 step "5/7 the installed build, as root: an agent is made, started by systemd, run, looked at and removed"
+[ "$(nobby --version)" = "nobby ${V%-*}" ] || fail "nobby --version does not say ${V%-*}"
+nobby help > "$log" 2>&1 || { tail -5 "$log"; fail "nobby help"; }
+nobby-agent --help > "$log" 2>&1 || { tail -5 "$log"; fail "nobby-agent --help"; }
+echo "   ok nobby --version, nobby help and nobby-agent --help, as an ordinary user"
 a="release-check-$$"
-gone(){ sudo nobby-agent remove "$a" --purge --yes > /dev/null 2>&1 || true; }
-sudo nobby-agent new "$a" || { gone; fail "nobby-agent new"; }
+gone(){ sudo nobby remove "$a" --purge --yes > /dev/null 2>&1 || true; }
+sudo nobby new "$a" || { gone; fail "nobby new"; }
 sudo systemctl start "agent-$a.service" || { sudo journalctl -u "agent-$a.service" -o cat -n 15 --no-pager || true; gone; fail "systemd could not start the agent's own unit"; }
 echo "   ok systemd started agent-$a.service; its last lines:"
 sudo journalctl -u "agent-$a.service" -o cat -n 3 --no-pager | sed 's/^/     /' || true
-sudo nobby-agent run "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent run"; }
-sudo nobby-agent see "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent see"; }
+sudo nobby run "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby run"; }
+sudo nobby show "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby show"; }
 echo "   ok run and see; see printed $(wc -l < "$log") lines"
-sudo nobby-agent remove "$a" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; fail "nobby-agent remove"; }
+sudo nobby remove "$a" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; fail "nobby remove"; }
 for p in "/etc/systemd/system/agent-$a.service" "/etc/systemd/system/agent-$a.timer" "/usr/local/share/nobby-agents/$a" "/etc/nobby-agents/$a" "/var/lib/nobby-agents/$a"; do
-  ! sudo test -e "$p" || fail "nobby-agent remove --purge left $p"
+  ! sudo test -e "$p" || fail "nobby remove --purge left $p"
 done
 echo "   ok removed, and nothing of it is left"
 
@@ -136,23 +140,23 @@ echo "   ok removed, and nothing of it is left"
 # so that the sandbox hides it until the unit adds it back.
 work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
 me=$(id -un); b="release-inplace-$$"; c="release-copy-$$"
-gone(){ for x in "$b" "$c"; do sudo nobby-agent remove "$x" --purge --yes > /dev/null 2>&1 || true; done; rm -rf "$work"; }
+gone(){ for x in "$b" "$c"; do sudo nobby remove "$x" --purge --yes > /dev/null 2>&1 || true; done; rm -rf "$work"; }
 printf '#!/bin/sh\nn=$(cat "%s/state/runs" 2>/dev/null || echo 0)\necho $((n + 1)) > "%s/state/runs"\necho "the agent that was here already ran as $(id -un)"\n' "$work" "$work" > "$work/run.sh"
 printf '#!/bin/sh\necho "the copied agent ran as $(id -un) from $(dirname "$0")"\n' > "$work/say.sh"
 # Left where it is: it runs as the person, and keeps its own file between runs.
-sudo nobby-agent adopt "$b" --in-place --rw "$work/state" --no-model --yes -- /bin/sh "$work/run.sh" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby-agent adopt --in-place"; }
+sudo nobby adopt "$b" --in-place --rw "$work/state" --no-model --yes -- /bin/sh "$work/run.sh" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --in-place"; }
 grep -q "ran as $me\$" "$log" || { tail -20 "$log"; gone; fail "the agent adopted in place did not run as $me"; }
 sudo systemctl start "agent-$b.service" || { sudo journalctl -u "agent-$b.service" -o cat -n 15 --no-pager || true; gone; fail "systemd could not start the unit of the agent adopted in place"; }
 [ "$(cat "$work/state/runs")" = 2 ] || { gone; fail "the agent adopted in place did not keep its file between its two runs"; }
 echo "   ok adopted in place: it ran as $me, systemd started its unit, and it kept its file"
 # Copied: it runs as the service user from a copy that belongs to the person.
-sudo nobby-agent adopt "$c" --copy --code "$work" --no-model --yes -- /bin/sh "$work/say.sh" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby-agent adopt --copy"; }
+sudo nobby adopt "$c" --copy --code "$work" --no-model --yes -- /bin/sh "$work/say.sh" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --copy"; }
 grep -q "ran as nobby-agents from /usr/local/share/nobby-agents/$c\$" "$log" || { tail -20 "$log"; gone; fail "the copied agent did not run as the service user from its copy"; }
 [ "$(stat -c %U "/usr/local/share/nobby-agents/$c/say.sh")" = "$me" ] || { gone; fail "the copy does not belong to $me"; }
 echo "   ok adopted as a copy: it ran as the service user, and the copy belongs to $me"
-for x in "$b" "$c"; do sudo nobby-agent remove "$x" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent remove $x"; }; done
+for x in "$b" "$c"; do sudo nobby remove "$x" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby remove $x"; }; done
 [ -f "$work/run.sh" ] && [ -f "$work/say.sh" ] || fail "removing the adopted agents touched the folder the first one was left in"
-! sudo test -e "/usr/local/share/nobby-agents/$c" || fail "nobby-agent remove left the copy"
+! sudo test -e "/usr/local/share/nobby-agents/$c" || fail "nobby remove left the copy"
 rm -rf "$work"
 echo "   ok both removed; the folder the agent was in to begin with was not touched"
 
@@ -160,7 +164,7 @@ echo "   ok both removed; the folder the agent was in to begin with was not touc
 # second to shut down and leaves a file when it has, and writes a line each time it starts.
 work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
 d="release-stays-$$"
-gone(){ sudo nobby-agent remove "$d" --purge --yes > /dev/null 2>&1 || true; rm -rf "$work"; }
+gone(){ sudo nobby remove "$d" --purge --yes > /dev/null 2>&1 || true; rm -rf "$work"; }
 cat > "$work/stay.py" <<'PY'
 import os, signal, sys, time
 state = sys.argv[1]
@@ -172,7 +176,7 @@ signal.signal(signal.SIGTERM, stop)
 open(os.path.join(state, 'starts'), 'a').write(f'{os.getuid()}\n')
 while True: time.sleep(0.2)
 PY
-sudo nobby-agent adopt "$d" --in-place --stays-up --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby-agent adopt --stays-up"; }
+sudo nobby adopt "$d" --in-place --stays-up --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --stays-up"; }
 grep -q 'It is still running' "$log" || { tail -20 "$log"; gone; fail "adopt did not say the agent that stays up was running"; }
 [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "the agent that stays up is not running under systemd"; }
 [ "$(head -1 "$work/state/starts")" = "$(id -u)" ] || { gone; fail "the agent that stays up did not run as $me"; }
@@ -187,9 +191,9 @@ sudo pkill -KILL -f "^/usr/bin/python3 $work/stay.py" || { gone; fail "the agent
 again=0; for _ in $(seq 40); do sleep 0.5; if [ "$(wc -l < "$work/state/starts")" -ge 3 ]; then again=1; break; fi; done
 [ "$again" = 1 ] && [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "systemd did not start the agent that stays up again after it was killed"; }
 echo "   ok killed, it was started again by systemd"
-sudo nobby-agent remove "$d" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby-agent remove of the agent that stays up"; }
-[ "$(sudo systemctl is-active "agent-$d.service" 2>/dev/null || true)" != active ] || { gone; fail "nobby-agent remove left the agent that stays up running"; }
-! sudo test -e "/etc/systemd/system/agent-$d.service" || fail "nobby-agent remove left the unit of the agent that stays up"
+sudo nobby remove "$d" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby remove of the agent that stays up"; }
+[ "$(sudo systemctl is-active "agent-$d.service" 2>/dev/null || true)" != active ] || { gone; fail "nobby remove left the agent that stays up running"; }
+! sudo test -e "/etc/systemd/system/agent-$d.service" || fail "nobby remove left the unit of the agent that stays up"
 [ -f "$work/stay.py" ] || fail "removing the agent that stays up touched the folder it was left in"
 rm -rf "$work"
 echo "   ok removed; it is not running, and the folder it was in was not touched"

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Tests of what an agent records about its own work: otel.step and otel.note, and the command
-nobby-telemetry (nobby_harness/telemetry_cli.py).
+nobby-agent (nobby_harness/telemetry_cli.py).
 
 The first two groups run in this process and collect the spans in place of sending them. The
-third runs bin/nobby-telemetry itself, the way an agent does, against a collector started here
+third runs bin/nobby-agent itself, the way an agent does, against a collector started here
 on 127.0.0.1. Nothing leaves this machine. Run: python3 tests/test_telemetry.py
 """
 import atexit, http.server, importlib, io, json, os, signal, subprocess, sys, tempfile, threading, time, unittest
@@ -12,7 +12,7 @@ REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO)
 from nobby_harness import otel, telemetry_cli
 
-COMMAND = os.path.join(REPO, 'bin', 'nobby-telemetry')
+COMMAND = os.path.join(REPO, 'bin', 'nobby-agent')
 VARS = ('AGENT_TRACE_ID', 'AGENT_PARENT_SPAN', 'INVOCATION_ID', 'NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_ENDPOINT',
         'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_EXPORTER_OTLP_PROTOCOL', 'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL')
 RUN = '0123456789abcdef0123456789abcdef'      # what systemd gives a run of a unit: 32 hex digits
@@ -257,7 +257,7 @@ class Cli(Base):
         for argv in ((), ('note',), ('note', ''), ('step', 'x'), ('step', 'x', '--'), ('step', 'x', 'k', '--', '/bin/true'),
                      ('note', 'x', 'novalue'), ('other', 'x'), ('step', 'x', '/bin/true')):
             self.assertEqual(self.cli(*argv), 2, argv)
-            self.assertIn('nobby-telemetry step NAME', self.err.getvalue())
+            self.assertIn('nobby-agent step NAME', self.err.getvalue())
         self.assertEqual(self.sent, [])
 
 class Collector:
