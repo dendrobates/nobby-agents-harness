@@ -19,7 +19,7 @@ the status is 0. A command line that is wrong gets the usage of its own part on 
 error and status 2. Exit status otherwise: 0 done, 1 not done.
 """
 import os, subprocess, sys
-from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_feature
+from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_feature, telemetry_read
 
 # The agent itself: the verb typed -> the word agent_cli knows it by.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'in', 'remove': 'remove'}
@@ -31,7 +31,8 @@ GROUPS = {
     'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'what agents ask a person before they do'),
     'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
-    'telemetry': (telemetry_feature, {'on': 'on', 'off': 'off', 'export': 'export'}, 'telemetry from inside an adopted agent, and where telemetry is sent on to'),
+    'telemetry': (telemetry_feature, {'list': 'list', 'show': 'show', 'on': 'on', 'off': 'off', 'export': 'export'},
+                  'what agents sent, telemetry from inside an adopted agent, and where telemetry is sent on to'),
 }
 NOTIFY = '    nobby notify test [PRIORITY]                             send a labeled test to every notification channel'
 WHOLE = ('    nobby check                                              look for what is set up wrong, in every part\n'
@@ -80,6 +81,8 @@ def check(out, err):
                       'no notification settings that this user can read; sudo nobby check reads the owner\'s', file=out); continue
             except config.ConfigError: pass             # settings that are there and do not read: its own check says what is wrong
         worst = max(worst, 1 if module.main(argv, out, err) else 0)
+    print('== telemetry', file=out)
+    worst = max(worst, 1 if telemetry_read.check(out) else 0)
     return worst
 
 

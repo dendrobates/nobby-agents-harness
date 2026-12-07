@@ -1,7 +1,8 @@
 # Telemetry delivery: where spans go
 
 Status: a proposal for issue #23, written 2026-12-07. Eight decisions are made (see
-"Decided"); the rest are open. Nothing is built. It is a feature of 0.8.3.
+"Decided"); the rest are open. Steps 1 to 3 of the build order are built, and step 4 is not.
+It is a feature of 0.8.3.
 
 ## The problem
 
@@ -77,12 +78,17 @@ Turning it off is systemd's: `sudo systemctl disable --now nobby-telemetry-proxy
 
 | Command | What it does |
 |---|---|
-| `nobby telemetry list` | Each agent: its runs today, model calls, tokens and failures |
-| `nobby telemetry show AGENT` | One agent's runs today, and the spans of each |
+| `nobby telemetry list [--since WHEN]` | Each agent: its runs today, how many failed, its tokens, and the last run |
+| `nobby telemetry show AGENT [--since WHEN]` | One agent's runs today, and the spans of each |
 | `sudo nobby telemetry export BACKEND` | Sends on to a backend the harness or the owner has defined, such as `honeycomb`. It asks for the key, when the backend has one, and stores it as a private item |
 | `sudo nobby telemetry export BACKEND --address URL [--header HEADER]` | Defines a backend of the owner's own and sends on to it. With `--header` it asks for a key; without, there is none |
 | `nobby telemetry export` | Says where telemetry is sent on to, and lists the backends that are defined |
 | `sudo nobby telemetry export off` | Stops sending on. What is kept on the machine goes on |
+
+`list` is the first look: that telemetry arrives, which agents ran and which failed. It counts
+nothing else, and takes no option to group or filter. Every span is in the journal whole, so
+any other question is the journal's (`journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout`)
+or a backend's. The harness does not grow a query tool of its own.
 
 `nobby telemetry on AGENT` and `off AGENT` stay as they are: the plugin for one agent.
 
@@ -195,7 +201,7 @@ Each step stops for review, and each is shown in the trial machine.
 
 1. The proxy: receive, write journal entries, the unit, the package starting it, port 4318 taken. Built.
 2. `nobby telemetry export`: the backend files, the settings, the private item, the queue. Built.
-3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`.
+3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`. Built.
 4. The guide, the man page, the threat model's rows, and the example collector configuration.
 
 ## Not proven

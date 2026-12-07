@@ -1,7 +1,16 @@
 .TH NOBBY-TELEMETRY 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-telemetry \- nobby telemetry: telemetry from inside an adopted agent
+nobby-telemetry \- nobby telemetry: what agents sent, telemetry from inside an adopted agent, and where it is sent on to
 .SH SYNOPSIS
+.B nobby telemetry list
+.RB [ \-\-since
+.IR WHEN ]
+.br
+.B nobby telemetry show
+.I AGENT
+.RB [ \-\-since
+.IR WHEN ]
+.br
 .B nobby telemetry on
 .I AGENT
 .RB [ \-\-kind
@@ -83,6 +92,41 @@ when one of the three parts is missing, or
 for an agent the harness has no plugin for.
 .PP
 Run both as root: they change the agent's unit.
+.SH WHAT WAS KEPT
+.B nobby telemetry list
+prints one line for each agent that sent a span today: its runs, how many of them failed, the
+tokens its model calls used, and when the last run ended. A run is one trace. A run whose
+spans carry no agent's name is listed under
+.BR \- .
+.PP
+.B nobby telemetry show
+.I AGENT
+prints that agent's runs, the latest first, and under each run its spans, with how long each
+took, its tokens, and whether it failed.
+.PP
+.BI \-\-since " WHEN"
+takes what
+.BR journalctl (1)
+takes:
+.B today
+(the default),
+.BR yesterday ,
+.BR "\(dq2 days ago\(dq" ,
+a date.
+.PP
+Both read the journal of this machine, and only the entries the telemetry proxy wrote. The
+journal of the system is read by root and by members of the groups
+.B adm
+and
+.BR systemd\-journal ;
+anyone else is told so, with status 1. They count nothing else. Every span is in the journal
+whole, with each attribute as a field of its own, so any other question is asked of the
+journal, or of a backend:
+.PP
+.B journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout
+.PP
+What they print is what agents sent. Any program on this machine can send a span under any
+agent's name.
 .SH SENDING TELEMETRY ON
 The package starts the telemetry proxy,
 .BR nobby\-telemetry\-proxy.service .
@@ -157,6 +201,8 @@ folder named
 that the agent's unit lets it write.
 .SH EXAMPLES
 .nf
+nobby telemetry list
+nobby telemetry show hermes \-\-since yesterday
 sudo nobby telemetry on hermes
 nobby list
 sudo nobby telemetry off hermes

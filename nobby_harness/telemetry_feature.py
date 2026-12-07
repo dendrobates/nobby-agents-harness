@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The command line of nobby telemetry: telemetry from inside an adopted agent of a kind the
-harness has a plugin for (docs/design/commands.md, docs/design/hermes-plugin.md), and where
-telemetry is sent on to (export: telemetry_export.py, docs/design/telemetry-delivery.md).
+harness has a plugin for (docs/design/commands.md, docs/design/hermes-plugin.md), what was kept
+on this machine (list and show: telemetry_read.py), and where telemetry is sent on to (export:
+telemetry_export.py). The last two are docs/design/telemetry-delivery.md.
 
+    nobby telemetry list [--since WHEN]                      each agent: its runs, how many failed, tokens, the last run
+    nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each
     nobby telemetry on AGENT [--kind KIND]                   turn on telemetry from inside the agent (root)
     nobby telemetry off AGENT                                turn it off, and remove what on put in (root)
     nobby telemetry export                                   where telemetry is sent on to, and the backends there are
@@ -292,6 +295,9 @@ def main(argv, out=None, err=None):
     if argv[0] == 'export':
         from . import telemetry_export
         return telemetry_export.main(argv[1:], out, err)
+    if argv[0] in ('list', 'show'):
+        from . import telemetry_read
+        return telemetry_read.main(argv, out, err)
     cmd, rest, kind = argv[0], list(argv[1:]), None
     if '--kind' in rest:
         i = rest.index('--kind')

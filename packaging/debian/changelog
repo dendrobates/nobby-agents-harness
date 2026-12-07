@@ -35,6 +35,19 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
   * No agent can be named telemetry-backends or nobby-telemetry: the first
     is a folder of the harness's own settings, the second the name the
     telemetry proxy has at the egress proxy.
+  * nobby telemetry list and nobby telemetry show AGENT read what the
+    telemetry proxy kept. list prints one line for each agent that sent a
+    span today: its runs, how many failed, the tokens its model calls used
+    and when the last run ended. show prints one agent's runs, the latest
+    first, and the spans of each. --since takes what journalctl takes. Both
+    read only the entries the journal says the telemetry proxy wrote, print
+    a name without its control characters, and count nothing else: every
+    span is in the journal whole, for the journal or a backend to answer
+    any other question. A user who cannot read the journal of the system is
+    told so, with status 1. nobby check has a line for telemetry: whether
+    the telemetry proxy runs, how many spans it kept today, where they are
+    sent on to, and, when it does not run, which program has its port.
+    (#23, step 3)
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 

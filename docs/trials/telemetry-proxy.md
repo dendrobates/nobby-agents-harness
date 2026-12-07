@@ -119,6 +119,50 @@ answers whether a key is taken, and Honeycomb's does.
 Afterwards the agent and the owner's backend file were removed. Nothing of telemetry was left
 under `/etc/nobby-agents`, and no unit had failed.
 
+### Reading what was kept, `nobby telemetry list` and `show`
+
+2026-12-07, the same machine, a later test build of 0.8.3 holding step 3. The journal held
+the spans of the day's earlier runs. Two agents were made for this run, one in Python and one
+a shell script, each run once by `sudo nobby new`. The Python agent was then run again with a
+step that raised. All of it was done twice, the second time on the build with the fix named
+below, with the same two names, so the counts are of both.
+
+| Command | Result |
+|---|---|
+| `sudo nobby telemetry list` | One row for each agent that sent a span that day, 9 rows: its runs, how many failed, its tokens in and out, and the time of the last. The Python agent: 4 runs, 2 failed |
+| `sudo nobby telemetry show AGENT`, the Python agent | 4 runs, the latest first. A failed run: `invoke_agent`, the step under it as failed with `TimeoutError`, the note under the step. The other: the model call with 14 tokens in and 4 out |
+| The same for the shell agent | 2 runs. In each, the `invoke_agent` span was under the step `ask`, and not at the top: the span was sent by the command the step ran (#27) |
+| `sudo nobby telemetry list --since "1 minute ago"` | Only the agents of that minute |
+| `--since soonish` | journalctl's own words for it, status 1 |
+| As a user in neither `adm` nor `systemd-journal` | "this user cannot read the journal of the system", status 1, and no table |
+| `list extra` | The usage, status 2 |
+
+What a sender cannot do to the output:
+
+- A span sent with `curl` had no agent's name, and a name holding an escape sequence that
+  clears a terminal, and a line break. It was listed under `-`, and `show -` printed the name
+  with `?` in place of each control character, on one line.
+- An entry written to the journal by another program, with the telemetry proxy's fields and
+  an agent's name, was in the journal and was in no row.
+
+The line in `nobby check`:
+
+| State | Line | Status |
+|---|---|---|
+| Running, as root | "the telemetry proxy is running, 81 spans kept today; nothing is sent on" | 0 |
+| Running, as a user who cannot read the journal | It says the spans are not counted, and gives no number | 0 |
+| Stopped, port 4318 free | "every span agents send is dropped", and where to look | 1 |
+| Stopped, another program on the port | It names the program, and says the harness keeps nothing | 0 |
+| Disabled by the owner | "turned off" | 0 |
+
+A first run of this found a fault. The user of the trial is in neither group and has a journal
+of their own. journalctl gave that journal alone, with no error, so `list` said "No agent sent
+a span" with status 0. The command now looks at whether the user can read the journal of the
+system before it asks.
+
+`nobby list`, `nobby telemetry export` and `nobby help telemetry` worked as before.
+Afterwards both agents were removed, the telemetry proxy was running, and no unit had failed.
+
 ## Not shown
 
 - An install on a machine that never had the harness, and one where the port was already in
@@ -131,5 +175,7 @@ under `/etc/nobby-agents`, and no unit had failed.
 - A backend on this machine, with no key.
 - A span large enough to be cut, and a journal that refuses an entry, outside the offline tests.
 - The journal's own limits under many spans.
-- `nobby telemetry list` and `show`, and the line in `nobby check`. They are not built.
+- `nobby telemetry list` and `show` over a journal of many days, or of many thousands of spans.
+- A `claude -p` child's spans in `show`, and whether its tokens are counted a second time.
+- `nobby telemetry list` with a backend set.
 - Ubuntu 24.04, arm64, and any other machine.

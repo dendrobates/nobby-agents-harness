@@ -25,6 +25,7 @@ class Base(unittest.TestCase):
             self.addCleanup(setattr, part, 'main', part.main)
             part.main = (lambda part: lambda argv, *more: self.handed.append((part.__name__.split('.')[-1], list(argv))) or 0)(part)
         self.out, self.err = io.StringIO(), io.StringIO()
+        self.addCleanup(setattr, cli.telemetry_read, 'check', cli.telemetry_read.check); cli.telemetry_read.check = lambda out: 0
 
     def nobby(self, *argv): return cli.main(list(argv), self.out, self.err, io.StringIO())
     def agent(self, *argv): return agent_command.main(list(argv), self.out, self.err, io.StringIO())
@@ -49,6 +50,8 @@ class Owner(Base):
                                    (('approvals', 'on', 'mail'), 'approve_cli', ['setup', 'mail']), (('approvals', 'off', 'mail'), 'approve_cli', ['off', 'mail']),
                                    (('services', 'add', 'echo'), 'service_cli', ['setup', 'echo']), (('telemetry', 'on', 'hermes'), 'telemetry_feature', ['on', 'hermes']),
                                    (('telemetry', 'off', 'hermes'), 'telemetry_feature', ['off', 'hermes']),
+                                   (('telemetry', 'list'), 'telemetry_feature', ['list']),
+                                   (('telemetry', 'show', 'hermes', '--since', 'yesterday'), 'telemetry_feature', ['show', 'hermes', '--since', 'yesterday']),
                                    (('notify', 'test', '4'), 'notify_cli', ['--test', '4'])):
             self.handed.clear()
             self.assertEqual(self.nobby(*typed), 0, typed)
@@ -72,6 +75,14 @@ class Owner(Base):
         service_cli.main = lambda argv, *more: 1
         self.assertEqual(self.nobby('check'), 1)
         self.assertEqual(self.nobby('check', 'more'), 2)
+
+    def test_check_has_a_line_for_telemetry_and_is_1_when_the_telemetry_proxy_should_run_and_does_not(self):
+        self.addCleanup(setattr, cli.notify, 'settings', cli.notify.settings); cli.notify.settings = lambda: ({}, 'notify')
+        cli.telemetry_read.check = lambda out: print('the telemetry proxy is running', file=out) or 0
+        self.assertEqual(self.nobby('check'), 0)
+        self.assertIn('== telemetry\nthe telemetry proxy is running\n', self.out.getvalue())
+        cli.telemetry_read.check = lambda out: 1
+        self.assertEqual(self.nobby('check'), 1)
 
     def test_check_does_not_call_a_part_wrong_that_the_owner_never_set_up(self):
         def missing(): raise cli.config.Missing('no settings named "notify"')
