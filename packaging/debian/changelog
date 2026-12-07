@@ -48,6 +48,37 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     the telemetry proxy runs, how many spans it kept today, where they are
     sent on to, and, when it does not run, which program has its port.
     (#23, step 3)
+  * The run span: an invoke_agent span for every run of an agent, sent by
+    the harness and not by the agent's process. The package ships a drop-in
+    for every unit named agent-*.service, written by nobby or by hand:
+    /usr/lib/systemd/system/agent-.service.d/10-nobby-run-span.conf, with
+    ExecStopPost=-+/usr/libexec/nobby-agents-harness/run-span %n. systemd
+    runs it as root (the + prefix) after each run, with INVOCATION_ID,
+    SERVICE_RESULT, EXIT_CODE and EXIT_STATUS. The span's trace id is the
+    invocation ID and its span id the first 16 hex characters of it. Its
+    status is ERROR unless SERVICE_RESULT is success; then error.type is
+    SERVICE_RESULT (exit-code, signal, oom-kill, timeout) and the status
+    message has the exit status or the signal name. process.exit.code is
+    set when the process exited. gen_ai.agent.name is NOBBY_AGENT, or the
+    unit name without agent- and .service. A unit with
+    Environment=NOBBY_OTEL=off gets no run span. nobby run AGENT, as root,
+    passes the same ExecStopPost= to its transient unit. No unit file is
+    edited. (#27, step 1)
+  * The nobby.source attribute. run-span connects to a Unix domain socket,
+    /run/nobby-telemetry/harness.sock, in the telemetry proxy's
+    RuntimeDirectory= (mode 0700). The telemetry proxy reads the peer's UID
+    with SO_PEERCRED and accepts UID 0 only. A span received there has the
+    attribute nobby.source = harness, and its journal entry the field
+    NOBBY_SOURCE=harness. On TCP port 4318 an OTLP/JSON request with an
+    attribute key nobby.source on any resource, scope, span, span event or
+    span link is rejected with HTTP 400 and counted in the journal
+    (NOBBY_NOT_KEPT_REFUSED). nobby telemetry show prints "sent by the
+    harness" on such a span. An OTLP/protobuf request is not parsed, and is
+    forwarded to a backend unchanged. (#27)
+  * Fix: the telemetry proxy wrote no journal entry for a span when the
+    client closed the connection before the HTTP response was written. The
+    write raised EPIPE and the handler ended before the entry was written,
+    with no log line. It now writes the entry regardless.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 

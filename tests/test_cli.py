@@ -321,8 +321,9 @@ class Units(unittest.TestCase):
         with open(os.path.join(REPO, 'packaging', 'debian', 'nobby-agents-harness.postinst')) as f: made = f.read()
         units = os.path.join(REPO, 'units')
         seen = 0
-        for name in sorted(os.listdir(units)):
-            with open(os.path.join(units, name)) as f: lines = f.read().splitlines()
+        for path in sorted(os.path.join(d, f) for d, _, files in os.walk(units) for f in files):      # the units, and the drop-ins in their folders
+            name = os.path.relpath(path, units)
+            with open(path) as f: lines = f.read().splitlines()
             for line in lines:
                 key, _, value = line.partition('=')
                 if key not in ('User', 'Group', 'SupplementaryGroups'): continue

@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# run-span: the ExecStopPost= command of every agent unit. It runs as UID 0 and sends the run span
+# (nobby_harness/run_span.py, docs/design/run-span.md).
+# -I: isolated mode. PYTHONPATH and the other PYTHON* variables are ignored, and neither the
+# current directory nor the user site directory is on sys.path. The environment is the unit's.
+exec /usr/bin/python3 -I -c 'import sys
+from nobby_harness import run_span
+sys.exit(run_span.main(sys.argv[1:]))' "$@"

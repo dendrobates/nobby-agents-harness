@@ -102,6 +102,34 @@ AGAIN = (1, 2, 5, 15, 30)      # seconds before a send is tried again, the last 
 BACKEND = re.compile(r'[a-z0-9][a-z0-9-]{0,62}\Z')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}\Z")
 THROUGH = re.compile(r'127\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5}\Z')
+# Spans sent by the harness itself (docs/design/run-span.md). A harness process running as UID 0,
+# outside every agent's sandbox, POSTs OTLP/JSON to the Unix domain socket SOCKET instead of the TCP
+# port. The peer's UID is read with SO_PEERCRED and must be in TRUSTED. Each span there has the
+# attribute SOURCE = HARNESS, and its journal entry gets the field NOBBY_SOURCE. On the TCP port an
+# OTLP/JSON request with an attribute key SOURCE anywhere is rejected with HTTP 400, so no span this
+# process could parse from an agent has it.
+SOCKET = os.environ.get('NOBBY_TELEMETRY_SOCKET') or '/run/nobby-telemetry/harness.sock'
+SOURCE, HARNESS = 'nobby.source', 'harness'
+TRUSTED = (0,)                 # the UIDs accepted on SOCKET
+
+def marked(doc):
+    """Whether an OTLP/JSON document has an attribute with the key SOURCE on any resource, scope,
+    span, span event or span link: any object with a "key" member equal to it. Iterative, not recursive."""
+    todo = [doc]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, dict):
+            k = x.get('key')
+            if isinstance(k, str) and k.strip().lower() == SOURCE: return True
+            todo += x.values()
+        elif isinstance(x, list): todo += x
+    return False
+
+def from_harness(doc):
+    """Whether every span in an OTLP/JSON document has the span attribute SOURCE = HARNESS."""
+    spans = [s for rs in _list(_dict(doc).get('resourceSpans')) for ss in _list(_dict(rs).get('scopeSpans')) for s in _list(_dict(ss).get('spans'))]
+    return bool(spans) and all(isinstance(s, dict) and any(_dict(a).get('key') == SOURCE and _plain(_dict(a).get('value')) == HARNESS
+                                                             for a in _list(s.get('attributes'))) for s in spans)
 
 def _list(x): return x if isinstance(x, list) else []
 def _dict(x): return x if isinstance(x, dict) else {}
@@ -137,8 +165,8 @@ def _whole(n):
 BUDGET = 49152                 # the bytes of one entry's fields together, the span as JSON apart
 KINDS = {1: 'internal', 2: 'server', 3: 'client', 4: 'producer', 5: 'consumer'}
 
-def _entry(resource, shared, service, scope, span):
-    """One span as the fields of one journal entry."""
+def _entry(resource, shared, service, scope, span, source=''):
+    """One span as the fields of one journal entry. source: HARNESS for a span that came over SOCKET."""
     cut = set()
     given = _list(span.get('attributes'))
     attrs = {}
@@ -159,7 +187,7 @@ def _entry(resource, shared, service, scope, span):
          'NOBBY_SPAN_ID': _text(span.get('spanId') or ''), 'NOBBY_PARENT_SPAN_ID': _text(span.get('parentSpanId') or ''),
          'NOBBY_SPAN_NAME': name, 'NOBBY_SPAN_KIND': kind, 'NOBBY_START_NS': '' if start is None else str(start),
          'NOBBY_END_NS': '' if end is None else str(end), 'NOBBY_DURATION_MS': '' if ms is None else f'{ms:g}',
-         'NOBBY_STATUS': how, 'NOBBY_STATUS_MESSAGE': said}
+         'NOBBY_STATUS': how, 'NOBBY_STATUS_MESSAGE': said, 'NOBBY_SOURCE': source}
     used = 0
     def fit(k, v, always):
         # The value as it is kept: cut at VALUE bytes, and None when the entry has no room left.
@@ -181,7 +209,7 @@ def _entry(resource, shared, service, scope, span):
     if cut: e['NOBBY_CUT'] = ' '.join(sorted(cut))
     return e
 
-def entries(doc):
+def entries(doc, source=''):
     """The journal entries for a traces request read as JSON: one for each span it holds."""
     out = []
     for rs in _list(_dict(doc).get('resourceSpans')):
@@ -192,7 +220,7 @@ def entries(doc):
         for ss in _list(rs.get('scopeSpans')):
             ss = _dict(ss)
             for span in _list(ss.get('spans')):
-                if isinstance(span, dict): out.append(_entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span))
+                if isinstance(span, dict): out.append(_entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span, source))
     return out
 
 def _framed(key, value):
@@ -367,7 +395,18 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
     def handle_error(self, request, client_address): pass       # a sender that goes away is not this service's error
 
-def _handler(proxy):
+class _Local(_Server):
+    """The server on the Unix domain socket SOCKET. A connection is accepted only when the peer's UID,
+    from SO_PEERCRED, is in the proxy's `trusted`."""
+    address_family = socket.AF_UNIX
+    allow_reuse_address = False
+
+    def verify_request(self, request, client_address):
+        try: pid, uid, gid = struct.unpack('3i', request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+        except (OSError, struct.error): return False
+        return uid in self.proxy.trusted
+
+def _handler(proxy, harness=False):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
         timeout = proxy.wait
@@ -394,6 +433,7 @@ def _handler(proxy):
             body = self.rfile.read(int(length))
             if len(body) != int(length): self.close_connection = True; return
             sent = body                                         # what is sent on is what came, as it came
+            if harness and (kind != 'application/json' or signal != 'traces'): return self.refuse(415, 'this socket takes traces as JSON')
             if kind != 'application/json' or signal != 'traces':
                 proxy.count(signal, 'protobuf' if kind != 'application/json' else 'json')
                 self.answer(200, kind, b'{}' if kind == 'application/json' else b'')
@@ -404,9 +444,17 @@ def _handler(proxy):
                 if not isinstance(doc, dict): raise ValueError
             except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes when it is unpacked')
             except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body does not read as OTLP in JSON')
-            try: found = entries(doc)
+            if harness and not from_harness(doc): return self.refuse(400, f'a span sent here carries {SOURCE} = {HARNESS}')
+            if not harness and marked(doc):
+                proxy.refuse_source()
+                return self.refuse(400, f'{SOURCE} is an attribute only the harness sends, and not on this port')
+            try: found = entries(doc, HARNESS if harness else '')
             except Exception: found = []
-            self.answer(200)                                    # the sender is answered before anything is written
+            # The response is written before the journal entries. A client that has already closed the
+            # connection makes that write raise EPIPE; its request was received whole, so the entries
+            # are written regardless.
+            try: self.answer(200)
+            except OSError: self.close_connection = True
             proxy.keep(found)
             proxy.send(self.path.split('?', 1)[0], kind, packed, sent)
 
@@ -416,10 +464,11 @@ def _handler(proxy):
 
 class Proxy:
     """The listener. `write` takes one entry's fields and says whether it was kept."""
-    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None):
-        self.write, self.most, self.connections, self.wait, self.sender = write, most, connections, wait, sender
+    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED):
+        self.write, self.most, self.connections, self.wait, self.sender, self.trusted = write, most, connections, wait, sender, tuple(trusted)
         self.lock, self.held = threading.Lock(), 0
         self.kept, self.lost, self.unread = 0, 0, {}            # kept since it started; the other two since the last line
+        self.refused, self.local = 0, None                      # requests refused for carrying SOURCE; the listener on SOCKET
         self.server = _Server(address, _handler(self), bind_and_activate=False)
         self.server.proxy = self
         try: self.server.server_bind(); self.server.server_activate()
@@ -438,16 +487,31 @@ class Proxy:
                 if ok: self.kept += 1
                 else: self.lost += 1
 
+    def listen(self, path):
+        """Also listen on a Unix domain socket at path, for spans sent by the harness. Raises OSError."""
+        try: os.unlink(path)                                    # a stale socket file from a process that was killed
+        except FileNotFoundError: pass
+        local = _Local(path, _handler(self, harness=True), bind_and_activate=False)
+        local.proxy = self
+        try: local.server_bind(); local.server_activate()
+        except BaseException: local.server_close(); raise
+        self.local, self.path = local, path
+
     def count(self, signal, form):
         with self.lock: self.unread[(signal, form)] = self.unread.get((signal, form), 0) + 1
 
+    def refuse_source(self):
+        with self.lock: self.refused += 1
+
     def tell(self):
         """One entry for what was not kept since the last one. None when everything was."""
-        with self.lock: unread, lost = self.unread, self.lost; self.unread, self.lost = {}, 0
-        if not unread and not lost: return None
+        with self.lock: unread, lost, refused = self.unread, self.lost, self.refused; self.unread, self.lost, self.refused = {}, 0, 0
+        if not unread and not lost and not refused: return None
         parts = [f'{n} of {signal} as {form}' for (signal, form), n in sorted(unread.items())]
-        e = {'MESSAGE': 'not kept on this machine: ' + ', '.join(parts + ([f'{lost} spans the journal did not take'] if lost else [])),
-             'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-kept', 'NOBBY_NOT_KEPT_SPANS': str(lost) if lost else ''}
+        parts += ([f'{lost} spans the journal did not take'] if lost else []) + ([f'{refused} requests refused on the port for carrying {SOURCE}'] if refused else [])
+        e = {'MESSAGE': 'not kept on this machine: ' + ', '.join(parts),
+             'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-kept', 'NOBBY_NOT_KEPT_SPANS': str(lost) if lost else '',
+             'NOBBY_NOT_KEPT_REFUSED': str(refused) if refused else ''}
         for (signal, form), n in unread.items(): e[f'NOBBY_NOT_KEPT_{signal}_{form}'.upper()] = str(n)
         self.write(e)
         return e
@@ -469,10 +533,18 @@ class Proxy:
         self.write(e)
         return e
 
-    def serve(self): self.server.serve_forever(poll_interval=0.5)
-    def close(self): self.server.shutdown(); self.server.server_close()
+    def serve(self):
+        if self.local: threading.Thread(target=self.local.serve_forever, kwargs={'poll_interval': 0.5}, daemon=True).start()
+        self.server.serve_forever(poll_interval=0.5)
 
-def run(address=(HOST, PORT), journal=None):
+    def close(self):
+        self.server.shutdown(); self.server.server_close()
+        if self.local:
+            self.local.shutdown(); self.local.server_close()
+            try: os.unlink(self.path)
+            except OSError: pass
+
+def run(address=(HOST, PORT), journal=None, path=SOCKET):
     """The service. Status TAKEN when the port is in use, and the unit does not start it again."""
     journal = journal or Journal()
     to = problem = None
@@ -484,8 +556,12 @@ def run(address=(HOST, PORT), journal=None):
             print(f'telemetry-proxy: {address[0]}:{address[1]} is in use by another program. That program goes on receiving what agents send, and this does not start.', file=sys.stderr)
             return TAKEN
         print(f'telemetry-proxy: cannot listen on {address[0]}:{address[1]} ({e.strerror})', file=sys.stderr); return 1
+    try: proxy.listen(path); own = f'the harness\'s own spans are taken at {path}'
+    except OSError as e:
+        own = f'the harness\'s own spans are not taken: no socket at {path} ({e.strerror})'
+        print(f'telemetry-proxy: {own}', file=sys.stderr)
     on = (f'every request is sent on to {to["name"]}, at {to["host"]}' + (f', through the egress proxy at {to["through"]}' if to['through'] else '')) if to else 'nothing is sent on'
-    line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is kept in the journal, and {on}'
+    line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is kept in the journal, {own}, and {on}'
     if not journal.write({'MESSAGE': line, 'PRIORITY': '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'started', 'NOBBY_BACKEND': to['name'] if to else ''}):
         print(f'telemetry-proxy: the journal does not take entries at {journal.path}; spans are answered and not kept', file=sys.stderr)
     if problem:

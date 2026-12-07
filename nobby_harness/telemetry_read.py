@@ -22,6 +22,8 @@ Only entries the journal itself says were written by nobby-telemetry-proxy.servi
 A program that writes an entry with the same fields is not counted. What the telemetry proxy
 was sent is read as it came: any program on this machine can send a span under any agent's
 name (docs/threat-model.md). A name or a message is printed without its control characters.
+The one span that an agent cannot have sent is the run's own, which a process of the harness
+sends as root after the run (docs/design/run-span.md): show says "sent by the harness" on it.
 
 --since takes what journalctl takes: today (the default), yesterday, "2 days ago", a date.
 
@@ -36,7 +38,7 @@ from . import hosts_cli, telemetry_proxy as tp
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-telemetry-proxy.service'
 FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', 'NOBBY_PARENT_SPAN_ID', 'NOBBY_SPAN_NAME',
-          'NOBBY_START_NS', 'NOBBY_END_NS', 'NOBBY_STATUS', 'NOBBY_STATUS_MESSAGE', 'SPAN_GEN_AI_OPERATION_NAME',
+          'NOBBY_START_NS', 'NOBBY_END_NS', 'NOBBY_STATUS', 'NOBBY_STATUS_MESSAGE', 'NOBBY_SOURCE', 'SPAN_GEN_AI_OPERATION_NAME',
           'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE')
 JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald keeps the journal of the system, one folder a machine
 NONE = '-'                         # how an agent with no name is written, and asked for
@@ -106,7 +108,7 @@ def entries(since='today'):
                       'start': _whole(_text(e.get('NOBBY_START_NS'))), 'end': _whole(_text(e.get('NOBBY_END_NS'))),
                       'failed': _text(e.get('NOBBY_STATUS')) == 'error',
                       'said': _text(e.get('NOBBY_STATUS_MESSAGE')) or _text(e.get('SPAN_ERROR_TYPE')),
-                      'operation': _text(e.get('SPAN_GEN_AI_OPERATION_NAME')),
+                      'operation': _text(e.get('SPAN_GEN_AI_OPERATION_NAME')), 'harness': _text(e.get('NOBBY_SOURCE')) == tp.HARNESS,
                       'in': _whole(_text(e.get('SPAN_GEN_AI_USAGE_INPUT_TOKENS'))), 'out': _whole(_text(e.get('SPAN_GEN_AI_USAGE_OUTPUT_TOKENS')))})
     return spans, not_kept
 
@@ -198,6 +200,7 @@ def show(agent, out, since='today'):
             parts = [_long(s['start'], s['end'])]
             if s['in'] is not None or s['out'] is not None: parts.append(f'{s["in"] or 0:,} in, {s["out"] or 0:,} out')
             if s['failed']: parts.append('failed' + (f': {plain(s["said"])}' if s['said'] else ''))
+            if s['harness']: parts.append('sent by the harness')
             print(f'  {"  " * min(depth, DEEP)}{plain(s["name"]) or "(no name)"}' + ('    ' + '    '.join(p for p in parts if p) if any(parts) else ''), file=out)
             todo += [(c, depth + 1) for c in reversed(under.get(s['id'], []))]
     _rest(out, since)

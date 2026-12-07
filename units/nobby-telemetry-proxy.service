@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 # The telemetry proxy: what listens where every agent sends its spans, 127.0.0.1:4318, and keeps
 # each span as one entry in the journal (nobby_harness/telemetry_proxy.py). It runs as its own
-# user and writes no file. The package enables and starts it, so that telemetry is kept with
+# user and writes no file but one socket, below. The package enables and starts it, so that telemetry is kept with
 # nothing to set up. When the port is already in use, by a collector the owner runs, it ends
 # with status 3 and is not started again.
 # With nothing set it holds no key and sends nothing on. When the owner sets a backend, its key
@@ -28,6 +28,11 @@ ProtectHome=yes
 # memory folders writable, so each is made read-only or an empty read-only folder here. The
 # journal's socket under /run still takes entries: a read-only folder does not close a socket.
 ReadOnlyPaths=/run
+# The one file it creates: the Unix domain socket /run/nobby-telemetry/harness.sock, on which
+# harness processes running as UID 0 send their spans (docs/design/run-span.md). Mode 0700 keeps
+# every other UID but root out of the directory.
+RuntimeDirectory=nobby-telemetry
+RuntimeDirectoryMode=0700
 TemporaryFileSystem=/tmp:ro /var/tmp:ro /dev/shm:ro /dev/mqueue:ro
 PrivateDevices=yes
 NoNewPrivileges=yes

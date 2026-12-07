@@ -15,6 +15,8 @@ libexec/host-proxy usr/libexec/nobby-agents-harness/
 units/nobby-host-proxy.service usr/lib/systemd/system/
 libexec/telemetry-proxy usr/libexec/nobby-agents-harness/
 units/nobby-telemetry-proxy.service usr/lib/systemd/system/
+libexec/run-span usr/libexec/nobby-agents-harness/
+units/agent-.service.d/10-nobby-run-span.conf usr/lib/systemd/system/agent-.service.d/
 starters/python/agent.py usr/share/nobby-agents-harness/starters/python/
 starters/shell/agent.sh usr/share/nobby-agents-harness/starters/shell/
 plugins/hermes/plugin.yaml usr/share/nobby-agents-harness/plugins/hermes/
