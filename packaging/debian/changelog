@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.2-0ppa1) resolute; urgency=medium
 
   * Telemetry: the model a service says answered (gen_ai.response.model) is
     sent only when it reads as a model's name. A model server on a machine
@@ -114,7 +114,7 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     Hermes Agent. The dated records in docs/design and docs/trials keep
     the names of their time.
 
- -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 01:05:08 -0500
 
 nobby-agents-harness (0.8.1.1-0ppa1) resolute; urgency=medium
 
