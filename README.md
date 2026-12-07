@@ -101,8 +101,8 @@ approvals, model access, telemetry and notifications. Installed, they are under
 | Per-agent network limits | `nobby network` and an egress proxy (`nobby-host-proxy.service`) |
 | Shared model access | `nobby model` and a named model service |
 | Model credentials held outside the agent | `nobby keys` and the key proxy when configured |
-| Independent records of mediated activity | Key proxy requests and egress proxy connections logged to journald |
-| Model usage and application telemetry | OpenTelemetry GenAI |
+| Records written outside the agent's sandbox | One journald entry for each key proxy request and each egress proxy connection |
+| Telemetry sent by the agent's own process | OpenTelemetry spans with the GenAI attribute names: the harness's library, `nobby-agent step` and `note`, and the plugin for Hermes Agent |
 | Human approval of actions | `nobby approvals` and the approval service. Agents cooperate by asking and honoring the answer |
 | Notifications | Owner-configurable notification channels |
 | Extensible shared services | Declared services and Unix sockets |
@@ -121,8 +121,11 @@ approvals, model access, telemetry and notifications. Installed, they are under
 
 ```mermaid
 flowchart LR
-    Owner[Owner] --> Unit[systemd unit and bubblewrap]
-    Unit --> Agent[Agent]
+    Owner[Owner] --> Unit[systemd unit]
+    Unit --> Agent
+    subgraph Sandbox[bubblewrap sandbox]
+        Agent[Agent]
+    end
     Agent --> Model[Shared model service]
     Agent --> Keys[Key proxy]
     Keys --> Model
@@ -130,11 +133,13 @@ flowchart LR
     Agent --> Approval[Cooperative approval service]
     Keys --> Journal[journald]
     Egress --> Journal
-    Agent --> Telemetry[Application telemetry]
+    Agent --> Telemetry[OTLP spans]
 ```
 
-The proxies record the traffic they mediate. Application telemetry comes from the
-application, and approval enforcement by services that hold the capability is planned.
+Only the agent runs inside the sandbox. The key proxy and the egress proxy run outside it, as
+their own users, and write a journald entry for each request and connection they carry. The
+spans are sent by the agent's own process. Approval enforcement by services that hold the
+capability is planned.
 
 ## Status
 
