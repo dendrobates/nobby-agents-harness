@@ -49,6 +49,14 @@ def _systemctl(*argv):
 
 def _inside(agent, argv): return keys_cli._inside(agent, argv, None)
 
+def _apart(agent, argv):
+    """Run a command for an agent that is not running, in a unit of its own with the agent's
+    sandbox, as nobby run AGENT -- COMMAND does -> (exit status, what it said)."""
+    from . import agent_cli
+    try: r = subprocess.run([agent_cli.RUN_AGENT, agent, '--', *argv], capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as e: return 1, f'{agent_cli.RUN_AGENT} could not be run ({getattr(e, "strerror", None) or "it did not end"})'
+    return r.returncode, (r.stdout or '') + (r.stderr or '')
+
 def _owner(agent):
     """The user and group an agent's unit runs it as -> (uid, gid)."""
     user = 'nobby-agents'
@@ -168,16 +176,27 @@ def status(agent, units=None):
     return 'on' if all(have) else 'off' if not any(have) else 'partly'
 
 
-def _own(agent, recipe, steps, wait):
+def folder(agent, units=None):
+    """The plugin's folder in an agent's own folder, when something of the plugin is there or
+    on (status 'on' or 'partly') -> its path, else None. Never raises."""
+    if status(agent, units) not in ('on', 'partly'): return None
+    try:
+        recipe = agents.recipe(agents.kind_of(agent, units or unit_file.UNITS))
+        return os.path.join(recipe.plugin_home(unit_file.grants(agent, units)), *recipe.plugin_parts())
+    except Exception: return None
+
+
+def _own(agent, recipe, steps, wait, running=True):
     """Run the agent's own commands inside it -> None when all were done, else what the one that
-    failed said. wait: the agent was just started again, so a command is tried until it is up."""
+    failed said. wait: the agent was just started again, so a command is tried until it is up.
+    running: False for an agent that is stopped; the command is then run in a unit of its own."""
     try: cli = recipe.cli(keys_cli._unit_command(agent))
     except keys_cli.Refused as e: return str(e)
     if not cli: return f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it'
     for words, may_fail in steps:
         said = ''
         for attempt in range(TRIES[0] if wait else 1):
-            try: code, said = _inside(agent, cli + words)
+            try: code, said = (_inside if running else _apart)(agent, cli + words)
             except keys_cli.Refused as e: code, said = 1, str(e)
             if code == 0: break
             if attempt + 1 < (TRIES[0] if wait else 1): _sleep(TRIES[1])
@@ -237,19 +256,22 @@ def off(agent, out):
     running = _systemctl('is-active', '--quiet', service) == 0
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}) is turned off:')
     say(f'  unit      {unit_file.path(agent)}    ' + (f'--ro {folder} is removed' if taken == 'removed' else 'it had no grant for the plugin'))
-    told = None
+    told, named, there = None, bool(recipe.plugin_enabled(home)), os.path.isdir(folder) and not os.path.islink(folder)
+    # The agent's own command removes a plugin only when its folder is there. Settings that name
+    # a plugin whose folder is gone get the files back first, so that the command can clear them.
+    if named and not there: _place(kind, home, parts, _owner(agent))
     if running:
         # Started again first: its own command removes the plugin's folder, which it could not write.
         if taken == 'removed' and _systemctl('restart', service) != 0:
             say(f'It could not be started again. See: systemctl status {service}')
         told = _own(agent, recipe, recipe.plugin_off(), wait=taken == 'removed') is None
+    elif named or there:
+        # It is stopped: its own command is run in a unit of its own, with the agent's sandbox.
+        told = _own(agent, recipe, recipe.plugin_off(), wait=False, running=False) is None
     was = _take(home, parts)
     say(f'  plugin    {folder}/    ' + ('removed' if was or told else 'it was not there'))
     if told: say(f'  settings  {recipe.SUMMARY} removed the plugin from its own settings, with its own command')
-    elif running: say(f'{recipe.SUMMARY}\'s own command did not remove the plugin from its settings. It may still name a plugin that is gone.')
-    else:
-        say(f'It is not running, so {recipe.SUMMARY}\'s own settings were not changed, and may still name the plugin.')
-        say(f'Once it runs, to clear that:  sudo nobby telemetry off {agent}')
+    elif told is not None: say(f'{recipe.SUMMARY}\'s own command did not remove the plugin from its settings. It may still name a plugin that is gone.')
     return 0
 
 

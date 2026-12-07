@@ -159,6 +159,16 @@ def _reread(agent, out):
     except (OSError, subprocess.SubprocessError) as e:
         print(f'systemd could not be asked to read its units again ({type(e).__name__}): sudo systemctl daemon-reload', file=out)
 
+def status(agent, units=None):
+    """Whether an agent's unit holds the two grants approvals need -> 'on', 'off', 'partly', or
+    'not known' for a unit the harness did not write. Never raises."""
+    try:
+        grants = unit_file.grants(agent, units)
+        if grants is None: return 'not known'
+        have = [g in grants for g in (('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES)))]
+    except Exception: return 'not known'
+    return 'on' if all(have) else 'off' if not any(have) else 'partly'
+
 def off(agent, out):
     """Take the two grants out of the agent's unit. Its folders and what is in them stay: they are
     the record of what it asked and what was answered."""

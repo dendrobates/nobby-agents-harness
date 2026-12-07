@@ -85,6 +85,32 @@ was not started a second time: the collector was sent nothing. Hermes Agent load
 that was just enabled when it next starts. `on` now enables the plugin first and starts the
 agent again once, after the grant is written.
 
+## 2026-12-06: `nobby adopt`, `nobby remove` and `nobby show`
+
+A test build of the working tree, in the same virtual machine, with Hermes Agent 0.23.5, the
+key proxy, a limited network and the stand-in collector.
+
+| What was done | What was seen |
+|---|---|
+| `sudo nobby adopt hermes --long-running --in-place --kind hermes --keys deepseek --network limited --yes ...` | Status 0. Before writing, it said telemetry would be turned on and where the plugin goes. After the token was given it turned telemetry on. The unit had the `--ro` grant for the plugin's folder, and `nobby list` said `on` |
+| One task through Hermes Agent's API | The collector was sent 4 spans in 1 trace: 1 `invoke_agent`, 2 `chat`, 1 `execute_tool`. A marker word in the prompt was in none |
+| A shell inside the sandbox appends to the plugin's file | "Read-only file system" |
+| The same `adopt` with `--no-telemetry` | Status 0. Nothing was said of telemetry, no plugin was put in, and `nobby list` said `off` |
+| `sudo nobby show hermes` | Six lines first: the agent's kind and state, its network, telemetry `on`, approvals `off`, and the commands for its log. Then the probe's lines |
+| `sudo nobby remove hermes --yes`, the agent running with telemetry on | Status 0. The plugin's folder was listed among what goes. Hermes Agent's own command took the plugin out of its settings, the folder was gone, and the rest of Hermes Agent's own folder was there |
+| The same, the agent stopped with telemetry on | Status 0, and the same result: the folder gone and the settings naming no plugin |
+| `sudo nobby telemetry off hermes`, the agent stopped, its settings naming the plugin and the folder gone | Status 0. The settings named no plugin afterwards, and `nobby list` said `off` |
+
+In a first run, `remove` of a stopped agent removed the folder and left Hermes Agent's settings
+naming the plugin. Hermes Agent's own `plugins remove` and `plugins disable` then both refused,
+"No plugin named 'nobby'": it clears a name only while the folder is there. `off` now runs the
+agent's own command for a stopped agent in a unit of its own with the agent's sandbox, as
+`nobby run AGENT -- COMMAND` does, before the folder goes. Settings found naming a plugin whose
+folder is gone get the files back first. The last row is that state, left by the first run.
+
+Not shown: `adopt` asked by questions, which the offline tests cover, and `remove` when Hermes
+Agent's own command fails.
+
 ## Found in the first run
 
 - Hermes Agent's `on_session_end` hook fires at the end of every turn. The `invoke_agent` span
@@ -104,5 +130,4 @@ agent again once, after the grant is written.
 - A turn that failed and ended, and a turn that was interrupted.
 - A failed model call that carries an HTTP status. The one shown had none.
 - A real collector and a backend.
-- `nobby adopt` offering telemetry, and `nobby remove` taking the plugin out: neither is built.
 - A Hermes Agent version other than 0.23.5.

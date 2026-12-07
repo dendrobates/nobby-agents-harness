@@ -80,9 +80,25 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     /usr/share/nobby-agents-harness/plugins. nobby list says whether
     telemetry is on. The plugin's files are written by way of folders
     opened without following a link, since the folder is the agent's own.
+  * nobby adopt offers telemetry to a long-running agent of a kind the
+    harness has a plugin for (--kind hermes) whose own folder is among
+    the folders it writes. It asks before it writes anything; Enter and
+    --yes take yes, and --no-telemetry declines. It is turned on once the
+    agent runs, as nobby telemetry on does.
+  * nobby remove takes the telemetry plugin out of the agent's own folder
+    before it stops the agent, as nobby telemetry off does, and lists the
+    plugin's folder among what it removes.
+  * nobby telemetry off AGENT, and so nobby remove, for an agent that is
+    stopped: the agent's own command that removes the plugin is run in a
+    unit of its own with the agent's sandbox, as nobby run AGENT --
+    COMMAND does. Before, the agent's settings went on naming a plugin
+    whose folder was gone, and its own command could no longer clear
+    that. Settings found in that state get the files back first.
+  * nobby show AGENT says first what is on for the agent: its kind, what
+    systemd says of it, its network, telemetry and approvals, and the
+    commands for its log. --all prints the probe's lines alone, as before.
   * Not yet: the man pages and the guides still name the old commands and
-    options. nobby adopt does not offer telemetry, and nobby remove does
-    not take the plugin out.
+    options.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

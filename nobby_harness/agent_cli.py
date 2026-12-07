@@ -9,7 +9,7 @@ docs/existing-agent.md).
     nobby run AGENT [-- COMMAND [ARGS...]]                   run it now, the way its unit does, or another command the same way
                                                              (a long-running agent: start it again)
     nobby list                                               every agent: its kind, whether it runs, its network, its telemetry
-    nobby show AGENT [--all]                                 what its sandbox lets it see and reach
+    nobby show AGENT [--all]                                 its state, what is on for it, and what its sandbox lets it see and reach
     nobby exec AGENT -- COMMAND [ARGS...]                    run a command inside a running agent's sandbox
     nobby remove AGENT [--purge] [--yes]                     remove the agent, after a yes
 
@@ -27,7 +27,9 @@ and shows what it says until Ctrl-C, and it keeps running.
 see prints the probe's lines as they are, but for two kinds a machine can have a hundred of:
 the local listeners and the abstract sockets are counted, one line each. An agent can reach
 them all until the network is restricted, so the list says little about one agent's grants.
---all prints every line.
+--all prints every line. Before the probe's lines, see says what is on for the agent: its kind,
+what systemd says of it, its network, telemetry and approvals, and the commands for its log.
+--all prints the probe's lines and nothing else.
 
 adopt takes an agent that already runs, by the command that starts it, and gives it a unit: the
 sandbox, a timer that is not enabled, and a first run. It looks at nothing; it asks for facts,
@@ -51,6 +53,9 @@ and each can be given as an option in place of the question:
     --network limited   its network is limited: it reaches this machine and the hosts on a list
                     of its own, which starts empty (nobby network). This is what Enter and --yes take
     --network open  its network is left as it is: it reaches any host
+    --no-telemetry  for a long-running agent of a kind the harness has a plugin for (hermes): do
+                    not put the plugin in. Without it adopt asks, and Enter and --yes take yes
+                    (nobby telemetry)
     --yes           write the unit without asking; --no-run starts nothing
 An agent that stays up gets a unit that keeps it running and no timer, and is started in place
 of a first run (docs/long-running-agents.md). systemd starts it again whenever it ends, also
@@ -67,8 +72,10 @@ A limited agent whose model service is on another machine has that service's hos
 the start. When that host is a name that leads to a private network, which the egress proxy refuses,
 adopt says so and says what to change. adopt says what the limit means for the agent before it asks to write anything. When
 the limit cannot be put on, the agent is not started.
-It shows the unit it would write and asks before writing it. It changes nothing in the agent
-and moves no secret of the agent's; its own client finds a model service through the unit.
+It shows the unit it would write and asks before writing it. It moves no secret of the agent's;
+its own client finds a model service through the unit. It changes nothing in the agent but what
+it says before it asks: a token of the key proxy (--keys), the egress proxy for a part that has
+settings of its own, and the telemetry plugin. Each is done with the agent's own command.
 
 remove lists what it will take away and asks for a yes. It stops and disables the agent's
 timer, stops the agent (and disables it, when it is one that stays up), and removes its unit,
@@ -81,6 +88,8 @@ The tokens of the key proxy that the agent was given (nobby keys) are taken away
 without --purge: a token is leave to ask a model service with a key the proxy holds, and it
 does not outlast the agent. They go once the agent is stopped and before anything is removed.
 When they cannot be taken away, remove says so, removes nothing, and ends with status 1.
+The harness's telemetry plugin, when the agent has it, is taken out of the agent's own folder
+first, as nobby telemetry off does. The rest of the agent's own folder is not touched.
 --yes asks nothing, for a script.
 
 Run them as root. Exit status: for new with a run, and for run and see, the agent's own; 1 when
@@ -462,6 +471,25 @@ def adopt(name, command, given, out, stdin):
         try: keys_cli.ready(keys, kind, command, given.get('provider'))
         except keys_cli.Refused as e: raise Refused(f'{e}. Nothing was written.') from None
 
+    # Telemetry from inside it, for a kind the harness has a plugin for. Asked now, turned on once it runs.
+    telemetry, plugin = False, None
+    offered = recipe is not None and bool(getattr(recipe, 'PLUGIN', None)) and stays
+    if offered:
+        home = recipe.plugin_home([('--rw', p) for p in rw])
+        plugin = os.path.join(home, *recipe.plugin_parts()) if home else None
+    if plugin:
+        def yes(text):
+            text = text.strip().lower()
+            if text in ('yes', 'y'): return True
+            if text in ('no', 'n'): return False
+            raise ValueError('answer "yes" or "no"')
+        if given.get('telemetry') is None and not given.get('yes'):
+            say(f'The harness has a plugin for {recipe.SUMMARY}. It sends a span for each turn, model call and tool call to')
+            say(f'the collector on this machine, and no content. It is copied into {plugin},')
+            say('which the agent then sees read-only (nobby telemetry).')
+        telemetry = asked('telemetry', 'Telemetry from inside it, "yes" or "no"', 'yes', yes)
+    not_yet = lambda: say(f'Telemetry from inside it is not on yet:  sudo nobby telemetry on {name}') if telemetry else None
+
     # 6. How often, for one that finishes.
     def when(text):
         text = ' '.join(text.split())
@@ -507,6 +535,8 @@ def adopt(name, command, given, out, stdin):
         say(f'      sudo nobby network watch {name}        nobby network show {name}')
     else:
         say(f'Its network will be open: it reaches any host. To limit it later:  sudo nobby network limit {name}')
+    if telemetry: say(f'Telemetry from inside it will be turned on once it runs: the plugin is copied into {plugin}, which it then sees read-only.')
+    elif offered and not plugin: say(f'Telemetry from inside it is not offered: {recipe.SUMMARY}\'s own folder is not among the folders it writes (--rw).')
     if not given.get('yes'):
         say()
         if not ask('Write it? [y/N]').lower().startswith('y'):
@@ -562,22 +592,31 @@ def adopt(name, command, given, out, stdin):
                 say()
                 try: keys_cli.give(name, keys, kind, None, given.get('provider'), out, command=command)
                 except keys_cli.NotUp as e:
-                    say(f'It is adopted, and {e}'); return 1
+                    say(f'It is adopted, and {e}'); not_yet(); return 1
                 except (keys_cli.Refused, keys_cli.config.ConfigError, model.Error) as e:
                     say(f'It is adopted and runs, with the key it had: it was not given a token. {e}')
                     say(f'To try again:  sudo nobby keys grant {name} {keys}')
-                    return 1
+                    not_yet(); return 1
             if own:
                 say()
                 try: hosts_cli.settle(name, kind, out, command=command)
                 except hosts_cli.NotUp as e:
-                    say(str(e)); return 1
+                    say(str(e)); not_yet(); return 1
                 except (hosts_cli.Refused, hosts_cli.config.ConfigError) as e:
                     say(f'It is adopted, runs and is limited. {recipe.SUMMARY}\'s own part was not told of the egress proxy, and reaches no other machine: {e}')
                     say(f'To try again:  sudo nobby network limit {name}')
-                    return 1
-        elif own:
-            say(); say(f'Once it runs, tell {recipe.SUMMARY}\'s own part of the egress proxy:  sudo nobby network limit {name}')
+                    not_yet(); return 1
+            if telemetry:
+                say()
+                from . import telemetry_feature
+                try: failed = telemetry_feature.on(name, kind, out)
+                except telemetry_feature.Refused as e:
+                    say(f'It is adopted and runs. Telemetry from inside it was not turned on: {e}')
+                    say(f'To try again:  sudo nobby telemetry on {name}'); failed = 1
+                if failed: return 1
+        else:
+            if own: say(); say(f'Once it runs, tell {recipe.SUMMARY}\'s own part of the egress proxy:  sudo nobby network limit {name}')
+            if telemetry: say(); say(f'Once it runs, turn on telemetry from inside it:  sudo nobby telemetry on {name}')
         say()
         say(f'Keep it up, now and when the machine starts:  sudo systemctl enable --now {service}')
         say(f'What it says:                                 sudo journalctl -u {service} -f')
@@ -746,6 +785,24 @@ def listing(out):
     print(f'One of them in full: nobby show AGENT    Its log: journalctl -u agent-AGENT.service', file=out)
     return 0
 
+def about(name):
+    """What is on for one agent, for nobby show -> lines, and none for a name with no unit."""
+    from . import agents, approve_cli, hosts_cli, telemetry_feature
+    service = f'agent-{name}.service'
+    unit = os.path.join(UNITS, service)
+    if not os.path.exists(unit): return []
+    try: limited = 'limited' if hosts_cli.state(name) else 'open'
+    except Exception: limited = 'not known'
+    kind, telemetry = agents.kind_of(name, UNITS), telemetry_feature.status(name, UNITS)
+    rows = [('agent', name, f'{kind or "no kind the harness knows"}, {"long-running" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
+            ('network', limited, f'nobby network show {name}'),
+            ('telemetry', telemetry, 'the harness has no plugin for this agent' if telemetry == '-' else f'sudo nobby telemetry on {name}    sudo nobby telemetry off {name}'),
+            ('approvals', approve_cli.status(name, UNITS), f'sudo nobby approvals on {name}    sudo nobby approvals off {name}'),
+            ('log', '', f'journalctl -u {service}'),
+            ('systemd', '', f'systemctl status {service}')]
+    wide = max(len(r[1]) for r in rows)
+    return [f'{what:<11}{value:<{wide}}  {more}'.rstrip() for what, value, more in rows]
+
 def _state(name):
     """What systemd says of a unit: active, inactive, failed and so on. None when it does not say."""
     try: r = subprocess.run(['systemctl', 'show', name, '-p', 'ActiveState', '--value'], capture_output=True, text=True, timeout=60)
@@ -775,8 +832,13 @@ def remove(name, purge, sure, out, stdin):
         with open(unit) as f: held = [l.split('=', 1)[1].split(':', 1)[0].strip() for l in f if l.startswith('LoadCredential=')]
     except OSError: pass
 
+    # The harness's telemetry plugin in the agent's own folder, when something of it is there.
+    from . import telemetry_feature
+    plugin = telemetry_feature.folder(name, UNITS)
+
     say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
+    if plugin: say(f'  {plugin}/    the harness\'s telemetry plugin, in the agent\'s own folder')
     if has: say(f'  its {has} token{"" if has == 1 else "s"} of the key proxy    the proxy then refuses {"it" if has == 1 else "them"}')
     left = [(p, what) for p, what in kept if not purge and os.path.lexists(p)]
     if left:
@@ -787,6 +849,11 @@ def remove(name, purge, sure, out, stdin):
         if not stdin.readline().strip().lower().startswith('y'):
             say(); say('Nothing was removed.')
             return 1
+    # The plugin goes while the agent can still be asked: its own command takes it out of its settings.
+    if plugin:
+        try: telemetry_feature.off(name, out)
+        except telemetry_feature.Refused as e: say(f'The telemetry plugin was not taken out: {e}. It is left in {plugin}.')
+        say()
     # It is stopped first, and nothing is taken away until systemd says that neither it nor its
     # timer runs: its unit, its code and its state are not removed from under a process that is
     # still there. A stop may take as long as the unit gives its agent to shut down.
@@ -834,6 +901,8 @@ def main(argv, out=None, err=None, stdin=None):
             probe = os.path.join(LIBEXEC, 'sandbox-probe')
             if whole: return _run_agent(rest[0], probe)[0]
             status, text = _run_agent(rest[0], probe, capture=True)
+            head = about(rest[0])
+            if head: out.write('\n'.join(head) + '\n\nWhat its sandbox lets it see and reach:\n')
             out.write(summary(text, rest[0])); out.flush()
             return status
         if cmd == 'adopt':
@@ -856,6 +925,7 @@ def main(argv, out=None, err=None, stdin=None):
                 elif word == '--in-place': given['copy'] = False
                 elif word == '--yes': given['yes'] = True
                 elif word == '--no-run': given['run'] = False
+                elif word == '--no-telemetry': given['telemetry'] = 'no'
                 elif word.startswith('-'): return usage()
                 else: names.append(word)
             if len(names) != 1 or not command: return usage()

@@ -176,9 +176,8 @@ running.
 1. `nobby` itself: `help`, `--version`, and every existing command moved under it with what it
    does unchanged. The old commands go. Every test passes. Built.
 2. The renamed options, and the kind kept with the agent. Built.
-3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`. Built,
-   but for two things: `adopt` does not yet offer telemetry, and `remove` does not yet take the
-   plugin out.
+3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`, `adopt`
+   offering telemetry, `remove` taking the plugin out, and `show` saying what is on. Built.
 4. The guides, the man pages, the README.
 
 Each step stops for review, and each is shown in the trial machine before the next.

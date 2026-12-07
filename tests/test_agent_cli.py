@@ -647,6 +647,111 @@ class Adopt(Base):
         self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload', 'disable --now agent-bot.service', 'daemon-reload']))
         self.assertEqual(self.made(), ([], []))
 
+class Telemetry(Adopt):
+    """Telemetry from inside an agent of a kind the harness has a plugin for: adopt offers it,
+    remove takes it out, and show says how it stands. nobby telemetry on and off are stand-ins
+    here; their own tests are in test_telemetry_feature.py."""
+    def setUp(self):
+        super().setUp()
+        from nobby_harness import telemetry_feature
+        self.feature = telemetry_feature
+        self.own = os.path.join(self.proj, '.hermes'); os.makedirs(self.own)
+        self.plugin = os.path.join(self.own, 'plugins', 'nobby')
+        self.calls, self.result = [], 0
+        def on(agent, kind, out):
+            self.calls.append(('on', agent, kind, self.lines(self.asked)[-1])); print('TELEMETRY ON', file=out)
+            if isinstance(self.result, Exception): raise self.result
+            return self.result
+        def off(agent, out):
+            self.calls.append(('off', agent, self.lines(self.asked))); print('TELEMETRY OFF', file=out)
+            if isinstance(self.result, Exception): raise self.result
+            return 0
+        saved = (telemetry_feature.on, telemetry_feature.off)
+        self.addCleanup(lambda: (setattr(telemetry_feature, 'on', saved[0]), setattr(telemetry_feature, 'off', saved[1])))
+        telemetry_feature.on, telemetry_feature.off = on, off
+
+    def hermes(self, *options, typed='', name='bot'):
+        return self.agent('adopt', name, '--in-place', '--no-model', '--long-running', '--kind', 'hermes', '--rw', self.own, *options, *self.command, typed=typed)
+
+    def test_adopt_turns_telemetry_on_once_the_agent_runs_and_yes_takes_yes(self):
+        status, out, err = self.hermes('--yes')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(self.calls, [('on', 'bot', 'hermes', 'is-active --quiet agent-bot.service')])
+        self.assertIn(f'Telemetry from inside it will be turned on once it runs: the plugin is copied into {self.plugin}', out)
+        self.assertLess(out.index('It is still running'), out.index('TELEMETRY ON')); self.assertLess(out.index('TELEMETRY ON'), out.index('Keep it up'))
+
+    def test_no_telemetry_declines_it_and_asked_by_questions_enter_takes_yes_and_no_declines(self):
+        status, out, _ = self.hermes('--yes', '--no-telemetry')
+        self.assertEqual((status, self.calls), (0, [])); self.assertNotIn('Telemetry', out)
+        # The questions: its code, what it reads, its memory, telemetry, and whether to write it.
+        status, out, _ = self.hermes(typed='\n\n\nno\ny\n', name='bot2')
+        self.assertEqual((status, self.calls), (0, []))
+        self.assertIn('The harness has a plugin for Hermes Agent', out); self.assertIn('and no content', out); self.assertNotIn('will be turned on', out)
+        status, out, _ = self.hermes(typed='\n\n\n\ny\n', name='bot3')
+        self.assertEqual((status, [c[:3] for c in self.calls]), (0, [('on', 'bot3', 'hermes')]))
+
+    def test_it_is_not_offered_to_a_kind_with_no_plugin_a_scheduled_agent_or_one_whose_own_folder_is_not_granted(self):
+        base = ['--in-place', '--no-model', '--yes']
+        status, out, _ = self.agent('adopt', 'a1', *base, '--long-running', '--kind', 'openclaw', '--rw', self.own, *self.command)
+        self.assertEqual(status, 0); self.assertNotIn('Telemetry', out)
+        status, out, _ = self.agent('adopt', 'a2', *base, '--kind', 'hermes', '--rw', self.own, *self.command)
+        self.assertEqual(status, 0); self.assertNotIn('Telemetry', out)
+        status, out, _ = self.agent('adopt', 'a3', *base, '--long-running', '--kind', 'hermes', *self.command)
+        self.assertEqual(status, 0); self.assertIn('Telemetry from inside it is not offered: Hermes Agent\'s own folder is not among the folders it writes', out)
+        self.assertEqual(self.calls, [])
+
+    def test_no_run_says_how_to_turn_it_on_and_a_telemetry_that_fails_ends_with_1_with_the_agent_adopted(self):
+        status, out, _ = self.hermes('--yes', '--no-run')
+        self.assertEqual((status, self.calls), (0, [])); self.assertIn('Once it runs, turn on telemetry from inside it:  sudo nobby telemetry on bot', out)
+        self.result = 1
+        self.assertEqual(self.hermes('--yes', name='bot2')[0], 1)
+        self.result = self.feature.Refused('the reason')
+        status, out, _ = self.hermes('--yes', name='bot3')
+        self.assertEqual(status, 1); self.assertIn('It is adopted and runs. Telemetry from inside it was not turned on: the reason', out)
+        self.assertIn('To try again:  sudo nobby telemetry on bot3', out); self.assertTrue(os.path.exists(os.path.join(self.units, 'agent-bot3.service')))
+
+    def test_remove_lists_the_plugin_and_takes_it_out_before_the_agent_is_stopped(self):
+        self.hermes('--yes', '--no-telemetry'); os.makedirs(self.plugin)
+        status, out, _ = self.agent('remove', 'bot', typed='n\n')
+        self.assertEqual((status, self.calls), (1, [])); self.assertIn(f'  {self.plugin}/    the harness\'s telemetry plugin, in the agent\'s own folder', out)
+        with open(self.asked, 'w'): pass
+        status, out, _ = self.agent('remove', 'bot', '--yes')
+        self.assertEqual((status, self.calls), (0, [('off', 'bot', [])]))          # systemd was asked nothing before it
+        self.assertLess(out.index('TELEMETRY OFF'), out.index('Removed the agent "bot"'))
+        self.assertTrue(os.path.isdir(self.own))                                         # the agent's own folder is not remove's to take
+
+    def test_remove_goes_on_when_the_plugin_could_not_be_taken_out_and_does_nothing_about_telemetry_for_an_agent_without_it(self):
+        self.hermes('--yes', '--no-telemetry')
+        status, out, _ = self.agent('remove', 'bot', '--yes')
+        self.assertEqual((status, self.calls), (0, [])); self.assertNotIn('telemetry', out)
+        self.hermes('--yes', '--no-telemetry'); os.makedirs(self.plugin)
+        self.result = self.feature.Refused('the reason')
+        status, out, _ = self.agent('remove', 'bot', '--yes')
+        self.assertEqual(status, 0); self.assertIn(f'The telemetry plugin was not taken out: the reason. It is left in {self.plugin}.', out)
+        self.assertIn('Removed the agent "bot"', out)
+
+    def test_show_says_what_is_on_for_the_agent_before_what_its_sandbox_lets_it_reach(self):
+        from nobby_harness import approval, approve_cli, paths, unit_file
+        self.hermes('--yes', '--no-telemetry')
+        status, out, _ = self.agent('see', 'bot')
+        rows = [l.split() for l in out.splitlines()]
+        self.assertEqual(status, 0)
+        self.assertEqual(rows[0], ['agent', 'bot', 'hermes,', 'long-running,', 'active'])
+        self.assertEqual([r[:2] for r in rows[1:4]], [['network', 'open'], ['telemetry', 'off'], ['approvals', 'off']])
+        self.assertEqual((rows[4], rows[5]), (['log', 'journalctl', '-u', 'agent-bot.service'], ['systemd', 'systemctl', 'status', 'agent-bot.service']))
+        self.assertEqual(out.splitlines()[6:8], ['', 'What its sandbox lets it see and reach:'])
+        for option, path in (('--rw', approval.folder('bot', 'requests')), ('--ro', paths.etc(approve_cli.RULES))): unit_file.add('bot', option, path, self.units)
+        os.makedirs(self.plugin)
+        out = self.agent('see', 'bot')[1]
+        self.assertIn('telemetry  partly', out); self.assertIn('approvals  on', out)
+        self.assertEqual(self.agent('see', '--all', 'bot')[1], '')          # --all is the probe's lines and nothing else
+
+    def test_show_of_an_agent_of_no_kind_says_so_and_that_there_is_no_plugin_for_it(self):
+        self.agent('new', 'digest', '--no-run')
+        out = self.agent('see', 'digest')[1].splitlines()
+        self.assertEqual(out[0].split(), ['agent', 'digest', 'no', 'kind', 'the', 'harness', 'knows,', 'scheduled,', 'inactive'])
+        self.assertEqual(out[2].split(None, 2), ['telemetry', '-', 'the harness has no plugin for this agent'])
+
 class TheAgentItMakes(Base):
     """The starters, run here as plain programs: outside a sandbox and with no model service."""
     def made(self, *options):

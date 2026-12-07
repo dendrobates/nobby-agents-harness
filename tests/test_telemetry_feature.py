@@ -22,7 +22,7 @@ class Base(unittest.TestCase):
         self.folder = os.path.join(self.home, 'plugins', 'nobby')
         self.config = os.path.join(self.home, 'config.yaml')
         with open(self.config, 'w') as f: f.write('plugins:\n  clone_timeout_seconds: 300\n  enabled: []\n  disabled:\n    - another\nmodel:\n  default: m\n')
-        self.asked, self.ran, self.running, self.fails = [], [], True, set()
+        self.asked, self.ran, self.apart, self.running, self.fails = [], [], [], True, set()
         def systemctl(*argv):
             self.asked.append(argv)
             return (0 if self.running else 3) if argv[0] == 'is-active' else 0
@@ -35,10 +35,13 @@ class Base(unittest.TestCase):
                 text = text.replace('  enabled:\n    - nobby\n', '  enabled: []\n'); shutil.rmtree(self.folder, ignore_errors=True)
             with open(self.config, 'w') as f: f.write(text)
             return 0, 'done'
-        saved = [(feature, n, getattr(feature, n)) for n in ('_systemctl', '_inside', '_owner', '_sleep', 'SOURCE')]
+        def apart(agent, argv):          # the same command for an agent that is stopped, in a unit of its own
+            self.apart.append(argv[1:]); status = inside(agent, argv); self.ran.pop()
+            return status
+        saved = [(feature, n, getattr(feature, n)) for n in ('_systemctl', '_inside', '_apart', '_owner', '_sleep', 'SOURCE')]
         saved += [(unit_file, 'UNITS', unit_file.UNITS), (agent_cli, 'UNITS', agent_cli.UNITS), (agents, 'UNITS', agents.UNITS), (os, 'geteuid', os.geteuid)]
         self.addCleanup(lambda: [setattr(o, n, v) for o, n, v in saved])
-        feature._systemctl, feature._inside, feature._sleep = systemctl, inside, (lambda s: None)
+        feature._systemctl, feature._inside, feature._apart, feature._sleep = systemctl, inside, apart, (lambda s: None)
         feature._owner, feature.SOURCE = (lambda agent: (os.getuid(), os.getgid())), os.path.join(REPO, 'plugins')
         unit_file.UNITS = agent_cli.UNITS = agents.UNITS = self.units
         os.geteuid = lambda: 0
@@ -142,18 +145,44 @@ class Off(Base):
         self.assertEqual([argv[1:] for _, argv in self.ran], [['plugins', 'remove', 'nobby']])
         self.assertEqual(feature.status('bot'), 'off'); self.assertIn('removed the plugin from its own settings', out)
 
-    def test_off_for_an_agent_that_is_not_running_removes_the_grant_and_the_folder_and_says_its_settings_are_left(self):
-        self.cli('on', 'bot'); self.running = False; self.ran.clear()
+    def test_off_for_an_agent_that_is_stopped_runs_the_agents_own_command_in_a_unit_of_its_own_and_leaves_nothing(self):
+        before, settings = self.read(self.unit), self.read(self.config)
+        self.cli('on', 'bot'); self.running = False; self.ran.clear(); self.asked.clear()
         status, out, err = self.cli('off', 'bot')
-        self.assertEqual((status, self.ran, os.path.exists(self.folder)), (0, [], False))
-        self.assertNotIn(('--ro', self.folder), unit_file.grants('bot'))
-        self.assertIn('may still name the plugin', out); self.assertIn('Once it runs, to clear that:  sudo nobby telemetry off bot', out)
+        self.assertEqual((status, self.ran, self.apart, self.did('restart')), (0, [], [['plugins', 'remove', 'nobby']], []))
+        self.assertEqual((self.read(self.unit), self.read(self.config), os.path.exists(self.folder)), (before, settings, False))
+        self.assertIn('removed the plugin from its own settings', out); self.assertEqual(feature.status('bot'), 'off')
+
+    def test_settings_that_name_a_plugin_whose_folder_is_gone_get_the_files_back_so_that_the_agents_own_command_can_clear_them(self):
+        settings = self.read(self.config)
+        self.cli('on', 'bot'); self.running = False; shutil.rmtree(self.folder)
+        seen = []
+        apart = feature._apart
+        def looking(agent, argv): seen.append(sorted(os.listdir(self.folder))); return apart(agent, argv)
+        feature._apart = looking
+        status, out, err = self.cli('off', 'bot')
+        self.assertEqual((status, seen), (0, [['__init__.py', 'plugin.yaml']]))          # there when its own command ran
+        self.assertEqual((self.read(self.config), os.path.exists(self.folder), feature.status('bot')), (settings, False, 'off'))
+
+    def test_off_says_so_when_the_agents_own_command_fails_for_an_agent_that_is_stopped_and_still_removes_the_folder(self):
+        self.cli('on', 'bot'); self.running = False; self.fails.add('remove')
+        status, out, err = self.cli('off', 'bot')
+        self.assertEqual((status, os.path.exists(self.folder)), (0, False))
+        self.assertIn('own command did not remove the plugin from its settings. It may still name a plugin that is gone.', out)
 
     def test_off_when_nothing_is_on_changes_nothing(self):
         before = self.read(self.unit)
         status, out, err = self.cli('off', 'bot')
         self.assertEqual((status, self.read(self.unit), self.did('restart')), (0, before, []))
         self.assertIn('it had no grant for the plugin', out)
+
+class Folder(Base):
+    def test_folder_is_the_plugins_folder_when_something_of_the_plugin_is_there_and_none_otherwise(self):
+        self.assertIsNone(feature.folder('bot')); self.assertIsNone(feature.folder('nobody'))
+        self.cli('on', 'bot'); self.assertEqual(feature.folder('bot'), self.folder)
+        with open(self.config, 'w') as f: f.write(self.read(self.config).replace('  enabled:\n    - nobby\n', '  enabled: []\n'))
+        self.assertEqual(feature.folder('bot'), self.folder)          # partly: the files and the grant are still there
+        self.write_unit(kind='openclaw'); self.assertIsNone(feature.folder('bot'))
 
 class Status(Base):
     def test_status_is_a_dash_for_an_agent_with_no_plugin_to_have_and_never_raises(self):
