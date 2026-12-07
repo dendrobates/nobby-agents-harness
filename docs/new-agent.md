@@ -6,18 +6,18 @@ and edit it.
 
 ## Create it
 
-    sudo nobby new digest
+    sudo nobby new my-agent
 
-    Made the agent "digest":
-      code      /usr/local/share/nobby-agents/digest/agent.py    yours to edit, no sudo
-      unit      /etc/systemd/system/agent-digest.service
-      timer     /etc/systemd/system/agent-digest.timer    not enabled
-      settings  /etc/nobby-agents/digest/
-      state     /var/lib/nobby-agents/digest/    made when it first runs
+    Made the agent "my-agent":
+      code      /usr/local/share/nobby-agents/my-agent/agent.py    yours to edit, no sudo
+      unit      /etc/systemd/system/agent-my-agent.service
+      timer     /etc/systemd/system/agent-my-agent.timer    not enabled
+      settings  /etc/nobby-agents/my-agent/
+      state     /var/lib/nobby-agents/my-agent/    made when it first runs
       model     local    the service it asks
 
     Ran it once, in its sandbox:
-    hello from digest
+    hello from my-agent
     the model answered: ready
     status 0, 5.6 seconds
 
@@ -33,11 +33,11 @@ If the name is already in use, the command stops and changes nothing.
 
     from nobby_harness import model, otel, paths
 
-    STATE = paths.state('digest')       # the one folder the agent can write; it persists between runs
-    SETTINGS = paths.etc('digest')      # settings the owner edits; read-only to the agent
+    STATE = paths.state('my-agent')       # the one folder the agent can write; it persists between runs
+    SETTINGS = paths.etc('my-agent')      # settings the owner edits; read-only to the agent
 
     def main():
-        print('hello from digest')
+        print('hello from my-agent')
         if model.names():
             with otel.step('ask'):
                 answer = model.ask('Reply with the single word: ready')
@@ -51,7 +51,7 @@ If the name is already in use, the command stops and changes nothing.
 
 ## Edit and run
 
-    sudo nobby run digest
+    sudo nobby run my-agent
 
 This runs the agent now, with the same sandbox and settings as its unit, and prints its
 output, exit status and run time.
@@ -70,11 +70,11 @@ cannot see `/home` or anything else until you grant it. Grants are lines in the 
 A secret is a `LoadCredential=` line in the same unit. After an edit:
 
     sudo systemctl daemon-reload
-    sudo nobby run digest
+    sudo nobby run my-agent
 
 ## Check what it can reach
 
-    sudo nobby show digest
+    sudo nobby show my-agent
 
 This first says what is on for the agent: its state, its network, telemetry and approvals,
 and the commands for its log. It then runs a probe inside the agent's sandbox and lists
@@ -84,13 +84,13 @@ every local listener and socket instead of a count.
 
 ## Schedule it
 
-    sudo systemctl enable --now agent-digest.timer
+    sudo systemctl enable --now agent-my-agent.timer
 
 The timer is hourly. Its comments show the other forms.
 
 ## Remove it
 
-    sudo nobby remove digest
+    sudo nobby remove my-agent
 
 This lists what it will delete and asks first. It deletes the unit, the timer and the
 code, and revokes the agent's key proxy tokens. It keeps settings and state unless you add
@@ -99,7 +99,7 @@ code, and revokes the agent's key proxy tokens. It keeps settings and state unle
 ## Defaults and limits
 
 - **The network is open.** A new agent can reach any host until you run
-  `sudo nobby network limit digest` (`private-network.md`).
+  `sudo nobby network limit my-agent` (`private-network.md`).
 - 512 MB of memory and 10 minutes per run. Both are lines in the unit.
 - It creates system units, so it needs root.
 - It does not package an agent for other people.

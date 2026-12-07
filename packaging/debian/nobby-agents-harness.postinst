@@ -1,6 +1,6 @@
 #!/bin/sh
 # Creates what agent packages rely on: the service user and the state and configuration roots.
-# Idempotent. Existing folders keep the owner and mode the administrator gave them.
+# Idempotent. Existing folders keep the owner and mode the owner gave them.
 set -e
 
 if [ "$1" = "configure" ]; then
@@ -19,7 +19,7 @@ if [ "$1" = "configure" ]; then
     # unit has a LoadCredential line, so the service user never needs to read it.
     [ -d /etc/nobby-agents ] || install -d -o root -g root -m 0755 /etc/nobby-agents
     [ -d /etc/nobby-agents/private ] || install -d -o root -g root -m 0700 /etc/nobby-agents/private
-    # Model services (docs/model-access.md): one file each, written by the administrator. A file
+    # Model services (docs/model-access.md): one file each, written by the owner. A file
     # holds an address and the name of a private item, never a key, so the folder is world-readable.
     [ -d /etc/nobby-agents/models ] || install -d -o root -g root -m 0755 /etc/nobby-agents/models
     # Approvals. The people who may answer an agent's request are the members of this group; it

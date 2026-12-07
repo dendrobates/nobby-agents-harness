@@ -124,18 +124,17 @@ Still open inside the sandbox:
 
 ## The next release
 
-0.8.2. The maintainer chose its features. This list is not exhaustive.
+The maintainer has not yet chosen its features.
 
-- A plugin that gives an adopted Hermes Agent telemetry through Hermes's own plugin interface
-  (issue #12). Decided in `design/hermes-plugin.md`. Built: `nobby telemetry on AGENT` puts it
-  into an agent, and `nobby adopt` offers it (`telemetry.md`). Approvals through it are later
-  (#34).
-- One command, `nobby`, for the owner, in place of eight, and `nobby-agent` for an agent's own
-  code. Decided in `design/commands.md`. Built, with the guides and the man pages. It takes in
-  `--help` and `--version` for every command (issue #22).
+Decided to come after 0.8.2, with no release named: telemetry that works with nothing to set
+up, through a telemetry proxy of the harness's own (issue #23, `design/telemetry-delivery.md`).
 
 ## Released
 
+- 0.8.2: a plugin that gives an adopted Hermes Agent telemetry through Hermes Agent's own
+  plugin interface (`telemetry.md`, `design/hermes-plugin.md`); and one command, `nobby`, for
+  the owner, in place of eight, with `nobby-agent` for an agent's own code
+  (`design/commands.md`). Approvals through the plugin are later (#34).
 - 0.8.1.1: what was fixed since 0.8.1, the documentation rewritten as guides, and a package
   that installs the documentation and the examples.
 - 0.8.1: an agent that manages itself (`long-running-agents.md`); the key proxy, which holds a
@@ -165,7 +164,7 @@ Built and released:
   library is one telemetry record.
 - Keeping a key away from the agent that uses it (`key-proxy.md`, in 0.8.1): the key proxy
   (`nobby keys`) holds the key, and an agent is given a token of its own in place of it.
-- Alerts to a person, on the channels that person chooses.
+- Notifications to a person, on the channels that person chooses.
 - Approvals. An agent asks before an action with an effect outside itself.
 - Settings and private items, one format and one loader.
 - A contract for adding a service: a declaration and a program, no change to the harness.

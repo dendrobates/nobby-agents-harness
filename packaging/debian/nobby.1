@@ -351,15 +351,15 @@ What
 makes an agent from. A starter is a folder holding one file.
 .SH EXAMPLES
 .nf
-sudo nobby new digest
+sudo nobby new my-agent
 sudo nobby adopt mailbot \-\- /usr/bin/python3 /home/someone/mailbot/run.py
 sudo nobby adopt gateway \-\-long\-running \-\- /home/someone/gw/bin/gateway \-\-port 8700
 nobby list
-sudo nobby run digest
-sudo nobby show digest
-sudo systemctl enable \-\-now agent-digest.timer
-journalctl \-u agent-digest.service
-sudo nobby remove digest
+sudo nobby run my-agent
+sudo nobby show my-agent
+sudo systemctl enable \-\-now agent-my-agent.timer
+journalctl \-u agent-my-agent.service
+sudo nobby remove my-agent
 .fi
 .SH SEE ALSO
 .BR nobby-agent (1),

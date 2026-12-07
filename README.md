@@ -135,8 +135,8 @@ application, and approval enforcement by services that hold the capability is pl
 
 ## Status
 
-Early, and in use. It runs its author's own agents. Release 0.8.1.1 is packaged for Ubuntu.
-An agent runs from a plain systemd unit, written by `nobby-agent` or by hand.
+Early, and in use. It runs its author's own agents. Release 0.8.2 is packaged for Ubuntu.
+An agent runs from a plain systemd unit, written by `nobby` or by hand.
 
 Independent key and egress proxy logs are implemented. Approvals are cooperative today, and
 enforcement by a service that holds the capability is planned ([approvals](docs/approvals.md)).

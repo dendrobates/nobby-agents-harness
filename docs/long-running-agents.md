@@ -81,6 +81,9 @@ memory limit or its network limit.
   folder as read-only and the folder around it as writable.
 - **Browser:** works with no setting changed.
 - **Its self-check** reports a missing link in the home folder, which is empty in the sandbox.
+- **Telemetry:** add `--kind hermes`, and `adopt` offers to turn on telemetry from inside the
+  agent: a span for each turn, model call and tool call, and no content. `--no-telemetry`
+  declines. For an agent already adopted: `sudo nobby telemetry on AGENT` (`telemetry.md`).
 
 ## Limits
 

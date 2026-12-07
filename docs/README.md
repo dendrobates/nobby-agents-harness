@@ -25,7 +25,7 @@ and what the feature does not prevent.
 |---|---|
 | [Model access](model-access.md) | Set up a model service that any agent can use |
 | [Telemetry](telemetry.md) | See what an agent did, as traces |
-| [Notifications](notifications.md) | Send alerts to ntfy, Slack or Pushover |
+| [Notifications](notifications.md) | Send notifications to ntfy, Slack or Pushover |
 | [Writing a shared service](writing-a-service.md) | Add a service of your own |
 
 ## What is and is not protected

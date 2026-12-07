@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # nobby: the one command for the person who owns the machine (docs/design/commands.md).
-#   nobby help              every command
-#   sudo nobby new digest   make an agent that runs
+#   nobby help                every command
+#   sudo nobby new my-agent   make an agent that runs
 # This file is only the entry point; the command line is nobby_harness/cli.py.
 # -P: do not look for modules in the current directory.
 exec /usr/bin/python3 -P -c 'import sys
