@@ -14,18 +14,37 @@ all of that applied. Projects exist that sandbox an interactive coding agent on 
 machine. Running agents as scheduled, confined, credentialed, packaged system services is the
 gap this fills.
 
+What it is not:
+
+- Not an agent framework. The harness has no SDK an agent must link, and it requires no change
+  to an agent's code.
+- Not a container platform. It builds no image and runs no container daemon or control plane.
+  It adds no supervisor: systemd starts, restarts and stops an agent.
+- An outside specification is adopted only when it is an open standard that other tools
+  already read. OTLP and the OpenTelemetry GenAI semantic conventions are adopted.
+
 Two goals decide what is built and in what order:
 
 - **Easy to use.** A feature works with nothing to set up. A larger setup is a setting.
 - **Observability first.** The harness is a reference platform for observing unattended
   agents. What an agent did is recorded without work by its author, in the form the
   OpenTelemetry GenAI conventions give, and can be read on the machine or in a backend.
+  There are two sources. The agent's own process sends spans from inside the sandbox: steps,
+  turns and tool calls, which only the agent knows. The harness's processes, outside the
+  sandbox, record what they carry: the key proxy each model API request, and the egress proxy
+  each connection. Those are journald entries today, and spans in the agent's trace when #13
+  is built. A span for each run, sent by a program systemd starts after the run, is #27. How a
+  reader tells a span the harness sent from one an agent sent is open (`design/run-span.md`,
+  decision 5).
 
-It is a platform with two halves:
+It is a platform with three parts:
 
 - **Containment.** The sandbox, per-unit grants, private items, the service user, and a limited
   network for each agent (`private-network.md`, in 0.8.1).
-- **Shared services for agents.** Model calls, telemetry, settings, notifications, approvals.
+- **Shared services for agents.** Model calls, settings, notifications, approvals.
+- **Telemetry.** The two sources above; the telemetry proxy, which receives OTLP on
+  `127.0.0.1:4318` and writes each span to journald; and `nobby telemetry export`, which sends
+  them on to a backend the owner names (#23, in 0.8.3).
 
 The rule for every shared service: an agent asks for it and never learns how it is delivered. A
 shared service that holds a secret belongs outside the containment boundary, with agents calling

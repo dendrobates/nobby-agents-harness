@@ -2,17 +2,20 @@
 
 **Linux as a platform for autonomous agents.**
 
-An agent is a daemon. Linux already knows how to start, schedule, confine and observe
-daemons, and how to give them credentials. Nobby uses those mechanisms and adds what is
-specific to agents.
+An agent is a daemon, and an untrusted one: part of its decisions are made by a model at run
+time, from text other people wrote. Linux already knows how to start, schedule, confine and
+observe daemons. Nobby uses those mechanisms and adds what is specific to agents.
 
 Nobby contains agents and gives them shared services. The owner decides what each
 agent may see, reach and hold. Agents can use shared model access, credential brokerage,
 network controls, approvals and notifications. The key and egress proxies log the requests
-they mediate outside the agent, without relying on the agent to report them.
+they mediate outside the agent, without relying on the agent to report them. Telemetry an
+agent sends is written by the agent's own process. The proxies' journal entries are written by
+processes outside the agent's sandbox, running as other users.
 
-Nobby runs existing agents as ordinary Linux services. It requires no container runtime or
-agent framework. Ubuntu is the first target.
+Nobby runs existing agents as ordinary Linux services. `nobby adopt` writes a systemd unit for
+the command that already starts the agent. The agent's code is not changed, it links no SDK,
+and no container image is built. Ubuntu is the first target.
 
 ## Install
 
