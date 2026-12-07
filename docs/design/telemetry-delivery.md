@@ -1,0 +1,159 @@
+# Telemetry delivery: where spans go
+
+Status: a proposal for issue #23, written 2026-12-07. Three decisions are made (see
+"Decided"); the rest are open. Nothing is built. It is not part of 0.8.2.
+
+## The problem
+
+Every sender in the harness posts OTLP over HTTP to `http://127.0.0.1:4318`, with no key. The
+harness ships nothing that listens there. On a new install every span is dropped, and nothing
+says so. `telemetry.md` tells the owner to run an OpenTelemetry Collector and does not say how.
+
+## The design in short
+
+**Out of the box, with nothing to set up:**
+
+- The package installs one small service, the telemetry proxy, and it runs after install. It
+  listens on `127.0.0.1:4318`.
+- It keeps what agents send on this machine: one line for each span, in the journal.
+- `nobby telemetry list` and `nobby telemetry show AGENT` read those lines and say what each
+  agent did.
+- Nothing leaves the machine. There is no key, no backend and no collector.
+
+**For a larger setup, one setting:**
+
+- A hosted backend: its address, and its key kept as a private item. The proxy then also sends
+  on everything it receives.
+- The owner's own collector: its address, and no key. Sampling, transforms and several backends
+  are the collector's work.
+
+No agent and no unit changes for either.
+
+## Who sends
+
+| Sender | Where it runs | What it sends |
+|---|---|---|
+| `nobby_harness.otel`: steps, notes, model calls, the Hermes Agent plugin | Inside the agent | Traces, OTLP as JSON |
+| A `claude -p` child, through `otel.child_env` | Inside the agent | Traces, logs and metrics, OTLP as protobuf, from Claude Code's own library |
+| An agent's own OpenTelemetry library (#21) | Inside the agent | Whatever it is set to. Not looked at |
+| The key proxy and the egress proxy (#13) | Outside the sandbox | Proposed, not built |
+
+Two of these are not the harness's code. They speak HTTP to an address and nothing else, which
+is why delivery is a port and not a socket for each agent (`design/services.md`). The key proxy
+and the egress proxy are ports for the same reason.
+
+## The telemetry proxy
+
+`nobby-telemetry-proxy.service`, a program in the standard library, beside the key proxy and
+the egress proxy.
+
+- **It runs as a user of its own** and may write nowhere. It holds no key unless the owner
+  gives it one.
+- **It takes a request** to `/v1/traces`, `/v1/logs` or `/v1/metrics`, up to a size limit, and
+  answers at once. A sender never waits on a backend.
+- **It writes one line for each span it can read**, which is a trace sent as JSON: the agent,
+  the trace, the span's name and operation, the model, the token counts, the duration and how
+  it ended. These are fixed fields. A value an agent's author chose to send is not written.
+- **A request it cannot read** is counted: protobuf, logs and metrics. A `claude -p` child's
+  spans are therefore not shown on this machine. They are sent on when a destination is set.
+- **With a destination set, it sends each request on unchanged**, with the owner's header
+  added. It keeps a queue with a limit. When the destination is down and the queue is full,
+  the oldest request is dropped, and one line says how many.
+- **When port 4318 is taken, it does not start, and systemd does not start it again.** An owner
+  who already runs a collector there keeps it, and the senders keep reaching it. `nobby check`
+  says which program has the port.
+
+Turning it off is systemd's: `sudo systemctl disable --now nobby-telemetry-proxy.service`.
+
+## The commands
+
+| Command | What it does |
+|---|---|
+| `nobby telemetry list` | Each agent: its runs today, model calls, tokens and failures |
+| `nobby telemetry show AGENT` | One agent's runs today, and the spans of each |
+| `sudo nobby telemetry export ADDRESS [--header NAME]` | Sends on to a backend or a collector. With `--header`, it asks for the key and stores it as a private item |
+| `sudo nobby telemetry export --off` | Stops sending on. The local lines go on |
+
+`nobby telemetry on AGENT` and `off AGENT` stay as they are: the plugin for one agent.
+
+The settings are one file, `/etc/nobby-agents/telemetry.conf`, read by the shared loader. The
+key is a private item granted to the proxy's unit and to nothing else, named in that file, as a
+model service's key is.
+
+## What it does not prevent
+
+- **An agent sending spans under another agent's name.** Every local port is open to every
+  agent, and the request states the name. `threat-model.md` already has "an agent cannot change
+  the record of what it did" as open. Spans from the two proxies (#13) would be the record an
+  agent does not write.
+- **A limited agent sending data out in span values, once a destination is set.** What an agent
+  sends is forwarded past the egress proxy and the agent's list. It arrives in the owner's own
+  backend account and nowhere else. With no destination, nothing leaves the machine.
+- **An agent filling the journal or the queue.** The proxy limits the size of a request and of
+  the queue, and the journal limits a service's lines. Neither limits one agent.
+- **Content from a library that is not the harness's.** The harness's own spans carry none. A
+  third-party library sends what it is set to send, and it is forwarded as it came.
+
+## What it does not do
+
+- **It is not a collector.** It changes nothing on the way. The transform a `claude -p` child's
+  spans need (#30) is a collector's work: an example configuration in `examples/`, for an owner
+  who runs one behind the proxy.
+- **It keeps no store of its own.** Lines are kept as long as the journal keeps them.
+- **It is no dashboard.**
+
+## Why not the owner's collector alone
+
+Looked at in one virtual machine, Ubuntu 26.04.1, on 2026-12-07, without installing:
+
+- Ubuntu's archive has no collector. Canonical publishes a snap, which in practice serves
+  Ubuntu only.
+- The upstream project publishes `.deb`, `.rpm` and `.apk` packages at 0.166.0, with no package
+  repository, so nothing updates an installed one.
+- The upstream package starts its service at install with its stock settings. Those listen on
+  every network interface: OTLP on 4317 and 4318, a profiler, a status page, and five Jaeger
+  and Zipkin ports. They also write every span in full to the journal.
+
+A collector is the right tool for a larger setup. It is too much to ask of every owner before
+the first span is seen, and it would be a dependency from outside the archive.
+
+## Decided
+
+2026-12-07:
+
+1. Telemetry works with nothing to set up, and a larger setup is a setting.
+2. The package starts the telemetry proxy at install. It is the first service the package
+   starts by itself. `direction.md` has telemetry on by default; this service holds no key and
+   sends nothing off the machine until the owner sets a destination.
+3. This follows 0.8.2. That release is the command line and the Hermes Agent plugin, and
+   neither needs it: the plugin sends to port 4318, and a collector there receives its spans.
+   Until this is built, an owner with no collector sees no telemetry, as `telemetry.md` says.
+
+## Decisions still to make
+
+| # | Question | Recommendation | Why | Other choice |
+|---|---|---|---|---|
+| 4 | What is kept locally | Lines in the journal, fixed fields only | No store to write, limit or clean up, and no value an author chose is copied | A file store of the harness's own: longer history, more code |
+| 5 | A request the proxy cannot read | Counted, and sent on when a destination is set | No protobuf parser in the standard library | A hand-written reader for protobuf traces, later |
+| 6 | The verb for a destination | `export` | It is the word OpenTelemetry uses | `send` |
+| 7 | #30 | An example collector configuration, in a later step | The transform needs a collector | Leave #30 open |
+
+## Build order
+
+Each step stops for review, and each is shown in the trial machine.
+
+1. The proxy: receive, write lines, the unit, the package starting it, port 4318 taken.
+2. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`.
+3. `nobby telemetry export`: the settings, the private item, the queue.
+4. The guide, the man page, the threat model's rows, and the example collector configuration.
+
+## Not proven
+
+- That a hosted backend takes the harness's OTLP as JSON, and Claude Code's as protobuf, sent
+  on unchanged with a key in a header.
+- What a failed send costs an agent when nothing listens. The code allows two seconds.
+- Whether the upstream release's files are signed, and what the snap listens on.
+
+Shown before, and relied on here: an agent in the sandbox with a limited network reaches a
+listener on `127.0.0.1:4318`. A stand-in collector received the Hermes Agent plugin's spans
+that way (`trials/hermes-plugin.md`).
