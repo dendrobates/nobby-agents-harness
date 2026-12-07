@@ -14,6 +14,13 @@ all of that applied. Projects exist that sandbox an interactive coding agent on 
 machine. Running agents as scheduled, confined, credentialed, packaged system services is the
 gap this fills.
 
+Two goals decide what is built and in what order:
+
+- **Easy to use.** A feature works with nothing to set up. A larger setup is a setting.
+- **Observability first.** The harness is a reference platform for observing unattended
+  agents. What an agent did is recorded without work by its author, in the form the
+  OpenTelemetry GenAI conventions give, and can be read on the machine or in a backend.
+
 It is a platform with two halves:
 
 - **Containment.** The sandbox, per-unit grants, private items, the service user, and a limited
@@ -124,10 +131,16 @@ Still open inside the sandbox:
 
 ## The next release
 
-The maintainer has not yet chosen its features.
+Telemetry that works with nothing to set up, and is right for every agent:
 
-Decided to come after 0.8.2, with no release named: telemetry that works with nothing to set
-up, through a telemetry proxy of the harness's own (issue #23, `design/telemetry-delivery.md`).
+- A telemetry proxy of the harness's own, started by the package. It keeps spans on the
+  machine, `nobby telemetry list` and `show` read them, and `nobby telemetry export` sends
+  them on to a backend or a collector (#23, `design/telemetry-delivery.md`).
+- A span for the run of an agent written in any language (#27).
+- The agent's name on every span (#28).
+
+Decided to come after it: spans from the key proxy and the egress proxy, for every adopted
+agent (#13).
 
 ## Released
 
