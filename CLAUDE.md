@@ -30,11 +30,15 @@ something here disagrees with a chat's memory, this wins.
 - **Dependencies** are the Python standard library, or a package in the distribution's archive.
 - **Say what is proven and what is not.** Tested against a stand-in is not tested against the
   real service; say which.
-- **Plain writing.** Short, direct, no figurative phrasing, no em dashes. Use the standard
-  technical term when one exists: remove, revoke, egress proxy, secret, span. Do not invent a
-  phrase for a thing that has a name. Two names are fixed: "owner" for the person who runs the
-  machine, and "egress proxy" for `nobby-host-proxy.service`. Docs say what a thing does and
-  what it does not prevent.
+- **Precise writing.** The reader is an engineer who knows Linux, systemd, HTTP and
+  OpenTelemetry. Always use the standard technical term: directory, secret, systemd credential,
+  restart, revoke, retry, parse, forward, truncate, OOM kill, egress proxy, span attribute.
+  Never replace a technical term with an everyday word or a coined phrase. Name a thing by
+  what it is: the attribute, the field, the socket, the port. What is banned is marketing
+  language and figurative phrasing, not technical vocabulary. Commands, paths, unit names and
+  identifiers are in code formatting. Short, direct, no em dashes. Two names are fixed: "owner"
+  for the person who runs the machine, and "egress proxy" for `nobby-host-proxy.service`. Docs
+  say what a thing does and what it does not prevent.
 - **Guides and records are separate.** A doc a user follows says what to type and what happens.
   Decision dates and dated test runs go in the design note or the commit, not in the guide.
 - **Commit messages.** A commit made with an AI assistant ends with its `Co-Authored-By`
