@@ -1,112 +1,129 @@
-.TH NOBBY-TELEMETRY 1 "November 2026" "nobby-agents-harness" "User Commands"
+.TH NOBBY-TELEMETRY 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-telemetry \- an agent records what it is doing
+nobby-telemetry \- nobby telemetry: telemetry from inside an adopted agent
 .SH SYNOPSIS
-.B nobby-telemetry note
-.I NAME
-.RI [ KEY = VALUE ...]
+.B nobby telemetry on
+.I AGENT
+.RB [ \-\-kind
+.IR KIND ]
 .br
-.B nobby-telemetry step
-.I NAME
-.RI [ KEY = VALUE ...]
+.B nobby telemetry off
+.I AGENT
+.SH DESCRIPTION
+An agent made with
+.B nobby new
+records its own steps. An adopted agent does not: its code does not call the
+harness. For a kind of agent that takes plugins, the harness ships a plugin
+that records the agent's turns, model calls and tool calls, and
+.B nobby telemetry
+puts it into an agent and takes it out. The harness has a plugin for one kind,
+Hermes Agent
+.RB ( hermes ).
+.TP
+.BI on " AGENT"
+Turns telemetry on. It copies the plugin's files from
+.I /usr/share/nobby-agents-harness/plugins
+into the agent's own plugins folder, enables the plugin with the agent's own
+command, adds a read-only grant for the plugin's folder to the agent's unit,
+and starts the agent again once. The agent then loads the plugin and cannot
+change its files.
+.IP
+For an agent that is stopped, the agent's own command is run in a unit of its
+own with the agent's sandbox, as
+.B nobby run
+.I AGENT
 .B \-\-
 .I COMMAND
-.RI [ ARGS ...]
-.SH DESCRIPTION
-An agent that is a shell script, or is written in any language, uses
-.B nobby-telemetry
-to say what it is doing. Each record is one OpenTelemetry span, sent to the
-collector the agent's unit names. An agent written in Python uses
-.B nobby_harness.otel
-for the same two things, and needs no command.
+does. The agent is not started, and loads the plugin when it is next started.
+.IP
+Given again for an agent that has it on, it changes nothing and does not start
+the agent again. After an upgrade of the package, giving it again copies the
+new files in.
+.IP
+The kind is read from the agent's unit, where
+.B nobby adopt \-\-kind
+wrote it. For an agent adopted before the kind was kept there,
+.BI \-\-kind " KIND"
+says it once, and it is written into the unit.
+.TP
+.BI off " AGENT"
+Turns it off and removes what
+.B on
+put in: the grant in the unit, the plugin's name in the agent's own settings,
+with the agent's own command for removing a plugin, and the plugin's folder.
+An agent that is running is started again once.
 .PP
-The agent holds no address and no key, and never says which run it belongs
-to. One run of a unit is one trace: the trace id is the invocation id systemd
-gives every process of that run, so every record of a run is found together,
-and the same id finds the run's journal.
-.TP
-.BI note " NAME"
-Records one moment, for example that there was nothing to do.
-.TP
-.BI step " NAME " \-\- " COMMAND"
-Runs
-.IR COMMAND ,
-records how long it ran and its exit status, and exits with that status. What
-the command records itself goes under this step. Placed in front of an
-agent's own command in its unit, it records every run of an agent whose code
-is not changed. A signal sent to
-.B nobby-telemetry
-is passed on to the command.
-.PP
-Each
-.IR KEY = VALUE
-is sent with the record. A value that reads as a whole number, a decimal
-number,
-.B true
-or
-.B false
-is sent as one; anything else is sent as text, cut at 256 characters. What
-goes in a value is the author's choice: nothing is sent that the agent did
-not give.
-.PP
-A step is a plain span unless it is given
-.BI operation= NAME\c
-\&, the kind of work it is, such as
-.B retrieval
-or
-.BR invoke_workflow .
-The step is then sent with the OpenTelemetry GenAI attribute
-.B gen_ai.operation.name
-and its span is named
-.IR "NAME STEP" ,
-so that a backend's view of an agent's run shows it beside the model calls.
-A value that is not lower-case letters, underscores and dots, or is longer
-than 64 characters, is not used. A note has no operation.
-.SH ENVIRONMENT
-.TP
-.B NOBBY_AGENT
-The agent's name, sent with every record. A unit sets it once.
-.TP
-.B NOBBY_OTEL_ENDPOINT
-Where records go, as a full URL. Without it the standard
-.B OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+.B nobby adopt
+offers the same for a long-running agent given
+.BR "\-\-kind hermes" ,
 and
-.B OTEL_EXPORTER_OTLP_ENDPOINT
-are used, and without those a collector on this machine,
-.IR http://127.0.0.1:4318/v1/traces .
-.TP
-.B NOBBY_OTEL
-Set to
+.B nobby remove
+does what
 .B off
-to send nothing.
-.B step
-still runs its command.
-.TP
-.B INVOCATION_ID
-Set by systemd for each run of a unit. It is the trace id.
-.TP
-.B AGENT_TRACE_ID
-A trace to join in place of the run's own.
-.TP
-.B AGENT_PARENT_SPAN
-The span this process's records belong under.
-.B step
-sets it, and
-.BR AGENT_TRACE_ID ,
-for the command it runs.
+does before it removes the agent.
+.B nobby list
+and
+.B nobby show
+.I AGENT
+say how it stands:
+.BR on ,
+.BR off ,
+.B partly
+when one of the three parts is missing, or
+.B \-
+for an agent the harness has no plugin for.
+.PP
+Run both as root: they change the agent's unit.
+.SH WHAT IS SENT
+One OpenTelemetry span for each turn, each model call and each tool call, with
+the ids, the status, the duration, the model and the token counts the agent
+reports. One conversation is one trace. No content is sent: no prompt, no
+answer, no argument of a tool and no result. The spans go to the collector on
+this machine,
+.IR http://127.0.0.1:4318/v1/traces ,
+unless the agent's unit names another.
+.SH WHAT IT DOES NOT PREVENT
+The plugin runs inside the agent, so what it records is the agent's word. The
+agent cannot change the plugin's files, and it can turn the plugin off in its
+own settings;
+.B nobby list
+then says
+.BR partly .
+A turn that is cut off by a stop sends no span.
+.SH THE OLD COMMAND OF THIS NAME
+Until 0.8.2
+.B nobby-telemetry step
+and
+.B nobby-telemetry note
+were how an agent's own code recorded what it did. They are now
+.B nobby-agent step
+and
+.B nobby-agent note
+.RB ( nobby-agent (1)).
+The command
+.B nobby-telemetry
+still runs both, for agents written before, and is removed in 0.9.
 .SH EXIT STATUS
-.B note
-exits 0 whether or not the record could be sent: telemetry never stops an
-agent.
-.B step
-exits with the command's own status: 127 when the command is not there, 126
-when it cannot be run, and 128 plus the signal's number when a signal ended
-it. 2 means the command line is wrong.
+0 when done. 1 when it could not be done; the message says what was changed.
+2 when the command line is wrong.
+.SH FILES
+.TP
+.I /usr/share/nobby-agents-harness/plugins/hermes
+The plugin's files, as the package installs them.
+.TP
+.I HOME/.hermes/plugins/nobby
+Where
+.B on
+copies them: the plugins folder of Hermes Agent's own folder, which is the
+folder named
+.I .hermes
+that the agent's unit lets it write.
 .SH EXAMPLES
 .nf
-nobby-telemetry note skipped reason=nothing-new
-nobby-telemetry step fetch -- curl -s "$url"
+sudo nobby telemetry on hermes
+nobby list
+sudo nobby telemetry off hermes
 .fi
 .SH SEE ALSO
-.BR nobby-run-agent (1),
-.BR systemd.exec (5)
+.BR nobby (1),
+.BR nobby-agent (1)

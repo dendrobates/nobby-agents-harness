@@ -237,5 +237,47 @@ class Scripts(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout), (4, 'said\n'))
         self.assertEqual(self.run_it('nobby-telemetry', 'note', 'done').returncode, 0)
 
+class ManPages(unittest.TestCase):
+    """The man pages name the commands there are (docs/design/commands.md): a page for nobby,
+    one for each group, and one for nobby-agent."""
+    DEBIAN = os.path.join(REPO, 'packaging', 'debian')
+
+    def page(self, name):
+        with open(os.path.join(self.DEBIAN, name + '.1')) as f: return f.read()
+
+    def synopsis(self, name):
+        text = self.page(name)
+        return text[text.index('.SH SYNOPSIS'):text.index('.SH DESCRIPTION')]
+
+    def test_every_page_the_package_installs_is_there_and_every_page_there_is_installed(self):
+        with open(os.path.join(self.DEBIAN, 'nobby-agents-harness.manpages')) as f: listed = sorted(f.read().split())
+        there = sorted(f'debian/{n}' for n in os.listdir(self.DEBIAN) if n.endswith('.1'))
+        self.assertEqual(listed, there)
+        self.assertEqual(there, sorted(f'debian/{n}.1' for n in ['nobby', 'nobby-agent'] + [f'nobby-{g}' for g in cli.GROUPS]))
+
+    def test_the_page_of_nobby_has_every_command_of_an_agent_and_of_the_whole_machine(self):
+        text = self.synopsis('nobby')
+        for verb in list(cli.AGENT) + ['list', 'check', 'help', 'notify test']: self.assertIn(f'.B nobby {verb}\n', text, verb)
+        for group in cli.GROUPS: self.assertIn(f'.BR nobby-{group} (1)', self.page('nobby'), group)
+
+    def test_the_page_of_a_group_has_each_of_its_commands_as_it_is_typed(self):
+        for group, (module, verbs, summary) in cli.GROUPS.items():
+            text = self.synopsis(f'nobby-{group}')
+            for verb in verbs: self.assertIn(f'.B nobby {group} {verb}\n', text, (group, verb))
+            typed = set(re.findall(rf'^\.B nobby {group} (\S+)$', text, re.M))
+            self.assertEqual(typed, set(verbs), group)
+
+    def test_the_page_of_nobby_agent_has_each_of_its_commands(self):
+        text = self.synopsis('nobby-agent')
+        for line in agent_command.USAGE.splitlines(): self.assertIn(f'.B nobby-agent {line.split()[1]}\n', text, line)
+
+    def test_no_page_names_a_command_that_is_gone(self):
+        for name in os.listdir(self.DEBIAN):
+            if not name.endswith('.1'): continue
+            with open(os.path.join(self.DEBIAN, name)) as f: text = f.read()
+            for gone in (r'nobby-(hosts|run-agent)', r'nobby-(approve|service|keys|model) [a-z]', r'nobby-agent (adopt|new|run|see|in|remove)\b',
+                         r'stays\\-up', 'the way out', 'administrator'):
+                self.assertIsNone(re.search(gone, text), (name, gone))
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,48 +1,49 @@
 .TH NOBBY-KEYS 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-keys \- the key proxy: it holds the keys of model services, so that an agent holds none
+nobby-keys \- nobby keys: the key proxy holds the keys of model services, so that an agent holds none
 .SH SYNOPSIS
-.B nobby-keys setup
+.B nobby keys add
 .IR SERVICE ...
 .RB [ \-\-port
 .IR PORT ]
 .RB [ \-\-cap
 .IR N ]
 .br
-.B nobby-keys token
+.B nobby keys grant
 .I AGENT SERVICE
-.RB [ \-\-like
-.IR PREFIX ]
-.br
-.B nobby-keys give
-.I AGENT SERVICE
-.B \-\-as
-.I KIND
+.RB [ \-\-kind
+.IR KIND ]
 .RB [ \-\-with
 .IR PROGRAM ]
 .RB [ \-\-provider
 .IR NAME ]
 .br
-.B nobby-keys revoke
+.B nobby keys grant
+.I AGENT SERVICE
+.B \-\-show
+.RB [ \-\-like
+.IR PREFIX ]
+.br
+.B nobby keys revoke
 .I AGENT
 .br
-.B nobby-keys list
+.B nobby keys list
 .SH DESCRIPTION
 An agent that asks a hosted model keeps the key of that service where it can read it. An agent
 that is tricked can read the key and send it out. The key proxy takes the key away from the
 agent: the proxy holds it, the agent's own client is pointed at the proxy, and the agent is
 given a token in place of the key. The proxy puts the real key into each request and sends it to
 the service's own address and nowhere else. A token is good at this proxy, on this machine, and
-can be taken away for one agent.
+can be revoked for one agent.
 .PP
 The proxy is the unit
 .BR nobby-key-proxy.service .
 It runs as its own user, listens on this machine's own address only, and gets the keys as private
 items of its unit.
 .TP
-.BI setup " SERVICE" ...
+.BI add " SERVICE" ...
 Says which model services the proxy holds the keys of. Each is a model service there already is
-.RB ( "nobby-model list" ).
+.RB ( "nobby model list" ).
 It writes the proxy's settings,
 .IR /etc/nobby-agents/key-proxy.conf ,
 and a drop-in of the unit with one line for each key. It starts and enables nothing, and prints
@@ -55,7 +56,7 @@ kept in a file, so that starting the proxy again does not begin it again. A day 
 UTC. A request the service answers 404 or 405, an address or a method it has not, is not
 counted.
 Two more lines may be written in the settings by hand, and
-.B setup
+.B add
 keeps them:
 .B requests
 is the most requests one agent may have under way at once, 16 unless set, and
@@ -63,9 +64,36 @@ is the most requests one agent may have under way at once, 16 unless set, and
 is the most connections the proxy holds at once, 256 unless set. One more of either is refused
 at once.
 .TP
-.BI token " AGENT SERVICE"
-Makes a token for an agent and prints it once, with the address the agent's client is to be
-given. Only the token's SHA-256 is kept. The token begins as keys of that kind are known to begin
+.BI grant " AGENT SERVICE"
+Makes a token for an agent of a kind the harness knows
+.RB ( openclaw ,
+.BR hermes )
+and puts the address and the token into the agent itself. The agent's own commands are run
+inside the agent while it runs, and it is then started again. The token is never shown. Only
+the token's SHA-256 is kept. The kind is read from the agent's unit, where
+.B nobby adopt \-\-kind
+wrote it; for an agent adopted before the kind was kept there,
+.BI \-\-kind " KIND"
+says it once, and it is written into the unit. The agent's own program is worked out from its
+unit;
+.BI \-\-with " PROGRAM"
+names it.
+.BI \-\-provider " NAME"
+is the name the agent calls the service by, when it is not
+.IR SERVICE .
+Once the agent has its new token, the tokens it had for that model service are revoked.
+When one of the agent's commands fails, the token is revoked again. A new kind of agent is
+a new file in the harness's folder of agents.
+.B nobby adopt
+does this with
+.BR \-\-keys .
+.TP
+.BI grant " AGENT SERVICE " \-\-show
+Makes a token for any agent and prints it once, with the address the agent's client is to be
+given. It is also what
+.B grant
+does for an agent whose kind the harness does not know. Only the token's SHA-256 is kept. The
+token begins as keys of that kind are known to begin
 (sk\-ant\-api03\-, sk\-proj\-, sk\- and so on), for a client that goes by how a key begins, and
 holds nothing else of the key. An agent may treat a key differently by its beginning: Hermes
 Agent takes one that begins sk\-ant\- with no kind it knows for a sign-in token and is then
@@ -75,31 +103,8 @@ gives another beginning. The token is good for that model service and no other. 
 token: the agent's older ones stay good until
 .BR revoke .
 .TP
-.BI give " AGENT SERVICE " \-\-as " KIND"
-Does what
-.B token
-does for an agent the harness knows, and then gives the agent the address and the token itself.
-.I KIND
-is the agent's kind:
-.B openclaw
-or
-.BR hermes .
-The agent's own commands are run inside the agent while it runs, and it is then started again.
-The token is never shown. The agent's own program is worked out from its unit;
-.BI \-\-with " PROGRAM"
-names it.
-.BI \-\-provider " NAME"
-is the name the agent calls the service by, when it is not
-.IR SERVICE .
-Once the agent has its new token, the tokens it had for that model service are taken away.
-When one of the agent's commands fails, the token is taken away again. A new kind of agent is
-a new file in the harness's folder of agents.
-.B nobby-agent adopt
-does this with
-.BR \-\-keys .
-.TP
 .BI revoke " AGENT"
-Takes away every token of an agent. The proxy refuses the agent's next request.
+Revokes every token of an agent. The proxy refuses the agent's next request.
 .TP
 .B list
 Prints whether the proxy is running and what it serves, and for each agent how many tokens it
@@ -115,8 +120,9 @@ One line for each request: the agent, the model service, the path, the status, t
 time. Never a key, a token, a header or any content.
 .SH WHAT IT DOES NOT PREVENT
 The agent spending the key through the proxy, up to its limit. A program that runs as the same
-user as the agent reading the agent's token. An agent going round the proxy to any host: its
-network is not limited. A key the agent held before it was given a token is still in the agent's
+user as the agent reading the agent's token. An agent going round the proxy to any host, unless its
+network is limited
+.RB ( nobby-network (1)). A key the agent held before it was given a token is still in the agent's
 files, and should be changed where it was made.
 .SH EXIT STATUS
 1 when something could not be done, 2 when the command line is wrong.
@@ -128,6 +134,15 @@ files, and should be changed where it was made.
 .I /var/lib/nobby-agents-harness/key-proxy/tokens
 .br
 .I /var/lib/nobby-agents-harness/key-proxy/counts
+.SH EXAMPLES
+.nf
+sudo nobby keys add anthropic
+sudo nobby keys grant hermes anthropic
+sudo nobby keys grant mailbot anthropic \-\-show
+sudo nobby keys list
+sudo nobby keys revoke mailbot
+.fi
 .SH SEE ALSO
+.BR nobby (1),
 .BR nobby-model (1),
-.BR nobby-agent (1)
+.BR nobby-network (1)

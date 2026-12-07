@@ -1,13 +1,13 @@
-.TH NOBBY-MODEL 1 "November 2026" "nobby-agents-harness" "User Commands"
+.TH NOBBY-MODEL 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-model \- set up a model service, see the ones there are, and ask one
+nobby-model \- nobby model: set up a model service, see the ones there are, and ask one
 .SH SYNOPSIS
-.B nobby-model setup
+.B nobby model add
 .br
-.B nobby-model list
+.B nobby model list
 .RB [ \-\-no\-check ]
 .br
-.B nobby-model ask
+.B nobby model ask
 .RI [ SERVICE ]
 .RB [ \-\-model
 .IR ID ]
@@ -15,18 +15,20 @@ nobby-model \- set up a model service, see the ones there are, and ask one
 .IR FILE ]
 .I TEXT
 .SH DESCRIPTION
-A model service is a file the administrator wrote,
+A model service is a file the owner wrote,
 .IR /etc/nobby-agents/models/ NAME .conf :
 an address, the form of request the service takes, the name of the private
 item that holds its key, and the model to ask when none is named. An agent
 asks a service and holds no address and no key in its code.
-.B nobby-model
-sets a service up, shows the services and asks one, at a terminal or in an
-agent that is a shell script. An agent written in Python uses
-.B nobby_harness.model
-to ask.
+.B nobby model
+sets a service up, shows the services and asks one, at a terminal. An agent
+that is a shell script asks with
+.B nobby-agent ask
+.RB ( nobby-agent (1)),
+and one written in Python with
+.BR nobby_harness.model .
 .TP
-.B setup
+.B add
 Sets up a service by questions: which service, a name for it, its address, its
 key, and the model to ask when an agent names none, chosen from the list the
 service itself gives. It offers first a model server it finds listening on
@@ -136,13 +138,14 @@ standard error and never holds a key. For
 1 when any service is not "answers". 2 when the command line is wrong.
 .SH EXAMPLES
 .nf
-sudo nobby-model setup
-sudo nobby-model list
-sudo nobby-model ask hosted "hello"
-nobby-model ask \-\-input mail.txt "Summarise this."
-fetch-mail | nobby-model ask \-\-input \- "Summarise this."
+sudo nobby model add
+sudo nobby model list
+sudo nobby model ask hosted "hello"
+nobby model ask \-\-input mail.txt "Summarise this."
+fetch-mail | nobby-agent ask \-\-input \- "Summarise this."
 .fi
 .SH SEE ALSO
-.BR nobby-telemetry (1),
-.BR nobby-run-agent (1),
+.BR nobby (1),
+.BR nobby-agent (1),
+.BR nobby-keys (1),
 .BR systemd.exec (5)

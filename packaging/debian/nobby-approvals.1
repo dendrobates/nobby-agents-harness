@@ -1,28 +1,29 @@
-.TH NOBBY-APPROVE 1 "November 2026" "nobby-agents-harness" "User Commands"
+.TH NOBBY-APPROVALS 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-approve \- see what agents are asking to do, and answer
+nobby-approvals \- nobby approvals: see what agents are asking to do, and answer
 .SH SYNOPSIS
-.B nobby-approve list
+.B nobby approvals list
 .RB [ \-\-all ]
 .br
-.B nobby-approve show
+.B nobby approvals show
 .I ID
 .br
-.B nobby-approve yes
+.B nobby approvals approve
 .I ID
 .br
-.B nobby-approve no
+.B nobby approvals deny
 .I ID
 .RI [ REASON ...]
 .br
-.B nobby-approve setup
+.B nobby approvals on
 .I AGENT
 .br
-.B nobby-approve check
+.B nobby approvals off
+.I AGENT
 .SH DESCRIPTION
 An agent that is about to do something with an effect outside itself asks
 first. The owner's rules answer some requests; the rest wait for a person.
-.B nobby-approve
+.B nobby approvals
 is how that person sees the requests and answers them.
 .PP
 .I ID
@@ -39,26 +40,37 @@ every request and how it stands.
 One request in full: the agent, the action, its effects, what the rules say,
 how it stands, and the text the agent would act on.
 .TP
-.BI yes " ID"
+.BI approve " ID"
 Approve it. The answer covers exactly what
 .B show
 displays; if the agent changes what it asks, the answer no longer counts.
 .TP
-.BI no " ID \fR[\fIREASON\fR...]"
+.BI deny " ID \fR[\fIREASON\fR...]"
 Deny it. The agent is given the reason.
 .TP
-.BI setup " AGENT"
-Run as root. Makes the agent's requests and decisions folders with the right
-owners, makes the rules file when there is none, and prints the two lines
-the agent's unit needs.
+.BI on " AGENT"
+Run as root. Makes the agent able to ask. It makes the agent's requests and
+decisions folders with the right owners, makes the rules file when there is
+none, and writes two grants into the agent's unit: its requests folder, which
+it writes, and the rules file, which it reads. It has systemd read the unit
+again, and starts the agent again when it is running. A unit the harness did
+not write is left alone, and the two lines are printed for the owner to add.
 .TP
-.B check
-Looks for what is wrong with the setup, and says whether the person running
-it can answer.
+.BI off " AGENT"
+Run as root. Removes the two grants from the agent's unit. The agent's folders
+and what is in them stay: they are the record of what it asked and what was
+answered.
 .PP
 A later answer replaces an earlier one while the request is open. A request
 that was used, withdrawn or has expired cannot be answered. A request nobody
 answers ends as not approved.
+.PP
+.B nobby check
+looks for what is wrong with the setup, and says whether the person running
+it can answer.
+.B nobby show
+.I AGENT
+says whether approvals are on for one agent.
 .SH WHO MAY ANSWER
 Root, and the members of the group
 .BR nobby-approvers .
@@ -85,8 +97,14 @@ What the agent has asked.
 .I /var/lib/nobby-agents-harness/approvals/AGENT/decisions
 What a person answered.
 .SH EXIT STATUS
-0 when done, 1 when not done or when
-.B check
-found something wrong, 2 when the arguments are wrong.
+0 when done, 1 when not done, 2 when the command line is wrong.
+.SH EXAMPLES
+.nf
+sudo nobby approvals on mailbot
+nobby approvals list
+nobby approvals show ab12
+nobby approvals approve ab12
+nobby approvals deny ab12 not this week
+.fi
 .SH SEE ALSO
-.BR nobby-run-agent (1)
+.BR nobby (1)

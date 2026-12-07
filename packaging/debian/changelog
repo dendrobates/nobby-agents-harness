@@ -102,7 +102,14 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
   * nobby show AGENT says first what is on for the agent: its kind, what
     systemd says of it, its network, telemetry and approvals, and the
     commands for its log. --all prints the probe's lines alone, as before.
-  * Not yet: the man pages and the guides still name the old commands and
+  * The man pages follow the commands: nobby(1) for the agent commands
+    and the whole machine, a page for each group (nobby-network,
+    nobby-keys, nobby-model, nobby-approvals, nobby-services,
+    nobby-telemetry), and nobby-agent(1) for what an agent's own code
+    calls. The pages nobby-hosts, nobby-approve, nobby-service and
+    nobby-run-agent are gone. nobby-telemetry(1) is now the page of nobby
+    telemetry on and off; step and note are in nobby-agent(1).
+  * Not yet: the guides and the README still name the old commands and
     options.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500

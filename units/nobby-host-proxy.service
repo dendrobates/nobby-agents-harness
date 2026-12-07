@@ -7,7 +7,7 @@
 # starts and enables it (man nobby network).
 [Unit]
 Description=The egress proxy: a limited agent reaches the hosts on its list and no other
-Documentation=man:nobby network(1)
+Documentation=man:nobby-network(1)
 After=network-online.target
 Wants=network-online.target
 ConditionDirectoryNotEmpty=/etc/nobby-agents/hosts

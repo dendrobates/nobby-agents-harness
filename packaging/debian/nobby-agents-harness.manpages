@@ -1,8 +1,8 @@
-debian/nobby-run-agent.1
-debian/nobby-approve.1
-debian/nobby-service.1
-debian/nobby-telemetry.1
-debian/nobby-model.1
+debian/nobby.1
 debian/nobby-agent.1
+debian/nobby-network.1
 debian/nobby-keys.1
-debian/nobby-hosts.1
+debian/nobby-model.1
+debian/nobby-approvals.1
+debian/nobby-services.1
+debian/nobby-telemetry.1

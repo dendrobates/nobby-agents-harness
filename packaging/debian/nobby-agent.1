@@ -1,224 +1,190 @@
 .TH NOBBY-AGENT 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-agent \- make an agent that already runs or adopt one that exists, run it, see what it reaches, remove it
+nobby-agent \- what an agent's own code calls: record a step, send a notification, ask a model
 .SH SYNOPSIS
-.B nobby-agent new
+.B nobby-agent step
 .I NAME
-.RB [ \-\-shell ]
-.RB [ \-\-model
-.IR SERVICE ]
-.RB [ \-\-no\-run ]
-.br
-.B nobby-agent adopt
-.I NAME
-.RI [ OPTIONS ]
+.RI [ KEY = VALUE ...]
 .B \-\-
 .I COMMAND
 .RI [ ARGS ...]
 .br
-.B nobby-agent run
+.B nobby-agent note
 .I NAME
+.RI [ KEY = VALUE ...]
 .br
-.B nobby-agent see
-.I NAME
-.RB [ \-\-all ]
+.B nobby-agent notify
+.I TITLE
+.RI [ MESSAGE ]
+.RI [ PRIORITY ]
 .br
-.B nobby-agent in
-.I NAME
-\-\-
-.I COMMAND
-.RI [ ARGS ...]
-.br
-.B nobby-agent remove
-.I NAME
-.RB [ \-\-purge ]
-.RB [ \-\-yes ]
+.B nobby-agent ask
+.RI [ SERVICE ]
+.RB [ \-\-model
+.IR ID ]
+.RB [ \-\-input
+.IR FILE ]
+.I TEXT
 .SH DESCRIPTION
-.TP
-.BI new " NAME"
-Makes an agent and runs it once. It makes the agent's code, one file in
-.IR /usr/local/share/nobby-agents/ NAME ;
-its unit and a timer that is not enabled, in
-.IR /etc/systemd/system ;
-and its settings folder,
-.IR /etc/nobby-agents/ NAME .
-The agent works as it is: it runs as the service user, in the sandbox, with
-its settings read-only and its state folder writable; it records telemetry;
-and it asks a model when a model service is set up. The code belongs to the
-person who ran the command through sudo, so editing it needs no root, and the
-agent cannot write it. Every grant in the unit is one line, with the lines to
-add a folder, a private item or a model service there to copy.
-.IP
-.B \-\-shell
-makes a shell script in place of the Python one.
-.BI \-\-model " SERVICE"
-names the model service the agent asks; without it the first one that is set
-up is used, and with none set up the agent is made without one.
-.B \-\-no\-run
-starts nothing.
-.IP
-Nothing that is there already is replaced: a name that is taken, by code or by
-a unit, is refused.
-.TP
-.BI adopt " NAME " "\-\- " COMMAND
-Puts the harness on an agent that already exists.
-.I COMMAND
-is what starts it today, beginning with a full path. It gives the agent a unit,
-with the sandbox, a timer that is not enabled and a first run, and changes
-nothing in the agent. It looks at nothing and asks for facts: the folder its
-code is in; whether it runs as the person who ran the command, with its code
-left where it is, or as the service user, from a copy under
-.IR /usr/local/share/nobby-agents ;
-what else it reads and what it writes; the model service it asks; and how
-often its timer runs it. It shows the unit and asks before writing it. Each
-fact can be given as an option:
-.BI \-\-code " FOLDER" ,
-.B \-\-in\-place
-or
-.BR \-\-copy ,
-.BI \-\-ro " PATH"
-and
-.BI \-\-rw " PATH"
-(each may be given more than once),
-.BI \-\-model " SERVICE"
-or
-.BR \-\-no\-model ,
-.BI \-\-every " WHEN" .
-.B \-\-yes
-writes without asking, and
-.B \-\-no\-run
-starts nothing. The agent's own client finds the model service through the
-unit. What started the agent before is not taken away.
-.IP
-An agent that does not run and finish but stays running, as a gateway that
-listens does, is given
-.BR \-\-stays\-up ,
-or "stays" at the question. Its unit keeps it running: systemd starts it again
-whenever it ends, also when it ends by itself in order to be started again,
-starts it with the machine once the unit is enabled, and on a stop keeps it
-down and gives it time to shut down. It has no timer. It is started in place of a
-first run, and
-.B adopt
-says whether it is still running a few seconds later; one that is not is
-stopped again.
-.BI \-\-memory " SIZE"
-is the most memory it may use, 2G unless told.
-.BI \-\-groups " NAME"
-is for one that keeps the processes it starts in control groups of its own:
-it starts in the group
-.IR NAME ,
-sees the unit's real group path, and may write the unit's own group folder and
-no other.
-.IP
-.BI \-\-keys " SERVICE " \-\-as " KIND"
-gives the agent, once it runs, a token of the key proxy in place of its key for that model
-service, for an agent the harness knows
-.RB ( openclaw ,
-.BR hermes ):
-it is
-.B nobby-keys give
-(see
-.BR nobby-keys (1)).
-What can be known to be wrong is refused before anything is written. When the agent's own
-command fails afterwards, the agent stays adopted with the key it had.
-.IP
-.BR \-\-limited ,
-.B \-\-open
-say what its network is. Limited, the agent reaches this machine and the hosts on a list of its
-own, which starts empty
-.RB ( nobby-hosts (1)).
-Open, it reaches any host. adopt asks; Enter and
-.B \-\-yes
-take limited. A model service on another machine that the agent is given with
-.B \-\-model
-starts on its list. Before it asks to write anything, adopt says what the limit means for the
-agent. The limit is put on before the agent's first start; when it cannot be, the agent is not
-started.
-.B \-\-as
-.I KIND
-without
-.B \-\-keys
-and with a limited network tells an agent the harness knows of the way out with the agent's own
-settings, where a part of it needs that, as OpenClaw's browser does.
-.IP
-An agent that runs as the person gets an empty home folder it may write. It is
-kept in memory and is gone when the agent stops, and holds none of the
-person's files: only what the unit adds back inside it.
-.TP
-.BI run " NAME"
-Runs the agent now, the way its unit does, with its output on the terminal,
-and then says its exit status and how long it took. It is
-.B nobby-run-agent
-.IR NAME .
-An agent that stays up is not run a second time beside itself: it is started
-again in its own unit, and what it says is shown until Ctrl-C. It keeps
-running.
-.TP
-.BI see " NAME"
-Prints what the agent's sandbox lets it see and reach: the probe, started the
-way the unit starts the agent. The folders, the private items and the other
-lines are the probe's own. The local listeners and the abstract sockets, which
-a machine can have a hundred of, are counted on one line each.
-.B \-\-all
-prints every line.
-.TP
-.BI in " NAME " \-\- " COMMAND"
-Runs a command inside the sandbox of an agent that is running, as the agent's
-user, with the agent's environment and in its folder. An agent's own commands,
-such as the one that shows its status or installs an addition, then see the
-agent they manage, which they do not from outside its sandbox. Root may run
-it, and so may the user the agent runs as. The command sees what the agent
-sees and no more. It is not held by the unit's limits, and it ends when the
-agent does.
-.TP
-.BI remove " NAME"
-Takes the agent away. It lists what it will remove and asks for a yes. It
-then stops and disables the agent's timer, stops the agent (and disables it,
-when it is one that stays up), and removes its
-unit, its timer, any drop-ins of the unit and its code. Its settings and its
-state are left unless
-.B \-\-purge
-is given. A model service and a private item are never touched; the private
-items the unit held are named. The tokens of the key proxy that the agent was
-given
-.RB ( nobby-keys (1))
-are taken away, with or without
-.BR \-\-purge ,
-once the agent is stopped and before anything is removed: the proxy refuses
-them from its next request. When they cannot be taken away, nothing is
-removed and the exit status is 1.
-.B \-\-yes
-asks nothing.
+.B nobby-agent
+is a command of its own, not a group of
+.BR nobby (1).
+An agent calls it from inside its sandbox. The owner's command is
+.BR nobby (1).
 .PP
-Run them as root. A starter is a folder holding one file, in
-.IR /usr/share/nobby-agents-harness/starters .
-.SH EXIT STATUS
-For
-.B new
-with a run, and for
-.B run
+An agent that is a shell script, or is written in any language, uses
+.B nobby-agent
+to record what it is doing, to send the owner a notification and to ask a
+model. An agent written in Python uses
+.BR nobby_harness.otel ,
+.B nobby_harness.notify
 and
-.BR see ,
-the agent's own; for
-.B run
-of an agent that stays up, 0 once it is started again. 1 when something could not be made, there is no such agent,
-or the answer to
-.B remove
-was not yes. 2 when the command line is wrong.
+.B nobby_harness.model
+for the same things, and needs no command.
+.PP
+The agent holds no address and no key, and never says which run it belongs
+to. One run of a unit is one trace: the trace id is the invocation id systemd
+gives every process of that run, so every record of a run is found together,
+and the same id finds the run's journal.
+.TP
+.BI step " NAME " \-\- " COMMAND"
+Runs
+.IR COMMAND ,
+records how long it ran and its exit status, and exits with that status. What
+the command records itself goes under this step. Placed in front of an
+agent's own command in its unit, it records every run of an agent whose code
+is not changed. A signal sent to
+.B nobby-agent
+is passed on to the command.
+.TP
+.BI note " NAME"
+Records one moment, for example that there was nothing to do.
+.TP
+.BI notify " TITLE \fR[\fIMESSAGE\fR] [\fIPRIORITY\fR]"
+Sends the owner a notification, through the channels the owner set up for
+that priority.
+.I PRIORITY
+is 1 to 5.
+.TP
+.BI ask " TEXT"
+Asks a model and prints its answer. With
+.BI \-\-input " FILE"
+.I TEXT
+is the instructions and the file is the text they apply to;
+.B \-\-input \-
+reads standard input, which is read only then. Without
+.I SERVICE
+it asks the service
+.B NOBBY_MODEL
+names, or the only one there is.
+.BI \-\-model " ID"
+asks another model of the same service, by the id the service knows it under.
+Each
+.B ask
+is one telemetry record: the service, the form, the model, the tokens the
+service reports, how long it took and, for a failure, a fixed word for what
+went wrong. Neither the text nor the answer is recorded. The same command for
+the owner at a terminal is
+.B nobby model ask
+.RB ( nobby-model (1)).
+.SH WHAT A RECORD HOLDS
+Each record of
+.B step
+and
+.B note
+is one OpenTelemetry span, sent to the collector the agent's unit names. Each
+.IR KEY = VALUE
+is sent with the record. A value that reads as a whole number, a decimal
+number,
+.B true
+or
+.B false
+is sent as one; anything else is sent as text, cut at 256 characters. What
+goes in a value is the author's choice: nothing is sent that the agent did
+not give.
+.PP
+A step is a plain span unless it is given
+.BI operation= NAME\c
+\&, the kind of work it is, such as
+.B retrieval
+or
+.BR invoke_workflow .
+The step is then sent with the OpenTelemetry GenAI attribute
+.B gen_ai.operation.name
+and its span is named
+.IR "NAME STEP" ,
+so that a backend's view of an agent's run shows it beside the model calls.
+A value that is not lower-case letters, underscores and dots, or is longer
+than 64 characters, is not used. A note has no operation.
+.SH THE OLD NAME
+Until 0.8.2
+.B step
+and
+.B note
+were the command
+.BR nobby-telemetry .
+That name still runs them, for agents written before, and is removed in 0.9.
+New code calls
+.BR nobby-agent .
+.SH ENVIRONMENT
+.TP
+.B NOBBY_AGENT
+The agent's name, sent with every record. A unit sets it once.
+.TP
+.B NOBBY_MODEL
+The model service to ask when none is named. The sandbox sets it to the first
+service the unit names, unless the unit set it.
+.TP
+.B NOBBY_OTEL_ENDPOINT
+Where records go, as a full URL. Without it the standard
+.B OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+and
+.B OTEL_EXPORTER_OTLP_ENDPOINT
+are used, and without those a collector on this machine,
+.IR http://127.0.0.1:4318/v1/traces .
+.TP
+.B NOBBY_OTEL
+Set to
+.B off
+to send nothing.
+.B step
+still runs its command.
+.TP
+.B INVOCATION_ID
+Set by systemd for each run of a unit. It is the trace id.
+.TP
+.B AGENT_TRACE_ID
+A trace to join in place of the run's own.
+.TP
+.B AGENT_PARENT_SPAN
+The span this process's records belong under.
+.B step
+sets it, and
+.BR AGENT_TRACE_ID ,
+for the command it runs.
+.SH EXIT STATUS
+.B note
+exits 0 whether or not the record could be sent: telemetry never stops an
+agent.
+.B step
+exits with the command's own status: 127 when the command is not there, 126
+when it cannot be run, and 128 plus the signal's number when a signal ended
+it.
+.B notify
+exits 0 when the notification was sent and 1 when a channel failed or the
+settings are wrong.
+.B ask
+exits 1 when the service did not answer or its settings are wrong; the reason
+is on standard error and never holds a key. 2 means the command line is wrong.
 .SH EXAMPLES
 .nf
-sudo nobby-agent new digest
-sudo nobby-agent adopt mailbot \-\- /usr/bin/python3 /home/someone/mailbot/run.py
-sudo nobby-agent adopt gateway \-\-stays\-up \-\- /home/someone/gw/bin/gateway \-\-port 8700
-sudo nobby-agent run digest
-sudo nobby-agent see digest
-sudo systemctl enable \-\-now agent-digest.timer
-sudo nobby-agent remove digest
+nobby-agent step fetch \-\- curl \-s "$url"
+nobby-agent note skipped reason=nothing-new
+nobby-agent notify "Digest failed" "The mail server did not answer." 4
+fetch-mail | nobby-agent ask \-\-input \- "Summarise this."
 .fi
 .SH SEE ALSO
-.BR nobby-run-agent (1),
+.BR nobby (1),
 .BR nobby-model (1),
-.BR nobby-keys (1),
-.BR nobby-hosts (1),
 .BR nobby-telemetry (1),
-.BR systemd.time (7)
+.BR systemd.exec (5)

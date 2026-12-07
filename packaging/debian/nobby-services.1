@@ -1,28 +1,24 @@
-.TH NOBBY-SERVICE 1 "November 2026" "nobby-agents-harness" "User Commands"
+.TH NOBBY-SERVICES 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-service \- see which shared services are declared, set one up, and look for what is wrong
+nobby-services \- nobby services: see which shared services are declared, and set one up
 .SH SYNOPSIS
-.B nobby-service list
+.B nobby services list
 .br
-.B nobby-service setup
+.B nobby services add
 .I NAME
-.br
-.B nobby-service check
 .SH DESCRIPTION
 A shared service does something for agents that an agent should not hold the
 means to do itself. It runs outside the agents' sandbox, as a user of its
 own, and agents call it over a socket. A service is a declaration and a
 program; it ships no unit of its own.
-.B nobby-service
-is how the owner of a machine sees the services, prepares one to run, and
-checks that what is declared, what the owner lists and what the agents'
-units grant all agree.
+.B nobby services
+is how the owner of a machine sees the services and prepares one to run.
 .TP
 .B list
 Each declared service: whether its unit is running, which agents the owner
 lists for it, and its summary.
 .TP
-.BI setup " NAME"
+.BI add " NAME"
 Run as root. Checks the declaration of
 .IR NAME ,
 makes the service's own user
@@ -33,11 +29,11 @@ that makes its socket folder now and at every boot, writes the drop-in that
 grants its unit the private item the declaration names, and reloads systemd. It then prints what is left for the owner: the
 private item to make, the agents to list, the line each listed agent's unit
 needs, and the command that starts the service.
-.B setup
+.B add
 starts nothing and enables nothing. It may be run again at any time.
-.TP
-.B check
-Looks for what is wrong and lists all of it: a declaration that does not
+.PP
+.B nobby check
+looks for what is wrong and lists all of it: a declaration that does not
 read, a service with no user, a service whose socket folder nothing makes
 at boot, a private item that is not granted or does
 not exist, an agent the owner lists whose unit lacks the socket line, a unit
@@ -78,7 +74,7 @@ no agent is.
 .TP
 .I /etc/tmpfiles.d/nobby-service-NAME.conf
 Written by
-.BR "nobby-service setup" .
+.BR "nobby services add" .
 It makes the service's socket folder at every boot.
 .TP
 .I /run/nobby-agents-harness/services/NAME/AGENT/socket
@@ -87,9 +83,7 @@ The socket one agent calls the service on.
 .I /var/lib/nobby-agents-harness/services/NAME
 The service's own state.
 .SH EXIT STATUS
-0 when done, 1 when not done or when
-.B check
-found something wrong, 2 when the arguments are wrong.
+0 when done, 1 when not done, 2 when the command line is wrong.
 .SH SEE ALSO
-.BR nobby-run-agent (1),
-.BR nobby-approve (1)
+.BR nobby (1),
+.BR nobby-approvals (1)

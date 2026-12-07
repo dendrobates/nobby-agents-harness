@@ -3,7 +3,7 @@
 # (docs/design/approval-service.md) and enables it.
 [Unit]
 Description=Approval service: shows agents' requests to the owner and records the answers
-Documentation=man:nobby-approve(1)
+Documentation=man:nobby-approvals(1)
 After=network-online.target
 Wants=network-online.target
 # Without the owner's settings there is nothing to do, and that is not a failure.
