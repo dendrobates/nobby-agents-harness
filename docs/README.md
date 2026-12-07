@@ -37,6 +37,7 @@ and what the feature does not prevent.
 
 - [Direction](direction.md): what the project is for, what is decided, and what the next
   release holds.
+- `releases/`: what changed in each release, breaking changes first.
 - `design/`: why each feature is built the way it is.
 - `trials/`: the dated test runs behind each guide.
 - `diagrams/`: architecture diagrams.

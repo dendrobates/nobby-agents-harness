@@ -71,7 +71,8 @@ It does a whole release in order and stops at the first thing that fails:
    machine.
 6. Signs the source package and uploads it, after one typed yes. It shows what changed in the
    maintainer scripts since the release before, so that they are read first.
-7. Pushes the branch and the tag, and makes a release on the code host: notes, no packages.
+7. Pushes the branch and the tag, and makes a release on the code host: the notes in
+   `docs/releases/<upstream version>.md`, no packages.
 
 Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is taken
 back, so that the same version can be tried again once the fault is put right; the build stays
@@ -79,6 +80,9 @@ installed. An upload cannot be taken back: Launchpad never lets a version be use
 
 `bash packaging/release.sh check` runs the tests and says what a release would do, and changes
 nothing.
+
+Without `docs/releases/<upstream version>.md` neither runs: a release is not made without
+its notes.
 
 Where it uploads, which key signs and which repository gets the release are the maintainer's
 own and are in no file here. They come from the environment, or from
@@ -112,11 +116,30 @@ By hand:
 
     gh release create v<upstream version> --repo <owner>/<name> --verify-tag \
         --title "<upstream version>" \
-        --notes "Install from the PPA: see Install in the README. No packages are attached here; the PPA's build is the only one."
+        --notes-file docs/releases/<upstream version>.md
 
 `gh` is one way; the code host's web page does the same. `--repo` names the repository, so that
 it works from any folder. `--verify-tag` refuses a tag that is not already pushed, so a release
 cannot be made from anything but the tag.
+
+## The release notes
+
+`docs/releases/<upstream version>.md`, written with the work, as the changelog entry is. The
+changelog says every change. The notes say what a user of the release has to know, in this
+order, leaving out a section that has nothing in it:
+
+1. One or two sentences: what the release is for. No heading above them; the code host
+   shows the version as the title.
+2. Breaking changes, or "Read before upgrading": what stops working or behaves differently
+   after the upgrade, with the old form and the new one.
+3. New.
+4. Security fixes, then Fixes: what was wrong before, and what happens now.
+5. What it does not prevent, when a new feature has a limit an owner would not expect.
+6. Install, and links to the changelog at the tag and to the comparison with the release
+   before. Links are whole addresses: the code host does not resolve a relative link in a
+   release.
+
+A release of small fixes still names each fix.
 
 ## Rules for the maintainer scripts
 

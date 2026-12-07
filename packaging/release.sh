@@ -16,7 +16,8 @@
 #      can run, and removes those too; then adopts one that stays up, stops it and sees that it
 #      shut down, kills it and sees systemd start it again, and removes it
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
-#   7. pushes the branch and the tag, and makes a release on the code host: notes, no packages
+#   7. pushes the branch and the tag, and makes a release on the code host: the notes in
+#      docs/releases/<version>.md, no packages. Without that file nothing is started.
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
 # taken back, so that the same version can be tried again once the fault is put right. The build
 # from step 4 stays installed. An upload cannot be taken back: Launchpad never lets a version be
@@ -58,6 +59,9 @@ if git rev-parse -q --verify "$TAG^{commit}" >/dev/null; then
   HAVE_TAG=1
 else HAVE_TAG=0; fi
 DEBS=("$OUT/python3-nobby-harness_${V}_all.deb" "$OUT/${N}_${V}_all.deb")
+# The notes the release on the code host shows: what a user of this version has to know.
+NOTES="docs/releases/$U.md"
+[ -s "$NOTES" ] || fail "there are no release notes for $U: write $NOTES and commit it (packaging/README.md says what goes in it)"
 
 step "1/7 the tests"
 log=$(mktemp); trap 'rm -f "$log"' EXIT
@@ -73,6 +77,7 @@ if [ "$MODE" = check ]; then
   echo "   branch      $BRANCH, at $(git log -1 --format=%h)"
   echo "   upload to   $PPA, signed by the key ending ${KEY: -8}"
   echo "   release on  ${REPO:-no repository is set, so no release would be made}"
+  echo "   notes       $NOTES, $(wc -l < "$NOTES") lines"
   echo "CHECK DONE. Nothing was changed."
   exit 0
 fi
@@ -209,8 +214,8 @@ if [ -n "$REPO" ] && command -v gh >/dev/null; then
   # No packages are attached. The PPA builds the package from the uploaded source, and that
   # build is the only one published: a second build under the same version is a different file.
   gh release create "$TAG" --repo "$REPO" --verify-tag --title "$U" \
-     --notes "Install from the PPA: see Install in the README. No packages are attached here; the PPA's build is the only one." \
-    && echo "   ok the release $TAG is made on the code host, with no packages" \
+     --notes-file "$NOTES" \
+    && echo "   ok the release $TAG is made on the code host, with the notes in $NOTES and no packages" \
     || echo "   COULD NOT MAKE the release on the code host. The upload is done; this can be done later."
 else echo "   no release on the code host: ${REPO:+gh is not installed}${REPO:-no repository is set}"; fi
 echo
