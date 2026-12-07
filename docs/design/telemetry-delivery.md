@@ -1,7 +1,7 @@
 # Telemetry delivery: where spans go
 
-Status: a proposal for issue #23, written 2026-12-07. Three decisions are made (see
-"Decided"); the rest are open. Nothing is built. It is not part of 0.8.2.
+Status: a proposal for issue #23, written 2026-12-07. Five decisions are made (see
+"Decided"); the rest are open. Nothing is built. It is a feature of 0.8.3.
 
 ## The problem
 
@@ -15,7 +15,8 @@ says so. `telemetry.md` tells the owner to run an OpenTelemetry Collector and do
 
 - The package installs one small service, the telemetry proxy, and it runs after install. It
   listens on `127.0.0.1:4318`.
-- It keeps what agents send on this machine: one line for each span, in the journal.
+- It keeps what agents send on this machine: one journal entry for each span, holding the
+  whole span.
 - `nobby telemetry list` and `nobby telemetry show AGENT` read those lines and say what each
   agent did.
 - Nothing leaves the machine. There is no key, no backend and no collector.
@@ -51,9 +52,10 @@ the egress proxy.
   gives it one.
 - **It takes a request** to `/v1/traces`, `/v1/logs` or `/v1/metrics`, up to a size limit, and
   answers at once. A sender never waits on a backend.
-- **It writes one line for each span it can read**, which is a trace sent as JSON: the agent,
-  the trace, the span's name and operation, the model, the token counts, the duration and how
-  it ended. These are fixed fields. A value an agent's author chose to send is not written.
+- **It writes one journal entry for each span it can read**, which is a trace sent as JSON.
+  The entry holds the whole span: every attribute is a journal field, the values an agent's
+  author chose among them. `nobby telemetry list` and `show` are derived from these entries,
+  and `journalctl -o json` gives them as they were sent.
 - **A request it cannot read** is counted: protobuf, logs and metrics. A `claude -p` child's
   spans are therefore not shown on this machine. They are sent on when a destination is set.
 - **With a destination set, it sends each request on unchanged**, with the owner's header
@@ -89,6 +91,10 @@ model service's key is.
 - **A limited agent sending data out in span values, once a destination is set.** What an agent
   sends is forwarded past the egress proxy and the agent's list. It arrives in the owner's own
   backend account and nowhere else. With no destination, nothing leaves the machine.
+- **What an author sends being read from the journal.** A span's values are in the journal as
+  they were sent. On Ubuntu the journal is readable by root and by members of the groups `adm`
+  and `systemd-journal`. The harness's own spans carry no content; an owner who turns content
+  on (#44) has prompts and replies there too.
 - **An agent filling the journal or the queue.** The proxy limits the size of a request and of
   the queue, and the journal limits a service's lines. Neither limits one agent.
 - **Content from a library that is not the harness's.** The harness's own spans carry none. A
@@ -129,11 +135,21 @@ the first span is seen, and it would be a dependency from outside the archive.
    neither needs it: the plugin sends to port 4318, and a collector there receives its spans.
    Until this is built, an owner with no collector sees no telemetry, as `telemetry.md` says.
 
+2026-12-07, later, after a run against a hosted backend (`trials/honeycomb.md`) and a review
+of the telemetry against observability by wide events:
+
+4. What is kept locally is the whole span, as one journal entry. The first proposal was fixed
+   fields only. It left out the values an author adds, which are the context that makes an
+   event useful, and the reason for leaving them out did not hold: the same values go to the
+   backend unchanged once a destination is set.
+5. It is a feature of 0.8.3, with a span for the run of an agent in any language (#27) and
+   the agent's name on every span (#28). `nobby telemetry export` is built before `list` and
+   `show`, so that each later step is checked in a backend.
+
 ## Decisions still to make
 
 | # | Question | Recommendation | Why | Other choice |
 |---|---|---|---|---|
-| 4 | What is kept locally | Lines in the journal, fixed fields only | No store to write, limit or clean up, and no value an author chose is copied | A file store of the harness's own: longer history, more code |
 | 5 | A request the proxy cannot read | Counted, and sent on when a destination is set | No protobuf parser in the standard library | A hand-written reader for protobuf traces, later |
 | 6 | The verb for a destination | `export` | It is the word OpenTelemetry uses | `send` |
 | 7 | #30 | An example collector configuration, in a later step | The transform needs a collector | Leave #30 open |
@@ -142,9 +158,9 @@ the first span is seen, and it would be a dependency from outside the archive.
 
 Each step stops for review, and each is shown in the trial machine.
 
-1. The proxy: receive, write lines, the unit, the package starting it, port 4318 taken.
-2. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`.
-3. `nobby telemetry export`: the settings, the private item, the queue.
+1. The proxy: receive, write journal entries, the unit, the package starting it, port 4318 taken.
+2. `nobby telemetry export`: the settings, the private item, the queue.
+3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`.
 4. The guide, the man page, the threat model's rows, and the example collector configuration.
 
 ## Not proven
