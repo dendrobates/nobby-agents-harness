@@ -432,8 +432,8 @@ def adopt(name, command, given, out, stdin):
         if not re.fullmatch(r'[1-9][0-9]*[KMGT]|infinity', text): raise ValueError('say a size as systemd writes it, such as 512M or 2G')
         return text
     stays = asked('stays', 'Does it run and finish, or stay up? "finishes" or "stays"', 'finishes', kind)
-    if stays and given.get('every') is not None: raise Refused('an agent that stays up has no timer: --every does not go with --long-running. Nothing was written.')
-    if not stays and given.get('memory') is not None: raise Refused('--memory is for an agent that stays up. Nothing was written.')
+    if stays and given.get('every') is not None: raise Refused('a long-running agent has no timer: --every does not go with --long-running. Nothing was written.')
+    if not stays and given.get('memory') is not None: raise Refused('--memory is for a long-running agent. Nothing was written.')
     memory = asked('memory', 'The most memory it may use', '2G', size) if stays else None
     groups = given.get('groups')
     if groups is not None and not stays: raise Refused('--cgroup is for a long-running agent. Nothing was written.')
@@ -466,7 +466,7 @@ def adopt(name, command, given, out, stdin):
         if not here: listed = [host if url.port in (None, 443, 80) else f'{host}:{url.port}']
         if not here and named: private = _leads_inside(host)      # the one thing adopt looks up
     if keys is not None:
-        if not stays: raise Refused('--keys is for an agent that stays up: its own commands are run inside it while it runs. Nothing was written.')
+        if not stays: raise Refused('--keys is for a long-running agent: its own commands are run inside it while it runs. Nothing was written.')
         from . import keys_cli
         try: keys_cli.ready(keys, kind, command, given.get('provider'))
         except keys_cli.Refused as e: raise Refused(f'{e}. Nothing was written.') from None

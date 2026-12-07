@@ -29,8 +29,8 @@ sudo apt install nobby-agents-harness
 
 ## Run an agent you already have
 
-Use `sudo nobby-agent adopt NAME -- COMMAND` for an agent that runs and finishes.
-Use `--stays-up` for a gateway or other long-running agent.
+Use `sudo nobby adopt NAME -- COMMAND` for an agent that runs and finishes.
+Use `--long-running` for a gateway or other long-running agent.
 
 Before adopting a gateway, read the command from its existing unit. Stop that unit separately
 with `systemctl --user stop UNIT` for a user service, or `sudo systemctl stop UNIT` for a
@@ -41,7 +41,7 @@ approve its unit.
 For example, to adopt an OpenClaw gateway installed under a home directory:
 
 ```sh
-sudo nobby-agent adopt openclaw --stays-up --groups gateway --memory 4G --in-place --no-model --open -- \
+sudo nobby adopt openclaw --long-running --cgroup gateway --memory 4G --in-place --no-model --network open -- \
     /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
 ```
 
@@ -61,13 +61,27 @@ To start the adopted gateway at boot, use `sudo systemctl enable --now agent-ope
 ## Create a new agent
 
 ```sh
-sudo nobby-agent new NAME
-sudo nobby-agent see NAME
+sudo nobby new NAME
+sudo nobby show NAME
 ```
 
-The starter runs once in its sandbox. Use `sudo nobby-agent run NAME` to run it again.
-Use `sudo nobby-model setup` to configure a shared model. See the
+The starter runs once in its sandbox. Use `sudo nobby run NAME` to run it again.
+Use `sudo nobby model add` to configure a shared model. See the
 [new agent guide](docs/new-agent.md).
+
+## The commands
+
+One command, `nobby`, is for the owner of the machine:
+
+```sh
+nobby list          # every agent: its kind, whether it runs, its network, its telemetry
+nobby help          # every command
+man nobby           # the manual; each group has a page, such as nobby-network
+```
+
+Starting, stopping and the log are systemd's: `systemctl` and `journalctl` with the unit
+`agent-NAME.service`. `sudo nobby show NAME` prints the lines for one agent.
+An agent's own code calls `nobby-agent`.
 
 ## Documentation
 
@@ -81,12 +95,12 @@ approvals, model access, telemetry and notifications. Installed, they are under
 |---|---|
 | Scheduling, restart and resource limits | systemd units, timers and resource controls |
 | Filesystem and process containment | Bubblewrap and Linux namespaces |
-| Per-agent network limits | `nobby-hosts` and an egress proxy (`nobby-host-proxy.service`) |
-| Shared model access | `nobby-model` and a named model service |
-| Model credentials held outside the agent | `nobby-keys` and the key proxy when configured |
+| Per-agent network limits | `nobby network` and an egress proxy (`nobby-host-proxy.service`) |
+| Shared model access | `nobby model` and a named model service |
+| Model credentials held outside the agent | `nobby keys` and the key proxy when configured |
 | Independent records of mediated activity | Key proxy requests and egress proxy connections logged to journald |
 | Model usage and application telemetry | OpenTelemetry GenAI |
-| Human approval of actions | `nobby-approve` and the approval service. Agents cooperate by asking and honoring the answer |
+| Human approval of actions | `nobby approvals` and the approval service. Agents cooperate by asking and honoring the answer |
 | Notifications | Owner-configurable notification channels |
 | Extensible shared services | Declared services and Unix sockets |
 | Installation and updates | Native packages through apt |
@@ -144,14 +158,14 @@ discussion, an integration report, a bug or a proposal.
 ## Layout
 
 - `nobby_harness/` the Python library agents import
-- `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `notify.sh`, `approval-service`,
-  `run-service`, `key-proxy`, `host-proxy`
+- `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `run-agent`, `notify.sh`,
+  `approval-service`, `run-service`, `key-proxy`, `host-proxy`
 - `units/` the harness's own units: the approval service, the key proxy, the egress proxy, and one
   template for every shared service
-- `bin/` commands for a person: `nobby-agent`, `nobby-run-agent`, `nobby-approve`, `nobby-service`, `nobby-model`,
-  `nobby-keys`, `nobby-hosts`;
-  and one for an agent, `nobby-telemetry`
-- `starters/` the agents `nobby-agent new` begins from, one file each
+- `bin/` two commands: `nobby` for the owner of the machine, and `nobby-agent` for an agent's
+  own code. `nobby-telemetry` is an older name for part of `nobby-agent`, removed in 0.9
+- `starters/` the agents `nobby new` begins from, one file each
+- `plugins/` what the harness puts into an adopted agent: the telemetry plugin for Hermes Agent
 - `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
   and digest pair; an example shared service; and example model services in `examples/models/`
 - `docs/` guides: what to type and what happens. `docs/direction.md` is what the project is for

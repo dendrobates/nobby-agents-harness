@@ -515,7 +515,7 @@ class Adopt(Base):
     def test_keys_needs_its_kind_an_agent_that_stays_up_and_a_key_proxy_that_serves_it_and_writes_nothing_otherwise(self):
         base = ['adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run']
         for more, word in ((['--long-running', '--keys', 'anthropic'], 'needs --kind KIND'),
-                           (['--keys', 'anthropic', '--kind', 'openclaw'], 'stays up'), (['--long-running', '--keys', 'anthropic', '--kind', 'other'], 'knows no agent "other"'),
+                           (['--keys', 'anthropic', '--kind', 'openclaw'], 'long-running agent'), (['--long-running', '--keys', 'anthropic', '--kind', 'other'], 'knows no agent "other"'),
                            (['--long-running', '--keys', 'anthropic', '--kind', 'openclaw'], 'nobby keys add')):
             status, out, err = self.agent(*base, *more, *self.command)
             self.assertEqual(status, 1, more); self.assertIn(word, err); self.assertIn('Nothing was written', err)
@@ -602,7 +602,7 @@ class Adopt(Base):
         self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload'])); self.assertNotIn('Started it', out)
 
     def test_options_that_do_not_go_together_and_a_size_systemd_would_not_read_are_refused(self):
-        for options, word in ((['--long-running', '--every', 'daily'], 'has no timer'), (['--memory', '2G'], 'for an agent that stays up'),
+        for options, word in ((['--long-running', '--every', 'daily'], 'has no timer'), (['--memory', '2G'], 'for a long-running agent'),
                               (['--long-running', '--memory', 'lots'], 'as systemd writes it')):
             status, _, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *options, *self.command)
             self.assertEqual((status, self.made()), (1, ([], [])), options); self.assertIn(word, err)

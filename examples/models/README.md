@@ -1,7 +1,7 @@
 # Example model services
 
 A model service is one file in `/etc/nobby-agents/models/`. These three are the templates
-`sudo nobby-model setup` offers; the package installs them in
+`sudo nobby model add` offers; the package installs them in
 `/usr/share/nobby-agents-harness/models`. They can also be copied and edited by hand.
 `docs/model-access.md` says what each line means.
 
@@ -17,8 +17,8 @@ the service's own list. A service that speaks the chat completions form at anoth
 
 After copying one:
 
-    sudo nobby-model list
-    sudo nobby-model ask <name> "hello"
+    sudo nobby model list
+    sudo nobby model ask <name> "hello"
 
 `sudo` because a key is a private item and only root reads the store. A service without a key
 needs none.

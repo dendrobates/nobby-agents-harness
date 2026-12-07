@@ -9,35 +9,37 @@ proxy, for one model service, up to a daily limit, until you revoke it.
 
 ## Set it up
 
-    sudo nobby-keys setup anthropic deepseek --cap 200
+    sudo nobby keys add anthropic deepseek --cap 200
     sudo systemctl enable --now nobby-key-proxy.service
 
-Each name is a model service you already set up (`nobby-model list`). `--cap` is the
-number of requests each agent may make per day. `setup` starts nothing itself.
+Each name is a model service you already set up (`nobby model list`). `--cap` is the
+number of requests each agent may make per day. `add` starts nothing itself.
 
 ## Give an agent a token
 
 For OpenClaw or Hermes Agent, while the agent runs:
 
-    sudo nobby-keys give AGENT SERVICE --as openclaw
+    sudo nobby keys grant AGENT SERVICE
 
 The harness creates the token, sets the agent's own address and key settings with the
 agent's own commands, and restarts it. The token is never shown. The agent's older tokens
-for that service are revoked. `adopt --keys SERVICE --as KIND` does the same at adoption.
+for that service are revoked. The agent's kind is read from its unit, where
+`nobby adopt --kind KIND` wrote it. For an agent adopted before 0.8.2, add `--kind openclaw`
+or `--kind hermes` once. `nobby adopt --keys SERVICE --kind KIND` does the same at adoption.
 
 For any other agent:
 
-    sudo nobby-keys token AGENT SERVICE
+    sudo nobby keys grant AGENT SERVICE --show
 
 This prints the token once, with the address to give the agent's client. You put both in
 the agent's settings yourself. Older tokens stay valid until you revoke them.
 
 ## Revoke, and see usage
 
-    sudo nobby-keys revoke AGENT        revoke all its tokens; the next request is refused
-    sudo nobby-keys list                each agent's requests today, by service and result
+    sudo nobby keys revoke AGENT        revoke all its tokens; the next request is refused
+    sudo nobby keys list                each agent's requests today, by service and result
 
-`nobby-agent remove` revokes an agent's tokens before it removes anything.
+`nobby remove` revokes an agent's tokens before it removes anything.
 
 ## After you give a token
 
@@ -86,8 +88,8 @@ the sizes and the time. Never a key, a token, a header or content.
 
 ## Limits
 
-- `give` and `adopt --keys` are for a long-running agent. A scheduled agent gets its
-  token with `nobby-keys token`.
+- `grant` without `--show`, and `adopt --keys`, are for a long-running agent. A scheduled agent gets its
+  token with `nobby keys grant --show`.
 - Hermes Agent takes its token as an argument of its own command. Other programs of the
   same user can read it while that command runs.
 
@@ -98,6 +100,6 @@ machine, from the built package, against the real services: both did their work 
 the proxy, a missing token and the real key offered as a token were refused, and an agent
 past its limit was refused.
 
-Not tested: any other agent or provider, and a token given by hand with `nobby-keys token`.
+Not tested: any other agent or provider, and a token given by hand with `nobby keys grant --show`.
 
 Why it is built this way: `design/key-proxy.md`. The dated runs: `trials/key-proxy.md`.

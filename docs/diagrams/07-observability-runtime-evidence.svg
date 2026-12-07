@@ -16,7 +16,7 @@
 <text x="882" y="198" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="700" fill="#526579" text-anchor="middle">HOST-SIDE RECORDS</text>
 <rect x="68" y="215" width="500" height="86" rx="10" fill="#ffffff" stroke="#a6b4c2" stroke-width="1.6"/>
 <text x="318.0" y="243" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Agent instrumentation</text>
-<text x="318.0" y="266" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">otel.step / note · nobby-telemetry CLI</text>
+<text x="318.0" y="266" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">otel.step / note · nobby-agent CLI</text>
 <text x="318.0" y="288" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="middle">Model-call spans · optional Claude Code telemetry</text>
 <polyline points="318,301 318,319" fill="none" stroke="#235b9c" stroke-width="2" stroke-linejoin="round" marker-end="url(#arr-blue)"/>
 <rect x="68" y="319" width="500" height="86" rx="10" fill="#ffffff" stroke="#a6b4c2" stroke-width="1.6"/>

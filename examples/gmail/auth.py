@@ -8,7 +8,7 @@ Needs gmail/credentials.json in the agent's state folder first: an OAuth client 
 
 Run it the way the agent runs, so the token belongs to the service user:
 
-    nobby-run-agent gmail -- /usr/bin/python3 /usr/local/share/nobby-agents/gmail/auth.py
+    nobby run gmail -- /usr/bin/python3 /usr/local/share/nobby-agents/gmail/auth.py
 
 The service user has no screen. The script prints a Google link and waits: open the link in a
 browser on the same machine, choose the account and approve. Google sends the browser back to a

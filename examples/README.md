@@ -1,7 +1,7 @@
 # Example agents
 
 Two small agents that show what the harness is for, and one example shared service. To start an
-agent of your own, `sudo nobby-agent new NAME` makes one that already runs (`docs/new-agent.md`);
+agent of your own, `sudo nobby new NAME` makes one that already runs (`docs/new-agent.md`);
 these show what a finished one looks like.
 
 | Example | What it shows |
@@ -43,7 +43,7 @@ state and configuration roots):
 3. Create the private items its unit names, in `/etc/nobby-agents/private/`, mode 600.
 4. Follow the example's own README for its configuration.
 5. Check what the agent will see before it runs:
-   `nobby-run-agent <agent> -- /usr/libexec/nobby-agents-harness/sandbox-probe`
+   `nobby run <agent> -- /usr/libexec/nobby-agents-harness/sandbox-probe`
 6. Run it once by hand (`systemctl start agent-<agent>.service`), read its journal, then enable
    its timer.
 

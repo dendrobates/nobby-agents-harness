@@ -1,28 +1,29 @@
 # Limit an agent's network
 
 By default an agent in the sandbox can reach any host. A limited agent can reach this
-machine and the hosts on its own list, and nothing else. `nobby-agent adopt` limits an
-agent unless you say `--open`. `nobby-agent new` does not (issue #19).
+machine and the hosts on its own list, and nothing else. `nobby adopt` limits an
+agent unless you say `--network open`. `nobby new` does not (issue #19).
 
 ## Commands
 
-    sudo nobby-hosts limit NAME [HOST...]       limit an agent; its list starts with these hosts
-    sudo nobby-hosts allow NAME HOST...         add hosts; the agent is not restarted
-    sudo nobby-hosts deny NAME HOST...          remove hosts
-    sudo nobby-hosts watch NAME                 allow every host for 24 hours and record each
-    sudo nobby-hosts watch NAME --stop          end the watch now
-    nobby-hosts list NAME                       its list, and each host it asked for today
-    sudo nobby-hosts open NAME                  remove the limit
+    sudo nobby network limit NAME [HOST...]       limit an agent; its list starts with these hosts
+    sudo nobby network allow NAME HOST...         add hosts; the agent is not restarted
+    sudo nobby network deny NAME HOST...          remove hosts
+    sudo nobby network watch NAME                 allow every host for 24 hours and record each
+    sudo nobby network watch NAME --stop          end the watch now
+    nobby network show NAME                       its list, and each host it asked for today
+    nobby network list                            each limited agent, and its requests today
+    sudo nobby network open NAME                  remove the limit
 
 ## Build a list
 
 The list starts empty, and the harness ships no lists.
 
-1. `sudo nobby-hosts watch NAME`. The agent reaches every host for 24 hours, and each one
+1. `sudo nobby network watch NAME`. The agent reaches every host for 24 hours, and each one
    is recorded. `--hours N` sets another length, up to 168. The watch ends by itself.
 2. Use the agent as you normally do.
-3. `nobby-hosts list NAME` shows what it asked for.
-4. `sudo nobby-hosts allow NAME HOST...` for the ones you accept.
+3. `nobby network show NAME` shows what it asked for.
+4. `sudo nobby network allow NAME HOST...` for the ones you accept.
 
 While an agent is watched it is not limited.
 
@@ -55,12 +56,13 @@ within seconds, and within about 30 seconds in the worst case.
 ## DNS
 
 DNS is closed for a limited agent. The egress proxy resolves names, so most agents need
-none. `limit --resolver` opens it for an agent that resolves names itself, as a browser
+none. `limit --dns` opens it for an agent that resolves names itself, as a browser
 does. An agent with DNS open can send data out in the names it looks up.
 
 ## OpenClaw and Hermes Agent
 
-Add `--as openclaw` or `--as hermes` to `limit`, or to `adopt`.
+The agent's kind is in its unit, where `nobby adopt --kind KIND` wrote it. For an agent
+adopted before 0.8.2, add `--kind openclaw` or `--kind hermes` to `limit` once.
 
 - **OpenClaw:** the harness points its browser at the egress proxy and opens DNS, which
   OpenClaw needs. `open` reverses both.
@@ -81,7 +83,7 @@ allowed, watched or refused, and why. Never a path, a header or content.
 ## What it does not prevent
 
 - An agent sending what it holds to a host on its own list.
-- A command run with `nobby-agent in`. It is not a process of the unit.
+- A command run with `nobby exec`. It is not a process of the unit.
 - An agent with DNS open sending data out in DNS lookups.
 - A limited agent reaching anything that listens on 127.0.0.1.
 - A program on this machine that is not a limited agent using an agent's address.

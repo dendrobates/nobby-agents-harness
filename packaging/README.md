@@ -63,7 +63,7 @@ It does a whole release in order and stops at the first thing that fails:
 4. Installs that build on this machine.
 5. As root, with the installed build: makes an agent, has systemd start it, runs it, looks at
    what it can reach, and removes it again. Then it adopts an agent that exists, both ways it
-   can run, and removes those. Then it adopts one that stays up, stops it and sees that it shut
+   can run, and removes those. Then it adopts a long-running agent, stops it and sees that it shut
    down, kills it and sees systemd start it again, and removes it. This is the only test that
    runs as root from the installed package, and every release gets it. Since 0.8.1 an agent
    adopted with `--yes` has a limited network (`docs/private-network.md`), so these checks
@@ -120,7 +120,7 @@ cannot be made from anything but the tag.
 
 ## Rules for the maintainer scripts
 
-- Idempotent. A folder that exists keeps the owner and mode the administrator gave it.
+- Idempotent. A folder that exists keeps the owner and mode the owner gave it.
 - Purge removes what the package created and nothing an agent package owns. Users and groups
   stay, so that a reused id cannot inherit files.
 - After an upgrade the package has systemd read the unit files again (`systemctl daemon-reload`).

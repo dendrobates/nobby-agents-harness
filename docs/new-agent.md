@@ -1,12 +1,12 @@
 # Write your first agent
 
-`nobby-agent new` creates a working agent in one command. It is sandboxed, it records
+`nobby new` creates a working agent in one command. It is sandboxed, it records
 telemetry, and it calls a model if you have one set up. You start from an agent that runs
 and edit it.
 
 ## Create it
 
-    sudo nobby-agent new digest
+    sudo nobby new digest
 
     Made the agent "digest":
       code      /usr/local/share/nobby-agents/digest/agent.py    yours to edit, no sudo
@@ -51,7 +51,7 @@ If the name is already in use, the command stops and changes nothing.
 
 ## Edit and run
 
-    sudo nobby-agent run digest
+    sudo nobby run digest
 
 This runs the agent now, with the same sandbox and settings as its unit, and prints its
 output, exit status and run time.
@@ -65,19 +65,20 @@ cannot see `/home` or anything else until you grant it. Grants are lines in the 
     --ro PATH      a file or folder it can read
     --rw PATH      a file or folder it can write
     --tmp PATH     an empty writable folder, discarded when the run ends
-    --model NAME   a model service it can call (see `nobby-model list`)
+    --model NAME   a model service it can call (see `nobby model list`)
 
 A secret is a `LoadCredential=` line in the same unit. After an edit:
 
     sudo systemctl daemon-reload
-    sudo nobby-agent run digest
+    sudo nobby run digest
 
 ## Check what it can reach
 
-    sudo nobby-agent see digest
+    sudo nobby show digest
 
-This runs a probe inside the agent's sandbox and lists what the agent can read, write and
-connect to. Use it when a run fails on a missing file: the sandbox hides a path by making
+This first says what is on for the agent: its state, its network, telemetry and approvals,
+and the commands for its log. It then runs a probe inside the agent's sandbox and lists
+what the agent can read, write and connect to. Use it when a run fails on a missing file: the sandbox hides a path by making
 it absent, so a denied path and a missing one look the same from inside. `--all` prints
 every local listener and socket instead of a count.
 
@@ -89,7 +90,7 @@ The timer is hourly. Its comments show the other forms.
 
 ## Remove it
 
-    sudo nobby-agent remove digest
+    sudo nobby remove digest
 
 This lists what it will delete and asks first. It deletes the unit, the timer and the
 code, and revokes the agent's key proxy tokens. It keeps settings and state unless you add
@@ -98,11 +99,11 @@ code, and revokes the agent's key proxy tokens. It keeps settings and state unle
 ## Defaults and limits
 
 - **The network is open.** A new agent can reach any host until you run
-  `sudo nobby-hosts limit digest` (`private-network.md`).
+  `sudo nobby network limit digest` (`private-network.md`).
 - 512 MB of memory and 10 minutes per run. Both are lines in the unit.
 - It creates system units, so it needs root.
 - It does not package an agent for other people.
-- For an agent that already exists, use `nobby-agent adopt` (`existing-agent.md`).
+- For an agent that already exists, use `nobby adopt` (`existing-agent.md`).
 
 ## Add a starter
 

@@ -109,8 +109,10 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     calls. The pages nobby-hosts, nobby-approve, nobby-service and
     nobby-run-agent are gone. nobby-telemetry(1) is now the page of nobby
     telemetry on and off; step and note are in nobby-agent(1).
-  * Not yet: the guides and the README still name the old commands and
-    options.
+  * The guides, the README and the examples name the new commands and
+    options. docs/telemetry.md has a section on the plugin for an adopted
+    Hermes Agent. The dated records in docs/design and docs/trials keep
+    the names of their time.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

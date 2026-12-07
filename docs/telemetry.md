@@ -21,7 +21,39 @@ key then stays outside every agent (issue #23).
   and outcome.
 - A root span for the run, sent when the process exits normally.
 
-A call an agent makes with its own client is not recorded.
+A call an agent makes with its own client is not recorded, unless the agent is one the
+harness has a plugin for. See the next section.
+
+## An adopted agent: the plugin for Hermes Agent
+
+An adopted agent does not call the harness's library, so it records nothing of its own
+turns. For Hermes Agent the harness ships a plugin that does:
+
+    sudo nobby telemetry on AGENT
+    sudo nobby telemetry off AGENT
+
+`on` copies the plugin into the agent's own plugins folder, enables it with Hermes Agent's
+own command, grants that folder read-only in the agent's unit, and restarts the agent. For
+a stopped agent it does the same without starting it, and the agent loads the plugin at
+its next start. `off` takes all of it back. `nobby adopt --kind hermes` offers the same for
+a long-running agent, and `--no-telemetry` declines. `nobby remove` takes the plugin out.
+
+`nobby list` and `nobby show AGENT` say how it stands: `on`, `off`, `partly`, or `-` for an
+agent the harness has no plugin for.
+
+What is sent: one span for each turn (`invoke_agent`), each model call (`chat`) and each
+tool call (`execute_tool`), with ids, the model, the provider, token counts, duration and
+status. One conversation is one trace. No prompt, no reply, no tool argument and no tool
+result is sent.
+
+What it does not prevent:
+
+- The plugin runs inside the agent, so its spans are the agent's word.
+- The agent cannot change the plugin's files. It can turn the plugin off in its own
+  settings. `nobby list` then says `partly`.
+- A turn cut off by a stop sends no span (issue #33).
+- After a package upgrade the agent still has the old copy. Run `on` again to copy the new
+  files in.
 
 ## Record your own steps
 
@@ -36,8 +68,8 @@ In Python:
 
 In a shell script, or any other language:
 
-    nobby-telemetry step triage messages=14 -- ./triage.sh
-    nobby-telemetry note skipped reason=nothing-new
+    nobby-agent step triage messages=14 -- ./triage.sh
+    nobby-agent note skipped reason=nothing-new
 
 `step` runs the command and records its duration and exit status. Anything the command
 records itself is nested under that step. `step` exits with the command's own status.
@@ -53,7 +85,7 @@ To have a step shown there, name its operation:
     with otel.step('mailbox', operation='retrieval'):
         ...
 
-    nobby-telemetry step mailbox operation=retrieval -- ./fetch.sh
+    nobby-agent step mailbox operation=retrieval -- ./fetch.sh
 
 The step is then sent with `gen_ai.operation.name`, and the span is named
 `retrieval mailbox`. The OpenTelemetry GenAI conventions name these operations: `chat`,
@@ -67,7 +99,7 @@ The harness never chooses an operation for a step. A note has none.
 ## One run, one trace
 
 systemd gives every process of a run the same invocation id, and the harness uses it as
-the trace id. A Python agent and every `nobby-telemetry` command in the same run land in
+the trace id. A Python agent and every `nobby-agent` command in the same run land in
 one trace, with nothing to set up. The same id finds the run's log:
 
     journalctl _SYSTEMD_INVOCATION_ID=<trace id>
@@ -92,7 +124,7 @@ Set these in the agent's unit with `Environment=`.
 
 | Variable | What it does |
 |---|---|
-| `NOBBY_AGENT` | The agent's name on every span. `nobby-agent` sets it. |
+| `NOBBY_AGENT` | The agent's name on every span. `nobby new` and `nobby adopt` set it. |
 | `NOBBY_OTEL=off` | Send nothing. |
 | `NOBBY_OTEL_ENDPOINT` | A full URL to send spans to. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | The standard variable. `/v1/traces` is added. |
@@ -116,3 +148,9 @@ Offline tests: `tests/test_telemetry.py`. On one machine, run from a checkout as
 unit: one run of an agent was one trace, and the trace id found the run's journal.
 
 Not tested: a system unit, a run through the sandbox, and Ubuntu 24.04.
+
+The plugin: offline tests in `tests/test_hermes_plugin.py` and
+`tests/test_telemetry_feature.py`. With Hermes Agent 0.23.5 in a virtual machine, against a
+stand-in collector: `on`, `off`, `adopt` and `remove`, for a running and a stopped agent
+(`trials/hermes-plugin.md`). Not tested: a real collector and backend, and any other
+version of Hermes Agent.

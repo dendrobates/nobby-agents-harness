@@ -6,7 +6,7 @@ the harness library.
 
 ## Set up a model service
 
-    sudo nobby-model setup
+    sudo nobby model add
 
     Which model service?
       1  the model server found on this machine at http://127.0.0.1:8080/v1
@@ -23,12 +23,12 @@ service file, sends one test request and prints the two lines an agent's unit ne
 Nothing is written until every question is answered. An existing service is replaced only
 on a yes.
 
-    sudo nobby-model list
+    sudo nobby model list
 
     local    http://127.0.0.1:8080/v1      openai-chat   answers     some-local-model
     hosted   https://api.example.com/v1    openai-chat   no answer   some-model
 
-    sudo nobby-model ask hosted "hello"
+    sudo nobby model ask hosted "hello"
 
 `list` checks that each service replies and accepts the key. It sends no prompt. `ask`
 prints a model's reply. `--model ID` uses another model of the same service, which is how
@@ -41,7 +41,7 @@ Two lines in the agent's unit:
     ExecStart=/usr/libexec/nobby-agents-harness/sandbox --model hosted ... -- COMMAND
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
 
-`nobby-agent new` and `nobby-agent adopt` write these for you. `--model` can be given
+`nobby new` and `nobby adopt` write these for you. `--model` can be given
 more than once.
 
 ## In the agent's code
@@ -58,7 +58,7 @@ A new agent can use the library:
     text = model.ask('Summarise this.', input=mail)
     text = model.ask('Sort this.', input=mail, service='local', model='another-model')
 
-A shell script uses `nobby-model ask --input mail.txt "Summarise this."`. `--input -`
+A shell script uses `nobby-agent ask --input mail.txt "Summarise this."`. `--input -`
 reads standard input.
 
 A failed call raises `model.Error` with a fixed type: `no_service`, `bad_settings`,

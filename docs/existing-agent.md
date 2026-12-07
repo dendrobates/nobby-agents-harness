@@ -1,14 +1,14 @@
 # Adopt an existing agent
 
 You have an agent that works: a script or a Python project, started by cron or by hand,
-with its own model client. `nobby-agent adopt` gives it a systemd unit: the sandbox, a
+with its own model client. `nobby adopt` gives it a systemd unit: the sandbox, a
 timer, a model service its client finds, and a first run. It changes nothing in the agent.
 
 For a gateway or other agent that keeps running, see `long-running-agents.md`.
 
 ## Adopt it
 
-    sudo nobby-agent adopt mailbot -- /home/someone/mailbot/.venv/bin/python /home/someone/mailbot/run.py
+    sudo nobby adopt mailbot -- /home/someone/mailbot/.venv/bin/python /home/someone/mailbot/run.py
 
 After `--` is the command that starts the agent today. It must begin with a full path.
 `adopt` does not inspect the agent. It asks:
@@ -33,8 +33,9 @@ Every question has an option:
 | `--in-place`, `--copy` | Run as you, or as the service user from a copy |
 | `--ro PATH`, `--rw PATH` | What it reads and writes. Repeat for more. |
 | `--model SERVICE`, `--no-model` | The model service |
-| `--limited`, `--open` | The network. Default limited (`private-network.md`). |
+| `--network limited`, `--network open` | The network. Default limited (`private-network.md`). |
 | `--every WHEN` | The schedule, as systemd writes it |
+| `--kind KIND` | The kind of agent, for one the harness knows: `openclaw` or `hermes`. Kept in the unit. |
 | `--yes` | Write without asking. Unanswered questions take their default. |
 | `--no-run` | Do not run it after writing |
 
@@ -61,12 +62,12 @@ list for you.
 It usually fails on a file nobody granted. Inside the sandbox `/home`, `/srv` and `/run`
 are empty except for what the unit grants.
 
-    sudo nobby-agent see mailbot          what it can read, write and reach
+    sudo nobby show mailbot               what is on for it, and what it can read, write and reach
 
 Add a `--ro PATH` or `--rw PATH` line to `ExecStart` in the unit, then:
 
     sudo systemctl daemon-reload
-    sudo nobby-agent run mailbot
+    sudo nobby run mailbot
 
 ## Secrets and environment
 
@@ -78,7 +79,7 @@ Add a `--ro PATH` or `--rw PATH` line to `ExecStart` in the unit, then:
 ## Schedule it, remove it
 
     sudo systemctl enable --now agent-mailbot.timer
-    sudo nobby-agent remove mailbot
+    sudo nobby remove mailbot
 
 `remove` deletes the unit, the timer and a copy. Code left in place is not touched.
 
@@ -90,7 +91,7 @@ Add a `--ro PATH` or `--rw PATH` line to `ExecStart` in the unit, then:
 - A command under `/snap/bin` does not work (issue #18).
 - A name already in use is refused, and nothing is changed.
 - Limited is the default network. An agent that calls a hosted API with its own key gets
-  no answer until that host is on its list: `sudo nobby-hosts allow mailbot api.example.com`.
+  no answer until that host is on its list: `sudo nobby network allow mailbot api.example.com`.
 
 ## Tested
 

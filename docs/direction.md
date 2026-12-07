@@ -105,7 +105,7 @@ machine with Ubuntu 26.04.
 Still open inside the sandbox:
 
 - An agent's network is open unless its owner limits it (`private-network.md`, in 0.8.1).
-  `nobby-agent adopt` limits an agent unless told otherwise; `nobby-agent new` does not ask.
+  `nobby adopt` limits an agent unless told otherwise; `nobby new` does not ask.
 - Every port on 127.0.0.1 and every abstract socket is open to every agent, limited or not.
   The probe lists what each agent reaches (`design/measured-baseline.md`).
 - There is no seccomp filter.
@@ -127,11 +127,12 @@ Still open inside the sandbox:
 0.8.2. The maintainer chose its features. This list is not exhaustive.
 
 - A plugin that gives an adopted Hermes Agent telemetry through Hermes's own plugin interface
-  (issue #12). Decided in `design/hermes-plugin.md`. The plugin is built. The package does not
-  install it yet, and no command puts it into an agent. Approvals through it are later (#34).
+  (issue #12). Decided in `design/hermes-plugin.md`. Built: `nobby telemetry on AGENT` puts it
+  into an agent, and `nobby adopt` offers it (`telemetry.md`). Approvals through it are later
+  (#34).
 - One command, `nobby`, for the owner, in place of eight, and `nobby-agent` for an agent's own
-  code. Decided in `design/commands.md`. Not built. It takes in `--help` and `--version` for
-  every command (issue #22).
+  code. Decided in `design/commands.md`. Built, with the guides and the man pages. It takes in
+  `--help` and `--version` for every command (issue #22).
 
 ## Released
 
@@ -140,10 +141,10 @@ Still open inside the sandbox:
 - 0.8.1: an agent that manages itself (`long-running-agents.md`); the key proxy, which holds a
   model service's key so that an agent holds none (`key-proxy.md`); and a limited network for
   each agent (`private-network.md`).
-- 0.8.0: `nobby-agent adopt` for a long-running agent, such as a gateway that listens
+- 0.8.0: `nobby adopt` for a long-running agent, such as a gateway that listens
   (`long-running-agents.md`). It was shown with a stand-in, and since with OpenClaw and Hermes
   Agent.
-- 0.7.0: `nobby-agent adopt` for an agent that already exists (`existing-agent.md`).
+- 0.7.0: `nobby adopt` for an agent that already exists (`existing-agent.md`).
 
 ## What the harness is for, and where each part stands
 
@@ -157,13 +158,13 @@ An agent asks for a service and never learns how it is delivered.
 Built and released:
 
 - Telemetry. One line in Python (`otel.step`, `otel.note`), one command for anything else
-  (`nobby-telemetry`). The harness records its own parts without being asked.
+  (`nobby-agent step` and `note`). The harness records its own parts without being asked.
 - Model access for any model, local or remote, with no address and no key in an agent's code
-  (`model-access.md`, in 0.6.0): `nobby-model setup`, `list` and `ask`, `model.ask`, and
+  (`model-access.md`, in 0.6.0): `nobby model add`, `list` and `ask`, `model.ask`, and
   `sandbox --model`, which lets an agent's own client work unchanged. A call made through the
   library is one telemetry record.
 - Keeping a key away from the agent that uses it (`key-proxy.md`, in 0.8.1): the key proxy
-  (`nobby-keys`) holds the key, and an agent is given a token of its own in place of it.
+  (`nobby keys`) holds the key, and an agent is given a token of its own in place of it.
 - Alerts to a person, on the channels that person chooses.
 - Approvals. An agent asks before an action with an effect outside itself.
 - Settings and private items, one format and one loader.
@@ -181,15 +182,15 @@ through the sandbox, Ubuntu 24.04.
 
 ### 3. An easy way to write a new agent
 
-Built, in 0.6.0 (`new-agent.md`). `nobby-agent new NAME` makes an agent that already runs:
+Built, in 0.6.0 (`new-agent.md`). `nobby new NAME` makes an agent that already runs:
 confined, with a timer, recording telemetry, and asking a model when a model service is set up.
-Its author edits a running thing. `nobby-agent run` runs it again with its output on the
-terminal, and `nobby-agent see` prints what its sandbox lets it reach.
+Its author edits a running thing. `nobby run` runs it again with its output on the
+terminal, and `nobby show` prints what its sandbox lets it reach.
 
 ### 4. Putting the harness on an agent that already exists
 
-Built, in 0.7.0 (`existing-agent.md`). `nobby-agent adopt NAME -- COMMAND` gives an agent that
+Built, in 0.7.0 (`existing-agent.md`). `nobby adopt NAME -- COMMAND` gives an agent that
 already runs a unit: the sandbox, a timer, a model service its own client finds, and a first
 run. It asks its owner for facts and looks at nothing, shows the unit before writing it, and
-changes nothing in the agent. Since 0.8.0 it also takes a long-running agent: `--stays-up` gives
+changes nothing in the agent. Since 0.8.0 it also takes a long-running agent: `--long-running` gives
 it a unit that keeps it running and lets it shut down on a stop (`long-running-agents.md`).

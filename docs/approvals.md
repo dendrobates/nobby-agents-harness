@@ -9,16 +9,18 @@ grants. Enforcement by a service that holds the capability is planned.
 
 ## Set it up
 
-    sudo nobby-approve setup AGENT
+    sudo nobby approvals on AGENT
     sudo adduser YOUR-LOGIN nobby-approvers
 
-`setup` creates the agent's request and decision folders, creates the rules file if there
-is none, and prints the two lines the agent's unit needs. Members of `nobby-approvers`
-can answer without sudo. The agents' user is never a member, so no agent can answer.
+`on` creates the agent's request and decision folders, creates the rules file if there
+is none, writes the two grants the agent needs into its unit, and restarts the agent if it
+is running. For a unit the harness did not write, it prints the two lines for you to add.
+`sudo nobby approvals off AGENT` removes the grants and keeps the agent's requests.
+Members of `nobby-approvers` can answer without sudo. The agents' user is never a member, so no agent can answer.
 
-    nobby-approve check
+    nobby check
 
-`check` reports what is wrong: a missing group or folder, a decisions folder an agent
+`nobby check` reports what is wrong in every part. For approvals: a missing group or folder, a decisions folder an agent
 could write, rules that do not parse, a unit without its grants.
 
 ## Write the rules
@@ -56,10 +58,10 @@ The effects are a fixed list:
 
 ## Answer a request
 
-    nobby-approve list              what is waiting (--all: every request)
-    nobby-approve show ID           one request in full
-    nobby-approve yes ID
-    nobby-approve no ID [REASON]
+    nobby approvals list              what is waiting (--all: every request)
+    nobby approvals show ID           one request in full
+    nobby approvals approve ID
+    nobby approvals deny ID [REASON]
 
 An ID can be shortened to its first characters. A yes against a `deny` rule is refused.
 A request nobody answers ends as not approved.
@@ -126,7 +128,7 @@ an agent the bot token.
 - An agent understating its effects, or rewriting its own request file.
 - An agent reading another agent's pending requests. All agents run as one user.
 - An agent whose unit lacks the rules file sees no rules, so a `deny` meant for it
-  becomes `ask`. `nobby-approve check` reports it.
+  becomes `ask`. `nobby check` reports it.
 
 Why it is built this way: `design/approvals.md` and `design/approval-service.md`. The
 dated test runs: `trials/approvals.md`.

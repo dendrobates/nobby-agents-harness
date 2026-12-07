@@ -178,7 +178,7 @@ running.
 2. The renamed options, and the kind kept with the agent. Built.
 3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`, `adopt`
    offering telemetry, `remove` taking the plugin out, and `show` saying what is on. Built.
-4. The guides, the man pages, the README. The man pages are built: `nobby(1)`, a page for
+4. The guides, the man pages, the README. Built. The man pages are `nobby(1)`, a page for
    each group named `nobby-GROUP(1)` as git names its pages, and `nobby-agent(1)`.
 
 Each step stops for review, and each is shown in the trial machine before the next.

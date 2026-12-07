@@ -37,7 +37,7 @@ After that, adding or re-routing a channel is an edit to the one file. No unit c
 
 From a shell script:
 
-    /usr/libexec/nobby-agents-harness/notify.sh "title" "message" 4
+    nobby-agent notify "title" "message" 4
 
 From Python:
 
@@ -48,10 +48,18 @@ Priority 3 is the default, 4 is high, 5 is urgent. An agent never names a channe
 
 ## Check it
 
-Run these the way the agent runs, so they see what the agent sees:
+As the owner:
 
-    sudo nobby-run-agent NAME -- /usr/libexec/nobby-agents-harness/notify.sh --check
-    sudo nobby-run-agent NAME -- /usr/libexec/nobby-agents-harness/notify.sh --test
+    sudo nobby check
+    sudo nobby notify test
+
+`check` validates the file among its other checks. `notify test` sends a labeled test to
+every configured channel.
+
+To see what one agent sees, run the helper the way the agent runs:
+
+    sudo nobby run NAME -- /usr/libexec/nobby-agents-harness/notify.sh --check
+    sudo nobby run NAME -- /usr/libexec/nobby-agents-harness/notify.sh --test
 
 `--check` validates the file and prints the routes with secrets masked. `--test` sends a
 labeled test to every configured channel and reports each result.

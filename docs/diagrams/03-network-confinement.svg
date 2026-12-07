@@ -39,7 +39,7 @@
 <rect x="643" y="592" width="490" height="58" rx="10" fill="#e7f5ec" stroke="#16714e" stroke-width="1.6"/>
 <text x="888.0" y="622" font-family="DejaVu Sans,Arial,sans-serif" font-size="20" font-weight="700" fill="#182637" text-anchor="middle">Permitted destination B</text>
 <text x="48" y="682" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="start">Direct external routes and other agents’ listeners are denied. Localhost services remain reachable.</text>
-<text x="48" y="708" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="start">Optional DNS and watch widen access; nobby-agent in is outside the service filter.</text>
+<text x="48" y="708" font-family="DejaVu Sans,Arial,sans-serif" font-size="15" font-weight="400" fill="#526579" text-anchor="start">Optional DNS and watch widen access; nobby exec is outside the service filter.</text>
 <polyline points="48,746 1152,746" fill="none" stroke="#a6b4c2" stroke-width="2" stroke-linejoin="round"/>
 <text x="48" y="774" font-family="DejaVu Sans,Arial,sans-serif" font-size="13" font-weight="400" fill="#526579" text-anchor="start">nobby-agents-harness  •  main snapshot 9a0abb3  •  0.8.1 development</text>
 <text x="1152" y="774" font-family="DejaVu Sans,Arial,sans-serif" font-size="13" font-weight="400" fill="#526579" text-anchor="end">Architecture / December 2026</text>

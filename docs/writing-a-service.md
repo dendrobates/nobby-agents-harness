@@ -25,7 +25,7 @@ A settings file named after the service. `mail-send.conf` declares the service `
 
 | Line | Meaning |
 |---|---|
-| `summary` | One line for the person running `nobby-service list`. Required |
+| `summary` | One line for the person running `nobby services list`. Required |
 | `exec` | The full path of your program. Required |
 | `private` | The name of the one private item your service is granted, in `/etc/nobby-agents/private/`. Leave it out if you hold no secret |
 | `settings` | The name of your plain settings file, `/etc/nobby-agents/<name>.conf`. Leave it out if you have none |
@@ -67,7 +67,7 @@ In Python, with the harness's helper:
 - **`agent`** is the name of the agent that asked. It comes from the socket the call arrived on,
   never from what the agent sent. It can be relied on only as far as the agents' sandbox can: all
   agents run as one user, so an agent's unit that does not use the sandbox, or that adds back
-  more than its own socket folder, can be taken for any agent. `nobby-service check` reports
+  more than its own socket folder, can be taken for any agent. `nobby check` reports
   such a unit. Decide what an agent may do by this name, and say in your documentation that
   the answer depends on it.
 - **`args`** is what the agent sent: a dictionary. Treat it as untrusted input.
@@ -129,7 +129,7 @@ This path has not been tried. The Python helper is the one that is tested.
 
 Your service runs nowhere until the owner of a machine does this:
 
-    sudo nobby-service setup mail-send
+    sudo nobby services add mail-send
 
 It makes the service's user and its socket folder, grants its unit the private item, and prints
 the rest: the private item to make, the agents to list in `services.conf`, the line each agent's
@@ -137,7 +137,7 @@ unit needs, and
 
     sudo systemctl enable --now nobby-service@mail-send.service
 
-A package that ships a service may run `nobby-service setup` from its install script. It must
+A package that ships a service may run `nobby services add` from its install script. It must
 not enable or start the service: that is the owner's decision.
 
 ## What an agent does

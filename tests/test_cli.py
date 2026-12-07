@@ -279,5 +279,29 @@ class ManPages(unittest.TestCase):
                          r'stays\\-up', 'the way out', 'administrator'):
                 self.assertIsNone(re.search(gone, text), (name, gone))
 
+class Guides(unittest.TestCase):
+    """The guides, the README and the examples name commands there are. The dated records in
+    docs/design and docs/trials keep the names of their time and are not read here."""
+    def texts(self):
+        import glob
+        paths = [os.path.join(REPO, 'README.md'), os.path.join(REPO, 'packaging', 'README.md'), os.path.join(REPO, 'examples', 'README.md')]
+        paths += sorted(glob.glob(os.path.join(REPO, 'docs', '*.md'))) + sorted(glob.glob(os.path.join(REPO, 'examples', '*', 'README.md')))
+        for path in paths:
+            with open(path) as f: yield os.path.relpath(path, REPO), f.read()
+
+    def test_every_nobby_command_a_guide_names_is_one_there_is(self):
+        first = set(cli.AGENT) | set(cli.GROUPS) | {'list', 'check', 'help', 'notify'}
+        for name, text in self.texts():
+            for word, then in re.findall(r'`?(?:sudo )?nobby ([a-z]+)(?: ([a-z]+))?', text):
+                self.assertIn(word, first, (name, word))
+                if word in cli.GROUPS: self.assertNotIn(then, ('setup', 'give', 'token', 'yes', 'no'), (name, word, then))
+
+    def test_no_guide_names_a_command_or_an_option_that_is_gone(self):
+        for name, text in self.texts():
+            for gone in (r'nobby-(hosts|run-agent)\b', r'nobby-(approve|service|keys|model) [a-z]', r'`nobby-(approve|service|keys|model)`',
+                         r'nobby-agent (adopt|new|run|see|in|remove)\b', r'nobby-telemetry (step|note)', r'--stays-up', r'--groups\b', r'--resolver', r'--as (KIND|openclaw|hermes)',
+                         r'--limited\b', 'the way out', 'administrator'):
+                self.assertIsNone(re.search(gone, text), (name, gone))
+
 if __name__ == '__main__':
     unittest.main()

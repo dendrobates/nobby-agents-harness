@@ -48,7 +48,7 @@ After the steps in `../README.md`:
    `nobby-agents`, mode 600, and run `auth.py` as its docstring says.
 5. The service user needs its own Claude Code sign-in in `/var/lib/nobby-agents/.claude`.
 6. Try it without side effects:
-   `nobby-run-agent gmail -- /usr/bin/python3 /usr/local/share/nobby-agents/gmail/triage.py --dry-run`
+   `nobby run gmail -- /usr/bin/python3 /usr/local/share/nobby-agents/gmail/triage.py --dry-run`
 
 ## Files
 

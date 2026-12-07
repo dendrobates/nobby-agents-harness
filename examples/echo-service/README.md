@@ -35,7 +35,7 @@ As root, with the `nobby-agents-harness` package installed.
 
 2. Its user, and the drop-in that grants its unit the private item:
 
-       nobby-service setup echo
+       nobby services add echo
 
    It prints what is left, which is the next three steps.
 
@@ -64,7 +64,7 @@ As root, with the `nobby-agents-harness` package installed.
 6. Start the service, look at the setup, and run the agent:
 
        systemctl start nobby-service@echo.service
-       nobby-service check
+       nobby check
        systemctl start agent-echo-caller.service
        journalctl -u agent-echo-caller.service -n 5 --no-pager
 
@@ -80,7 +80,7 @@ As root, with the `nobby-agents-harness` package installed.
   runs, prints `NOT ANSWERED: unavailable` twice and ends with exit status 1.
 - Start the service, take `echo-caller` out of `services.conf`, restart the service and start
   the agent. The same: there is no socket for it.
-- `nobby-service check` reports each of these.
+- `nobby check` reports each of these.
 
 ## Removing it
 
