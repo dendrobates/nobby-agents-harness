@@ -1,6 +1,6 @@
 # A span for the run, for an agent in any language
 
-Status: a proposal for issue #27, written 2026-12-07. One decision is made (see "Decided");
+Status: a proposal for issue #27, written 2026-12-07. Two decisions are made (see "Decided");
 the rest are open. Nothing is built. It is a feature of 0.8.3.
 
 ## The problem
@@ -21,11 +21,13 @@ sends the run's span. The agent's code has no part in it.
 
 - **The package ships one drop-in**, `agent-.service.d/`, which systemd applies to every unit
   named `agent-*.service`. It holds one line, an `ExecStopPost`.
-- **After a run ends, however it ended**, systemd runs that line as the unit's user, outside
-  the sandbox, and gives it the run's id, the result (`success`, `exit-code`, `signal`,
-  `oom-kill`, `timeout`), and the exit status or the signal's name.
+- **After a run ends, however it ended**, systemd runs that line as root, not as the agent's
+  user, outside the sandbox, and gives it the run's id, the result (`success`, `exit-code`,
+  `signal`, `oom-kill`, `timeout`), and the exit status or the signal's name.
 - **The program sends one span** to the telemetry proxy: `invoke_agent NAME`, from the start
   of the run to its end, an error unless the result is `success`.
+- **It hands the span over on a Unix socket that only root can open**, and not on port 4318.
+  The telemetry proxy marks what arrives there as the harness's own.
 - **No unit is edited.** An agent made or adopted before the upgrade, and a unit written by
   hand, get the span at their next run.
 
@@ -44,6 +46,19 @@ the span exists, with nothing passed between processes.
 
 The Python root carried three counts: `calls`, `steps` and `errors`. Under a unit they are no
 longer on the root. A backend counts the spans of the trace.
+
+## What marks the harness's own span
+
+The program reads nothing an agent wrote: what systemd gives it, and the unit's own settings,
+which only root writes.
+
+- **On the machine:** the journal entry of a span that came over the socket carries a field
+  saying so. The telemetry proxy writes that field for no span that came over the port.
+- **In a backend:** the span carries one attribute that says the harness wrote it. On port
+  4318 the telemetry proxy refuses a span it can read that carries that attribute, so an agent
+  cannot claim it there.
+
+The same socket is for the key proxy and the egress proxy, when they send spans (#13).
 
 ## The agent's name
 
@@ -65,9 +80,15 @@ whether the network is limited, the restart count, peak memory.
 ## What it does not prevent
 
 - **An agent sending a span with the run's span id first.** The id can be worked out, and
-  every local port is open to every agent. Both spans are kept, and as designed above nothing
-  on them says which one the harness sent. Decision 5 is about that. Spans from the two
-  proxies (#13) have the same limit.
+  every local port is open to every agent. Both spans are kept. The agent's has no mark, and
+  the harness's has.
+- **An agent claiming the mark in a request the telemetry proxy cannot read.** A request as
+  protobuf is sent on to a backend as it came (`telemetry-delivery.md`, decision 6), the
+  attribute in it. On the machine such a request is not kept, so the journal has no entry with
+  a mark that the harness did not write. A check that has to be certain reads the journal.
+- **An agent sending spans under another agent's name.** The mark says the harness wrote a
+  span. It says nothing about which agent sent any other span: all agents run as one user and
+  the port does not say who connects (#46).
 - **A run that leaves no span.** When the telemetry proxy is not running the send fails and
   nothing is kept. The run's own log in the journal is unaffected.
 
@@ -88,6 +109,13 @@ whether the network is limited, the restart count, peak memory.
    launcher (it is replaced by the sandbox today, a memory stop ends it with the agent, and it
    never learns systemd's result), a command in the unit's start line (the same losses, and
    every unit edited), and a line in the guide.
+2. A reader can tell the harness's own span from one an agent sent, on the machine and in a
+   backend. The program runs as root and hands its span to the telemetry proxy on a socket
+   only root can open; the entry and the span are marked; and the telemetry proxy refuses the
+   mark on the port. A record an agent could have written is no evidence of what the agent
+   did, and a check of what an agent did against what its owner declared needs that evidence.
+   The other choices were a mark on the machine only, and a stated limit. The cost: the
+   telemetry proxy now refuses something on the port, where before it took every request.
 
 ## Decisions still to make
 
@@ -96,17 +124,14 @@ whether the network is limited, the restart count, peak memory.
 | 2 | What the span carries beyond the result (#43) | Decide with #43, before step 2 | One list, documented once | The result alone in 0.8.3 |
 | 3 | A unit named `agent-*` that the harness did not write | Send for it too | It is an agent's unit by its name, and #28 gives it a name | Send only when `NOBBY_AGENT` is set |
 | 4 | A run with `NOBBY_OTEL=off` in its unit | No span | The owner turned telemetry off for that agent | Send it anyway |
-| 5 | How a reader tells a span the harness wrote from one an agent sent | The program runs with systemd's own privilege, not as the agent's user, and hands its span to the telemetry proxy by a path no agent can reach. The entry it keeps is marked as the harness's | A record that an agent could have written proves nothing about the agent. A check of what an agent did against what its owner declared needs a record the agent did not write. The same path serves the key proxy and the egress proxy (#13) | Leave it as a stated limit: the program runs as the agent's user and posts to the port every agent can reach |
-
-Decision 5 has to be made before step 1 is built: it changes which user the program runs as
-and how the span reaches the telemetry proxy.
 
 ## Build order
 
 Each step stops for review, and each is shown in the trial machine.
 
-1. The program and the drop-in: the span with its name, times and result. Shown for a normal
-   end, a failure, a signal, a memory stop and a timeout.
+1. The program, the drop-in and the socket: the span with its name, times, result and mark.
+   Shown for a normal end, a failure, a signal, a memory stop and a timeout, and that an
+   agent in the sandbox cannot open the socket or claim the mark on the port.
 2. The parent: `nobby-agent step` and `note`, the Python library under a unit, `TRACEPARENT`
    from the sandbox. Shown with a shell agent and a Python agent, in a backend.
 3. `telemetry.md`, the man page, and the threat model's row.
