@@ -33,9 +33,9 @@ Two goals decide what is built and in what order:
   turns and tool calls, which only the agent knows. The harness's processes, outside the
   sandbox, record what they carry: the key proxy each model API request, and the egress proxy
   each connection. Those are journald entries today, and spans in the agent's trace when #13
-  is built. A span for each run, sent by a program systemd starts after the run, is #27. How a
-  reader tells a span the harness sent from one an agent sent is open (`design/run-span.md`,
-  decision 5).
+  is built. A span for each run, sent by a program systemd starts after the run, is #27. A
+  span the harness sent is marked, and the telemetry proxy refuses that mark from an agent
+  (`design/run-span.md`). Not built.
 
 It is a platform with three parts:
 
