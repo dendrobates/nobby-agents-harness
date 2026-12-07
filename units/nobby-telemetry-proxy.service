@@ -2,9 +2,12 @@
 # Copyright 2026 Rick Clark
 # The telemetry proxy: what listens where every agent sends its spans, 127.0.0.1:4318, and keeps
 # each span as one entry in the journal (nobby_harness/telemetry_proxy.py). It runs as its own
-# user, holds no key and no private item, and writes no file. The package enables and starts it,
-# so that telemetry is kept with nothing to set up. When the port is already in use, by a
-# collector the owner runs, it ends with status 3 and is not started again.
+# user and writes no file. The package enables and starts it, so that telemetry is kept with
+# nothing to set up. When the port is already in use, by a collector the owner runs, it ends
+# with status 3 and is not started again.
+# With nothing set it holds no key and sends nothing on. When the owner sets a backend, its key
+# is a private item of this unit, in a drop-in, and what it sends on goes through the egress
+# proxy: the address limit below stays as it is.
 # Turn it off:  sudo systemctl disable --now nobby-telemetry-proxy.service
 [Unit]
 Description=The telemetry proxy: keeps each span an agent sends in the journal
@@ -33,7 +36,8 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_INET AF_UNIX
-# It sends nothing on, so it reaches no address but this machine's own.
+# It reaches no address but this machine's own. A backend on another machine is reached through
+# the egress proxy, which is at an address of this machine.
 IPAddressDeny=any
 IPAddressAllow=localhost
 RestrictNamespaces=yes

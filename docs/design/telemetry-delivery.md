@@ -1,6 +1,6 @@
 # Telemetry delivery: where spans go
 
-Status: a proposal for issue #23, written 2026-12-07. Seven decisions are made (see
+Status: a proposal for issue #23, written 2026-12-07. Eight decisions are made (see
 "Decided"); the rest are open. Nothing is built. It is a feature of 0.8.3.
 
 ## The problem
@@ -62,6 +62,8 @@ the egress proxy.
   `claude -p` child the harness sets the protocol, and sets it to `http/json` where it set
   `http/protobuf`, so the child's traces are read too. An agent's own OpenTelemetry library
   that sends protobuf is counted and sent on, and its spans are not shown on this machine.
+- **It goes out through the egress proxy** (decision 8), so the unit's own limit, this machine
+  and no other address, is the same with a backend set as without.
 - **With a destination set, it sends each request on unchanged**, with the owner's header
   added. It keeps a queue with a limit. When the destination is down and the queue is full,
   the oldest request is dropped, and one line says how many.
@@ -167,6 +169,13 @@ of the telemetry against observability by wide events:
    run against, and an owner can define their own. `off` is a word, as in `nobby telemetry
    off AGENT`, and not an option. An owner then needs no address and no header's name for a
    backend the harness knows, and loses nothing: `--address` reaches anything else.
+8. The telemetry proxy reaches a backend on another machine through the egress proxy, with a
+   list that holds the backend's host alone. Its unit goes on allowing it no address but this
+   machine's own. It reads bytes that any agent sends it, and it holds the backend's key, so
+   what a fault in it could reach is kept to the one host the owner chose, by something
+   outside its own process. A backend on this machine, such as the owner's collector, needs no
+   way out. The cost: sending on depends on the egress proxy running, and the name
+   `nobby-telemetry` is one no agent can have.
 
 ## Decisions still to make
 

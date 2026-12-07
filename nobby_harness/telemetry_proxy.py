@@ -49,12 +49,35 @@ What it does not prevent: any program on this machine sending spans under any ag
 every local port is open to every agent and the request states the name; and an agent filling
 the journal, which the journal's own limits bound for this service as a whole.
 
-It holds no key, opens no file and sends nothing on. Sending on to a backend is a later step.
+Sending on. With nothing set, nothing leaves the machine. When the owner has set a backend
+([export] in /etc/nobby-agents/telemetry.conf, written by nobby telemetry export), every request
+it takes is also sent on to that backend as it came: the same path, the same body, byte for
+byte, and the same content type, with the backend's key added in the header the backend names.
+That holds for what it cannot read too: protobuf, logs and metrics.
+
+A backend is one small file, [backend] with `address` and, when it takes a key, `header`. The
+owner's are in /etc/nobby-agents/telemetry-backends/NAME.conf and win over the ones the package
+ships. The key is a private item of the unit and is read once at the start; it is in no file
+this service can open afterwards, in no line it writes, and it is sent to the backend's address
+only: a backend that answers with a redirect is not followed.
+
+`through` in [export] is the address of the egress proxy's listener for this service. The unit
+lets the service reach this machine and no other, so the egress proxy, with a list that holds
+the backend's host alone, is the one path out. A backend on this machine needs none.
+
+Requests wait in a queue of at most QUEUE requests and QUEUE_BYTES bytes. When the backend does
+not answer, or answers that it is busy, the request is tried again, after a longer wait each
+time. When the queue is full the oldest request is dropped. A request the backend refuses is
+not tried again. A line in the journal says how many were dropped or refused, and when
+requests wait because the backend does not answer, at most once a minute. Keeping spans on this machine never waits on any of it.
+
+Wrong settings do not stop it: it says what is wrong, keeps spans here, and sends nothing on.
 
 run() is the service, nobby-telemetry-proxy.service. When the port is taken it ends with status
 3 and the unit does not start it again: a collector the owner already runs there keeps receiving.
 """
-import errno, http.server, json, socket, socketserver, struct, sys, threading, time, zlib
+import collections, errno, http.server, json, os, re, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
+from . import config, paths
 
 HOST, PORT = '127.0.0.1', 4318
 SIGNALS = {'/v1/traces': 'traces', '/v1/logs': 'logs', '/v1/metrics': 'metrics'}
@@ -68,6 +91,15 @@ FIELDS = 256                   # the attributes kept as fields in one entry
 WHOLE = 65536                  # the bytes of a span as JSON, above which it is not copied whole
 TELL = 60                      # seconds between lines that count what was not kept
 TAKEN = 3                      # run()'s status when the port is in use
+SETTINGS = 'telemetry'         # /etc/nobby-agents/telemetry.conf
+CREDENTIAL = 'telemetry-key'   # the private item of the unit that holds the backend's key
+QUEUE = 1024                   # the requests that wait to be sent on
+QUEUE_BYTES = 32 * 1024 * 1024 # and the bytes they may hold together
+SEND = 10                      # seconds one send may take
+AGAIN = (1, 2, 5, 15, 30)      # seconds before a send is tried again, the last from then on
+BACKEND = re.compile(r'[a-z0-9][a-z0-9-]{0,62}\Z')
+HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}\Z")
+THROUGH = re.compile(r'127\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5}\Z')
 
 def _list(x): return x if isinstance(x, list) else []
 def _dict(x): return x if isinstance(x, dict) else {}
@@ -190,6 +222,127 @@ def _unpack(body, most):
     if len(out) > most or d.unconsumed_tail: raise OverflowError
     return out
 
+def shipped(): return os.environ.get('NOBBY_HARNESS_TELEMETRY_BACKENDS') or '/usr/share/nobby-agents-harness/telemetry-backends'
+def backend_files(name): return [paths.etc('telemetry-backends', f'{name}.conf'), os.path.join(shipped(), f'{name}.conf')]
+
+def backend(name):
+    """A backend by name -> {name, address, header, host, port, source}. The owner's file wins
+    over the package's. config.ConfigError when there is none or it does not read."""
+    if not BACKEND.match(name or ''): raise config.ConfigError(f'"{name}" is not a backend\'s name: small letters, digits and "-"')
+    for source in backend_files(name):
+        try:
+            with open(source) as f: sections = config.parse(f.read(), source)
+        except FileNotFoundError: continue
+        except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
+        for s in sections:
+            if s != 'backend': raise config.ConfigError(f'{source}: [{s}] is not a section here; it has [backend]')
+        got = config.check(sections.get('backend', {}), {'address': 'required', 'header': 'optional'}, source, 'backend')
+        try: u = urllib.parse.urlsplit(got['address']); port = u.port
+        except ValueError: u = port = None
+        if u is None or u.scheme not in ('http', 'https') or not u.hostname or u.username or u.password or u.query or u.fragment:
+            raise config.ConfigError(f'{source} [backend]: "address" is where the backend takes OTLP over HTTP, such as https://api.example.com')
+        header = got.get('header') or None
+        if header and not HEADER.match(header): raise config.ConfigError(f'{source} [backend]: "header" is the name of one header, such as x-example-key')
+        return {'name': name, 'address': got['address'].rstrip('/'), 'header': header, 'host': u.hostname, 'port': port or (443 if u.scheme == 'https' else 80), 'source': source}
+    raise config.ConfigError(f'there is no backend named "{name}": no file {backend_files(name)[0]}')
+
+def export(credentials=None):
+    """What telemetry is sent on to, from [export] in telemetry.conf: a backend with `through`
+    and `key` added, or None when none is set. config.ConfigError when it does not read, or
+    when the backend takes a key and this service was given none."""
+    source = paths.etc(SETTINGS + '.conf')
+    try:
+        with open(source) as f: sections = config.parse(f.read(), source)
+    except FileNotFoundError: return None
+    except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
+    for s in sections:
+        if s != 'export': raise config.ConfigError(f'{source}: [{s}] is not a section here; it has [export]')
+    got = config.check(sections.get('export', {}), {'backend': 'optional', 'through': 'optional'}, source, 'export')
+    if not got.get('backend'): return None
+    to = backend(got['backend'])
+    through = got.get('through') or None
+    if through and not THROUGH.match(through): raise config.ConfigError(f'{source} [export]: "through" is the egress proxy\'s address for this service, such as 127.0.1.2:9401')
+    key = None
+    if to['header']:
+        folder = credentials or os.environ.get('CREDENTIALS_DIRECTORY') or ''
+        try:
+            with open(os.path.join(folder, CREDENTIAL)) as f: key = f.read().strip()
+        except OSError: key = ''
+        if not key or not key.isascii() or not key.isprintable():
+            raise config.ConfigError(f'the backend "{to["name"]}" takes a key, and this service holds none it can send. Set it again:  sudo nobby telemetry export {to["name"]}')
+    return {**to, 'through': through, 'key': key}
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k): return None          # the key goes to the backend's address and no other
+
+class Sender:
+    """Sends each request on to one backend, in the order it came, from a queue with a limit."""
+    def __init__(self, to, most=QUEUE, most_bytes=QUEUE_BYTES, wait=SEND, again=AGAIN):
+        self.to, self.most, self.most_bytes, self.wait, self.again = to, most, most_bytes, wait, again
+        via = {'http': f'http://{to["through"]}', 'https': f'http://{to["through"]}'} if to.get('through') else {}
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(via), _NoRedirect)   # {}: no proxy the environment names is used
+        self.items, self.size, self.cv, self.pause = collections.deque(), 0, threading.Condition(), threading.Event()
+        self.sent, self.dropped, self.refused, self.failing, self.ended, self.began = 0, 0, {}, None, False, None
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def put(self, path, kind, packed, body):
+        """Never waits. When the queue is full the oldest request is dropped."""
+        with self.cv:
+            self.items.append((path, kind, packed, body)); self.size += len(body)
+            while len(self.items) > self.most or (self.size > self.most_bytes and len(self.items) > 1):
+                old = self.items.popleft(); self.size -= len(old[3]); self.dropped += 1
+            self.cv.notify()
+
+    def _post(self, item):
+        """('sent' | 'refused' | 'later', the backend's status or None). Never raises."""
+        path, kind, packed, body = item
+        headers = {'Content-Type': kind}
+        if packed and packed != 'identity': headers['Content-Encoding'] = packed
+        if self.to.get('key'): headers[self.to['header']] = self.to['key']
+        try:
+            request = urllib.request.Request(self.to['address'] + path, data=body, headers=headers, method='POST')
+            with self.opener.open(request, timeout=self.wait) as r: r.read(1024); return 'sent', r.status
+        except urllib.error.HTTPError as e:
+            status = e.code; e.close()
+            return ('later' if status in (408, 429) or status >= 500 else 'refused'), status
+        except Exception: return 'later', None
+
+    def _work(self):
+        tries = 0
+        while True:
+            with self.cv:
+                while not self.items and not self.ended: self.cv.wait()
+                if self.ended: return
+                item = self.items[0]
+                if tries == 0: self.began = time.monotonic()        # when the oldest request was first tried
+            how, status = self._post(item)
+            with self.cv:
+                if how == 'later': self.failing = f'status {status}' if status else 'no answer'
+                else:
+                    self.failing = None
+                    if self.items and self.items[0] is item: self.items.popleft(); self.size -= len(item[3])
+                    elif how == 'sent': self.dropped -= 1          # it was dropped as the oldest while it was being sent, and it arrived
+                    if how == 'sent': self.sent += 1
+                    else: self.refused[status] = self.refused.get(status, 0) + 1
+            if how == 'later':
+                self.pause.wait(self.again[min(tries, len(self.again) - 1)]); tries += 1
+                if self.ended: return
+            else: tries = 0
+
+    def said(self):
+        """What was not sent on since the last call -> {dropped, refused, failing, waiting}."""
+        with self.cv:
+            # One send is tried at each address the backend's name has, so it can be minutes before it
+            # comes back. A request that has waited twice as long as one send may take is said to wait.
+            slow = self.items and self.began is not None and time.monotonic() - self.began > 2 * self.wait
+            got = {'dropped': max(0, self.dropped), 'refused': self.refused, 'failing': self.failing or ('no answer yet' if slow else None), 'waiting': len(self.items)}
+            self.dropped, self.refused = 0, {}
+        return got
+
+    def close(self):
+        with self.cv: self.ended = True; self.cv.notify()
+        self.pause.set()
+
 class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -236,9 +389,11 @@ def _handler(proxy):
                 return self.refuse(415, 'OTLP as JSON or as protobuf, as it is or as gzip')
             body = self.rfile.read(int(length))
             if len(body) != int(length): self.close_connection = True; return
+            sent = body                                         # what is sent on is what came, as it came
             if kind != 'application/json' or signal != 'traces':
                 proxy.count(signal, 'protobuf' if kind != 'application/json' else 'json')
-                return self.answer(200, kind, b'{}' if kind == 'application/json' else b'')
+                self.answer(200, kind, b'{}' if kind == 'application/json' else b'')
+                return proxy.send(self.path.split('?', 1)[0], kind, packed, sent)
             try:
                 if packed == 'gzip': body = _unpack(body, proxy.most)
                 doc = json.loads(body)
@@ -249,6 +404,7 @@ def _handler(proxy):
             except Exception: found = []
             self.answer(200)                                    # the sender is answered before anything is written
             proxy.keep(found)
+            proxy.send(self.path.split('?', 1)[0], kind, packed, sent)
 
         def do_GET(self): self.refuse(405, 'this takes POST')
         do_PUT = do_DELETE = do_HEAD = do_PATCH = do_GET
@@ -256,8 +412,8 @@ def _handler(proxy):
 
 class Proxy:
     """The listener. `write` takes one entry's fields and says whether it was kept."""
-    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT):
-        self.write, self.most, self.connections, self.wait = write, most, connections, wait
+    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None):
+        self.write, self.most, self.connections, self.wait, self.sender = write, most, connections, wait, sender
         self.lock, self.held = threading.Lock(), 0
         self.kept, self.lost, self.unread = 0, 0, {}            # kept since it started; the other two since the last line
         self.server = _Server(address, _handler(self), bind_and_activate=False)
@@ -292,23 +448,47 @@ class Proxy:
         self.write(e)
         return e
 
+    def send(self, path, kind, packed, body):
+        if self.sender: self.sender.put(path, kind, packed, body)
+
+    def tell_sent(self):
+        """One entry for what was not sent on since the last one. None when there is nothing to say."""
+        if not self.sender: return None
+        s = self.sender.said(); name = self.sender.to['name']
+        parts = ([f'{s["dropped"]} requests were dropped, the oldest first: the queue was full'] if s['dropped'] else []) \
+              + [f'{n} requests were refused with status {status}' for status, n in sorted(s['refused'].items())] \
+              + ([f'it does not take requests now ({s["failing"]}), and {s["waiting"]} wait'] if s['failing'] else [])
+        if not parts: return None
+        e = {'MESSAGE': f'not sent on to {name}: ' + '; '.join(parts), 'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-sent',
+             'NOBBY_BACKEND': name, 'NOBBY_NOT_SENT_DROPPED': str(s['dropped']) if s['dropped'] else '', 'NOBBY_NOT_SENT_REFUSED': str(sum(s['refused'].values())) if s['refused'] else '',
+             'NOBBY_NOT_SENT_WAITING': str(s['waiting']) if s['failing'] else ''}
+        self.write(e)
+        return e
+
     def serve(self): self.server.serve_forever(poll_interval=0.5)
     def close(self): self.server.shutdown(); self.server.server_close()
 
 def run(address=(HOST, PORT), journal=None):
     """The service. Status TAKEN when the port is in use, and the unit does not start it again."""
     journal = journal or Journal()
-    try: proxy = Proxy(journal.write, address)
+    to = problem = None
+    try: to = export()
+    except config.ConfigError as e: problem = str(e)
+    try: proxy = Proxy(journal.write, address, sender=Sender(to) if to else None)
     except OSError as e:
         if e.errno == errno.EADDRINUSE:
             print(f'telemetry-proxy: {address[0]}:{address[1]} is in use by another program. That program goes on receiving what agents send, and this does not start.', file=sys.stderr)
             return TAKEN
         print(f'telemetry-proxy: cannot listen on {address[0]}:{address[1]} ({e.strerror})', file=sys.stderr); return 1
-    line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is kept in the journal, and nothing is sent on'
-    if not journal.write({'MESSAGE': line, 'PRIORITY': '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'started'}):
+    on = (f'every request is sent on to {to["name"]}, at {to["host"]}' + (f', through the egress proxy at {to["through"]}' if to['through'] else '')) if to else 'nothing is sent on'
+    line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is kept in the journal, and {on}'
+    if not journal.write({'MESSAGE': line, 'PRIORITY': '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'started', 'NOBBY_BACKEND': to['name'] if to else ''}):
         print(f'telemetry-proxy: the journal does not take entries at {journal.path}; spans are answered and not kept', file=sys.stderr)
+    if problem:
+        journal.write({'MESSAGE': f'nothing is sent on, because the settings for it do not read: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
+        print(f'telemetry-proxy: {problem}', file=sys.stderr)
     threading.Thread(target=proxy.serve, daemon=True).start()
     while True:
-        time.sleep(TELL); proxy.tell()
+        time.sleep(TELL); proxy.tell(); proxy.tell_sent()
 
 if __name__ == '__main__': sys.exit(run())

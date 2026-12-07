@@ -2,11 +2,13 @@
 # Copyright 2026 Rick Clark
 """The telemetry proxy (nobby_harness/telemetry_proxy.py). The journal is a stand-in: a socket in
 a temporary folder that takes entries as the journal's own socket does. The senders are this
-file and the harness's own library. Nothing leaves the machine. So these prove what the proxy
-reads, answers and writes, not that the real journal keeps it."""
+file and the harness's own library. A backend is a stand-in server here. Nothing leaves the machine.
+So these prove what the proxy reads, answers, writes and sends on, not that the real journal
+keeps it or that a real backend takes it."""
 import gzip, http.client, json, os, shutil, socket, struct, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-telemetry-proxy-test-')
+os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
 from nobby_harness import telemetry_proxy as tp
 
@@ -183,6 +185,177 @@ class Limits(Base):
     def test_a_connection_that_sends_nothing_is_dropped_after_the_wait(self):
         s = socket.create_connection(self.proxy.address, timeout=6); began = time.monotonic()
         self.assertEqual(s.recv(100), b''); self.assertLess(time.monotonic() - began, 5); s.close()
+
+class Backend:
+    """A stand-in backend on this machine: keeps what it is sent, and answers with `status`."""
+    def __init__(self, status=200, port=0, to=None):
+        self.got, self.status, self.to = [], status, to
+        me = self
+        class H(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+            def log_message(self, *a): pass
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                me.got.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+                self.send_response(me.status)
+                if me.to: self.send_header('Location', me.to)
+                self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b'{}')
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', port), H); self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+    def close(self): self.server.shutdown(); self.server.server_close()
+
+def until(what, seconds=15):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if what(): return True
+        time.sleep(0.05)
+    return False
+
+def a_free_port():
+    s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close(); return port
+
+class SendingOn(Base):
+    KEY = 'SECRET-key-0123'
+    def to(self, port, **more): return {'name': 'stand-in', 'address': f'http://127.0.0.1:{port}', 'header': 'x-stand-in-key', 'key': self.KEY, 'through': None, 'host': '127.0.0.1', **more}
+    def sender(self, port, **how):
+        s = tp.Sender(self.to(port), again=(0.1,), wait=3, **how); self.addCleanup(s.close); self.proxy.sender = s; return s
+    def backend(self, **how):
+        b = Backend(**how); self.addCleanup(b.close); return b
+
+    def test_every_request_it_takes_is_sent_on_as_it_came_with_the_key_added_and_spans_are_still_kept(self):
+        b = self.backend(); self.sender(b.port)
+        traces = json.dumps(body(span('one'))).encode(); packed = gzip.compress(json.dumps(body(span('two'))).encode())
+        self.post(traces); self.post(b'\x0a\x00', kind='application/x-protobuf'); self.post(b'{"resourceLogs":[]}', path='/v1/logs'); self.post(packed, **{'Content-Encoding': 'gzip'})
+        self.assertTrue(until(lambda: len(b.got) == 4))
+        self.assertEqual([(p, h['content-type'], h.get('content-encoding'), sent) for p, h, sent in b.got],
+                         [('/v1/traces', 'application/json', None, traces), ('/v1/traces', 'application/x-protobuf', None, b'\x0a\x00'),
+                          ('/v1/logs', 'application/json', None, b'{"resourceLogs":[]}'), ('/v1/traces', 'application/json', 'gzip', packed)])
+        self.assertEqual({h['x-stand-in-key'] for _, h, _ in b.got}, {self.KEY})
+        self.assertEqual([self.entry()['NOBBY_SPAN_NAME'] for _ in range(2)], ['one', 'two'])
+        self.assertIsNone(self.proxy.tell_sent())
+
+    def test_a_backend_that_does_not_answer_gets_each_request_once_it_does_in_the_order_they_came(self):
+        port = a_free_port(); s = self.sender(port)
+        for n in ('a', 'b', 'c'): self.post(body(span(n)))
+        self.assertTrue(until(lambda: s.failing == 'no answer'))
+        e = self.proxy.tell_sent()
+        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not sent on to stand-in: it does not take requests now (no answer), and 3 wait', 'not-sent', '3'))
+        b = self.backend(port=port)
+        self.assertTrue(until(lambda: len(b.got) == 3))
+        self.assertEqual([json.loads(sent)['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['name'] for _, _, sent in b.got], ['a', 'b', 'c'])
+        self.assertTrue(until(lambda: self.proxy.tell_sent() is None))
+
+    def test_when_the_queue_is_full_the_oldest_request_is_dropped_and_a_line_says_how_many(self):
+        port = a_free_port(); s = self.sender(port, most=2)
+        for n in ('a', 'b', 'c', 'd'): s.put('/v1/traces', 'application/json', '', n.encode())
+        self.assertTrue(until(lambda: s.failing))
+        e = self.proxy.tell_sent()
+        self.assertIn('2 requests were dropped, the oldest first: the queue was full', e['MESSAGE']); self.assertEqual(e['NOBBY_NOT_SENT_DROPPED'], '2')
+        b = self.backend(port=port)
+        self.assertTrue(until(lambda: len(b.got) == 2)); self.assertEqual([sent for _, _, sent in b.got], [b'c', b'd'])
+        s2 = self.sender(a_free_port(), most_bytes=10)
+        for n in (b'x' * 8, b'y' * 8, b'z' * 30): s2.put('/v1/traces', 'application/json', '', n)
+        self.assertEqual((len(s2.items), s2.items[0][3][:1]), (1, b'z'))                     # one request larger than the queue still waits its turn
+
+    def test_a_request_the_backend_refuses_is_not_tried_again_and_no_line_holds_the_key(self):
+        b = self.backend(status=401); s = self.sender(b.port)
+        self.post(body(span('a'))); self.post(body(span('b')))
+        self.assertTrue(until(lambda: sum(s.refused.values()) == 2)); time.sleep(0.4)
+        self.assertEqual(len(b.got), 2)
+        e = self.proxy.tell_sent()
+        self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_SENT_REFUSED']), ('not sent on to stand-in: 2 requests were refused with status 401', '2'))
+        self.assertNotIn(self.KEY, json.dumps(e) + json.dumps([self.entry(), self.entry()]))
+
+    def test_a_backend_that_is_busy_is_asked_again_until_it_takes_the_request(self):
+        b = self.backend(status=503); s = self.sender(b.port)
+        self.post(body(span('a')))
+        self.assertTrue(until(lambda: len(b.got) >= 3)); self.assertEqual(s.failing, 'status 503')
+        b.status = 200
+        self.assertTrue(until(lambda: s.sent == 1)); n = len(b.got); time.sleep(0.4); self.assertEqual(len(b.got), n)
+
+    def test_a_send_that_has_not_come_back_is_said_to_wait(self):
+        held = threading.Event(); self.addCleanup(held.set)
+        class Slow(tp.Sender):
+            def _post(self, item): held.wait(10); return 'sent', 200
+        s = Slow(self.to(a_free_port()), wait=0.1); self.addCleanup(s.close); self.proxy.sender = s
+        s.put('/v1/traces', 'application/json', '', b'{}')
+        self.assertIsNone(self.proxy.tell_sent()); time.sleep(0.4)
+        self.assertEqual(self.proxy.tell_sent()['MESSAGE'], 'not sent on to stand-in: it does not take requests now (no answer yet), and 1 wait')
+        held.set(); self.assertTrue(until(lambda: s.sent == 1)); self.assertIsNone(self.proxy.tell_sent())
+
+    def test_a_backend_that_points_elsewhere_is_not_followed_so_the_key_goes_to_its_address_only(self):
+        other = self.backend(); b = self.backend(status=307, to=f'http://127.0.0.1:{other.port}/v1/traces'); s = self.sender(b.port)
+        self.post(body(span('a')))
+        self.assertTrue(until(lambda: s.refused == {307: 1})); time.sleep(0.3)
+        self.assertEqual((len(b.got), other.got), (1, []))
+
+    def test_with_through_set_the_request_goes_to_that_address_and_names_the_backend(self):
+        way = self.backend()                                                               # stands in for the egress proxy: it is asked for the backend by name
+        s = tp.Sender({**self.to(0), 'address': 'http://backend.example:8080', 'through': f'127.0.0.1:{way.port}'}, again=(0.1,), wait=3); self.addCleanup(s.close)
+        s.put('/v1/traces', 'application/json', '', b'{}')
+        self.assertTrue(until(lambda: len(way.got) == 1))
+        self.assertEqual((way.got[0][0], way.got[0][1]['x-stand-in-key'], way.got[0][2]), ('http://backend.example:8080/v1/traces', self.KEY, b'{}'))
+
+    def test_a_proxy_the_environment_names_is_not_used(self):
+        b = self.backend(); old = {k: os.environ.get(k) for k in ('http_proxy', 'HTTP_PROXY')}
+        os.environ['http_proxy'] = os.environ['HTTP_PROXY'] = f'http://127.0.0.1:{a_free_port()}'
+        try:
+            s = self.sender(b.port); s.put('/v1/traces', 'application/json', '', b'{}')
+            self.assertTrue(until(lambda: len(b.got) == 1))
+        finally:
+            for k, v in old.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
+
+class Settings(unittest.TestCase):
+    def setUp(self):
+        self.etc = os.environ['NOBBY_AGENTS_ETC']; shutil.rmtree(self.etc, ignore_errors=True); os.makedirs(os.path.join(self.etc, 'telemetry-backends'))
+        self.shipped = os.path.join(TOP, 'shipped'); shutil.rmtree(self.shipped, ignore_errors=True); os.makedirs(self.shipped)
+        os.environ['NOBBY_HARNESS_TELEMETRY_BACKENDS'] = self.shipped
+        self.held = os.path.join(TOP, 'held'); shutil.rmtree(self.held, ignore_errors=True); os.makedirs(self.held)
+    def write(self, path, text):
+        with open(path, 'w') as f: f.write(text)
+    def settings(self, text): self.write(os.path.join(self.etc, 'telemetry.conf'), text)
+    def owners(self, name, text): self.write(os.path.join(self.etc, 'telemetry-backends', f'{name}.conf'), text)
+    def packaged(self, name, text): self.write(os.path.join(self.shipped, f'{name}.conf'), text)
+    def key(self, text): self.write(os.path.join(self.held, tp.CREDENTIAL), text)
+
+    def test_with_no_settings_or_no_backend_named_nothing_is_sent_on(self):
+        self.assertIsNone(tp.export()); self.settings('[export]\n'); self.assertIsNone(tp.export())
+
+    def test_a_backend_the_package_ships_is_found_by_name_and_its_key_is_the_units_private_item(self):
+        self.packaged('example', '[backend]\naddress = https://api.example.com/\nheader = x-example-key\n'); self.key('  abc123\n')
+        self.settings('[export]\nbackend = example\nthrough = 127.0.1.2:9401\n')
+        to = tp.export(self.held)
+        self.assertEqual({k: to[k] for k in ('name', 'address', 'header', 'host', 'port', 'through', 'key')},
+                         {'name': 'example', 'address': 'https://api.example.com', 'header': 'x-example-key', 'host': 'api.example.com', 'port': 443, 'through': '127.0.1.2:9401', 'key': 'abc123'})
+
+    def test_the_owners_file_wins_over_the_packages_and_a_backend_with_no_header_has_no_key(self):
+        self.packaged('example', '[backend]\naddress = https://api.example.com\nheader = x-example-key\n')
+        self.owners('example', '[backend]\naddress = http://127.0.0.1:4320\n')
+        self.settings('[export]\nbackend = example\n')
+        to = tp.export(self.held)
+        self.assertEqual((to['address'], to['header'], to['key'], to['through'], to['port']), ('http://127.0.0.1:4320', None, None, None, 4320))
+
+    def test_a_backend_that_takes_a_key_and_a_service_that_holds_none_does_not_read_and_says_how_to_set_it(self):
+        self.packaged('example', '[backend]\naddress = https://api.example.com\nheader = x-example-key\n'); self.settings('[export]\nbackend = example\n')
+        for held in (None, '', '\n', 'two\nlines', 'kéy'):
+            if held is not None: self.key(held)
+            with self.assertRaises(tp.config.ConfigError, msg=repr(held)) as c: tp.export(self.held)
+            self.assertIn('sudo nobby telemetry export example', str(c.exception))
+
+    def test_what_does_not_read_as_a_backend_or_as_settings_is_refused(self):
+        self.settings('[export]\nbackend = nowhere\n')
+        with self.assertRaises(tp.config.ConfigError) as c: tp.export(self.held)
+        self.assertIn('there is no backend named "nowhere"', str(c.exception))
+        for bad in ('[backend]\naddress = api.example.com\n', '[backend]\naddress = ftp://example.com\n', '[backend]\naddress = https://user:pw@example.com\n', '[backend]\naddress = https://example.com/?a=1\n',
+                    '[backend]\naddress = https://example.com\nheader = two words\n', '[backend]\nheader = x\n', '[other]\naddress = https://example.com\n', '[backend]\naddress = https://example.com\nkey = abc\n'):
+            self.owners('odd', bad); self.settings('[export]\nbackend = odd\n')
+            with self.assertRaises(tp.config.ConfigError, msg=bad): tp.export(self.held)
+        self.owners('fine', '[backend]\naddress = https://example.com\n')
+        for bad in ('[export]\nbackend = Fine\n', '[export]\nbackend = ../fine\n', '[export]\nbackend = fine\nthrough = example.com:9401\n', '[export]\nbackend = fine\nthrough = 10.0.0.1:9401\n', '[other]\nbackend = fine\n', '[export]\nbackend = fine\nkey = abc\n'):
+            self.settings(bad)
+            with self.assertRaises(tp.config.ConfigError, msg=bad): tp.export(self.held)
 
 class Service(unittest.TestCase):
     def test_when_the_port_is_taken_it_does_not_start_and_says_so_with_its_own_status(self):

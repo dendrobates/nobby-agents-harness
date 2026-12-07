@@ -105,7 +105,7 @@ NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 # one of them would have the private items, the model services, every agent's list of hosts or the
 # usage logs as its own settings or state, and removing it with --purge would take them away.
 # A folder the harness comes to use there is added here: a test reads the code for them.
-RESERVED = {'private', 'models', 'hosts', 'harness'}
+RESERVED = {'private', 'models', 'hosts', 'harness', 'telemetry-backends', 'nobby-telemetry'}
 UNITS = '/etc/systemd/system'                   # where an owner's own units go
 CODE = '/usr/local/share/nobby-agents'          # where an owner's own agents go
 STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-harness/starters'

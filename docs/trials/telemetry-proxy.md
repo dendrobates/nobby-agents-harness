@@ -66,13 +66,41 @@ user. Then `systemctl start nobby-telemetry-proxy.service`:
 `sudo nobby remove AGENT --purge --yes` worked as before. `sudo nobby telemetry on` and `off`
 for Hermes Agent left its unit and its settings as they were. No unit had failed.
 
+### Sending on to a backend, through the egress proxy
+
+2026-12-07, the same machine, a later test build of 0.8.3 holding the first part of step 2:
+the proxy sends on, and there is no command for its settings yet. The settings were written
+by hand, as root: a backend file for Honeycomb, a list for the name `nobby-telemetry` at the
+egress proxy holding `api.honeycomb.io` alone, `[export]` naming both, and a drop-in giving
+the unit the ingest key as a private item. The backend is Honeycomb, the real service.
+
+| Check | Result |
+|---|---|
+| The proxy's first line | It names the backend, its host, and the egress proxy's address |
+| The unit's address limit, as systemd reports it | The same as with nothing set |
+| A Python agent, run once | 4 spans kept on the machine, and the same 4 in the backend, in one trace |
+| The egress proxy's journal | 4 connections for `nobby-telemetry` to `api.honeycomb.io:443`, each allowed |
+| With `through` taken out of the settings | Nothing arrived at the backend. After a minute: `not sent on to honeycomb: it does not take requests now (no answer yet), and 4 wait`. The 4 spans were kept on the machine |
+| With a key the backend does not know | `not sent on to honeycomb: 4 requests were refused with status 401`, and none was tried again |
+| The key, real or not, in any line of either proxy | In none |
+| Settings naming a backend that has no file | The proxy ran, kept spans, sent nothing on, and said which file is missing |
+
+The line for requests that wait was added after the first run. There, with `through` taken
+out, the journal had no line after a minute: one send is tried at each address the backend's
+name has, eight of them, ten seconds each. A send that has not come back is now said.
+
+Afterwards every file written by hand was removed and the proxy said again that nothing is
+sent on.
+
 ## Not shown
 
 - An install on a machine that never had the harness, and one where the port was already in
   use at install.
 - An upgrade from a released 0.8.2, `apt remove` and `apt purge`.
-- That the unit's address limits hold. They are set; nothing tried to send out from it.
+- `nobby telemetry export`. The settings above were written by hand.
+- The queue when it is full, a backend that is busy, and a redirect, outside the offline tests.
+- A backend on this machine, with no key.
 - A span large enough to be cut, and a journal that refuses an entry, outside the offline tests.
 - The journal's own limits under many spans.
-- `nobby telemetry export`, `list` and `show`, and the line in `nobby check`. They are not built.
+- `nobby telemetry list` and `show`, and the line in `nobby check`. They are not built.
 - Ubuntu 24.04, arm64, and any other machine.

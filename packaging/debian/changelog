@@ -12,6 +12,19 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     metrics are answered and counted, and not kept. This is the first
     service the package enables and starts by itself. Turn it off with
     systemctl disable --now nobby-telemetry-proxy.service. (#23, step 1)
+  * The telemetry proxy sends each request on to a backend, when its
+    settings name one: the same path and body, byte for byte, with the
+    backend's key added. The key is a private item of its unit. A backend on
+    another machine is reached through the egress proxy, with a list that
+    holds the backend's host alone, so the unit still reaches no address but
+    this machine's. Requests wait in a queue with a limit; the oldest is
+    dropped when it is full, a busy backend is asked again, a refused request
+    is not, a redirect is not followed, and a line says what was not sent.
+    Wrong settings do not stop spans being kept. There is no command for the
+    settings yet: nobby telemetry export is the next part. (#23, step 2)
+  * No agent can be named telemetry-backends or nobby-telemetry: the first
+    is a folder of the harness's own settings, the second the name the
+    telemetry proxy has at the egress proxy.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 
