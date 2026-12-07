@@ -6,7 +6,7 @@
     text = model.ask('Summarise this.', input=mail)
     text = model.ask('Sort this.', input=mail, service='local', model='another-model')
 
-A model service is a file the administrator wrote, <configuration root>/models/<name>.conf:
+A model service is a file the owner wrote, <configuration root>/models/<name>.conf:
 
     [service]
     form = openai-chat
@@ -21,10 +21,10 @@ form   the shape of request the service takes; one file per form in nobby_harnes
 url    the service's address, as the form's official clients take it.
 key    the name of the private item that holds the key, never the key. Left out when the
        service has none.
-model  the model asked when a call names none. The administrator's choice.
+model  the model asked when a call names none. The owner's choice.
 summary  a line about the service, for a person. `nobby model add` shows it for a template.
 [request]  settings sent with every request to this service, as written: whatever its model
-       needs or the administrator wants. A whole number, a decimal number, true and false are
+       needs or the owner wants. A whole number, a decimal number, true and false are
        sent as such, anything else as text.
 [headers]  headers sent with every request, as written, in place of the form's own of the same
        name. {key} in a value stands for the key. For a service that wants another version of
@@ -190,7 +190,7 @@ def environment(names, environ=None):
     read, its ENV: the address and the key. A service without a key gives the word "none" for
     the key, because a client refuses to start without one. A variable the unit already set is
     left as the unit set it.
-    Then what each file has under [env], which is the administrator's own word and wins.
+    Then what each file has under [env], which is the owner's own word and wins.
     NOBBY_MODEL is the first service named, unless the unit set it."""
     environ = os.environ if environ is None else environ
     out, files, forms_seen = {}, [], set()

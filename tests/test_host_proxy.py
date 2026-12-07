@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The way out (nobby_harness/host_proxy.py). The hosts an agent asks for are stand-ins on this
+"""The egress proxy (nobby_harness/host_proxy.py). The hosts an agent asks for are stand-ins on this
 machine: names are looked up by a stand-in that gives them outside addresses, and connections go
 to a stand-in server here. Nothing leaves the machine. So these prove what the proxy lets through
 and refuses, not that a real host is reached."""

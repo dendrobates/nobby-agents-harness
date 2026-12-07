@@ -43,6 +43,7 @@ harness, and it has to read as one thing.
 | Whether a command that turns a feature on changes the agent's unit | Yes. `nobby approvals on AGENT` and `nobby telemetry on AGENT` write their grants into the unit's `ExecStart`, and `off` removes them. A unit the code does not recognise is left alone and the lines are printed | A command named `on` that leaves the feature off until a file is edited by hand is a surprise. The unit's `ExecStart` is the one place an agent's policy is kept |
 | Whether `nobby-telemetry` keeps working | Yes, as a second name for `nobby-agent step` and `note`, and it is removed in 0.9. `nobby help` does not list it | It is called from inside agents' own code: the shell starter wrote it into every agent made with `--shell`. The other seven are typed by an owner, and removing them breaks nothing that runs |
 | Where the version comes from | `nobby_harness.__version__`, which a test holds equal to the changelog's | The source says its own version, with nothing read from the packaging system at run time |
+| Where an agent's kind is kept | In its unit, as the line `Environment=NOBBY_AGENT_KIND=KIND`, which `nobby adopt --kind` writes. For an agent adopted before, `--kind` on `nobby network limit` or `nobby keys grant` says it once and writes the line | The unit is the one place an agent's facts are kept, and an owner who reads it sees the kind. No new file. Every command reads it through one function, so moving it later is small |
 | `nobby list` and `--json` | `nobby list` is in 0.8.2. `--json` is later | A command line built around `AGENT` needs a way to list the agents. The shape of each output for a script is a design of its own, and nothing needs it yet |
 
 ## The shape
@@ -80,7 +81,7 @@ Options of `adopt` that change:
 
 | Command | What it does | Was |
 |---|---|---|
-| `nobby network limit AGENT [HOST...] [--dns]` | The agent reaches this machine and the hosts on its list | `nobby-hosts limit AGENT [NAME...] [--resolver] [--as KIND]` |
+| `nobby network limit AGENT [HOST...] [--dns]` | The agent reaches this machine and the hosts on its list. `--kind KIND` once, for an agent adopted before its kind was kept | `nobby-hosts limit AGENT [NAME...] [--resolver] [--as KIND]` |
 | `nobby network open AGENT` | Removes the limit | `nobby-hosts open` |
 | `nobby network allow AGENT HOST...` | Adds hosts to its list | `nobby-hosts allow` |
 | `nobby network deny AGENT HOST...` | Removes hosts from its list | `nobby-hosts deny` |
@@ -93,7 +94,7 @@ Options of `adopt` that change:
 | Command | What it does | Was |
 |---|---|---|
 | `nobby keys add SERVICE... [--cap N] [--port PORT]` | The key proxy holds the keys of these model services | `nobby-keys setup` |
-| `nobby keys grant AGENT SERVICE [--show]` | Gives the agent a token in place of the key. For a kind the harness knows, it puts the token into the agent. Otherwise, and with `--show`, it prints the token once | `nobby-keys give`, `nobby-keys token` |
+| `nobby keys grant AGENT SERVICE [--show]` | Gives the agent a token in place of the key. For a kind the harness knows, it puts the token into the agent. Otherwise, and with `--show`, it prints the token once. `--kind KIND` once, for an agent adopted before its kind was kept | `nobby-keys give`, `nobby-keys token` |
 | `nobby keys revoke AGENT` | Revokes the agent's tokens | `nobby-keys revoke` |
 | `nobby keys list` | Each agent with a token, and its requests today | `nobby-keys list` |
 
@@ -174,7 +175,7 @@ running.
 
 1. `nobby` itself: `help`, `--version`, and every existing command moved under it with what it
    does unchanged. The old commands go. Every test passes. Built.
-2. The renamed options, and the kind kept with the agent.
+2. The renamed options, and the kind kept with the agent. Built.
 3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`.
 4. The guides, the man pages, the README.
 

@@ -46,7 +46,20 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     and note (were nobby-telemetry), notify, and ask. nobby-telemetry still
     runs step and note, so that an agent written before keeps running; it
     is removed in 0.9. The starters call nobby-agent.
-  * Not yet: the man pages and the guides still name the old commands.
+  * Options of nobby adopt: --kind KIND (was --as), --long-running (was
+    --stays-up), --network limited and --network open (were --limited and
+    --open), --cgroup NAME (was --groups). The kind of an agent is kept in
+    its unit, as Environment=NOBBY_AGENT_KIND, and no later command asks
+    for it: nobby network limit and nobby keys grant read it there. For an
+    agent adopted before, --kind on either says it once and writes the
+    line. --kind may be given without --keys and with any network; --keys
+    needs it. nobby network limit takes --dns (was --resolver). nobby keys
+    grant puts the token into an agent whose kind is known, and --show
+    shows it once, as it does for any other agent.
+  * What the commands print says "egress proxy" where it said "the way
+    out", and "owner" where it said "administrator".
+  * Not yet: the man pages and the guides still name the old commands and
+    options.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

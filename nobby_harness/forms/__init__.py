@@ -20,5 +20,5 @@ form is a new file in this folder and no other change. Each file has:
                                                 `nobby model add` to offer; [] when it names none
 
 A form knows no model: no name, no limit and no price. `request` is the settings the
-administrator wrote under [request] in the service's file; they go into the body as they are.
+owner wrote under [request] in the service's file; they go into the body as they are.
 """

@@ -176,7 +176,7 @@ signal.signal(signal.SIGTERM, stop)
 open(os.path.join(state, 'starts'), 'a').write(f'{os.getuid()}\n')
 while True: time.sleep(0.2)
 PY
-sudo nobby adopt "$d" --in-place --stays-up --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --stays-up"; }
+sudo nobby adopt "$d" --in-place --long-running --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --stays-up"; }
 grep -q 'It is still running' "$log" || { tail -20 "$log"; gone; fail "adopt did not say the agent that stays up was running"; }
 [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "the agent that stays up is not running under systemd"; }
 [ "$(head -1 "$work/state/starts")" = "$(id -u)" ] || { gone; fail "the agent that stays up did not run as $me"; }

@@ -11,7 +11,7 @@
 
 The url is the one the form's official clients take as their base: it has no /v1, and the form
 adds /v1/messages. The form takes no request without max_tokens, and the right number depends on
-the model, so the administrator writes it under [request]; nothing here supplies one.
+the model, so the owner writes it under [request]; nothing here supplies one.
 
 Every request carries a version of the form, and the key as a bearer token. Both are what the
 form's own documentation and its official clients gave on 2026-11-24. The version decides what

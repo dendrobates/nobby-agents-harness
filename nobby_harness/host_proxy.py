@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The way out: the one route to other machines for an agent whose network is limited.
+"""The egress proxy: the one route to other machines for an agent whose network is limited.
 
 An agent whose unit may reach this machine's own addresses and nothing else (nobby network limit)
 is told of this proxy by the usual variables, and reaches a host only through it. The proxy lets a
@@ -260,7 +260,7 @@ def _handler(out, agent):
             out.log(f'agent={agent} host={where} {verdict} in={sent} out={back}' + (f' ended={why}' if why else ''))
 
         def refuse(self, why, where, status=403, text=None):
-            body = (text or f'nobby: the agent "{agent}" may not reach this host ({why}). Its list: nobby network list {agent}\n').encode()
+            body = (text or f'nobby: the agent "{agent}" may not reach this host ({why}). Its list: nobby network show {agent}\n').encode()
             self.send_response(status); self.send_header('Content-Type', 'text/plain'); self.send_header('Content-Length', str(len(body)))
             self.send_header('Connection', 'close'); self.end_headers(); self.wfile.write(body); self.close_connection = True
             out.log(f'agent={agent} host={where} refused={why}')
@@ -290,7 +290,7 @@ def _handler(out, agent):
             lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
             if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
                 return self.refuse('framing', f'{url.hostname.lower()}:{url.port or 80}', 400,
-                                   'nobby: the way out takes a plain request whose length is given once, with Content-Length\n')
+                                   'nobby: the egress proxy takes a plain request whose length is given once, with Content-Length\n')
             host, port = url.hostname, url.port or 80
             got = self.reach(host, port)
             if not got: return
@@ -361,7 +361,7 @@ def _settings():
     return {'port': number('port', PORT, 1024, 65535), 'connections': number('connections', CONNECTIONS, 1, 4096), 'total': number('total', TOTAL, 1, 65536)}
 
 def settings():
-    """The port of the way out, from its settings; PORT when there is no file."""
+    """The port of the egress proxy, from its settings; PORT when there is no file."""
     return _settings()['port']
 
 def run():
@@ -369,7 +369,7 @@ def run():
     try: s = _settings(); out = Out(s['port'], connections=s['connections'], total=s['total'])
     except config.ConfigError as e:
         print(f'host-proxy: {e}', file=sys.stderr); return 2
-    out.log(f'the way out, on port {out.port} at each agent\'s own address, {out.connections} connections at once for each agent, {out.total} for all'
+    out.log(f'the egress proxy, on port {out.port} at each agent\'s own address, {out.connections} connections at once for each agent, {out.total} for all'
             + (f' ({s["total"]} were asked for; the open files it may have allow no more)' if out.total < s['total'] else ''))
     while True:
         out.scan(); time.sleep(2)

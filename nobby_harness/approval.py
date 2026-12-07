@@ -39,7 +39,7 @@ undone by a rule that says yes in general. A `deny` in the rules stands over eve
 Files, under paths.approvals(<agent>), a root of its own outside the agents' state:
   requests/<id>.json    written by the agent. What it asked, and how policy settled it if it did.
   decisions/<id>.json   written by a person, with nobby approvals. No agent can write here.
-Both folders are made for an agent by the administrator, never by the agent: the agent is granted
+Both folders are made for an agent by the owner, never by the agent: the agent is granted
 its own requests folder to write and its own decisions folder to read, and nothing else there.
 A decision counts only while its hash matches the request, so an approval covers exactly what was
 shown: change the summary, the detail or the effects and the question is open again.
@@ -61,7 +61,7 @@ class Refused(ValueError):
     """The request cannot be filed as written: the caller has to change it."""
 
 class NotSetUp(RuntimeError):
-    """This agent has no approvals folder it can write. An administrator has to make it."""
+    """This agent has no approvals folder it can write. An owner has to make it."""
 
 class Result:
     """How a request stands. state is pending, approved, denied, expired, withdrawn or used."""

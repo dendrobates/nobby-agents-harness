@@ -19,7 +19,7 @@ the status is 0. A command line that is wrong gets the usage of its own part on 
 error and status 2. Exit status otherwise: 0 done, 1 not done.
 """
 import subprocess, sys
-from . import __version__, agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli
+from . import __version__, agent_cli, agents, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli
 
 # The agent itself: the verb typed -> the word agent_cli knows it by.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'in', 'remove': 'remove'}
@@ -54,6 +54,15 @@ def usage_of(group):
     if group in GROUPS: return GROUPS[group][0].USAGE
     if group == 'notify': return NOTIFY
     return None
+
+
+def kind_of(agent):
+    """The kind of an agent: from its unit, or, for one limited before the kind was kept there,
+    from its list of hosts. '' when the harness knows none for it."""
+    kind = agents.kind_of(agent)
+    if kind or not agent_cli.NAME.match(agent or ''): return kind
+    try: return (hosts_cli.state(agent) or {}).get('kind') or ''
+    except Exception: return ''
 
 
 def check(out, err):
@@ -105,7 +114,11 @@ def main(argv, out=None, err=None, stdin=None):
             # list is every limited agent; show is one. The file knows both as list.
             if (verb == 'list' and words) or (verb == 'show' and len(words) != 1): return wrong(module.USAGE)
         if cmd == 'keys' and verb == 'grant':
-            known = 'give' if '--as' in words else 'token'
+            # Into the agent itself when the harness knows its kind; shown once with --show, and for any other agent.
+            if '--show' in words: words.remove('--show'); known = 'token'
+            elif '--kind' in words: known = 'give'
+            elif '--like' not in words and kind_of(words[0] if words else ''): known, words = 'give', [*words, '--kind', kind_of(words[0])]
+            else: known = 'token'
         else:
             known = verbs[verb]
         if module in (model_cli,): return module.main([known, *words], out, err, stdin)

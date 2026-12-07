@@ -3,8 +3,8 @@
 """The command line of nobby keys: the key proxy for a person (nobby_harness/key_proxy.py).
 
     nobby keys add SERVICE... [--port PORT] [--cap N]        the key proxy holds the keys of these model services
-    nobby keys grant AGENT SERVICE [--like PREFIX]           make a token for the agent, and show it this once
-    nobby keys grant AGENT SERVICE --as KIND                 make a token and put it into the agent itself
+    nobby keys grant AGENT SERVICE                           make a token and put it into the agent itself, for a kind the harness knows
+    nobby keys grant AGENT SERVICE --show [--like PREFIX]    make a token for any agent, and show it this once
     nobby keys revoke AGENT                                  revoke the agent's tokens, at once
     nobby keys list                                          each agent with a token, and its requests today
 
@@ -179,7 +179,7 @@ def ready(name, kind, command, provider, program=None):
     if name not in s['services']:
         raise Refused(f'the key proxy does not serve "{name}". It serves: {", ".join(s["services"])}. To change that: sudo nobby keys add SERVICE...')
     cli = shlex.split(program) if program else recipe.cli(command)
-    if not cli: raise Refused(f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it. Name it: sudo nobby keys grant AGENT {name} --as {kind} --with "PROGRAM"')
+    if not cli: raise Refused(f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it. Name it: sudo nobby keys grant AGENT {name} --with "PROGRAM"')
     address, provider = f'http://127.0.0.1:{s["port"]}/{name}', provider or name
     why = recipe.wrong(address, provider)
     if why: raise Refused(why)
@@ -289,7 +289,7 @@ def main(argv, out=None, err=None):
         value = rest[i + 1]; del rest[i:i + 2]; return value
     try:
         port, cap, like = option('--port'), option('--cap'), option('--like')
-        kind, program, provider = option('--as'), option('--with'), option('--provider')
+        kind, program, provider = option('--kind'), option('--with'), option('--provider')
         if cmd != 'give' and (kind, program, provider) != (None, None, None): return usage()
         if any(w.startswith('-') for w in rest): return usage()
         if cmd == 'list' and not rest and (port, cap, like) == (None, None, None): return list_(out)
@@ -300,7 +300,10 @@ def main(argv, out=None, err=None):
                 if value is not None and not (value.isdigit() and least <= int(value) <= (65535 if value is port else 10 ** 9)): return usage()
             return setup(rest, int(port or PORT), int(cap) if cap else None, out)
         if cmd == 'token' and len(rest) == 2 and (port, cap) == (None, None): return token(rest[0], rest[1], like, out)
-        if cmd == 'give' and len(rest) == 2 and kind and (port, cap, like) == (None, None, None): return give(rest[0], rest[1], kind, program, provider, out)
+        if cmd == 'give' and len(rest) == 2 and kind is None: kind = agents.kind_of(rest[0], DROPINS) or None
+        if cmd == 'give' and len(rest) == 2 and kind and (port, cap, like) == (None, None, None):
+            agents.remember(rest[0], kind, DROPINS, reload=lambda: _systemctl('daemon-reload'))   # give starts the agent again: systemd has to have read the line
+            return give(rest[0], rest[1], kind, program, provider, out)
         if cmd == 'revoke' and len(rest) == 1 and (port, cap, like) == (None, None, None): return revoke(rest[0], out)
     except IndexError: return usage()
     except (Refused, config.ConfigError, model.Error) as e:

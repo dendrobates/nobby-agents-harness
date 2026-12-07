@@ -53,9 +53,12 @@ class Owner(Base):
             self.assertEqual(self.nobby(*typed), 0, typed)
             self.assertEqual(self.handed, [(part, known)], typed)
 
-    def test_keys_grant_puts_the_token_into_an_agent_of_a_kind_it_knows_and_shows_it_for_any_other(self):
-        self.nobby('keys', 'grant', 'hermes', 'hosted', '--as', 'hermes'); self.nobby('keys', 'grant', 'mail', 'hosted')
-        self.assertEqual(self.handed, [('keys_cli', ['give', 'hermes', 'hosted', '--as', 'hermes']), ('keys_cli', ['token', 'mail', 'hosted'])])
+    def test_keys_grant_puts_the_token_into_an_agent_whose_kind_it_knows_and_shows_it_with_show_and_for_any_other(self):
+        self.addCleanup(setattr, cli, 'kind_of', cli.kind_of); cli.kind_of = lambda agent: {'hermes': 'hermes'}.get(agent, '')
+        self.nobby('keys', 'grant', 'hermes', 'hosted'); self.nobby('keys', 'grant', 'mail', 'hosted')
+        self.nobby('keys', 'grant', 'hermes', 'hosted', '--show'); self.nobby('keys', 'grant', 'old', 'hosted', '--kind', 'openclaw')
+        self.assertEqual(self.handed, [('keys_cli', ['give', 'hermes', 'hosted', '--kind', 'hermes']), ('keys_cli', ['token', 'mail', 'hosted']),
+                                       ('keys_cli', ['token', 'hermes', 'hosted']), ('keys_cli', ['give', 'old', 'hosted', '--kind', 'openclaw'])])
 
     def test_network_list_is_every_agent_and_show_is_one(self):
         self.assertEqual((self.nobby('network', 'list', 'mail'), self.nobby('network', 'show'), self.handed), (2, 2, []))
@@ -124,6 +127,43 @@ class Owner(Base):
         self.assertEqual(self.handed, [])
         self.nobby('run', 'mail')
         self.assertEqual(self.handed, [('agent_cli', ['run', 'mail'])])
+
+class Kind(unittest.TestCase):
+    """Where an agent's kind is kept: one line of its unit (nobby_harness/agents)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.unit = os.path.join(self.tmp.name, 'agent-bot.service')
+
+    def write(self, *lines):
+        with open(self.unit, 'w') as f: f.write('\n'.join(('[Service]', *lines, 'ExecStart=/bin/true', '')))
+        os.chmod(self.unit, 0o644)
+
+    def read(self):
+        with open(self.unit) as f: return f.read()
+
+    def test_the_kind_is_read_from_the_unit_and_is_nothing_when_the_unit_says_none_or_one_the_harness_does_not_know(self):
+        from nobby_harness import agents
+        self.assertEqual(agents.kind_of('bot', self.tmp.name), '')                  # no unit
+        self.write('Environment=NOBBY_AGENT=bot'); self.assertEqual(agents.kind_of('bot', self.tmp.name), '')
+        self.write('Environment=NOBBY_AGENT=bot', 'Environment=NOBBY_AGENT_KIND=hermes'); self.assertEqual(agents.kind_of('bot', self.tmp.name), 'hermes')
+        self.write('Environment=NOBBY_AGENT=bot', 'Environment=NOBBY_AGENT_KIND=../other'); self.assertEqual(agents.kind_of('bot', self.tmp.name), '')
+
+    def test_an_agent_adopted_before_the_kind_was_kept_gets_the_line_once_under_its_name_and_nothing_else_changes(self):
+        from nobby_harness import agents
+        self.write('User=someone', 'Environment=NOBBY_AGENT=bot', 'MemoryMax=2G')
+        before = self.read()
+        self.assertTrue(agents.remember('bot', 'hermes', self.tmp.name))
+        self.assertEqual(self.read(), before.replace('Environment=NOBBY_AGENT=bot\n', 'Environment=NOBBY_AGENT=bot\nEnvironment=NOBBY_AGENT_KIND=hermes\n'))
+        self.assertEqual(os.stat(self.unit).st_mode & 0o777, 0o644)
+        once = self.read(); self.assertTrue(agents.remember('bot', 'hermes', self.tmp.name)); self.assertEqual(self.read(), once)
+        self.assertTrue(agents.remember('bot', 'openclaw', self.tmp.name)); self.assertEqual(self.read().count('NOBBY_AGENT_KIND='), 1)
+        self.assertEqual(agents.kind_of('bot', self.tmp.name), 'openclaw')
+
+    def test_a_unit_that_does_not_name_its_agent_and_an_agent_with_no_unit_are_left_alone(self):
+        from nobby_harness import agents
+        self.write('User=someone'); before = self.read()
+        self.assertFalse(agents.remember('bot', 'hermes', self.tmp.name)); self.assertEqual(self.read(), before)
+        self.assertFalse(agents.remember('nobody', 'hermes', self.tmp.name)); self.assertEqual(os.listdir(self.tmp.name), ['agent-bot.service'])
 
 class AgentsOwn(Base):
     def test_each_command_reaches_its_part(self):

@@ -38,18 +38,18 @@ and each can be given as an option in place of the question:
     --rw PATH       one it writes; may be given more than once
     --model SERVICE the model service it asks; --no-model for none
     --every WHEN    how often its timer runs it, as systemd writes it: hourly, daily, Mon..Fri 08:00
-    --stays-up      it does not run and finish: it stays running, as a gateway that listens does
-    --memory SIZE   the most memory one that stays up may use, as systemd writes it: 2G
-    --groups NAME   one that stays up keeps the processes it starts in control groups of its
+    --long-running  it does not run and finish: it stays running, as a gateway that listens does
+    --memory SIZE   the most memory a long-running agent may use, as systemd writes it: 2G
+    --cgroup NAME   a long-running agent keeps the processes it starts in control groups of its
                     own, and itself starts in the group NAME
-    --keys SERVICE --as KIND   once it runs, give it a token of the key proxy in place of its
-                    key for that model service, for an agent the harness knows (nobby keys grant);
+    --kind KIND     the kind of agent it is, for one the harness knows (hermes, openclaw). It is
+                    kept in the unit, and no later command asks for it
+    --keys SERVICE  once it runs, give it a token of the key proxy in place of its key for that
+                    model service (nobby keys grant). It needs --kind;
                     --provider NAME when the agent calls the service by another name
-    --limited       its network is limited: it reaches this machine and the hosts on a list of its
-                    own, which starts empty (nobby network). This is what Enter and --yes take
-    --open          its network is left as it is: it reaches any host
-    --as KIND       without --keys and with a limited network: an agent the harness knows is told
-                    of the way out with its own settings, where a part of it needs that
+    --network limited   its network is limited: it reaches this machine and the hosts on a list
+                    of its own, which starts empty (nobby network). This is what Enter and --yes take
+    --network open  its network is left as it is: it reaches any host
     --yes           write the unit without asking; --no-run starts nothing
 An agent that stays up gets a unit that keeps it running and no timer, and is started in place
 of a first run (docs/long-running-agents.md). systemd starts it again whenever it ends, also
@@ -63,7 +63,7 @@ manage. Root may run it, and so may the user the agent runs as. The command is n
 the unit's limits. The process entered is checked to be one of the agent's unit, and is held
 while it is looked at; root enters the namespaces that were looked at, by open files of them.
 A limited agent whose model service is on another machine has that service's host on its list from
-the start. When that host is a name that leads to a private network, which the way out refuses,
+the start. When that host is a name that leads to a private network, which the egress proxy refuses,
 adopt says so and says what to change. adopt says what the limit means for the agent before it asks to write anything. When
 the limit cannot be put on, the agent is not started.
 It shows the unit it would write and asks before writing it. It changes nothing in the agent
@@ -96,8 +96,8 @@ NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 # usage logs as its own settings or state, and removing it with --purge would take them away.
 # A folder the harness comes to use there is added here: a test reads the code for them.
 RESERVED = {'private', 'models', 'hosts', 'harness'}
-UNITS = '/etc/systemd/system'                   # where an administrator's own units go
-CODE = '/usr/local/share/nobby-agents'          # where an administrator's own agents go
+UNITS = '/etc/systemd/system'                   # where an owner's own units go
+CODE = '/usr/local/share/nobby-agents'          # where an owner's own agents go
 STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-harness/starters'
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
 RUN_AGENT = os.path.join(LIBEXEC, 'run-agent')    # starts a command the way the agent's unit does
@@ -123,20 +123,22 @@ def starter(kind):
     if len(files) != 1: raise Refused(f'there is no starter "{kind}" in {STARTERS}')
     return os.path.join(d, files[0]), files[0]
 
-def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None, stays=False, memory=None, groups=None):
+def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None, stays=False, memory=None, groups=None, kind=None):
     """The unit of an agent. service: the model service it asks, as model.service() gives it, or
     None. grants: (option, path) pairs for the sandbox, in order; by default the agent's settings
     read-only and its state writable. state: whether systemd makes it a state folder under the
     harness's state root, which only the service user can reach. code_note: one line saying where
     its code is and who can read it. stays: the agent stays up (docs/long-running-agents.md), so
     its unit keeps it running and lets it shut down on a stop; memory is then the most it may use.
-    groups: the control group such an agent starts in when it keeps groups of its own, or None."""
+    groups: the control group such an agent starts in when it keeps groups of its own, or None.
+    kind: the kind of agent it is, for one the harness knows, or None (agents.kind_of reads it)."""
     state_folder, etc = paths.state(name), paths.etc(name)
     if grants is None: grants = [('--ro', etc), ('--rw', state_folder)]
     lines = ['[Unit]', f'Description=Agent: {name}', '', '[Service]', 'Type=exec' if stays else 'Type=oneshot', f'User={user}', f'Group={group}']
     if workdir: lines.append(f'WorkingDirectory={workdir}')
     lines += ['# The name its telemetry records carry.',
               f'Environment=NOBBY_AGENT={name}',
+              *([f'Environment=NOBBY_AGENT_KIND={kind}'] if kind else []),
               f'Environment=NOBBY_AGENTS_CODE={CODE}', f'Environment=NOBBY_AGENTS_STATE={paths.STATE}', f'Environment=NOBBY_AGENTS_ETC={paths.ETC}']
     if state:
         lines += ['# The unit gets its own runtime folder, which the sandbox hides from the agent, and the one',
@@ -330,7 +332,7 @@ def _paths(text, what):
 
 def _leads_inside(host):
     """An address this host's name leads to that is this machine's or a private network's, which the
-    way out refuses (host_proxy); None when it leads to none, or the name cannot be looked up."""
+    egress proxy refuses (host_proxy); None when it leads to none, or the name cannot be looked up."""
     from . import host_proxy
     try: found = [i[4][0] for i in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
     except OSError: return None
@@ -420,11 +422,11 @@ def adopt(name, command, given, out, stdin):
         if not re.fullmatch(r'[1-9][0-9]*[KMGT]|infinity', text): raise ValueError('say a size as systemd writes it, such as 512M or 2G')
         return text
     stays = asked('stays', 'Does it run and finish, or stay up? "finishes" or "stays"', 'finishes', kind)
-    if stays and given.get('every') is not None: raise Refused('an agent that stays up has no timer: --every does not go with --stays-up. Nothing was written.')
+    if stays and given.get('every') is not None: raise Refused('an agent that stays up has no timer: --every does not go with --long-running. Nothing was written.')
     if not stays and given.get('memory') is not None: raise Refused('--memory is for an agent that stays up. Nothing was written.')
     memory = asked('memory', 'The most memory it may use', '2G', size) if stays else None
     groups = given.get('groups')
-    if groups is not None and not stays: raise Refused('--groups is for an agent that stays up. Nothing was written.')
+    if groups is not None and not stays: raise Refused('--cgroup is for a long-running agent. Nothing was written.')
     if groups is not None and not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', groups): raise Refused('a group name is letters, digits, "_", "-" and ".". Nothing was written.')
     # Its network: limited to this machine and a list of its own, unless the person says open.
     def net(text):
@@ -438,8 +440,8 @@ def adopt(name, command, given, out, stdin):
     limited = asked('net', 'Its network, "limited" or "open"', 'limited', net)
     # A token of the key proxy in place of its key (nobby keys grant). What can be known to be wrong is found now, before anything is written.
     keys, kind = given.get('keys'), given.get('as')
-    if keys is not None and kind is None or kind is not None and keys is None and not limited:
-        raise Refused('--keys SERVICE and --as KIND go together; --as KIND alone goes with a limited network. Nothing was written.')
+    if keys is not None and kind is None:
+        raise Refused('--keys SERVICE needs --kind KIND, the kind of agent it is. Nothing was written.')
     recipe = None
     if kind is not None:
         from . import agents
@@ -472,13 +474,13 @@ def adopt(name, command, given, out, stdin):
         command, ro, rw = [inside(w) for w in command], [inside(p) for p in ro], [inside(p) for p in rw]
         grants = [('--ro', etc), ('--rw', paths.state(name))]
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != dest] + [('--rw', p) for p in rw]),
-                         stays=stays, memory=memory, groups=groups, workdir=dest, code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
+                         stays=stays, memory=memory, groups=groups, kind=kind, workdir=dest, code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
     else:
         # Its home: empty and writable, in memory, so that its tools find a home and none of the person's files.
         home = _home(person[0])
         grants = [('--ro', etc)] + ([('--tmp', home)] if home and _hidden(home) and os.path.isdir(home) else []) + ([('--ro', code)] if _hidden(code) else [])
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]),
-                         user=person[0], group=person[1], state=False, workdir=code, stays=stays, memory=memory, groups=groups,
+                         user=person[0], group=person[1], state=False, workdir=code, stays=stays, memory=memory, groups=groups, kind=kind,
                          code_note=f'# Its code is where it was, {code}, and it runs as {person[0]}.\n'
                                    '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
                                    '# an empty folder it may write, in memory.')
@@ -490,18 +492,18 @@ def adopt(name, command, given, out, stdin):
         say('Its network will be limited: it reaches this machine, and no other machine but the hosts on its list.')
         if listed: say(f'  Its list starts with the host of the model service {service["name"]}: {listed[0]}')
         if private:
-            say(f'  That name leads to an address of a private network, {private}. The way out refuses such a name, so the')
+            say(f'  That name leads to an address of a private network, {private}. The egress proxy refuses such a name, so the')
             say(f'  agent gets no answer from {service["name"]}. Name the service by its numeric address in')
             say(f'  {service["source"]}, then put that address on the list:  sudo nobby network allow {name} ADDRESS')
         elif service: say(f'  The model service {service["name"]} is on this machine, so it answers.')
         if keys is not None: say(f'  It asks {keys} through the key proxy, which is on this machine, so that model answers.')
         if not service and keys is None:
             say('  It is given no model service here. If it asks one on another machine with a key of its own, it gets no')
-            say('  answer until that host is on its list, or until it is given a token of the key proxy (--keys SERVICE --as KIND).')
-        if recipe is not None and hasattr(recipe, 'network'): say(f'  {recipe.SUMMARY} has a part that is told of the way out with its own settings: that is done once it runs.')
+            say('  answer until that host is on its list, or until it is given a token of the key proxy (--keys SERVICE, with --kind KIND).')
+        if recipe is not None and hasattr(recipe, 'network'): say(f'  {recipe.SUMMARY} has a part that is told of the egress proxy with its own settings: that is done once it runs.')
         if recipe is not None and getattr(recipe, 'RESOLVER', False): say(f'  The name service is opened for it, as {recipe.SUMMARY} needs.')
         say('  To find the hosts it needs, let every host through for a day, then see what it asked for:')
-        say(f'      sudo nobby network watch {name}        nobby network list {name}')
+        say(f'      sudo nobby network watch {name}        nobby network show {name}')
     else:
         say(f'Its network will be open: it reaches any host. To limit it later:  sudo nobby network limit {name}')
     if not given.get('yes'):
@@ -536,7 +538,7 @@ def adopt(name, command, given, out, stdin):
             say(f'Its network could not be limited: {e}'); failed = 1
         if failed:
             say(); say('It has its unit and was not started, so that it does not run with an open network.')
-            say(f'Once that is put right:  sudo nobby network limit {name}' + (f' --as {kind}' if kind else '') + f'    then    sudo nobby run {name}')
+            say(f'Once that is put right:  sudo nobby network limit {name}    then    sudo nobby run {name}')
             return 1
     own = limited and recipe is not None and hasattr(recipe, 'network')
     if stays:
@@ -562,7 +564,7 @@ def adopt(name, command, given, out, stdin):
                     say(f'It is adopted, and {e}'); return 1
                 except (keys_cli.Refused, keys_cli.config.ConfigError, model.Error) as e:
                     say(f'It is adopted and runs, with the key it had: it was not given a token. {e}')
-                    say(f'To try again:  sudo nobby keys grant {name} {keys} --as {kind}')
+                    say(f'To try again:  sudo nobby keys grant {name} {keys}')
                     return 1
             if own:
                 say()
@@ -570,11 +572,11 @@ def adopt(name, command, given, out, stdin):
                 except hosts_cli.NotUp as e:
                     say(str(e)); return 1
                 except (hosts_cli.Refused, hosts_cli.config.ConfigError) as e:
-                    say(f'It is adopted, runs and is limited. {recipe.SUMMARY}\'s own part was not told of the way out, and reaches no other machine: {e}')
-                    say(f'To try again:  sudo nobby network limit {name} --as {kind}')
+                    say(f'It is adopted, runs and is limited. {recipe.SUMMARY}\'s own part was not told of the egress proxy, and reaches no other machine: {e}')
+                    say(f'To try again:  sudo nobby network limit {name}')
                     return 1
         elif own:
-            say(); say(f'Once it runs, tell {recipe.SUMMARY}\'s own part of the way out:  sudo nobby network limit {name} --as {kind}')
+            say(); say(f'Once it runs, tell {recipe.SUMMARY}\'s own part of the egress proxy:  sudo nobby network limit {name}')
         say()
         say(f'Keep it up, now and when the machine starts:  sudo systemctl enable --now {service}')
         say(f'What it says:                                 sudo journalctl -u {service} -f')
@@ -818,16 +820,18 @@ def main(argv, out=None, err=None, stdin=None):
             given = {'ro': None, 'rw': None}
             while words:
                 word = words.pop(0)
-                if word in ('--code', '--model', '--every', '--memory', '--groups', '--keys', '--as', '--provider', '--ro', '--rw') and words:
+                if word in ('--code', '--model', '--every', '--memory', '--cgroup', '--keys', '--kind', '--provider', '--ro', '--rw', '--network') and words:
                     value = words.pop(0)
                     if word in ('--ro', '--rw'): given[word[2:]] = ((given[word[2:]] or '') + ' ' + value).strip()
-                    else: given[word[2:]] = value
+                    elif word == '--network':
+                        if value not in ('limited', 'open'): return usage()
+                        given['net'] = value
+                    else: given[{'--cgroup': 'groups', '--kind': 'as'}.get(word, word[2:])] = value
                 elif word == '--no-model': given['model'] = 'none'
-                elif word == '--stays-up': given['stays'] = 'stays'
+                elif word == '--long-running': given['stays'] = 'stays'
                 elif word == '--copy': given['copy'] = True
                 elif word == '--in-place': given['copy'] = False
                 elif word == '--yes': given['yes'] = True
-                elif word in ('--limited', '--open'): given['net'] = word[2:]
                 elif word == '--no-run': given['run'] = False
                 elif word.startswith('-'): return usage()
                 else: names.append(word)

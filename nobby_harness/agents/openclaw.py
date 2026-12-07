@@ -17,9 +17,9 @@ def steps(address, provider):
 
 def wrong(address, provider): return ''
 
-# Its browser does not go by the proxy variables: it is given the way out as an argument. OpenClaw
+# Its browser does not go by the proxy variables: it is given the egress proxy as an argument. OpenClaw
 # refuses to open a page through a proxy unless its own setting for private networks allows it. With
-# the way out in between, a page at a private address is refused there.
+# the egress proxy in between, a page at a private address is refused there.
 # Before its browser opens a page OpenClaw looks the page's name up itself, and stops when it gets
 # no answer (getaddrinfo EAI_AGAIN). So its unit lets it reach the name service.
 RESOLVER = True

@@ -19,7 +19,7 @@ class Base(unittest.TestCase):
         os.environ.pop('CREDENTIALS_DIRECTORY', None)
         self.old_etc, paths.ETC = paths.ETC, os.path.join(t, 'etc'); os.mkdir(paths.ETC)
         self.old_root, paths.APPROVALS = paths.APPROVALS, os.path.join(t, 'approvals')
-        for agent in ('scheduler', 'mailer'):          # what the administrator sets up for each agent
+        for agent in ('scheduler', 'mailer'):          # what the owner sets up for each agent
             os.makedirs(approval.folder(agent, 'requests')); os.makedirs(approval.folder(agent, 'decisions'))
         self.now = 1_800_000_000; self.old_now, approval._now = approval._now, lambda: self.now
         self.alerts = []; self.old_send = approval.notify.send

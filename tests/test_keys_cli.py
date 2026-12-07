@@ -212,8 +212,20 @@ class Give(Base):
         keys_cli._inside, keys_cli._sleep = inside, (lambda s: None)
         keys_cli._unit_command = lambda agent: ['/usr/bin/node', '--max-old-space-size=9', '/code/dist/index.js', 'gateway']
 
+    def test_the_kind_is_read_from_the_agents_unit_and_one_said_once_is_written_there(self):
+        unit = os.path.join(keys_cli.DROPINS, 'agent-bot.service'); os.makedirs(keys_cli.DROPINS, exist_ok=True)
+        with open(unit, 'w') as f: f.write('[Service]\nEnvironment=NOBBY_AGENT=bot\nExecStart=/bin/true\n')
+        self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 2)                     # no kind anywhere: the command line is wrong
+        self.assertEqual(self.ran, [])
+        self.assertEqual(self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')[0], 0)
+        with open(unit) as f: self.assertIn('Environment=NOBBY_AGENT=bot\nEnvironment=NOBBY_AGENT_KIND=openclaw\n', f.read())
+        self.assertIn(('daemon-reload',), self.calls, 'systemd reads the line before the agent is started again')
+        ran = len(self.ran)
+        self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 0)                     # now the unit says it
+        self.assertGreater(len(self.ran), ran)
+
     def test_it_makes_a_token_runs_the_agents_own_commands_with_it_starts_the_agent_again_and_never_shows_it(self):
-        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual((status, err), (0, ''))
         (a1, argv1, in1), (a2, argv2, in2) = self.ran
         self.assertEqual((a1, argv1, in1), ('bot', self.cli + ['config', 'set', 'models.providers.anthropic.baseUrl', 'http://127.0.0.1:9555/anthropic'], None))
@@ -225,12 +237,12 @@ class Give(Base):
         self.assertIn(('restart', 'agent-bot.service'), self.calls)
 
     def test_an_agent_that_does_not_come_up_again_is_said_so_with_status_1_and_what_was_done_stands(self):
-        self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); first = self.ran[-1][2].strip()
+        self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); first = self.ran[-1][2].strip()
         for restart, state, word in (((1, 'Job for agent-bot.service failed.\nSee the journal.'), 'active', 'systemd could not start it again: See the journal. The 1 token'),
                                      ((0, ''), 'failed', 'systemd says it is "failed"'), ((0, ''), 'activating', 'systemd says it is "activating"'),
                                      ((0, ''), None, 'systemd did not say whether it runs')):
             self.restart, self.state = restart, state
-            status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); made = self.ran[-1][2].strip()
+            status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); made = self.ran[-1][2].strip()
             self.assertEqual(status, 1, word); self.assertIn(word, err)
             self.assertNotIn('started again, to read them', out + err); self.assertNotIn('now asks', out)
             self.assertIn('did not come up again to read them', err); self.assertIn('The 1 token it had for anthropic before was taken away.', err)
@@ -239,20 +251,20 @@ class Give(Base):
             self.assertNotIn(made, out + err); self.assertNotIn(first, out + err)
             self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'}, 'the new token stands and the one before is gone')
         self.restart, self.state = (0, ''), 'active'
-        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual((status, err), (0, '')); self.assertIn('It was started again, to read them. The 1 token it had for anthropic before was taken away.', out)
 
     def test_the_first_token_of_an_agent_that_does_not_come_up_again_says_nothing_of_a_token_it_holds(self):
         self.restart = (1, '')
-        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual(status, 1); self.assertIn('systemd could not start it again: status 1.', err)
         self.assertIn('If it still runs, it has not read them. Start it again', err); self.assertNotIn('taken away', err)
 
     def test_given_a_second_time_the_tokens_it_had_for_that_service_are_taken_away_and_those_for_another_are_not(self):
         self.keys('setup', 'anthropic', 'local', '--port', '9555')
-        self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); first = self.ran[-1][2].strip()
+        self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); first = self.ran[-1][2].strip()
         self.keys('token', 'bot', 'local'); self.keys('token', 'other', 'anthropic')
-        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw'); second = self.ran[-1][2].strip()
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); second = self.ran[-1][2].strip()
         self.assertEqual(status, 0); self.assertIn('The 1 token it had for anthropic before was taken away.', out)
         left = key_proxy.made_for(key_proxy.tokens_file()); who = key_proxy.known(key_proxy.tokens_file())
         self.assertNotIn(key_proxy._hash(first), left); self.assertEqual(left[key_proxy._hash(second)], 'anthropic')
@@ -262,7 +274,7 @@ class Give(Base):
         keys_cli._unit_command = lambda agent: ['/home/someone/.hermes/hermes-agent/.hermes/bin/hermes', 'gateway', 'run']
         self.cli = ['/home/someone/.hermes/hermes-agent/.hermes/bin/hermes']
         self.failing = {'auth': 0}
-        self.assertEqual(self.keys('give', 'bot', 'anthropic', '--as', 'hermes')[0], 0)
+        self.assertEqual(self.keys('give', 'bot', 'anthropic', '--kind', 'hermes')[0], 0)
         words = [argv[1:] for _, argv, _ in self.ran]
         self.assertEqual(words[0], ['config', 'set', 'model.base_url', 'http://127.0.0.1:9555/anthropic'])
         self.assertEqual(words[1], ['auth', 'remove', 'anthropic', '1'])
@@ -272,7 +284,7 @@ class Give(Base):
     def test_a_command_of_the_agents_that_fails_is_tried_again_then_the_token_is_taken_away_and_an_older_one_is_kept(self):
         self.keys('token', 'bot', 'anthropic'); before = dict(key_proxy.known(key_proxy.tokens_file()))
         self.failing = {'models': 7}
-        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual(status, 1); self.assertIn('own command failed with status 7: models auth paste-api-key --provider anthropic', err)
         self.assertEqual(len([r for r in self.ran if r[1][2] == 'models']), keys_cli.RETRY[0])
         self.assertEqual(key_proxy.known(key_proxy.tokens_file()), before, 'the new token is gone and the older one is not')
@@ -285,28 +297,28 @@ class Give(Base):
         def refuses(*a, **k): raise agent_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
         self.addCleanup(setattr, agent_cli, 'inside', agent_cli.inside)
         agent_cli.inside, keys_cli._inside = refuses, REAL_INSIDE      # the real way in, to an agent that is not there
-        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual((status, out), (1, ''))
         self.assertEqual(err, 'nobby keys: the agent "bot" is not running: there is no sandbox to run a command in\n')
         self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {})
 
     def test_what_cannot_work_is_refused_before_a_token_is_made(self):
-        for argv, word in ((['give', 'bot', 'anthropic', '--as', 'other'], 'knows no agent "other"'), (['give', 'bot', 'absent', '--as', 'openclaw'], 'does not serve "absent"')):
+        for argv, word in ((['give', 'bot', 'anthropic', '--kind', 'other'], 'knows no agent "other"'), (['give', 'bot', 'absent', '--kind', 'openclaw'], 'does not serve "absent"')):
             status, out, err = self.keys(*argv)
             self.assertEqual(status, 1, argv); self.assertIn(word, err)
         keys_cli._unit_command = lambda agent: ['/bin/sh', 'run.sh']
-        status, out, err = self.keys('give', 'bot', 'anthropic', '--as', 'openclaw')
+        status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual(status, 1); self.assertIn('--with "PROGRAM"', err)
         self.keys('setup', 'anthropic', 'local')
         keys_cli._unit_command = lambda agent: ['/x/bin/hermes', 'gateway', 'run']
-        status, out, err = self.keys('give', 'bot', 'local', '--as', 'hermes', '--provider', 'anthropic')
+        status, out, err = self.keys('give', 'bot', 'local', '--kind', 'hermes', '--provider', 'anthropic')
         self.assertEqual(status, 1); self.assertIn('only when it ends in /anthropic', err)
         self.assertEqual(self.ran, []); self.assertFalse(os.path.exists(key_proxy.tokens_file()))
         self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 2)
 
     def test_with_names_the_agents_own_program_and_provider_the_name_the_agent_calls_the_service_by(self):
         self.cli = ['/opt/oc', 'run']
-        self.assertEqual(self.keys('give', 'bot', 'anthropic', '--as', 'openclaw', '--with', '/opt/oc run', '--provider', 'claude')[0], 0)
+        self.assertEqual(self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw', '--with', '/opt/oc run', '--provider', 'claude')[0], 0)
         self.assertEqual(self.ran[0][1], ['/opt/oc', 'run', 'config', 'set', 'models.providers.claude.baseUrl', 'http://127.0.0.1:9555/anthropic'])
 
 if __name__ == '__main__':

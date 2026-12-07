@@ -8,7 +8,7 @@
 # /etc/systemd/system/agent-@NAME@.service, one line each.
 set -eu
 STATE="${NOBBY_AGENTS_STATE:-/var/lib/nobby-agents}/@NAME@"      # the one folder this agent may write
-SETTINGS="${NOBBY_AGENTS_ETC:-/etc/nobby-agents}/@NAME@"         # what the administrator edits; read-only here
+SETTINGS="${NOBBY_AGENTS_ETC:-/etc/nobby-agents}/@NAME@"         # what the owner edits; read-only here
 
 echo "hello from @NAME@"
 if [ -n "${NOBBY_MODEL:-}" ]; then          # a model service the unit granted, by --model

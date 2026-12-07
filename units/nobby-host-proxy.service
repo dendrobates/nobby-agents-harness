@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-# The way out: the one path from a limited agent to the hosts on that agent's list
+# The egress proxy: the one path from a limited agent to the hosts on that agent's list
 # (nobby_harness/host_proxy.py). It runs as its own user, holds no key and no private item, and
 # writes no file: it reads each agent's list in /etc/nobby-agents/hosts and writes one line for
 # each connection to the journal. It is not started while no agent has a list. nobby network limit
 # starts and enables it (man nobby network).
 [Unit]
-Description=The way out: a limited agent reaches the hosts on its list and no other
+Description=The egress proxy: a limited agent reaches the hosts on its list and no other
 Documentation=man:nobby network(1)
 After=network-online.target
 Wants=network-online.target
@@ -38,7 +38,7 @@ LockPersonality=yes
 SystemCallArchitectures=native
 UMask=0077
 MemoryMax=256M
-# A connection takes two open files, its own and the one to the host. The way out lets in no more
+# A connection takes two open files, its own and the one to the host. The egress proxy lets in no more
 # connections than these allow, whatever its settings say ([host-proxy] total, 1024 unless set).
 LimitNOFILE=4096
 
