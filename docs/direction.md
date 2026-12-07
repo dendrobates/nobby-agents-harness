@@ -161,6 +161,11 @@ Telemetry that works with nothing to set up, and is right for every agent:
 Decided to come after it: spans from the key proxy and the egress proxy, for every adopted
 agent (#13).
 
+Decided before #13 is started: whether each agent runs as a Unix user of its own, in place of
+one user for all agents (#46). Three services each have their own way to know which agent is
+calling: a socket, a token, an address. Until #46 is decided, nothing more is built that has to
+know which agent is calling.
+
 ## Released
 
 - 0.8.2: a plugin that gives an adopted Hermes Agent telemetry through Hermes Agent's own
