@@ -1,6 +1,6 @@
 # Telemetry delivery: where spans go
 
-Status: a proposal for issue #23, written 2026-12-07. Five decisions are made (see
+Status: a proposal for issue #23, written 2026-12-07. Six decisions are made (see
 "Decided"); the rest are open. Nothing is built. It is a feature of 0.8.3.
 
 ## The problem
@@ -35,7 +35,7 @@ No agent and no unit changes for either.
 | Sender | Where it runs | What it sends |
 |---|---|---|
 | `nobby_harness.otel`: steps, notes, model calls, the Hermes Agent plugin | Inside the agent | Traces, OTLP as JSON |
-| A `claude -p` child, through `otel.child_env` | Inside the agent | Traces, logs and metrics, OTLP as protobuf, from Claude Code's own library |
+| A `claude -p` child, through `otel.child_env` | Inside the agent | Traces, logs and metrics, from Claude Code's own library. OTLP as protobuf today; as JSON once this is built (decision 6) |
 | An agent's own OpenTelemetry library (#21) | Inside the agent | Whatever it is set to. Not looked at |
 | The key proxy and the egress proxy (#13) | Outside the sandbox | Proposed, not built |
 
@@ -56,8 +56,11 @@ the egress proxy.
   The entry holds the whole span: every attribute is a journal field, the values an agent's
   author chose among them. `nobby telemetry list` and `show` are derived from these entries,
   and `journalctl -o json` gives them as they were sent.
-- **A request it cannot read** is counted: protobuf, logs and metrics. A `claude -p` child's
-  spans are therefore not shown on this machine. They are sent on when a destination is set.
+- **A request it cannot read** is counted, and sent on when a destination is set: protobuf,
+  logs and metrics. The harness's own senders speak JSON, so their spans are read. For a
+  `claude -p` child the harness sets the protocol, and sets it to `http/json` where it set
+  `http/protobuf`, so the child's traces are read too. An agent's own OpenTelemetry library
+  that sends protobuf is counted and sent on, and its spans are not shown on this machine.
 - **With a destination set, it sends each request on unchanged**, with the owner's header
   added. It keeps a queue with a limit. When the destination is down and the queue is full,
   the oldest request is dropped, and one line says how many.
@@ -145,12 +148,16 @@ of the telemetry against observability by wide events:
 5. It is a feature of 0.8.3, with a span for the run of an agent in any language (#27) and
    the agent's name on every span (#28). `nobby telemetry export` is built before `list` and
    `show`, so that each later step is checked in a backend.
+6. The harness's own senders speak JSON, and a request the proxy cannot read is counted and
+   sent on. No protobuf reader is written. The local record then holds every span the harness
+   itself causes to be sent, a `claude -p` child's among them, with no parser of bytes from an
+   agent in the proxy. A reader for protobuf traces can be added later behind the same
+   commands, if agents that send protobuf turn out to be common.
 
 ## Decisions still to make
 
 | # | Question | Recommendation | Why | Other choice |
 |---|---|---|---|---|
-| 5 | A request the proxy cannot read | Counted, and sent on when a destination is set | No protobuf parser in the standard library | A hand-written reader for protobuf traces, later |
 | 6 | The verb for a destination | `export` | It is the word OpenTelemetry uses | `send` |
 | 7 | #30 | An example collector configuration, in a later step | The transform needs a collector | Leave #30 open |
 
@@ -167,6 +174,10 @@ Each step stops for review, and each is shown in the trial machine.
 
 - That a hosted backend takes Claude Code's OTLP as protobuf, sent on unchanged with a key
   in a header.
+- That Claude Code sends its traces as JSON when its protocol is `http/json`, and that the
+  proxy reads them. Its documentation lists `http/json` for traces, logs and metrics. A run
+  with Claude Code 2.1.332 on 2026-12-07 sent nothing: the account's sign-in had expired.
+  If it does not hold, a `claude -p` child's requests are counted and sent on like any other.
 - What a failed send costs an agent when nothing listens. The code allows two seconds.
 - Whether the upstream release's files are signed, and what the snap listens on.
 
