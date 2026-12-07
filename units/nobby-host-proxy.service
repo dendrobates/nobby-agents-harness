@@ -4,7 +4,7 @@
 # (nobby_harness/host_proxy.py). It runs as its own user, holds no key and no private item, and
 # writes no file: it reads each agent's list in /etc/nobby-agents/hosts and writes one line for
 # each connection to the journal. It is not started while no agent has a list. nobby network limit
-# starts and enables it (man nobby network).
+# starts and enables it (man nobby-network).
 [Unit]
 Description=The egress proxy: a limited agent reaches the hosts on its list and no other
 Documentation=man:nobby-network(1)
@@ -14,8 +14,8 @@ ConditionDirectoryNotEmpty=/etc/nobby-agents/hosts
 
 [Service]
 Type=simple
-User=nobby network
-Group=nobby network
+User=nobby-hosts
+Group=nobby-hosts
 ExecStart=/usr/libexec/nobby-agents-harness/host-proxy
 Restart=on-failure
 RestartSec=30

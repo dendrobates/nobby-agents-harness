@@ -303,5 +303,24 @@ class Guides(unittest.TestCase):
                          r'--limited\b', 'the way out', 'administrator'):
                 self.assertIsNone(re.search(gone, text), (name, gone))
 
+class Units(unittest.TestCase):
+    """The harness's own units run as accounts the package makes. A unit that names an account
+    that is not there does not start: systemd ends it with status 217."""
+    def test_every_user_and_group_a_unit_names_is_one_the_package_makes(self):
+        with open(os.path.join(REPO, 'packaging', 'debian', 'nobby-agents-harness.postinst')) as f: made = f.read()
+        units = os.path.join(REPO, 'units')
+        seen = 0
+        for name in sorted(os.listdir(units)):
+            with open(os.path.join(units, name)) as f: lines = f.read().splitlines()
+            for line in lines:
+                key, _, value = line.partition('=')
+                if key not in ('User', 'Group', 'SupplementaryGroups'): continue
+                for account in value.split() or ['']:
+                    seen += 1
+                    self.assertRegex(account, r'\A[a-z][a-z0-9-]*(%i)?\Z', (name, line))          # one word: a name with a space is no account
+                    if '%i' in account: continue                                                   # made by nobby services add, for each service
+                    self.assertRegex(made, rf'(?m)^\s*(adduser|addgroup|getent (passwd|group)) .*\b{re.escape(account)}\b|^\s+{re.escape(account)}\s*$', (name, account))
+        self.assertGreaterEqual(seen, 6)
+
 if __name__ == '__main__':
     unittest.main()
