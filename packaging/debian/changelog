@@ -88,6 +88,11 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
   * nobby remove takes the telemetry plugin out of the agent's own folder
     before it stops the agent, as nobby telemetry off does, and lists the
     plugin's folder among what it removes.
+  * nobby telemetry on AGENT for an agent that is stopped enables the
+    plugin the same way, in a unit of its own, and ends with status 0:
+    the agent loads the plugin when it is next started. Before, it wrote
+    the files and the grant, ended with status 1, and had to be run again
+    once the agent ran.
   * nobby telemetry off AGENT, and so nobby remove, for an agent that is
     stopped: the agent's own command that removes the plugin is run in a
     unit of its own with the agent's sandbox, as nobby run AGENT --

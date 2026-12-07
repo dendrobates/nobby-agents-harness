@@ -111,6 +111,20 @@ folder is gone get the files back first. The last row is that state, left by the
 Not shown: `adopt` asked by questions, which the offline tests cover, and `remove` when Hermes
 Agent's own command fails.
 
+## 2026-12-06: `nobby telemetry on` for an agent that is stopped
+
+A test build of the working tree, in the same virtual machine, with Hermes Agent stopped.
+
+| What was done | What was seen |
+|---|---|
+| `sudo nobby telemetry on hermes` | Status 0. The unit gained the one `--ro` line, Hermes Agent's settings listed the plugin as enabled, and the agent was not started. `nobby list` said `on` |
+| The same again | Status 0, nothing changed |
+| `sudo systemctl start agent-hermes.service`, then one task through Hermes Agent's API | The collector was sent 4 spans in 1 trace. A marker word in the prompt was in none. A shell inside the sandbox got "Read-only file system" on the plugin's file |
+| The agent stopped, then `sudo nobby telemetry off hermes` | Status 0. The unit and Hermes Agent's settings were byte for byte as before `on`, and the folder was gone |
+
+Not shown: `on` for a stopped agent when Hermes Agent's own command fails. The offline tests
+cover it.
+
 ## Found in the first run
 
 - Hermes Agent's `on_session_end` hook fires at the end of every turn. The `invoke_agent` span

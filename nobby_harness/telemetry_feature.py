@@ -16,7 +16,10 @@ puts it in:
   3. the plugin is enabled with the agent's own command, run inside it, and the agent is
      started again: it then loads the plugin and sees the folder read-only.
 
-off takes all three back, with the agent's own command for removing a plugin where it runs.
+off takes all three back, with the agent's own command for removing a plugin.
+For an agent that is stopped, on and off do the same but for starting it: the agent's own
+command is run in a unit of its own with the agent's sandbox, as nobby run AGENT -- COMMAND
+does, and the agent loads the plugin when it is next started.
 What a kind needs is in its file in nobby_harness/agents (PLUGIN and the plugin_ functions):
 this file knows no agent. The kind is read from the agent's unit; --kind says it once for an
 agent adopted before the kind was kept there.
@@ -216,22 +219,24 @@ def on(agent, kind, out):
     running = _systemctl('is-active', '--quiet', service) == 0
     # Enabled first, while its own folder is as it was: enabling writes its settings, not the plugin's folder.
     enabled = bool(recipe.plugin_enabled(home))
-    failed = _own(agent, recipe, recipe.plugin_on(), wait=False) if running and not enabled else None
+    failed = _own(agent, recipe, recipe.plugin_on(), wait=False, running=running) if not enabled else None
     granted = unit_file.add(agent, '--ro', folder)
     _systemctl('daemon-reload')
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}):')
     say(f'  plugin    {folder}/    {", ".join(names)}')
     say(f'  unit      {unit_file.path(agent)}    --ro {folder}' + ('' if granted == 'added' else '    it was there already'))
-    if not running:
-        say(f'It is not running, so the plugin is not enabled yet: that is done with {recipe.SUMMARY}\'s own command, inside it.')
-        say(f'Once it runs:  sudo nobby telemetry on {agent}')
-        return 1
     if failed:
         say(f'{recipe.SUMMARY} did not enable the plugin: {failed}')
         say(f'To try again:  sudo nobby telemetry on {agent}')
         return 1
     if granted != 'added' and enabled:
         say('It was on already: nothing was changed, and the agent was not started again.')
+        return 0
+    if not running:
+        say(f'The plugin was enabled with {recipe.SUMMARY}\'s own command. The agent is not running, and was not started:')
+        say('when it is next started it loads the plugin, and sees its folder read-only.')
+        say('It then sends a span for each turn, model call and tool call to the collector on this machine, and no content.')
+        say(f'Turn it off:  sudo nobby telemetry off {agent}')
         return 0
     # Started again once: it then sees the folder read-only, and loads the plugin it was told to enable.
     if _systemctl('restart', service) != 0:

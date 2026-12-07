@@ -86,14 +86,22 @@ class On(Base):
         self.assertEqual((status, self.read(self.unit), self.did('restart')), (0, once, []))
         self.assertIn('It was on already', out); self.assertEqual(len(self.ran), 1, 'its own command is not run a second time')
 
-    def test_an_agent_that_is_not_running_gets_the_files_and_the_grant_and_is_told_what_is_left(self):
+    def test_for_an_agent_that_is_stopped_the_plugin_is_enabled_in_a_unit_of_its_own_and_the_agent_is_not_started(self):
         self.running = False
         status, out, err = self.cli('on', 'bot')
-        self.assertEqual((status, self.ran, self.did('restart')), (1, [], []))
+        self.assertEqual((status, err, self.ran, self.apart), (0, '', [], [['plugins', 'enable', 'nobby']]))
+        self.assertEqual((self.did('restart'), self.did('start')), ([], []))
         self.assertTrue(os.path.isfile(os.path.join(self.folder, 'plugin.yaml'))); self.assertIn(('--ro', self.folder), unit_file.grants('bot'))
-        self.assertIn('Once it runs:  sudo nobby telemetry on bot', out); self.assertEqual(feature.status('bot'), 'partly')
-        self.running = True
-        self.assertEqual(self.cli('on', 'bot')[0], 0); self.assertEqual((len(self.did('restart')), feature.status('bot')), (1, 'on'), 'started again, to load the plugin')
+        self.assertIn('was not started', out); self.assertIn('when it is next started it loads the plugin', out)
+        self.assertEqual(feature.status('bot'), 'on')
+        status, out, err = self.cli('on', 'bot')
+        self.assertEqual((status, len(self.apart)), (0, 1)); self.assertIn('It was on already', out)
+
+    def test_when_the_agents_own_command_fails_for_an_agent_that_is_stopped_it_says_so_and_ends_with_1(self):
+        self.running = False; self.fails.add('enable')
+        status, out, err = self.cli('on', 'bot')
+        self.assertEqual(status, 1); self.assertIn('did not enable the plugin: and this is its last line', out)
+        self.assertIn('To try again:  sudo nobby telemetry on bot', out); self.assertEqual(feature.status('bot'), 'partly')
 
     def test_when_the_agents_own_command_fails_it_says_what_it_said_and_ends_with_1(self):
         self.fails.add('enable')
