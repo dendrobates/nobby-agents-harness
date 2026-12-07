@@ -9,6 +9,15 @@ nobby-telemetry \- nobby telemetry: telemetry from inside an adopted agent
 .br
 .B nobby telemetry off
 .I AGENT
+.br
+.B nobby telemetry export
+.RI [ BACKEND
+.RB [ \-\-address
+.I URL
+.RB [ \-\-header
+.IR HEADER ]]]
+.br
+.B nobby telemetry export off
 .SH DESCRIPTION
 An agent made with
 .B nobby new
@@ -74,6 +83,34 @@ when one of the three parts is missing, or
 for an agent the harness has no plugin for.
 .PP
 Run both as root: they change the agent's unit.
+.SH SENDING TELEMETRY ON
+The package starts the telemetry proxy,
+.BR nobby\-telemetry\-proxy.service .
+It listens where every agent sends its spans, 127.0.0.1:4318, and keeps each span as one entry
+in the journal of this machine. With nothing set, nothing leaves the machine.
+.PP
+.B nobby telemetry export
+.I BACKEND
+has the proxy also send on everything it is sent, unchanged, to that backend. A backend is a
+name the package ships a file for, such as
+.BR honeycomb ,
+or one the owner defines with
+.B \-\-address
+and, when it takes a key,
+.BR \-\-header .
+The key is asked for and not shown. It is kept as a private item of the proxy's unit. A backend
+on another machine is reached through the egress proxy, which lets the telemetry proxy reach
+that backend's host and no other.
+.PP
+With no argument it says where telemetry is sent on to and lists the backends.
+.B nobby telemetry export off
+stops sending on. What is kept on this machine goes on either way.
+.PP
+One agent's spans:
+.B journalctl NOBBY_TELEMETRY=span NOBBY_AGENT=NAME
+.br
+One run:
+.B journalctl NOBBY_TRACE_ID=ID
 .SH WHAT IS SENT
 One OpenTelemetry span for each turn, each model call and each tool call, with
 the ids, the status, the duration, the model and the token counts the agent

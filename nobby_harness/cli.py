@@ -31,7 +31,7 @@ GROUPS = {
     'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'what agents ask a person before they do'),
     'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
-    'telemetry': (telemetry_feature, {'on': 'on', 'off': 'off'}, 'telemetry from inside an adopted agent'),
+    'telemetry': (telemetry_feature, {'on': 'on', 'off': 'off', 'export': 'export'}, 'telemetry from inside an adopted agent, and where telemetry is sent on to'),
 }
 NOTIFY = '    nobby notify test [PRIORITY]                             send a labeled test to every notification channel'
 WHOLE = ('    nobby check                                              look for what is set up wrong, in every part\n'

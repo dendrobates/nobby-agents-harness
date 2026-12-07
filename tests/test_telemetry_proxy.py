@@ -237,7 +237,7 @@ class SendingOn(Base):
     def test_a_backend_that_does_not_answer_gets_each_request_once_it_does_in_the_order_they_came(self):
         port = a_free_port(); s = self.sender(port)
         for n in ('a', 'b', 'c'): self.post(body(span(n)))
-        self.assertTrue(until(lambda: s.failing == 'no answer'))
+        self.assertTrue(until(lambda: s.failing == 'no answer' and len(s.items) == 3))      # a sender is answered before its request is put in the queue
         e = self.proxy.tell_sent()
         self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not sent on to stand-in: it does not take requests now (no answer), and 3 wait', 'not-sent', '3'))
         b = self.backend(port=port)

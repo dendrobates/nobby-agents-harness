@@ -55,7 +55,9 @@ it takes is also sent on to that backend as it came: the same path, the same bod
 byte, and the same content type, with the backend's key added in the header the backend names.
 That holds for what it cannot read too: protobuf, logs and metrics.
 
-A backend is one small file, [backend] with `address` and, when it takes a key, `header`. The
+A backend is one small file, [backend] with `address` and, when it takes a key, `header`;
+`check`, when the backend has a path that answers whether it takes the key, is for the command
+that sets a backend, and is not used here. The
 owner's are in /etc/nobby-agents/telemetry-backends/NAME.conf and win over the ones the package
 ships. The key is a private item of the unit and is read once at the start; it is in no file
 this service can open afterwards, in no line it writes, and it is sent to the backend's address
@@ -236,14 +238,16 @@ def backend(name):
         except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
         for s in sections:
             if s != 'backend': raise config.ConfigError(f'{source}: [{s}] is not a section here; it has [backend]')
-        got = config.check(sections.get('backend', {}), {'address': 'required', 'header': 'optional'}, source, 'backend')
+        got = config.check(sections.get('backend', {}), {'address': 'required', 'header': 'optional', 'check': 'optional'}, source, 'backend')
         try: u = urllib.parse.urlsplit(got['address']); port = u.port
         except ValueError: u = port = None
         if u is None or u.scheme not in ('http', 'https') or not u.hostname or u.username or u.password or u.query or u.fragment:
             raise config.ConfigError(f'{source} [backend]: "address" is where the backend takes OTLP over HTTP, such as https://api.example.com')
         header = got.get('header') or None
         if header and not HEADER.match(header): raise config.ConfigError(f'{source} [backend]: "header" is the name of one header, such as x-example-key')
-        return {'name': name, 'address': got['address'].rstrip('/'), 'header': header, 'host': u.hostname, 'port': port or (443 if u.scheme == 'https' else 80), 'source': source}
+        check = got.get('check') or None
+        if check and (not check.startswith('/') or any(c.isspace() for c in check)): raise config.ConfigError(f'{source} [backend]: "check" is a path at the backend that answers whether it takes the key, such as /auth')
+        return {'name': name, 'address': got['address'].rstrip('/'), 'header': header, 'check': check, 'host': u.hostname, 'port': port or (443 if u.scheme == 'https' else 80), 'source': source}
     raise config.ConfigError(f'there is no backend named "{name}": no file {backend_files(name)[0]}')
 
 def export(credentials=None):

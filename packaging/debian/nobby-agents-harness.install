@@ -20,3 +20,4 @@ starters/shell/agent.sh usr/share/nobby-agents-harness/starters/shell/
 plugins/hermes/plugin.yaml usr/share/nobby-agents-harness/plugins/hermes/
 plugins/hermes/__init__.py usr/share/nobby-agents-harness/plugins/hermes/
 examples/models/*.conf usr/share/nobby-agents-harness/models/
+examples/telemetry-backends/*.conf usr/share/nobby-agents-harness/telemetry-backends/

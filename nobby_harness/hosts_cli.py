@@ -72,6 +72,7 @@ USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-host-proxy.service'
 DROPINS = None                         # where an agent's unit and its drop-ins are: nobby's own folder unless set
 DROPIN = '20-hosts.conf'
+TELEMETRY = 'nobby-telemetry'            # the telemetry proxy's own list, written by nobby telemetry export
 RESOLVER = ('127.0.0.53', '127.0.0.54')   # where systemd's name service listens
 WATCH, MOST = 24, 168                  # hours a watch lasts unless told, and at most
 FIRST, LAST = 2, 254                   # an agent's address is 127.0.1.N, N from FIRST to LAST
@@ -423,7 +424,8 @@ def list_(agent, out):
             row = today.get(a, none)
             print(f'  {a:<20} {s["address"]:<12} {len(s["names"])} name{"" if len(s["names"]) == 1 else "s"}    today: {_count(row, "allowed")} allowed, {_count(row, "watched")} watched, {_count(row, "refused")} refused', file=out)
             if s['watch'] > _now(): print(f'  {"":<20} watched until {_until(s["watch"])}: every host is let through', file=out)
-            if not os.path.exists(dropin(a)): print(f'  {"":<20} its unit has no limit: sudo nobby network limit {a}', file=out)
+            if a == TELEMETRY: print(f'  {"":<20} the telemetry proxy, not an agent: the backend telemetry is sent on to (nobby telemetry export)', file=out)
+            elif not os.path.exists(dropin(a)): print(f'  {"":<20} its unit has no limit: sudo nobby network limit {a}', file=out)
         return 0
     s, row = _limited(agent), today.get(agent, none)
     print(f'The agent "{agent}" reaches this machine and, through the egress proxy at {s["address"]}:', file=out)

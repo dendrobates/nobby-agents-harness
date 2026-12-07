@@ -23,6 +23,14 @@ if [ "$1" = "purge" ]; then
     if [ -d /etc/nobby-agents/models ]; then
         rmdir --ignore-fail-on-non-empty /etc/nobby-agents/models
     fi
+    # Where telemetry is sent on to: the settings and the unit's drop-in are written by nobby
+    # telemetry export and go. The backends are files the owner made: the folder goes only when
+    # it is empty.
+    rm -f /etc/nobby-agents/telemetry.conf /etc/systemd/system/nobby-telemetry-proxy.service.d/20-export.conf
+    rmdir --ignore-fail-on-non-empty /etc/systemd/system/nobby-telemetry-proxy.service.d 2>/dev/null || true
+    if [ -d /etc/nobby-agents/telemetry-backends ]; then
+        rmdir --ignore-fail-on-non-empty /etc/nobby-agents/telemetry-backends
+    fi
     # The agents' lists of hosts are files the owner made: the same.
     if [ -d /etc/nobby-agents/hosts ]; then
         rmdir --ignore-fail-on-non-empty /etc/nobby-agents/hosts

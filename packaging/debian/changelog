@@ -20,8 +20,18 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     this machine's. Requests wait in a queue with a limit; the oldest is
     dropped when it is full, a busy backend is asked again, a refused request
     is not, a redirect is not followed, and a line says what was not sent.
-    Wrong settings do not stop spans being kept. There is no command for the
-    settings yet: nobby telemetry export is the next part. (#23, step 2)
+    Wrong settings do not stop spans being kept. (#23, step 2)
+  * nobby telemetry export BACKEND sends telemetry on to a backend by name.
+    It asks for the backend's key without showing it, keeps it as a private
+    item of the telemetry proxy's unit, gives the telemetry proxy a way out
+    through the egress proxy to that backend's host alone, asks the backend
+    whether it takes the key, and starts the telemetry proxy again. The
+    package ships one backend, honeycomb. --address and --header define a
+    backend of the owner's own; one on this machine, such as a collector,
+    needs no way out and often no key. nobby telemetry export alone says
+    where telemetry goes and lists the backends, and nobby telemetry export
+    off stops sending on. nobby network list says which list is the
+    telemetry proxy's. (#23, step 2)
   * No agent can be named telemetry-backends or nobby-telemetry: the first
     is a folder of the harness's own settings, the second the name the
     telemetry proxy has at the egress proxy.

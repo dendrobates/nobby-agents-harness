@@ -87,7 +87,11 @@ Turning it off is systemd's: `sudo systemctl disable --now nobby-telemetry-proxy
 `nobby telemetry on AGENT` and `off AGENT` stay as they are: the plugin for one agent.
 
 A backend is one small file: its name, its address, and the header its key goes in, if it has
-a key. The package ships a file for each backend the harness has been run against, with the
+a key. It may also name a path that answers whether the backend takes a key (`check`): the
+command asks there when a backend is set, so that a wrong key is said at once. A backend with
+no such path is sent a request with no span in it. Honeycomb refuses that request with status
+400 from a key it takes, which is why its file names the path.
+The package ships a file for each backend the harness has been run against, with the
 run recorded in `docs/trials/`. Today that is one, `honeycomb` (`trials/honeycomb.md`). An
 owner's own backends are files under `/etc/nobby-agents`, and an owner's file wins over a
 shipped one of the same name. A new backend is a new file, and nothing in the proxy knows any
@@ -189,8 +193,8 @@ of the telemetry against observability by wide events:
 
 Each step stops for review, and each is shown in the trial machine.
 
-1. The proxy: receive, write journal entries, the unit, the package starting it, port 4318 taken.
-2. `nobby telemetry export`: the backend files, the settings, the private item, the queue.
+1. The proxy: receive, write journal entries, the unit, the package starting it, port 4318 taken. Built.
+2. `nobby telemetry export`: the backend files, the settings, the private item, the queue. Built.
 3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`.
 4. The guide, the man page, the threat model's rows, and the example collector configuration.
 

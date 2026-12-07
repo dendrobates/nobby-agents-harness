@@ -92,12 +92,41 @@ name has, eight of them, ten seconds each. A send that has not come back is now 
 Afterwards every file written by hand was removed and the proxy said again that nothing is
 sent on.
 
+### The command, `nobby telemetry export`
+
+2026-12-07, the same machine, a later test build of 0.8.3 holding all of step 2. Each command
+was run as root. The key was read from a file only root can read, and was not shown.
+
+| Command | Result |
+|---|---|
+| `nobby telemetry export`, with nothing set | "Nothing is sent on.", and one backend listed, `honeycomb`, from the package's own file |
+| `sudo nobby telemetry export honeycomb` | It asked for the key, wrote the key's file (root, mode 600), the unit's drop-in, a list at the egress proxy holding `api.honeycomb.io` alone, and the settings. "The backend took the key (status 200)." Status 0 |
+| The telemetry proxy afterwards | Its first line named the backend and the egress proxy's address. Its unit's address limit was unchanged |
+| A Python agent, run once | 4 spans kept on the machine and the same 4 in Honeycomb, through 4 connections the egress proxy allowed |
+| `nobby telemetry export` | "Telemetry is sent on to "honeycomb", at api.honeycomb.io, through the egress proxy at ..." |
+| `sudo nobby network list` | The list is shown as the telemetry proxy's, not as an agent's |
+| The same command with a key the backend does not know | "The backend refused the key, with status 401." Status 1 |
+| `sudo nobby telemetry export mine --address http://127.0.0.1:4320`, a stand-in on the machine | No key asked for, no way out, no drop-in. "The backend took a request with no span in it (status 200)." The stand-in was then sent the agent's 4 requests |
+| `sudo nobby telemetry export off` | The settings removed, "Nothing is sent on", and the proxy's first line said the same |
+
+The key, real or not, was in no line of the journal.
+
+A first run of this found a fault. The command tried a backend with a request that holds no
+span. Honeycomb answers that with status 400 from a key it takes, so the command said the
+backend refused, while the agent's spans arrived. A backend's file can now name a path that
+answers whether a key is taken, and Honeycomb's does.
+
+Afterwards the agent and the owner's backend file were removed. Nothing of telemetry was left
+under `/etc/nobby-agents`, and no unit had failed.
+
 ## Not shown
 
 - An install on a machine that never had the harness, and one where the port was already in
   use at install.
 - An upgrade from a released 0.8.2, `apt remove` and `apt purge`.
-- `nobby telemetry export`. The settings above were written by hand.
+- A real collector as the backend on this machine.
+- A backend on another machine at a port other than 443, and one with no key.
+- `apt purge` after a backend was set.
 - The queue when it is full, a backend that is busy, and a redirect, outside the offline tests.
 - A backend on this machine, with no key.
 - A span large enough to be cut, and a journal that refuses an entry, outside the offline tests.

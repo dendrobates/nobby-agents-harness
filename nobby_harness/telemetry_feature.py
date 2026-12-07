@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The command line of nobby telemetry: telemetry from inside an adopted agent of a kind the
-harness has a plugin for (docs/design/commands.md, docs/design/hermes-plugin.md).
+harness has a plugin for (docs/design/commands.md, docs/design/hermes-plugin.md), and where
+telemetry is sent on to (export: telemetry_export.py, docs/design/telemetry-delivery.md).
 
     nobby telemetry on AGENT [--kind KIND]                   turn on telemetry from inside the agent (root)
     nobby telemetry off AGENT                                turn it off, and remove what on put in (root)
+    nobby telemetry export                                   where telemetry is sent on to, and the backends there are
+    nobby telemetry export BACKEND [--address URL [--header HEADER]]
+                                                             send it on to a backend, or to one you define (root)
+    nobby telemetry export off                               stop sending it on (root)
 
 An adopted agent records nothing of its own turns, model calls and tool calls: it does not call
 the harness's library. For a kind of agent that takes plugins, the harness ships one, and on
@@ -284,6 +289,9 @@ def main(argv, out=None, err=None):
     out, err = out or sys.stdout, err or sys.stderr
     def usage(): print(USAGE, file=err); return 2
     if not argv: return usage()
+    if argv[0] == 'export':
+        from . import telemetry_export
+        return telemetry_export.main(argv[1:], out, err)
     cmd, rest, kind = argv[0], list(argv[1:]), None
     if '--kind' in rest:
         i = rest.index('--kind')
