@@ -149,11 +149,14 @@ Each step stops for review, and each is shown in the trial machine.
 
 ## Not proven
 
-- That a hosted backend takes the harness's OTLP as JSON, and Claude Code's as protobuf, sent
-  on unchanged with a key in a header.
+- That a hosted backend takes Claude Code's OTLP as protobuf, sent on unchanged with a key
+  in a header.
 - What a failed send costs an agent when nothing listens. The code allows two seconds.
 - Whether the upstream release's files are signed, and what the snap listens on.
 
 Shown before, and relied on here: an agent in the sandbox with a limited network reaches a
 listener on `127.0.0.1:4318`. A stand-in collector received the Hermes Agent plugin's spans
 that way (`trials/hermes-plugin.md`).
+
+Honeycomb took the harness's OTLP as JSON, sent on unchanged with a key in a header, from a
+Python agent and from the Hermes Agent plugin (`trials/honeycomb.md`).
