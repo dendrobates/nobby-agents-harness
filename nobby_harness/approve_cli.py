@@ -7,13 +7,14 @@ The rules for what counts are in approval.py; this file reads arguments and prin
     nobby approvals show ID                                  one request in full, and how it stands
     nobby approvals approve ID                               approve it
     nobby approvals deny ID [REASON...]                      deny it
-    nobby approvals on AGENT                                 make the agent's two folders (root)
+    nobby approvals on AGENT                                 make the agent able to ask: its folders, and two grants in its unit (root)
+    nobby approvals off AGENT                                remove the two grants from its unit (root)
 
 ID is the id from list, or the start of it. Answering needs root or membership of the group
 nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
 import grp, json, os, pwd, subprocess, sys, time, unicodedata
-from . import approval, config, paths
+from . import approval, config, paths, unit_file
 
 USAGE = __doc__.split('\n\n')[1]
 GROUP, SERVICE_USER = 'nobby-approvers', 'nobby-agents'
@@ -130,9 +131,52 @@ def setup(agent, out):
             with open(rules, 'x') as f: f.write(HEADER)
             os.chmod(rules, 0o644); print(f'made {rules}, with no rules in it: every request is asked', file=out)
         except OSError as e: raise approval.Refused(f'{rules} could not be made ({e.strerror}); is nobby-agents-harness installed?') from None
-    print('The agent\'s unit needs these two lines among its sandbox grants:', file=out)
-    print(f'    --rw {approval.folder(agent, "requests")} \\', file=out)
-    print(f'    --ro {paths.etc(RULES)} \\', file=out)
+    wanted = [('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES))]
+    did = [unit_file.add(agent, option, path) for option, path in wanted]
+    if None in did:
+        # No unit of that name, or one the harness did not write: it is left alone.
+        print('The agent\'s unit needs these two lines among its sandbox grants:', file=out)
+        for option, path in wanted: print(f'    {option} {path} \\', file=out)
+        return
+    if 'added' in did:
+        print(f'added to its unit, {unit_file.path(agent)}:', file=out)
+        for (option, path), how in zip(wanted, did):
+            if how == 'added': print(f'    {option} {path}', file=out)
+        _reread(agent, out)
+    else: print(f'its unit, {unit_file.path(agent)}, has the two grants already', file=out)
+
+def _reread(agent, out):
+    """Have systemd read the unit again, and start the agent again when it is running, so that what
+    was changed holds for it. An agent that is not running has it from its next start."""
+    service = f'agent-{agent}.service'
+    try:
+        subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60)
+        running = subprocess.run(['systemctl', 'is-active', '--quiet', service], capture_output=True, timeout=60).returncode == 0
+        if running:
+            again = subprocess.run(['systemctl', 'restart', service], capture_output=True, timeout=120).returncode == 0
+            print('It was started again.' if again else f'It could not be started again. See: systemctl status {service}', file=out)
+        else: print('It is not running: that holds from its next start.', file=out)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'systemd could not be asked to read its units again ({type(e).__name__}): sudo systemctl daemon-reload', file=out)
+
+def off(agent, out):
+    """Take the two grants out of the agent's unit. Its folders and what is in them stay: they are
+    the record of what it asked and what was answered."""
+    approval._names(agent, 'x', 'x')
+    if os.geteuid() != 0: raise approval.NotAllowed('off changes the agent\'s unit, which belongs to root: run it with sudo')
+    wanted = [('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES))]
+    did = [unit_file.remove(agent, option, path) for option, path in wanted]
+    if None in did:
+        print('The agent\'s unit is not one this command changes. Take these two lines out of its sandbox grants:', file=out)
+        for option, path in wanted: print(f'    {option} {path} \\', file=out)
+        return
+    if 'removed' in did:
+        print(f'removed from its unit, {unit_file.path(agent)}:', file=out)
+        for (option, path), how in zip(wanted, did):
+            if how == 'removed': print(f'    {option} {path}', file=out)
+        _reread(agent, out)
+    else: print(f'its unit, {unit_file.path(agent)}, has neither grant', file=out)
+    print(f'Its requests and their answers are kept: {paths.approvals(agent)}', file=out)
 
 def _unit(agent):
     """The text of the agent's unit file, or None when there is none to read."""
@@ -206,6 +250,7 @@ def main(argv, out=None, err=None):
         if cmd == 'yes' and len(rest) == 1: return 0 if answer(_find(rest[0]), 'approved', None, out) else 1
         if cmd == 'no' and rest: return 0 if answer(_find(rest[0]), 'denied', ' '.join(rest[1:]), out) else 1
         if cmd == 'setup' and len(rest) == 1: setup(rest[0], out); return 0
+        if cmd == 'off' and len(rest) == 1: off(rest[0], out); return 0
         if cmd == 'check' and not rest: return 0 if check(out) else 1
     except (approval.Refused, approval.NotAllowed, approval.NotSetUp, config.ConfigError) as e:
         print(f'nobby approvals: {e}', file=err); return 1

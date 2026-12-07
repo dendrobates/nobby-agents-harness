@@ -18,8 +18,8 @@ Every command answers --help, and so does every group: the usage goes to standar
 the status is 0. A command line that is wrong gets the usage of its own part on standard
 error and status 2. Exit status otherwise: 0 done, 1 not done.
 """
-import subprocess, sys
-from . import __version__, agent_cli, agents, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli
+import os, subprocess, sys
+from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli
 
 # The agent itself: the verb typed -> the word agent_cli knows it by.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'in', 'remove': 'remove'}
@@ -29,7 +29,7 @@ GROUPS = {
                 'which hosts an agent reaches'),
     'keys': (keys_cli, {'add': 'setup', 'grant': None, 'revoke': 'revoke', 'list': 'list'}, 'keeping a model service\'s key away from an agent'),
     'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
-    'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup'}, 'what agents ask a person before they do'),
+    'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'what agents ask a person before they do'),
     'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
 }
 NOTIFY = '    nobby notify test [PRIORITY]                             send a labeled test to every notification channel'
@@ -71,6 +71,13 @@ def check(out, err):
     for title, module, argv in (('approvals', approve_cli, ['check']), ('shared services', service_cli, ['check']),
                                 ('notifications', notify_cli, ['--check'])):
         print(f'== {title}', file=out)
+        if module is notify_cli:
+            # A part the owner never set up is not a part that is wrong.
+            try: notify.settings()
+            except config.Missing:
+                print('not set up: there are no notification settings, so nothing is sent' if os.geteuid() == 0 else
+                      'no notification settings that this user can read; sudo nobby check reads the owner\'s', file=out); continue
+            except config.ConfigError: pass             # settings that are there and do not read: its own check says what is wrong
         worst = max(worst, 1 if module.main(argv, out, err) else 0)
     return worst
 
@@ -90,7 +97,7 @@ def main(argv, out=None, err=None, stdin=None):
     # --help after a command or a group: its own usage. Not after "--": that is the agent's command.
     mine = rest[:rest.index('--')] if '--' in rest else rest
     if any(w in HELP for w in mine):
-        text = usage_of(cmd) if cmd in GROUPS or cmd == 'notify' else agent_cli.USAGE if cmd in AGENT else WHOLE if cmd == 'check' else None
+        text = usage_of(cmd) if cmd in GROUPS or cmd == 'notify' else agent_cli.USAGE if cmd in AGENT or cmd == 'list' else WHOLE if cmd == 'check' else None
         if text is None: return wrong(overview())
         print(text, file=out); return 0
     if cmd == 'check':
@@ -98,6 +105,8 @@ def main(argv, out=None, err=None, stdin=None):
     if cmd == 'notify':
         if not rest or rest[0] != 'test' or len(rest) > 2: return wrong(NOTIFY)
         return notify_cli.main(['--test', *rest[1:]], out, err)
+    if cmd == 'list':
+        return agent_cli.listing(out) if not rest else wrong(agent_cli.USAGE)
     if cmd in AGENT:
         if cmd == 'run' and '--' in rest:
             # Another command, run the way the agent's unit runs its own: the helper does it.

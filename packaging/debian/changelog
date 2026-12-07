@@ -58,8 +58,20 @@ nobby-agents-harness (0.8.2-0ppa1) UNRELEASED; urgency=medium
     shows it once, as it does for any other agent.
   * What the commands print says "egress proxy" where it said "the way
     out", and "owner" where it said "administrator".
+  * nobby list: every agent on the machine, with its kind, whether it is
+    long-running or scheduled, what systemd says of it, and whether its
+    network is limited.
+  * nobby approvals on AGENT writes the two grants an agent needs into its
+    unit, has systemd read the unit again, and starts the agent again when
+    it is running. Before, it printed the two lines for the owner to add.
+    nobby approvals off AGENT takes them out and keeps the agent's requests.
+    A unit the harness did not write is left alone, and the lines are
+    printed, as before.
+  * nobby check: a part the owner never set up, such as notifications with
+    no settings, is said to be not set up and no longer makes the check
+    end with 1.
   * Not yet: the man pages and the guides still name the old commands and
-    options.
+    options. nobby telemetry on and off are not built.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 06 Dec 2026 01:12:50 -0500
 

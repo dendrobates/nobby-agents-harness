@@ -46,7 +46,7 @@ class Owner(Base):
                                    (('model', 'ask', 'local', 'Hello'), 'model_cli', ['ask', 'local', 'Hello']),
                                    (('approvals', 'approve', 'ab12'), 'approve_cli', ['yes', 'ab12']),
                                    (('approvals', 'deny', 'ab12', 'not', 'now'), 'approve_cli', ['no', 'ab12', 'not', 'now']),
-                                   (('approvals', 'on', 'mail'), 'approve_cli', ['setup', 'mail']),
+                                   (('approvals', 'on', 'mail'), 'approve_cli', ['setup', 'mail']), (('approvals', 'off', 'mail'), 'approve_cli', ['off', 'mail']),
                                    (('services', 'add', 'echo'), 'service_cli', ['setup', 'echo']),
                                    (('notify', 'test', '4'), 'notify_cli', ['--test', '4'])):
             self.handed.clear()
@@ -65,11 +65,38 @@ class Owner(Base):
         self.assertIn('nobby network show AGENT', self.err.getvalue())
 
     def test_check_runs_every_parts_own_check_and_is_1_when_one_finds_something(self):
+        self.addCleanup(setattr, cli.notify, 'settings', cli.notify.settings); cli.notify.settings = lambda: ({}, 'notify')
         self.assertEqual(self.nobby('check'), 0)
         self.assertEqual(self.handed, [('approve_cli', ['check']), ('service_cli', ['check']), ('notify_cli', ['--check'])])
         service_cli.main = lambda argv, *more: 1
         self.assertEqual(self.nobby('check'), 1)
         self.assertEqual(self.nobby('check', 'more'), 2)
+
+    def test_check_does_not_call_a_part_wrong_that_the_owner_never_set_up(self):
+        def missing(): raise cli.config.Missing('no settings named "notify"')
+        self.addCleanup(setattr, cli.notify, 'settings', cli.notify.settings); cli.notify.settings = missing
+        self.assertEqual(self.nobby('check'), 0)
+        self.assertEqual(self.handed, [('approve_cli', ['check']), ('service_cli', ['check'])])
+        self.assertIn('notification settings', self.out.getvalue()); self.assertNotIn('WRONG', self.out.getvalue())
+
+    def test_list_is_every_agent_with_its_kind_how_it_runs_its_state_and_its_network(self):
+        with tempfile.TemporaryDirectory() as units:
+            for name, lines in (('mail', ''), ('hermes', 'Environment=NOBBY_AGENT_KIND=hermes\n    --stays-up \\\n'), ('Not-An-Agent', '')):
+                with open(os.path.join(units, f'agent-{name}.service'), 'w') as f: f.write(f'[Service]\nEnvironment=NOBBY_AGENT={name}\n{lines}')
+            with open(os.path.join(units, 'other.service'), 'w') as f: f.write('[Service]\n')
+            for part, name, to in ((agent_cli, 'UNITS', units), (agent_cli, '_state', lambda unit: {'agent-hermes.service': 'active'}.get(unit, 'inactive')),
+                                   (hosts_cli, 'state', lambda agent: {'address': '127.0.1.2'} if agent == 'hermes' else None)):
+                self.addCleanup(setattr, part, name, getattr(part, name)); setattr(part, name, to)
+            self.assertEqual(self.nobby('list'), 0)
+            rows = [line.split() for line in self.out.getvalue().splitlines()]
+            self.assertEqual(rows[:3], [['AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK'], ['hermes', 'hermes', 'long-running', 'active', 'limited'],
+                                        ['mail', '-', 'scheduled', 'inactive', 'open']])
+            self.assertEqual(len(rows), 4)                # and one line that says where to look next
+            self.assertEqual(self.nobby('list', 'mail'), 2)
+        self.out.truncate(0); self.out.seek(0)
+        with tempfile.TemporaryDirectory() as units:
+            self.addCleanup(setattr, agent_cli, 'UNITS', agent_cli.UNITS); agent_cli.UNITS = units
+            self.assertEqual(self.nobby('list'), 0); self.assertIn('There is no agent on this machine', self.out.getvalue())
 
     def test_a_word_from_before_and_a_group_with_no_verb_get_that_parts_usage_and_2(self):
         for typed, shown in ((('see', 'mail'), 'nobby show AGENT'), (('approvals', 'yes', 'ab12'), 'nobby approvals approve ID'),

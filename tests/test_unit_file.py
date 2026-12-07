@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Tests of nobby_harness/unit_file.py: a sandbox grant added to an agent's unit and taken out
+again, and of nobby approvals on and off, which use it (docs/design/commands.md).
+
+The units are files in a folder made here, and systemd is not asked anything. Nothing leaves
+this machine. Run: python3 tests/test_unit_file.py
+"""
+import io, os, sys, tempfile, unittest
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, REPO)
+TOP = tempfile.mkdtemp(prefix='nobby-unit-file-test-')
+os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
+os.environ['NOBBY_HARNESS_APPROVALS'] = os.path.join(TOP, 'approvals')
+from nobby_harness import agent_cli, approval, approve_cli, paths, unit_file
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(setattr, unit_file, 'UNITS', unit_file.UNITS); unit_file.UNITS = self.tmp.name
+        self.unit = unit_file.path('mail')
+
+    def write(self, text, mode=0o644):
+        with open(self.unit, 'w') as f: f.write(text)
+        os.chmod(self.unit, mode)
+
+    def read(self):
+        with open(self.unit) as f: return f.read()
+
+    def written(self): self.write(agent_cli.unit_text('mail', '/usr/bin/python3 agent.py', None))
+
+class Grants(Base):
+    def test_a_grant_is_added_last_before_the_command_and_nothing_else_changes(self):
+        self.written(); before = self.read()
+        self.assertEqual(unit_file.add('mail', '--ro', '/etc/x.conf'), 'added')
+        after = self.read()
+        self.assertEqual(after, before.replace('    -- /usr/bin/python3 agent.py', '    --ro /etc/x.conf \\\n    -- /usr/bin/python3 agent.py'))
+        self.assertEqual(unit_file.grants('mail')[-1], ('--ro', '/etc/x.conf'))
+        self.assertEqual(os.stat(self.unit).st_mode & 0o777, 0o644)
+
+    def test_a_grant_that_is_there_is_not_added_twice(self):
+        self.written(); unit_file.add('mail', '--ro', '/etc/x.conf'); once = self.read()
+        self.assertEqual((unit_file.add('mail', '--ro', '/etc/x.conf'), self.read()), ('there', once))
+        self.assertEqual(unit_file.add('mail', '--rw', '/etc/x.conf'), 'added')        # another option is another grant
+
+    def test_a_grant_is_taken_out_and_the_unit_is_as_it_was(self):
+        self.written(); before = self.read()
+        unit_file.add('mail', '--ro', '/etc/x.conf')
+        self.assertEqual((unit_file.remove('mail', '--ro', '/etc/x.conf'), self.read()), ('removed', before))
+        self.assertEqual((unit_file.remove('mail', '--ro', '/etc/x.conf'), self.read()), ('absent', before))
+
+    def test_the_units_of_new_and_of_adopt_for_a_long_running_agent_are_ones_it_changes(self):
+        self.write(agent_cli.unit_text('mail', '/x/gateway run', None, [('--ro', '/etc/a'), ('--tmp', '/home/u'), ('--rw', '/home/u/.x')],
+                                       stays=True, memory='1G', groups='g', kind='hermes'))
+        self.assertEqual(unit_file.grants('mail'), [('--stays-up', None), ('--groups', None), ('--ro', '/etc/a'), ('--tmp', '/home/u'), ('--rw', '/home/u/.x')])
+        self.assertEqual(unit_file.add('mail', '--ro', '/home/u/.x/plugins/nobby'), 'added')
+        self.assertEqual(unit_file.grants('mail')[-2:], [('--rw', '/home/u/.x'), ('--ro', '/home/u/.x/plugins/nobby')])
+
+    def test_a_unit_the_harness_did_not_write_and_an_agent_with_no_unit_are_left_alone(self):
+        for text in ('[Service]\nExecStart=/usr/bin/python3 agent.py\n',                                           # no sandbox
+                     '[Service]\nExecStart=/x/sandbox \\\n    --ro "/etc/a b" \\\n    -- /bin/true\n',                # a quoted path
+                     '[Service]\nExecStart=/x/sandbox \\\n    --ro /etc/a \\\n# a note\n    -- /bin/true\n',          # something between
+                     '[Service]\nExecStart=/x/sandbox \\\n    --ro /etc/a \\\n    -- /bin/true\nExecStart=/bin/true\n',   # two commands
+                     '[Service]\nExecStart=/x/sandbox \\\n    --ro /etc/a \\\n'):                                      # no command
+            self.write(text)
+            self.assertEqual((unit_file.add('mail', '--ro', '/etc/x'), unit_file.remove('mail', '--ro', '/etc/a'), unit_file.grants('mail'), self.read()),
+                             (None, None, None, text))
+        self.assertEqual((unit_file.add('nobody', '--ro', '/etc/x'), unit_file.grants('nobody')), (None, None))
+        self.assertEqual(os.listdir(self.tmp.name), ['agent-mail.service'])
+
+    def test_a_path_with_a_space_or_a_backslash_is_not_written(self):
+        self.written(); before = self.read()
+        for value in ('/etc/a b', '/etc/a\\', '/etc/a\n    --rw /', ''):
+            self.assertEqual((unit_file.add('mail', '--ro', value), self.read()), (None, before), value)
+
+class Approvals(Base):
+    """nobby approvals on and off: the two grants in the agent's unit."""
+    def setUp(self):
+        super().setUp()
+        os.makedirs(paths.ETC, exist_ok=True)
+        c = approve_cli
+        saved = (c._service_uid, c._group, c._reread, os.geteuid, os.chown)
+        self.addCleanup(lambda: (setattr(c, '_service_uid', saved[0]), setattr(c, '_group', saved[1]), setattr(c, '_reread', saved[2]),
+                                 setattr(os, 'geteuid', saved[3]), setattr(os, 'chown', saved[4])))
+        self.reread = []
+        c._service_uid, c._group, c._reread = (lambda: os.getuid()), (lambda: (os.getgid(), ['owner'])), (lambda agent, out: self.reread.append(agent))
+        os.geteuid, os.chown = (lambda: 0), (lambda *a: None)
+        self.two = [('--rw', approval.folder('mail', 'requests')), ('--ro', paths.etc('approvals.conf'))]
+
+    def cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        return approve_cli.main(list(argv), out, err), out.getvalue(), err.getvalue()
+
+    def test_on_writes_the_two_grants_into_the_unit_and_has_systemd_read_it_again(self):
+        self.written()
+        status, out, err = self.cli('setup', 'mail')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(unit_file.grants('mail')[-2:], self.two)
+        self.assertIn('added to its unit', out); self.assertEqual(self.reread, ['mail'])
+        self.assertTrue(os.path.isdir(approval.folder('mail', 'requests')))
+
+    def test_on_again_changes_nothing_and_does_not_start_the_agent_again(self):
+        self.written(); self.cli('setup', 'mail'); once = self.read(); self.reread.clear()
+        status, out, err = self.cli('setup', 'mail')
+        self.assertEqual((status, self.read(), self.reread), (0, once, [])); self.assertIn('has the two grants already', out)
+
+    def test_off_takes_the_two_grants_out_and_keeps_the_requests(self):
+        self.written(); before = self.read(); self.cli('setup', 'mail'); self.reread.clear()
+        status, out, err = self.cli('off', 'mail')
+        self.assertEqual((status, err, self.read(), self.reread), (0, '', before, ['mail']))
+        self.assertTrue(os.path.isdir(approval.folder('mail', 'requests'))); self.assertIn('are kept', out)
+        status, out, err = self.cli('off', 'mail')
+        self.assertEqual(status, 0); self.assertIn('has neither grant', out)
+
+    def test_a_unit_the_harness_did_not_write_is_left_alone_and_the_two_lines_are_printed(self):
+        self.write('[Service]\nExecStart=/usr/bin/python3 agent.py\n'); before = self.read()
+        status, out, err = self.cli('setup', 'mail')
+        self.assertEqual((status, self.read(), self.reread), (0, before, []))
+        for option, path in self.two: self.assertIn(f'    {option} {path} \\', out)
+        status, out, err = self.cli('off', 'mail')
+        self.assertEqual((status, self.read()), (0, before)); self.assertIn('Take these two lines out', out)
+
+    def test_off_needs_root(self):
+        os.geteuid = lambda: 1000
+        self.written(); status, out, err = self.cli('off', 'mail')
+        self.assertEqual(status, 1); self.assertIn('run it with sudo', err)
+
+if __name__ == '__main__':
+    unittest.main()

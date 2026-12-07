@@ -136,7 +136,7 @@ Options of `adopt` that change:
 
 | Command | What it does | Was |
 |---|---|---|
-| `nobby check` | Looks for what is set up wrong, in every part | `nobby-approve check`, `nobby-service check`, `notify.sh --check` |
+| `nobby check` | Looks for what is set up wrong, in every part. A part the owner never set up is said to be not set up, and is not counted as wrong | `nobby-approve check`, `nobby-service check`, `notify.sh --check` |
 | `nobby help [GROUP]` | Every command, or one group's | none |
 
 ## For an agent's own code: `nobby-agent`
@@ -176,7 +176,8 @@ running.
 1. `nobby` itself: `help`, `--version`, and every existing command moved under it with what it
    does unchanged. The old commands go. Every test passes. Built.
 2. The renamed options, and the kind kept with the agent. Built.
-3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`.
+3. What is new: `list`, `check`, `telemetry on` and `off`, `approvals on` and `off`. Built:
+   `list`, `check`, and `approvals on` and `off`. Not built: `telemetry on` and `off`.
 4. The guides, the man pages, the README.
 
 Each step stops for review, and each is shown in the trial machine before the next.

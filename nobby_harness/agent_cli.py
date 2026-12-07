@@ -8,6 +8,7 @@ docs/existing-agent.md).
     nobby adopt AGENT [OPTIONS] -- COMMAND [ARGS...]         put the harness on an agent that exists
     nobby run AGENT [-- COMMAND [ARGS...]]                   run it now, the way its unit does, or another command the same way
                                                              (a long-running agent: start it again)
+    nobby list                                               every agent: its kind, whether it runs, its network
     nobby show AGENT [--all]                                 what its sandbox lets it see and reach
     nobby exec AGENT -- COMMAND [ARGS...]                    run a command inside a running agent's sandbox
     nobby remove AGENT [--purge] [--yes]                     remove the agent, after a yes
@@ -722,6 +723,28 @@ def _systemctl(*argv, wait=60):
     """Ask systemd for something that may well not apply -> whether it was done. Never raises."""
     try: return subprocess.run(['systemctl', *argv], capture_output=True, timeout=wait).returncode == 0
     except (OSError, subprocess.SubprocessError): return False
+
+def listing(out):
+    """Every agent on this machine, one line each: its name, its kind when the harness knows
+    one, whether it is long-running or scheduled, what systemd says of it, and whether its
+    network is limited. An agent is a unit agent-NAME.service where the owner's units are."""
+    from . import agents, hosts_cli
+    try: names = sorted(f[len('agent-'):-len('.service')] for f in os.listdir(UNITS) if f.startswith('agent-') and f.endswith('.service'))
+    except OSError: names = []
+    names = [n for n in names if NAME.match(n)]
+    if not names:
+        print('There is no agent on this machine. Make one: sudo nobby new AGENT', file=out); return 0
+    rows = [('AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK')]
+    for name in names:
+        unit = os.path.join(UNITS, f'agent-{name}.service')
+        try: limited = 'limited' if hosts_cli.state(name) else 'open'
+        except Exception: limited = 'not known'          # its list is there and cannot be read by this user, or does not read
+        rows.append((name, agents.kind_of(name, UNITS) or '-', 'long-running' if _stays(unit) else 'scheduled',
+                     _state(f'agent-{name}.service') or 'not known', limited))
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    for r in rows: print('  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip(), file=out)
+    print(f'One of them in full: nobby show AGENT    Its log: journalctl -u agent-AGENT.service', file=out)
+    return 0
 
 def _state(name):
     """What systemd says of a unit: active, inactive, failed and so on. None when it does not say."""
