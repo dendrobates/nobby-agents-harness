@@ -1,6 +1,6 @@
 # Telemetry delivery: where spans go
 
-Status: a proposal for issue #23, written 2026-12-07. Six decisions are made (see
+Status: a proposal for issue #23, written 2026-12-07. Seven decisions are made (see
 "Decided"); the rest are open. Nothing is built. It is a feature of 0.8.3.
 
 ## The problem
@@ -21,12 +21,13 @@ says so. `telemetry.md` tells the owner to run an OpenTelemetry Collector and do
   agent did.
 - Nothing leaves the machine. There is no key, no backend and no collector.
 
-**For a larger setup, one setting:**
+**For a larger setup, one command:**
 
-- A hosted backend: its address, and its key kept as a private item. The proxy then also sends
-  on everything it receives.
-- The owner's own collector: its address, and no key. Sampling, transforms and several backends
-  are the collector's work.
+- A hosted backend, by name: `sudo nobby telemetry export honeycomb`. It asks for the key and
+  keeps it as a private item. The proxy then also sends on everything it receives.
+- A backend the harness has no name for, or the owner's own collector: the owner gives it a
+  name and an address, with a key or with none. Sampling, transforms and several backends are
+  a collector's work.
 
 No agent and no unit changes for either.
 
@@ -76,14 +77,23 @@ Turning it off is systemd's: `sudo systemctl disable --now nobby-telemetry-proxy
 |---|---|
 | `nobby telemetry list` | Each agent: its runs today, model calls, tokens and failures |
 | `nobby telemetry show AGENT` | One agent's runs today, and the spans of each |
-| `sudo nobby telemetry export ADDRESS [--header NAME]` | Sends on to a backend or a collector. With `--header`, it asks for the key and stores it as a private item |
-| `sudo nobby telemetry export --off` | Stops sending on. The local lines go on |
+| `sudo nobby telemetry export BACKEND` | Sends on to a backend the harness or the owner has defined, such as `honeycomb`. It asks for the key, when the backend has one, and stores it as a private item |
+| `sudo nobby telemetry export BACKEND --address URL [--header HEADER]` | Defines a backend of the owner's own and sends on to it. With `--header` it asks for a key; without, there is none |
+| `nobby telemetry export` | Says where telemetry is sent on to, and lists the backends that are defined |
+| `sudo nobby telemetry export off` | Stops sending on. What is kept on the machine goes on |
 
 `nobby telemetry on AGENT` and `off AGENT` stay as they are: the plugin for one agent.
 
-The settings are one file, `/etc/nobby-agents/telemetry.conf`, read by the shared loader. The
-key is a private item granted to the proxy's unit and to nothing else, named in that file, as a
-model service's key is.
+A backend is one small file: its name, its address, and the header its key goes in, if it has
+a key. The package ships a file for each backend the harness has been run against, with the
+run recorded in `docs/trials/`. Today that is one, `honeycomb` (`trials/honeycomb.md`). An
+owner's own backends are files under `/etc/nobby-agents`, and an owner's file wins over a
+shipped one of the same name. A new backend is a new file, and nothing in the proxy knows any
+backend by name.
+
+Which backend is in use is one file, `/etc/nobby-agents/telemetry.conf`, read by the shared
+loader. The key is a private item granted to the proxy's unit and to nothing else, named in
+that file, as a model service's key is.
 
 ## What it does not prevent
 
@@ -153,20 +163,25 @@ of the telemetry against observability by wide events:
    itself causes to be sent, a `claude -p` child's among them, with no parser of bytes from an
    agent in the proxy. A reader for protobuf traces can be added later behind the same
    commands, if agents that send protobuf turn out to be common.
+7. A backend is a name, and the verb is `export`. The harness ships the backends it has been
+   run against, and an owner can define their own. `off` is a word, as in `nobby telemetry
+   off AGENT`, and not an option. An owner then needs no address and no header's name for a
+   backend the harness knows, and loses nothing: `--address` reaches anything else.
 
 ## Decisions still to make
 
 | # | Question | Recommendation | Why | Other choice |
 |---|---|---|---|---|
-| 6 | The verb for a destination | `export` | It is the word OpenTelemetry uses | `send` |
-| 7 | #30 | An example collector configuration, in a later step | The transform needs a collector | Leave #30 open |
+| 8 | #30 | An example collector configuration, in a later step | The transform needs a collector | Leave #30 open |
+| 9 | Honeycomb's other region | A second shipped name | One address for each name keeps a backend's file to three lines | A `--region` option |
+| 10 | More than one header for a backend | One, until a backend needs two | No backend run so far needs two | A list of headers in the file |
 
 ## Build order
 
 Each step stops for review, and each is shown in the trial machine.
 
 1. The proxy: receive, write journal entries, the unit, the package starting it, port 4318 taken.
-2. `nobby telemetry export`: the settings, the private item, the queue.
+2. `nobby telemetry export`: the backend files, the settings, the private item, the queue.
 3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`.
 4. The guide, the man page, the threat model's rows, and the example collector configuration.
 
