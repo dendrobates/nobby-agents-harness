@@ -867,7 +867,7 @@ def remove(name, purge, sure, out, stdin):
     for what in (f'agent-{name}.service', f'agent-{name}.timer'):
         runs = _state(what)
         if runs not in ('inactive', 'failed'):
-            say(); say(f'{what} could not be stopped: systemd ' + (f'says it is {runs}' if runs else 'did not say whether it runs') + '. Nothing was removed.')
+            say(); say(f'{what} could not be stopped: systemd ' + (f'says it is {runs}' if runs else 'did not report whether it is running') + '. Nothing was removed.')
             say(f'See: systemctl status {what}    then    sudo nobby remove {name}')
             return 1
     # Its tokens are revoked before anything else is removed. The proxy identifies an agent by its

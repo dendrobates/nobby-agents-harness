@@ -636,7 +636,7 @@ class Adopt(Base):
         self.assertTrue(os.path.exists(os.path.join(self.units, 'agent-bot.service'))); self.assertNotIn('Removed the agent', out)
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in show*) exit 1;; esac\n')          # and one that does not answer
         status, out, err = self.agent('remove', 'bot', '--yes')
-        self.assertEqual(status, 1); self.assertIn('systemd did not say whether it runs. Nothing was removed.', out)
+        self.assertEqual(status, 1); self.assertIn('systemd did not report whether it is running. Nothing was removed.', out)
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n' + shows(self.asked))
         status, out, err = self.agent('remove', 'bot', '--yes')
         self.assertEqual(status, 0); self.assertIn('Removed the agent "bot"', out)
@@ -997,7 +997,7 @@ class Network(Adopt):
         self.assertEqual([argv[2:5] for argv in ran], [['config', 'set', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork'], ['config', 'set', 'browser.extraArgs']])
         self.assertEqual(ran[1][-1], '["--proxy-server=http://127.0.1.3:9401"]')
         self.assertIn('OpenClaw has a component that takes the egress proxy from its own settings', out); self.assertIn('DNS is allowed for it, as OpenClaw needs.', out)
-        self.assertIn('127.0.0.53', self.read(self.dropin('bot2'))); self.assertIn('OpenClaw\'s own parts were told of the egress proxy', out)
+        self.assertIn('127.0.0.53', self.read(self.dropin('bot2'))); self.assertIn('OpenClaw\'s own components were configured for the egress proxy', out)
         asked = self.lines(self.asked)
         self.assertLess(asked.index('start agent-bot2.service'), len(asked) - 1 - asked[::-1].index('restart agent-bot2.service'))
 

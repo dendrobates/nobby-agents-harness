@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """nobby network (nobby_harness/hosts_cli.py). systemd, the journal, root and the clock are
-mocks, and every path is under a temporary directory. So these prove what the command writes
-and says, not that systemd then limits the agent: that is proven on a machine."""
+mocks, and every path is under a temporary directory. So these test what the command writes
+and prints, not that systemd then limits the agent: that is tested on a machine."""
 import io, os, shutil, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-hosts-cli-test-')
@@ -23,8 +23,8 @@ class Base(unittest.TestCase):
         self.calls, self.active, self.journal = [], {hosts_cli.UNIT}, ''
         class Done:
             def __init__(s, code, said=''): s.returncode, s.stdout = code, said
-        # systemd as a mock. It holds a unit's limit once it has read its units again while the
-        # drop-in was there; a unit that runs has a time it began, which a restart moves on.
+        # systemd as a mock. It has a unit's limit loaded once daemon-reload ran while the
+        # drop-in existed; a running unit has an invocation ID, which a restart changes.
         self.held, self.began, self.under_way = set(), {}, set()
         self.says_nothing_of, self.also_allowed, self.down_after_restart = set(), '', None      # faults, each for one test
         self.restarted, self.state_after_restart = set(), None          # what systemd says of a unit's state once it was restarted; '' is no answer
@@ -81,7 +81,7 @@ class Base(unittest.TestCase):
     def did(self, *verbs): return [c for c in self.calls if c[0] in verbs]
 
 class Limit(Base):
-    def test_it_gives_an_address_an_empty_list_and_a_drop_in_and_starts_the_way_out(self):
+    def test_it_gives_an_address_an_empty_list_and_a_drop_in_and_starts_the_egress_proxy(self):
         self.active.discard(hosts_cli.UNIT)
         out = self.ok('limit', 'bot')
         self.assertEqual(hosts_cli.state('bot'), {'address': '127.0.1.2', 'names': [], 'watch': 0, 'resolver': False, 'kind': None})
@@ -91,10 +91,10 @@ class Limit(Base):
         self.assertIn('NO_PROXY=127.0.0.1,localhost', d); self.assertIn('NODE_USE_ENV_PROXY=1', d)
         self.assertNotIn('127.0.0.53', d)
         self.assertEqual(self.did('daemon-reload', 'enable', 'restart'), [('daemon-reload',), ('enable', '--now', hosts_cli.UNIT)], 'an agent that is not running is not started')
-        for said in ('none: it reaches no other machine', 'shut for it', 'limited from its next start', 'nobby exec is not limited'): self.assertIn(said, out)
+        for said in ('none: it reaches no other machine', 'blocked for it', 'limited from its next start', 'nobby exec is not limited'): self.assertIn(said, out)
         self.assertEqual(os.stat(host_proxy.file_of('bot')).st_mode & 0o777, 0o644)
 
-    def test_a_running_agent_is_started_again_and_names_given_are_its_list(self):
+    def test_a_running_agent_is_restarted_and_names_given_are_its_list(self):
         self.active.add('agent-bot.service')
         out = self.ok('limit', 'bot', 'API.Example.com', '*.example.org', 'example.net:8443')
         self.assertEqual(hosts_cli.state('bot')['names'], ['*.example.org', 'api.example.com', 'example.net:8443'])
@@ -108,58 +108,58 @@ class Limit(Base):
         for said in why: self.assertIn(said, out)
         return out
 
-    def test_it_is_not_called_limited_when_systemd_could_not_read_its_units_again(self):
+    def test_it_is_not_called_limited_when_systemd_daemon_reload_failed(self):
         self.active.add('agent-bot.service'); self.reload_works = False
-        self.says_not_limited('systemd could not read its units again', 'sudo nobby network limit bot')
+        self.says_not_limited('systemctl daemon-reload failed', 'sudo nobby network limit bot')
         self.assertEqual(self.did('restart'), [], 'restarted, it would run as before and be called limited')
 
-    def test_it_is_not_called_limited_when_systemd_does_not_hold_the_limit_for_its_unit(self):
-        self.reads_drop_ins = False          # as when another drop-in, read after this one, takes the limit away
-        self.says_not_limited('systemd does not hold the limit for its unit', 'systemctl show agent-bot.service -p IPAddressDeny')
+    def test_it_is_not_called_limited_when_systemd_has_not_loaded_the_limit_for_its_unit(self):
+        self.reads_drop_ins = False          # as when another drop-in, read after this one, removes the limit
+        self.says_not_limited('systemd has not loaded the limit for its unit', 'systemctl show agent-bot.service -p IPAddressDeny')
 
-    def test_it_is_not_called_limited_when_it_runs_and_was_not_started_again(self):
+    def test_it_is_not_called_limited_when_it_runs_and_was_not_restarted(self):
         self.active.add('agent-bot.service'); self.restart_moves_on = False     # systemctl restart said yes, and the same process runs
-        self.says_not_limited('It could not be restarted, and what runs now is not limited')
+        self.says_not_limited('It could not be restarted, and the running processes are not limited')
 
-    def test_a_run_that_is_under_way_is_said_to_be_unlimited_and_is_not_ended(self):
+    def test_a_run_that_is_in_progress_is_reported_to_be_unlimited_and_is_not_ended(self):
         self.under_way.add('agent-bot.service')
-        self.says_not_limited('A run of it is under way, and that run is not limited', 'sudo systemctl stop agent-bot.service')
+        self.says_not_limited('A run of it is in progress, and that run is not limited', 'sudo systemctl stop agent-bot.service')
         self.assertEqual(self.did('restart', 'stop'), [])
 
-    def test_one_that_was_stopped_and_did_not_start_again_is_limited_and_said_to_be_down(self):
+    def test_one_that_was_stopped_and_did_not_restart_is_limited_and_said_to_be_down(self):
         self.active.add('agent-bot.service'); self.restart_works = False
         status, out, err = self.hosts('limit', 'bot')
         self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out)
         self.assertIn('It was stopped to be limited and did not restart', out)
 
-    def test_it_is_not_called_limited_when_its_unit_may_reach_more_than_the_limit_gives_it(self):
+    def test_it_is_not_called_limited_when_its_unit_may_reach_more_than_the_limit_allows(self):
         self.also_allowed = ' 10.0.0.0/8'             # as another drop-in of the unit adds
-        self.says_not_limited('Its unit may reach more than the limit gives it: 10.0.0.0/8', 'systemctl cat agent-bot.service')
+        self.says_not_limited('Its unit may reach more than the limit allows: 10.0.0.0/8', 'systemctl cat agent-bot.service')
         self.also_allowed = ''; self.assertIn('is limited:', self.ok('limit', 'bot', '--dns'))        # the name service's own addresses are the limit's
 
-    def test_an_answer_systemd_did_not_give_is_never_read_as_one(self):
+    def test_an_answer_systemd_did_not_give_is_never_treated_as_one(self):
         self.active.add('agent-bot.service')
-        for which, said in (('ActiveState', 'systemd did not say whether it runs'), ('InvocationID', 'It could not be restarted, and what runs now is not limited'),
-                            ('IPAddressAllow', 'systemd did not say which addresses its unit may reach'), ('IPAddressDeny', 'systemd does not hold the limit')):
+        for which, said in (('ActiveState', 'systemd did not report whether it is running'), ('InvocationID', 'It could not be restarted, and the running processes are not limited'),
+                            ('IPAddressAllow', 'systemd did not report which addresses its unit may reach'), ('IPAddressDeny', 'systemd has not loaded the limit')):
             self.says_nothing_of = {which}
             self.says_not_limited(said)
         self.says_nothing_of = set(); self.assertIn('is limited:', self.ok('limit', 'bot'))
 
-    def test_one_that_was_started_again_and_is_not_up_is_limited_and_said_to_be_down(self):
+    def test_one_that_was_restarted_and_is_not_up_is_limited_and_said_to_be_down(self):
         self.active.add('agent-bot.service'); self.down_after_restart = 0
         status, out, err = self.hosts('limit', 'bot')
         self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out); self.assertIn('did not restart', out)
 
-    def test_one_started_again_whose_state_systemd_does_not_give_as_up_or_down_is_not_said_to_be_stopped(self):
+    def test_one_restarted_whose_state_systemd_does_not_report_as_active_or_down_is_not_said_to_be_stopped(self):
         for state, said in (('', 'systemd did not answer'), ('activating', 'state: activating'), ('deactivating', 'state: deactivating')):
             self.restarted.clear(); self.active.add('agent-bot.service'); self.state_after_restart = state
             status, out, err = self.hosts('limit', 'bot')
             self.assertEqual((status, err), (1, ''), out); self.assertIn('The agent "bot" is limited', out)
-            self.assertIn(f'It was restarted, to be limited. systemd did not say that it is up ({said}). See: systemctl status agent-bot.service', out)
+            self.assertIn(f'It was restarted, to be limited. systemd did not report it as active ({said}). See: systemctl status agent-bot.service', out)
             self.assertNotIn('did not restart', out); self.assertNotIn('It was stopped', out)
             self.assertEqual(len(self.did('restart')), 1); self.calls.clear()
 
-    def test_the_try_of_the_machine_takes_only_no_answer_or_not_permitted_at_every_address_as_kept_from_it(self):
+    def test_the_test_of_the_machine_takes_only_no_answer_or_not_permitted_at_every_address_as_blocked(self):
         import subprocess, types
         runs = []
         def answers(control, with_rule, code=0):
@@ -184,8 +184,8 @@ class Limit(Base):
         self.assertIs(tried(every('reached'), every('no-answer'), code=1), None)
         if n == 2: self.assertIs(tried(every('reached'), 'no-answer\nreached\n'), False, 'kept from one address and not from the other')
 
-    def test_a_machine_that_does_not_enforce_address_rules_limits_no_agent_and_nothing_is_written(self):
-        for answer, said in ((False, 'does not enforce a unit\'s address rules'), (None, 'could not be tried')):
+    def test_a_machine_that_does_not_enforce_ip_address_filtering_limits_no_agent_and_nothing_is_written(self):
+        for answer, said in ((False, 'does not enforce systemd IP address filtering'), (None, 'could not be tested')):
             self.enforced = answer
             self.assertIn(said, self.no('limit', 'bot'))
             self.assertFalse(os.path.exists(hosts_cli.dropin('bot'))); self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
@@ -199,19 +199,19 @@ class Limit(Base):
         self.ok('limit', 'other', 'example.org')
         self.assertEqual((hosts_cli.state('other')['address'], hosts_cli.state('other')['names']), ('127.0.1.3', ['example.com', 'example.org']), 'given again: the same address, the list kept and added to')
 
-    def test_the_name_service_is_opened_only_when_asked_and_shut_again_without(self):
+    def test_dns_is_allowed_only_with_the_option_and_blocked_again_without(self):
         out = self.ok('limit', 'bot', '--dns')
         self.assertIn('IPAddressAllow=127.0.0.1 ::1 127.0.1.2 127.0.0.53 127.0.0.54\n', self.read(hosts_cli.dropin('bot')))
-        self.assertTrue(hosts_cli.state('bot')['resolver']); self.assertIn('open for it', out)
+        self.assertTrue(hosts_cli.state('bot')['resolver']); self.assertIn('allowed for it', out)
         self.ok('limit', 'bot')
         self.assertNotIn('127.0.0.53', self.read(hosts_cli.dropin('bot'))); self.assertFalse(hosts_cli.state('bot')['resolver'])
 
-    def test_the_port_is_the_way_outs_own(self):
+    def test_the_port_is_the_egress_proxys_own(self):
         self.write(os.path.join(ETC, 'host-proxy.conf'), '[host-proxy]\nport = 9555\n')
         self.ok('limit', 'bot')
         self.assertIn('HTTPS_PROXY=http://127.0.1.2:9555', self.read(hosts_cli.dropin('bot')))
 
-    def test_a_way_out_that_does_not_start_is_said_and_is_a_failure(self):
+    def test_an_egress_proxy_that_does_not_start_is_reported_and_is_a_failure(self):
         self.active.discard(hosts_cli.UNIT); self.way_starts = False
         status, out, err = self.hosts('limit', 'bot')
         self.assertEqual(status, 1); self.assertIn('The egress proxy did not start, so the agent reaches no other machine', out)
@@ -224,12 +224,12 @@ class Limit(Base):
         self.assertFalse(os.path.exists(host_proxy.file_of('bot'))); self.assertFalse(os.path.exists(hosts_cli.dropin('bot')))
         self.assertEqual(self.calls, [])
 
-    def test_a_list_that_does_not_read_stops_a_new_address_being_given(self):
+    def test_a_list_that_cannot_be_parsed_stops_a_new_address_being_given(self):
         self.write(host_proxy.file_of('other'), '[hosts]\naddress = 10.0.0.1\n')
         self.assertIn('"address" is an address of this machine', self.no('limit', 'bot'))
         self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
 
-    def test_only_root_and_only_a_command_line_that_reads(self):
+    def test_only_root_and_only_a_valid_command_line(self):
         hosts_cli._root = lambda: False
         self.assertIn('run it as root', self.no('limit', 'bot'))
         hosts_cli._root = lambda: True
@@ -255,7 +255,7 @@ class Change(Base):
         self.assertIn('not on the list of the agent "bot": pypi.org', self.no('deny', 'bot', 'example.com', 'pypi.org'))
         self.assertEqual(hosts_cli.state('bot')['names'], ['example.com'])
 
-    def test_no_line_lets_everything_through(self):
+    def test_no_entry_allows_every_host(self):
         for bad in ('*', '*.', '*.com', '*.*.com'): self.no('allow', 'bot', bad)
         self.assertEqual(hosts_cli.state('bot')['names'], ['example.com'])
 
@@ -268,13 +268,13 @@ class Change(Base):
         self.assertEqual(hosts_cli.state('bot')['watch'], NOW + 24 * 3600); self.assertIn('for 24 hours', out); self.assertIn('not limited to its list', out)
         self.ok('watch', 'bot', '--hours', '168'); self.assertEqual(hosts_cli.state('bot')['watch'], NOW + 168 * 3600)
         self.assertEqual(host_proxy.read('bot')['watch'], NOW + 168 * 3600, 'the egress proxy reads the same time')
-        self.assertIn('watched until', self.ok('list')); self.assertIn('every host is let through', self.ok('deny', 'bot', 'example.com'))
+        self.assertIn('watched until', self.ok('list')); self.assertIn('every host is allowed', self.ok('deny', 'bot', 'example.com'))
         self.assertIn('not watched any more', self.ok('watch', 'bot', '--stop')); self.assertEqual(hosts_cli.state('bot')['watch'], 0)
         self.ok('watch', 'bot', '--hours', '1'); hosts_cli._now = lambda: NOW + 3601
         self.assertNotIn('watched until', self.ok('list'), 'a watch that has ended is not shown')
         self.assertEqual([c for c in self.calls if c[0] != 'is-active'], [], 'nothing is restarted')
 
-    def test_open_takes_the_limit_away_and_stops_the_way_out_when_no_agent_is_left(self):
+    def test_open_removes_the_limit_and_stops_the_egress_proxy_when_no_agent_is_left(self):
         self.ok('limit', 'other'); self.active.add('agent-bot.service'); self.calls.clear()
         out = self.ok('open', 'bot')
         self.assertFalse(os.path.exists(hosts_cli.dropin('bot'))); self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
@@ -310,23 +310,23 @@ class List(Base):
         self.assertRegex(out, r'bot +127\.0\.1\.2 +1 name +today: 2 allowed, 2 watched, 3 refused')
         self.assertRegex(out, r'other +127\.0\.1\.3 +0 names +today: 1 allowed, 0 watched, 0 refused')
         out = self.ok('list', 'bot')
-        self.assertIn('through the egress proxy at 127.0.1.2:\n  example.com\n', out); self.assertIn('The name service is shut for it.', out)
+        self.assertIn('through the egress proxy at 127.0.1.2:\n  example.com\n', out); self.assertIn('DNS is blocked for it.', out)
         self.assertRegex(out, r'allowed +example\.com:443 +2\n'); self.assertRegex(out, r'watched +models\.dev:443 +1 +not on its list\n')
         self.assertRegex(out, r'watched +example\.com:80 +1\n'); self.assertRegex(out, r'refused +pypi\.org:443 +2 +not-listed\n')
         self.assertIn('its list is empty', self.ok('list', 'other'))
 
-    def test_what_is_wrong_is_said(self):
+    def test_what_is_wrong_is_reported(self):
         self.active.discard(hosts_cli.UNIT)
         self.assertIn('The egress proxy is not running', self.ok('list')); self.assertIn('No agent is limited.', self.ok('list'))
         self.active.add(hosts_cli.UNIT); self.ok('limit', 'bot'); os.unlink(hosts_cli.dropin('bot'))
         self.assertIn('its unit has no limit: sudo nobby network limit bot', self.ok('list'))
         self.assertIn('Its unit has no limit, so it reaches any host', self.ok('list', 'bot'))
-        self.assertIn('Today: it asked for no host.', self.ok('list', 'bot'))
+        self.assertIn('Today: it requested no host.', self.ok('list', 'bot'))
         self.write(host_proxy.file_of('other'), '[hosts]\nnames = *\n')
         self.assertIn('its list cannot be parsed, so it reaches no other machine', self.ok('list'))
 
 class AKind(Base):
-    """An agent the harness knows: its own part is told of the egress proxy with its own commands."""
+    """An agent the harness knows: its own component is configured for the egress proxy with its own commands."""
     def setUp(self):
         super().setUp()
         self.write(os.path.join(self.units, 'agent-bot.service'), '[Service]\nExecStart=/x/sandbox \\\n    -- /usr/bin/node /opt/oc/dist/index.js gateway\n')
@@ -341,7 +341,7 @@ class AKind(Base):
 
     UNIT = '[Service]\nEnvironment=NOBBY_AGENT=bot\n%sExecStart=/x/sandbox \\\n    -- /usr/bin/node /opt/oc/dist/index.js gateway\n'
 
-    def test_the_kind_said_once_is_written_into_the_unit_of_an_agent_adopted_before_it_was_kept_there(self):
+    def test_the_kind_said_once_is_written_into_the_unit_of_an_agent_adopted_before_it_was_stored_there(self):
         unit = os.path.join(self.units, 'agent-bot.service'); self.write(unit, self.UNIT % '')
         self.ok('limit', 'bot', '--kind', 'openclaw')
         self.assertEqual(self.read(unit), self.UNIT % 'Environment=NOBBY_AGENT_KIND=openclaw\n')
@@ -349,17 +349,17 @@ class AKind(Base):
     def test_an_agent_whose_unit_says_its_kind_is_limited_as_that_kind_with_no_option(self):
         self.write(os.path.join(self.units, 'agent-bot.service'), self.UNIT % 'Environment=NOBBY_AGENT_KIND=openclaw\n')
         out = self.ok('limit', 'bot')
-        self.assertEqual(hosts_cli.state('bot')['kind'], 'openclaw'); self.assertIn('OpenClaw\'s own parts were told of the egress proxy', out)
+        self.assertEqual(hosts_cli.state('bot')['kind'], 'openclaw'); self.assertIn('OpenClaw\'s own components were configured for the egress proxy', out)
 
-    def test_a_running_openclaw_is_given_the_way_out_for_its_browser_and_started_again(self):
+    def test_a_running_openclaw_is_configured_for_the_egress_proxy_for_its_browser_and_restarted(self):
         out = self.ok('limit', 'bot', '--kind', 'openclaw')
         cli = ['/usr/bin/node', '/opt/oc/openclaw.mjs']
         self.assertEqual(self.inside, [('bot', cli + ['config', 'set', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork', 'true']),
                                        ('bot', cli + ['config', 'set', 'browser.extraArgs', '["--proxy-server=http://127.0.1.2:9401"]'])])
         self.assertEqual(self.did('restart'), [('restart', 'agent-bot.service')] * 2, 'once to be limited, once to read its settings')
-        self.assertIn('OpenClaw\'s own parts were told of the egress proxy, with 2 of its own settings', out)
+        self.assertIn('OpenClaw\'s own components were configured for the egress proxy, with 2 of its own settings', out)
         self.assertEqual(hosts_cli.state('bot')['kind'], 'openclaw')
-        self.assertIn('127.0.0.53', self.read(hosts_cli.dropin('bot')), 'its file says it needs the name service'); self.assertIn('open for it', out)
+        self.assertIn('127.0.0.53', self.read(hosts_cli.dropin('bot')), 'its file says it needs the name service'); self.assertIn('allowed for it', out)
         self.assertEqual(host_proxy.read('bot')['address'], '127.0.1.2', 'the egress proxy reads a file that names a kind')
 
     def test_one_that_is_not_running_is_limited_and_told_what_is_left(self):
@@ -367,15 +367,15 @@ class AKind(Base):
         out = self.ok('limit', 'bot', '--kind', 'openclaw')
         self.assertEqual(self.inside, []); self.assertIn('Once it runs:  sudo nobby network limit bot', out)
 
-    def test_the_kind_is_kept_so_limit_again_gives_the_settings_again(self):
+    def test_the_kind_is_stored_so_limit_again_gives_the_settings_again(self):
         self.ok('limit', 'bot', '--kind', 'openclaw'); self.inside.clear()
         self.ok('limit', 'bot', 'example.com')
         self.assertEqual(len(self.inside), 2); self.assertEqual(hosts_cli.state('bot')['kind'], 'openclaw')
 
-    def test_a_command_of_its_own_that_fails_is_said_and_is_a_failure_and_the_limit_stays(self):
+    def test_a_command_of_its_own_that_fails_is_reported_and_is_a_failure_and_the_limit_stays(self):
         self.fails.add('set')
         status, out, err = self.hosts('limit', 'bot', '--kind', 'openclaw')
-        self.assertEqual(status, 1); self.assertIn('were not told of the egress proxy, and reach no other machine', out); self.assertIn('It said: no such setting', out)
+        self.assertEqual(status, 1); self.assertIn('were not configured for the egress proxy, and reach no other machine', out); self.assertIn('Its output: no such setting', out)
         self.assertEqual(len(self.inside), hosts_cli.RETRY[0], 'tried as often as an agent that is restarting needs')
         self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))
 
@@ -386,7 +386,7 @@ class AKind(Base):
             if len(tries) < 3: raise keys_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
             return real(agent, argv, text)
         keys_cli._inside = not_yet
-        self.assertIn('own parts were told of the egress proxy', self.ok('limit', 'bot', '--kind', 'openclaw'))
+        self.assertIn('own components were configured for the egress proxy', self.ok('limit', 'bot', '--kind', 'openclaw'))
         self.assertEqual((len(tries), len(self.inside)), (4, 2))
         keys_cli._inside = lambda *a: (_ for _ in ()).throw(keys_cli.Refused('the agent "bot" is not running'))
         status, out, _ = self.hosts('limit', 'bot', '--kind', 'openclaw')
@@ -400,7 +400,7 @@ class AKind(Base):
         self.assertIn('knows no agent "nobody"', self.no('limit', 'bot', '--kind', 'nobody'))
         self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
 
-    def test_open_takes_its_own_settings_back_first_and_needs_it_running(self):
+    def test_open_reverts_its_own_settings_first_and_needs_it_running(self):
         self.ok('limit', 'bot', '--kind', 'openclaw'); self.inside.clear()
         self.active.discard('agent-bot.service')
         self.assertIn('Start it, then open it', self.no('open', 'bot')); self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))

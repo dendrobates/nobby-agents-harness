@@ -30,47 +30,47 @@ nobby-network \- nobby network: which hosts an agent reaches
 .I AGENT
 .SH DESCRIPTION
 An agent that is limited reaches this machine and the hosts on its list, and no other machine.
-Two things do it. The agent's unit lets its processes reach 127.0.0.1 and one more address of
-this machine, the agent's own, and nothing else. At that address listens the egress proxy,
+Two mechanisms enforce it. The agent's unit sets IPAddressDeny=any and allows 127.0.0.1, ::1 and one more address of
+this machine, the agent's own. The egress proxy listens at that address,
 .BR nobby-host-proxy.service ,
-which lets a request through when the host is on that agent's list and refuses it otherwise.
-The agent's programs are told of the egress proxy by the usual variables (HTTPS_PROXY,
+which forwards a request when the host is on that agent's list and refuses it otherwise.
+The agent's programs find the egress proxy through the proxy variables (HTTPS_PROXY,
 HTTP_PROXY, NO_PROXY and their lower-case forms, and NODE_USE_ENV_PROXY).
 .PP
-The egress proxy runs as its own user, holds no key, and may write nowhere. It knows which agent
-is asking by the address it was asked at, and an agent's unit may reach no other agent's address.
+The egress proxy runs as its own user, holds no key, and may write nowhere. It identifies the agent
+by the address the request arrived at, and an agent's unit may reach no other agent's address.
 .SH COMMANDS
 .TP
 .B limit
 Gives the agent an address of its own (127.0.1.N), writes its list and a drop-in of its unit,
-starts and enables the egress proxy, and starts the agent again when it runs. The list is empty
-unless hosts are given. Given again for a limited agent, it keeps the address and the list, adds
-the hosts and writes the drop-in again.
+starts and enables the egress proxy, and restarts the agent when it is running. The list is empty
+unless hosts are given. Run again for a limited agent, it keeps the address and the list, adds
+the hosts and rewrites the drop-in.
 .B \-\-dns
-opens the name service for the agent; without it the name service is shut, also when it was
-open before.
+allows DNS for the agent; without it DNS is blocked, also when it was
+allowed before.
 .IP
 An agent of a kind the harness knows
 .RB ( openclaw ,
 .BR hermes )
 has its kind in its unit, where
 .B nobby adopt \-\-kind
-wrote it. For one adopted before the kind was kept there,
+wrote it. For one adopted before the kind was stored there,
 .BI \-\-kind " KIND"
-says it once, and it is written into the unit. A part of such an agent that does not go by the
-proxy variables, as OpenClaw's browser, is told of the egress proxy with the agent's own
+gives it once, and it is written into the unit. A component of such an agent that ignores the
+proxy variables, such as OpenClaw's browser, is configured for the egress proxy with the agent's own
 commands, run inside it while it runs; the agent is then restarted.
 .IP
-It says the agent is limited only when systemd confirms it. Before it writes anything it tries
-whether this machine enforces a unit's address rules, with a short transient unit that may reach
-no address; where that unit reaches one, no agent is limited here. After it writes, it asks
-systemd whether it holds the limit for the agent's unit, whether the unit may reach no more
-addresses than the limit gives it, and whether an agent that runs began again. An answer
-systemd did not give is not read as one. Where one is not so, it says the agent is not limited
-yet, and why, and ends with status 1. A run that is under way is not ended.
+It reports the agent as limited only when systemd confirms it. Before it writes anything it tests
+whether this machine enforces systemd IP address filtering, with a short transient unit that has
+IPAddressDeny=any; where that unit reaches an address, no agent is limited here. After it writes, it queries
+systemd: whether the limit is loaded for the agent's unit, whether the unit may reach no more
+addresses than the limit sets, and whether a running agent was restarted. An answer
+systemd did not give is not treated as one. Where one does not hold, it says the agent is not limited
+yet, and why, and exits with status 1. A run that is in progress is not ended.
 .TP
 .B open
-Removes the limit: the drop-in and the list. The agent is restarted when it runs, and
+Removes the limit: the drop-in and the list. The agent is restarted when it is running, and
 reaches any host. An agent of a kind that was given settings of its own has them reverted the
 same way, and so has to be running.
 .TP
@@ -79,15 +79,15 @@ Add hosts to the agent's list, or remove them. The change takes effect at once; 
 restarted.
 .TP
 .B watch
-Lets every host through for a time and records each one, for the list to be made from. 24
+Allows every host for a time and logs each one, for the list to be built from. 24
 hours unless
 .B \-\-hours
-says another number; 168 at most. It ends by itself.
+gives another number; 168 at most. It ends by itself.
 .B \-\-stop
 ends it now. While it watches, the agent is not limited to its list.
 When the watch ends, by itself or with
 .BR \-\-stop ,
-the connections made under it to hosts that are not on the list are ended. So is a
+the connections made under it to hosts that are not on the list are closed. So is a
 connection to a host that
 .B deny
 has removed from the list, within a few seconds.
@@ -96,23 +96,23 @@ has removed from the list, within a few seconds.
 Each limited agent, its address, and how many requests were allowed, watched and refused today.
 .TP
 .BI show " AGENT"
-One agent's list, and each host it asked for today.
+One agent's list, and each host it requested today.
 .SH HOSTS
 A host is a name,
 .IR api.example.com ,
-or "*." and a name of two parts or more for every host under it,
+or "*." and a name of two labels or more for every host under it,
 .IR *.example.com .
-No line lets every host through. A host is reached on ports 443 and 80; another port is written
+No entry allows every host. A host is reached on ports 443 and 80; another port is written
 with it,
 .IR example.com:8443 .
-A numeric address is reached only when it is written out. A name that leads to an address of
+A numeric address is reached only when it is listed literally. A name that resolves to an address of
 this machine or of a private network is refused.
-.SH THE NAME SERVICE
-The egress proxy looks names up, so a limited agent needs no name service and has none. An agent
-that looks a name up itself before it asks, as a browser does, needs it:
+.SH DNS
+The egress proxy resolves names, so a limited agent needs no DNS and has none. An agent
+that resolves a name itself before it connects, as a browser does, needs it:
 .B limit \-\-dns
-lets the agent's unit reach 127.0.0.53 and 127.0.0.54. Such an agent can send a little out in the
-names it looks up.
+lets the agent's unit reach 127.0.0.53 and 127.0.0.54. Such an agent can exfiltrate data in
+DNS queries.
 .SH WHAT THE EGRESS PROXY WRITES
 One line for each connection: the agent, the host and port, and whether it was allowed, watched
 or refused and why. Never a path, a header or any content.
@@ -120,8 +120,8 @@ or refused and why. Never a path, a header or any content.
 A command run inside the agent with
 .B nobby exec
 is not one of the unit's processes and is not limited. An agent sending what it holds to a host
-on its own list. A program on this machine that is not a limited agent asking at an agent's
-address. A program that does not go by the proxy variables is not let out another way: it reaches
+on its own list. A program on this machine that is not a limited agent connecting to an agent's
+address. A program that ignores the proxy variables has no other route: it reaches
 no other machine.
 .SH EXIT STATUS
 1 when something could not be done, 2 when the command line is wrong.
