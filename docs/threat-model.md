@@ -82,19 +82,19 @@ A property marked enforced holds only if these can be trusted:
 | Property | State | Held by | What is missing |
 |---|---|---|---|
 | An agent reaches only the files it was granted | Enforced inside the sandbox | The sandbox's file view | Nothing inside the sandbox: the state and configuration roots are hidden whether or not the unit names them (`design/measured-baseline.md`). The approvals root is not hidden; that is in the row on another agent's state. |
-| An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's process view | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
-| An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. A limited network does not change this: a limited agent still reaches 127.0.0.1. |
-| An agent reaches only the outside hosts it was granted | Enforced for an agent whose network is limited. Open for one whose network is not. | The unit's address rules, which systemd enforces, and the egress proxy (`private-network.md`) | An agent is limited only when its owner limits it: `nobby adopt` does unless told otherwise, `nobby new` does not. A limited agent can send what it holds to a host on its own list. For a `CONNECT` request the egress proxy authorizes the TCP destination only: it does not see the TLS server name or the HTTP `Host` header inside the tunnel, so an agent can reach another host at the same address as a listed host where the server allows it. A command run with `nobby exec` is not limited. An agent with DNS open can send data out in the names it looks up. |
-| An agent cannot read another agent's state or secrets | Enforced by the sandbox only | The sandbox's file view | All agents run as one user, so the kernel's file permissions separate nothing. Anything running outside the sandbox as that user, and anything it can be asked to do over a local port, is not separated at all. Approval requests are not separated even inside the sandbox: every agent's requests folder belongs to the shared user and the sandbox does not hide the approvals root, so any agent can read another agent's pending requests, the text of outgoing mail included. The shared model sign-in is writable by every agent that calls the model, so one agent can change the credential the others use; that does not enlarge what the credential permits. |
-| An agent cannot widen its own authority | Enforced, with one exception | Unit files and the private items store belong to root; units set no-new-privileges | Code that another unit runs, where a unit makes it writable to an agent: that agent gains the other unit's grants. The probe reports writable code; the sandbox does not refuse it. |
+| An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's PID namespace | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
+| An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. An egress allowlist does not change this: a limited agent still reaches 127.0.0.1. |
+| An agent reaches only the outside hosts it was granted | Enforced for an agent whose network is limited. Open for one whose network is not. | The unit's `IPAddressDeny=` and `IPAddressAllow=` settings, which systemd enforces, and the egress proxy (`private-network.md`) | An agent is limited only when its owner limits it: `nobby adopt` does unless told otherwise, `nobby new` does not. A limited agent can send what it holds to a host on its own list. For a `CONNECT` request the egress proxy authorizes the TCP destination only: it does not see the TLS server name or the HTTP `Host` header inside the tunnel, so an agent can reach another host at the same address as a listed host where the server allows it. A command run with `nobby exec` is not limited. An agent with DNS allowed can exfiltrate data in DNS queries. |
+| An agent cannot read another agent's state or secrets | Enforced by the sandbox only | The sandbox's file view | All agents run as one user, so the kernel's file permissions separate nothing. Anything running outside the sandbox as that user, and anything it can be asked to do over a local port, is not separated at all. Approval requests are not separated even inside the sandbox: every agent's requests directory belongs to the shared user and the sandbox does not hide the approvals root, so any agent can read another agent's pending requests, the text of outgoing mail included. The shared model sign-in is writable by every agent that calls the model, so one agent can change the credential the others use; that does not enlarge what the credential permits. |
+| An agent cannot widen its own authority | Enforced, with one exception | Unit files and the secrets directory (`/etc/nobby-agents/private`) belong to root; units set no-new-privileges | Code that another unit runs, where a unit makes it writable to an agent: that agent gains the other unit's grants. The probe reports writable code; the sandbox does not refuse it. |
 | An agent cannot change its own code | Enforced where the code is under the read-only system view. Open where a unit makes it writable. | The sandbox's read-only view | Writable code gives the agent no new access. It changes what the agent attempts, and it lets one steering outlast the run. |
 | An agent cannot act on a protected operation without the control | Open | Nothing | An agent that holds a credential and the network can act without asking. Approvals on `main` are cooperative. This is enforced only where a shared service holds the credential and checks the decision itself. No such service exists yet. |
-| An agent cannot answer its own request | Enforced | Decisions are written under a folder root owns, by a group the agents' user is never in | Proven on a machine by `nobby check`. No automated test runs as two users. |
-| An approval covers exactly what was approved | Cooperative | The hash in the decision, checked by the library the agent calls. The hash a decision carries is worked out by `nobby approvals` or the approval service from what the person was shown, never taken from the agent's file | The check that a decision fits what the agent then does runs in the agent. An agent can also move its request's closing time. Enforced only where the service that acts checks the hash over what it is about to do. |
-| An approval is used once | Cooperative | A marker in the agent's own folder | The agent can remove the marker. It stops a double run, not a steered agent. |
-| An agent cannot change the record of what it asked and what was answered | Decisions: enforced. Requests: open. | File ownership, for decisions | An agent owns its requests folder and can rewrite its own request. Nothing prevents it. |
+| An agent cannot answer its own request | Enforced | Decisions are written under a directory root owns, by a group the agents' user is never in | Verified on a machine by `nobby check`. No automated test runs as two users. |
+| An approval covers exactly what was approved | Cooperative | The hash in the decision, checked by the library the agent calls. The hash a decision carries is worked out by `nobby approvals` or the approval service from what the person was shown, never taken from the agent's file | The check that a decision fits what the agent then does runs in the agent. An agent can also change its request's expiration time. Enforced only where the service that acts checks the hash over what it is about to do. |
+| An approval is used once | Cooperative | A marker file in the agent's own directory | The agent can remove the marker. It stops a double run, not a steered agent. |
+| An agent cannot change the record of what it asked and what was answered | Decisions: enforced. Requests: open. | File ownership, for decisions | An agent owns its requests directory and can rewrite its own request. Nothing prevents it. |
 | An agent cannot change the record of what it did | Open | Nothing | Usage logs and spans are written by the agent, under a name it states. Agents granted the usage logs can change each other's lines. The journal's own fields for which unit wrote a line are set by the journal, not the agent; the line's text is the agent's. |
-| A control that fails grants nothing | Enforced | Rules that do not read raise; a stopped approval service approves nothing; an unanswered request ends as not approved; a sandbox that cannot start fails the unit; a unit that names no root runs with the roots hidden | Nothing known. |
+| A control that fails grants nothing | Enforced | Rules that cannot be parsed raise an error; a stopped approval service approves nothing; an unanswered request ends as not approved; a sandbox that cannot start fails the unit; a unit that names no root runs with the roots hidden | Nothing known. |
 
 Three things need care in reading:
 
@@ -110,12 +110,12 @@ Three things need care in reading:
 ## With the shared-service contract
 
 Under the shared-service contract on `main` (`design/services.md`) a service runs as its own user and
-holds its own private item. That changes one row when a service that acts is built on it and
+holds its own secret. That changes one row when a service that acts is built on it and
 checks the approval itself: the agent no longer holds the credential, so acting without the
 control stops being possible for that one capability. The contract as it stands does not do the
 second half. The library checks an operation's declared effects when the service starts and
 enforces no approval when it is called. It changes no other row. A service knows which agent is
-calling by which socket folder the request came on, and that separation is again the sandbox's,
+calling by which socket directory the request came on, and that separation is again the sandbox's,
 because agents share a user.
 
 ## With model access
@@ -125,19 +125,19 @@ holds that service's key: it is in the agent's environment, and in the environme
 command the agent starts, and the agent can use it for anything the key allows. The key is the
 one the unit granted and no other, the agent sees that service's file and no other, and a key
 is on no command line. An agent that is not granted a service gets nothing. That one agent
-cannot read another's key rests on the sandbox, as for every private item. Keeping a key away
+cannot read another's key rests on the sandbox, as for every secret. Keeping a key away
 from the agent that uses it is the key proxy's work (`key-proxy.md`, in 0.8.1). An agent given a
 token in place of the key needs no key: it can ask that one model service through the proxy, up
-to a number of requests a day, until its owner takes the token away. A key it held before is
-still in its files until its owner changes that key where it was made. An agent granted the
+to a number of requests a day, until its owner revokes the token. A key it held before is
+still in its files until its owner rotates that key with the provider. An agent granted the
 service with `--model` still holds the key.
 
 ## Not verified
 
 - Everything in the table is from reading the code and the units. Nothing has been run beyond
   what `design/confinement-baseline.md`, `trials/approvals.md` and `trials/private-network.md` record as
-  proven.
+  tested.
 - That a local service outside the sandbox can be used to read files across agents. It follows
   from the layout and has not been tried.
-- Whether an agent outside its sandbox can read another running agent's private items.
+- Whether an agent outside its sandbox can read another running agent's systemd credentials.
 - Abstract sockets: which, if any, a real machine exposes.

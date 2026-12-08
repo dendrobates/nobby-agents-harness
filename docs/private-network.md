@@ -43,11 +43,11 @@ While an agent is watched it is not limited.
   address of the agent's own, 127.0.1.N. systemd enforces this for every process of the
   unit. The drop-in also sets the proxy variables to the agent's address.
 - **The egress proxy,** `nobby-host-proxy.service`. It listens at each limited agent's
-  address and passes a request only when the host is on that agent's list. It runs as its
+  address and forwards a request only when the host is on that agent's list. It runs as its
   own user, holds no keys and can write nowhere.
 
 `limit` reports an agent as limited only when systemd confirms it. Before writing
-anything it tests that this machine enforces address rules. If it cannot confirm the
+anything it tests that this machine enforces systemd IP address filtering (`IPAddressDeny=`). If it cannot confirm the
 limit, it says the agent is not limited yet, and why.
 
 Removing a host with `deny`, or the end of a watch, closes open connections to that host
@@ -55,16 +55,16 @@ within seconds, and within about 30 seconds in the worst case.
 
 ## DNS
 
-DNS is closed for a limited agent. The egress proxy resolves names, so most agents need
-none. `limit --dns` opens it for an agent that resolves names itself, as a browser
-does. An agent with DNS open can send data out in the names it looks up.
+DNS is blocked for a limited agent. The egress proxy resolves names, so most agents need
+none. `limit --dns` allows it for an agent that resolves names itself, as a browser
+does. An agent with DNS allowed can exfiltrate data in DNS queries.
 
 ## OpenClaw and Hermes Agent
 
 The agent's kind is in its unit, where `nobby adopt --kind KIND` wrote it. For an agent
 adopted before 0.8.2, add `--kind openclaw` or `--kind hermes` to `limit` once.
 
-- **OpenClaw:** the harness points its browser at the egress proxy and opens DNS, which
+- **OpenClaw:** the harness points its browser at the egress proxy and allows DNS, which
   OpenClaw needs. `open` reverses both.
 - **Hermes Agent:** needs nothing extra. It follows the proxy variables.
 
@@ -91,7 +91,7 @@ allowed, watched or refused, and why. Never a path, a header or content.
   a plain HTTP request the egress proxy sends a `Host` header built from the request target,
   so this does not apply.
 - A command run with `nobby exec`. It is not a process of the unit.
-- An agent with DNS open sending data out in DNS lookups.
+- An agent with DNS allowed exfiltrating data in DNS queries.
 - A limited agent reaching anything that listens on 127.0.0.1.
 - A program on this machine that is not a limited agent using an agent's address.
 

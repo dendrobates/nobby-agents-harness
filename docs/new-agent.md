@@ -58,7 +58,7 @@ output, exit status and run time.
 
 ## Give it access
 
-The agent can read the system, read its settings folder and write its state folder. It
+The agent can read the system, read its settings directory and write its state directory. It
 cannot see `/home` or anything else until you grant it. Grants are lines in the unit's
 `ExecStart`, and the unit has a commented example of each:
 
@@ -107,7 +107,7 @@ code, and revokes the agent's key proxy tokens. It keeps settings and state unle
 
 ## Add a starter
 
-A starter is a folder with one file in `/usr/share/nobby-agents-harness/starters`. The
+A starter is a directory with one file in `/usr/share/nobby-agents-harness/starters`. The
 package ships `python` and `shell`. `@NAME@` in the file is replaced with the agent's name.
 
 ## Tested

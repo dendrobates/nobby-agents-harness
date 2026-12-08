@@ -53,7 +53,8 @@ Until you do, the agent, or anything that read its files, can still use it direc
 - A request past the agent's daily limit.
 - More than 16 requests in progress from one agent.
 - A body larger than 32 MB.
-- A chunked request, or one with two lengths.
+- A request with `Transfer-Encoding`, or with two different `Content-Length` values.
+- A request with a header line folded over more than one line.
 - A path containing `.` or `..`, however it is encoded.
 
 Nothing is forwarded for any of these.
@@ -61,14 +62,14 @@ Nothing is forwarded for any of these.
 ## What counts against the daily limit
 
 Every forwarded request, except one the service answers with 404 or 405. A client that
-probes for endpoints does not use up its day. Requests the service rejects for other
+probes for endpoints does not consume its daily limit. Requests the service rejects for other
 reasons still count.
 
 ## Capacity
 
 - 16 requests in progress per agent, and 256 connections in total. Both are settings in
   `/etc/nobby-agents/key-proxy.conf`: `requests` and `connections`.
-- A connection has one minute to send its request head.
+- A connection has one minute to send its request line and headers.
 - One agent cannot use up the proxy for the others.
 
 ## What it logs

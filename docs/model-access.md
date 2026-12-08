@@ -61,7 +61,7 @@ A new agent can use the library:
 A shell script uses `nobby-agent ask --input mail.txt "Summarise this."`. `--input -`
 reads standard input.
 
-A failed call raises `model.Error` with a fixed type: `no_service`, `bad_settings`,
+A failed call raises `model.Error` with one of these error types: `no_service`, `bad_settings`,
 `no_model`, `no_key`, `no_answer`, `timeout`, `refused`, `redirect`, `http_<status>` or
 `bad_reply`. The message says what to do and never contains the key. Redirects are not
 followed, so a key is never sent to an address the service file does not name.
@@ -121,11 +121,11 @@ A call an agent makes with its own client is not recorded by the harness.
 
 ## Tested
 
-- Offline tests against stand-in model services: both forms, every error type, and that
+- Offline tests against mock model services: both forms, every error type, and that
   no key appears in a message or a telemetry record.
 - On one machine, against a local model server with no key: `setup`, `list`, `ask`,
   `model.ask` inside the sandbox, and an agent's own client finding the service.
-- The official `openai` and `anthropic` Python clients, against a stand-in.
+- The official `openai` and `anthropic` Python clients, against a mock.
 
 Not tested: a service with a key on a real machine, `anthropic-messages` against a real
 service, either form against a hosted service, and clients in other languages.

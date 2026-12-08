@@ -35,17 +35,17 @@ Every question has an option:
 | `--model SERVICE`, `--no-model` | The model service |
 | `--network limited`, `--network open` | The network. Default limited (`private-network.md`). |
 | `--every WHEN` | The schedule, as systemd writes it |
-| `--kind KIND` | The kind of agent, for one the harness knows: `openclaw` or `hermes`. Kept in the unit. |
+| `--kind KIND` | The kind of agent, for one the harness knows: `openclaw` or `hermes`. Stored in the unit. |
 | `--yes` | Write without asking. Unanswered questions take their default. |
 | `--no-run` | Do not run it after writing |
 
 ## In place, or from a copy
 
 - **In place** runs the agent as you, with its code where it is. Use this for a Python
-  virtual environment, which cannot be moved. Your home folder is empty and writable for
-  the agent and is discarded when it stops. It sees only the folders you granted.
+  virtual environment, which cannot be moved. Your home directory is empty and writable for
+  the agent and is discarded when it stops. It sees only the directories you granted.
 - **Copy** copies the code to `/usr/local/share/nobby-agents/NAME` and runs it as the
-  service user. You own the copy and can edit it. The agent gets a state folder. The
+  service user. You own the copy and can edit it. The agent gets a state directory. The
   original is not touched.
 
 ## The model
@@ -87,7 +87,7 @@ Add a `--ro PATH` or `--rw PATH` line to `ExecStart` in the unit, then:
 
 - The cron line or unit that started the agent before is still there. Remove it once the
   new unit works.
-- A command word with a space or a quote is refused. Put the command in a small script.
+- A command argument that contains a space or a quote is refused. Put the command in a small script.
 - A command under `/snap/bin` does not work (issue #18).
 - A name already in use is refused, and nothing is changed.
 - Limited is the default network. An agent that calls a hosted API with its own key gets

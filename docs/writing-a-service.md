@@ -27,7 +27,7 @@ A settings file named after the service. `mail-send.conf` declares the service `
 |---|---|
 | `summary` | One line for the person running `nobby services list`. Required |
 | `exec` | The full path of your program. Required |
-| `private` | The name of the one private item your service is granted, in `/etc/nobby-agents/private/`. Leave it out if you hold no secret |
+| `private` | The name of the one secret your service is granted, in `/etc/nobby-agents/private/`. Leave it out if you hold no secret |
 | `settings` | The name of your plain settings file, `/etc/nobby-agents/<name>.conf`. Leave it out if you have none |
 | `[ops]` | Each operation an agent may ask for, with what it does outside the machine |
 
@@ -37,7 +37,7 @@ operation that does none of these lists nothing. State them truthfully: they are
 rules are written against.
 
 The name is lower case letters, digits, `-` and `_`, at most 22 characters. Your service's user,
-its folders and its unit are all named after it and need no line.
+its directories and its unit are all named after it and need no line.
 
 Where the file goes:
 
@@ -67,7 +67,7 @@ In Python, with the harness's helper:
 - **`agent`** is the name of the agent that asked. It comes from the socket the call arrived on,
   never from what the agent sent. It can be relied on only as far as the agents' sandbox can: all
   agents run as one user, so an agent's unit that does not use the sandbox, or that adds back
-  more than its own socket folder, can be taken for any agent. `nobby check` reports
+  more than its own socket directory, can impersonate any agent. `nobby check` reports
   such a unit. Decide what an agent may do by this name, and say in your documentation that
   the answer depends on it.
 - **`args`** is what the agent sent: a dictionary. Treat it as untrusted input.
@@ -76,14 +76,14 @@ In Python, with the harness's helper:
 
 ### Settings and secrets
 
-`SETTINGS` says what you accept, in the words of `nobby_harness.config`: `required` or
+`SETTINGS` says what you accept, in the vocabulary of `nobby_harness.config`: `required` or
 `optional`, and `secret` for a value that must never be shown. Your settings live in a section
 named after your service:
 
     [mail-send]
     smtp_host = mail.example.com
 
-A key you declare `secret` is accepted only in the private item. The same line in the plain
+A key you declare `secret` is accepted only in the secret. The same line in the plain
 file stops the service with an error that names the key and not its value. A key you did not
 declare is an error too.
 
@@ -91,11 +91,11 @@ declare is an error too.
 
     raise service.Error('denied')
 
-The agent receives the word as `error`. Use lower case letters, digits and `_`. Any other
+The agent receives the error code as `error`. Use lower case letters, digits and `_`. Any other
 exception reaches the agent as `failed` and nothing more.
 
 No message of any exception is sent to an agent or written to the log. The log gets one line
-per refused or failed call: the service, the agent, the operation, and the word. So a secret
+per refused or failed call: the service, the agent, the operation, and the error code. So a secret
 that ends up in an error message is not sent and not logged, and you find the cause of a `failed` by the
 exception's type in that line.
 
@@ -115,15 +115,15 @@ The contract is the socket and the declaration, not the helper. A service in any
 
 - reads the agents it serves from the `[<name>]` section of `/etc/nobby-agents/services.conf`,
   the line `agents = a b c`;
-- for each, makes the folder `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0750
+- for each, creates the directory `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0750
   in one step, and listens on a Unix socket named `socket` in it, mode 0660. Do not change the
-  mode or the group of the folder afterwards: its group is inherited, and that is what lets
+  mode or the group of the directory afterwards: its group is inherited, and that is what lets
   agents connect;
 - answers one line of JSON, `{"op": ..., "args": {...}}`, with one line,
-  `{"ok": true, "result": ...}` or `{"ok": false, "error": "<word>"}`, and closes;
-- exits with status 2 when its settings are wrong, so that it is not started again.
+  `{"ok": true, "result": ...}` or `{"ok": false, "error": "<code>"}`, and closes;
+- exits with status 2 when its settings are wrong, so that systemd does not restart it.
 
-This path has not been tried. The Python helper is the one that is tested.
+This path has not been tested. The Python helper is the one that is tested.
 
 ## What the owner does
 
@@ -131,8 +131,8 @@ Your service runs nowhere until the owner of a machine does this:
 
     sudo nobby services add mail-send
 
-It makes the service's user and its socket folder, grants its unit the private item, and prints
-the rest: the private item to make, the agents to list in `services.conf`, the line each agent's
+It makes the service's user and its socket directory, grants its unit the secret, and prints
+the rest: the secret to create, the agents to list in `services.conf`, the line each agent's
 unit needs, and
 
     sudo systemctl enable --now nobby-service@mail-send.service
@@ -153,9 +153,9 @@ not enable or start the service: that is the owner's decision.
 
 ## What you get, and what you are trusted with
 
-The harness runs your program as its own user, with a read-only system, no home folder, write
-access to its own state folder (`/var/lib/nobby-agents-harness/services/<name>/`) and nothing
-else, and one private item. No agent can read your state or your secret, and no other service
+The harness runs your program as its own user, with a read-only system, no home directory, write
+access to its own state directory (`/var/lib/nobby-agents-harness/services/<name>/`) and nothing
+else, and one secret. No agent can read your state or your secret, and no other service
 can call you as if it were an agent.
 
 The harness does not read your code. An owner who turns your service on trusts you with its

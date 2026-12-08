@@ -32,11 +32,11 @@ turns. For Hermes Agent the harness ships a plugin that does:
     sudo nobby telemetry on AGENT
     sudo nobby telemetry off AGENT
 
-`on` copies the plugin into the agent's own plugins folder, enables it with Hermes Agent's
-own command, grants that folder read-only in the agent's unit, and restarts the agent. For
+`on` copies the plugin into the agent's own plugins directory, enables it with Hermes Agent's
+own command, grants that directory read-only in the agent's unit, and restarts the agent. For
 a stopped agent it does the same without starting it, and the agent loads the plugin at
-its next start. `off` takes all of it back. `nobby adopt --kind hermes` offers the same for
-a long-running agent, and `--no-telemetry` declines. `nobby remove` takes the plugin out.
+its next start. `off` reverses all of it. `nobby adopt --kind hermes` offers the same for
+a long-running agent, and `--no-telemetry` declines. `nobby remove` removes the plugin.
 
 `nobby list` and `nobby show AGENT` say how it stands: `on`, `off`, `partly`, or `-` for an
 agent the harness has no plugin for.
@@ -48,10 +48,10 @@ result is sent.
 
 What it does not prevent:
 
-- The plugin runs inside the agent, so its spans are the agent's word.
+- The plugin runs inside the agent, so its spans are unverified telemetry that the agent supplies.
 - The agent cannot change the plugin's files. It can turn the plugin off in its own
   settings. `nobby list` then says `partly`.
-- A turn cut off by a stop sends no span (issue #33).
+- A turn interrupted by a stop sends no span (issue #33).
 - After a package upgrade the agent still has the old copy. Run `on` again to copy the new
   files in.
 
@@ -77,8 +77,8 @@ records itself is nested under that step. `step` exits with the command's own st
 
 ## Say what kind of work a step is
 
-A step is a plain span. It is in the run's trace. A backend's view of an agent's run, such as
-a GenAI timeline, shows the run and its model calls and leaves a plain step out.
+A step is a span with no `gen_ai.operation.name`. It is in the run's trace. A backend's view of an agent's run, such as
+a GenAI timeline, shows the run and its model calls and leaves out a step that has none.
 
 To have a step shown there, name its operation:
 
@@ -92,7 +92,7 @@ The step is then sent with `gen_ai.operation.name`, and the span is named
 `create_agent`, `embeddings`, `execute_tool`, `generate_content`, `invoke_agent`,
 `invoke_workflow`, `retrieval`, `text_completion`. Another name is sent as you gave it. A value
 that is not lower-case letters, `_` and `.`, or is longer than 64 characters, is not used, and
-the step stays a plain span.
+the step is sent without `gen_ai.operation.name`.
 
 The harness never chooses an operation for a step. A note has none.
 
@@ -109,14 +109,14 @@ Outside systemd, each process starts its own trace.
 ## What is never sent
 
 - No prompt, no model reply and no free text from the harness.
-- A failure is a fixed class in `error.type`, such as `timeout`, `auth` or `http_429`.
+- A failure is an enumerated value in `error.type`, such as `timeout`, `auth` or `http_429`.
   Never a message.
 - A step that raises sends the exception's class name, never its text.
-- The model a service says answered is sent only when it reads as a model's name. A model
+- The model a service says answered is sent only when it has the form of a model name. A model
   server can report the path of the file it loaded; a path is left out.
 
 The values you pass to `step` and `note` are sent as you gave them. What goes in them is
-your choice. Text longer than 256 characters is cut.
+your choice. Text longer than 256 characters is truncated.
 
 ## Settings
 
@@ -131,14 +131,14 @@ Set these in the agent's unit with `Environment=`.
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The standard variable, used as given. |
 | `NOBBY_OTEL_SERVICE`, `OTEL_SERVICE_NAME` | The service name. Default `agents`. |
 
-Only OTLP over HTTP with JSON is spoken. A gRPC endpoint is skipped.
+Only OTLP over HTTP with JSON is supported. A gRPC endpoint is skipped.
 
 ## Limits
 
 - Sending never raises and waits at most two seconds.
 - If the process is killed by a signal, the root span is lost. The other spans still
   share the trace id.
-- The spans come from the agent's own process, so they are the agent's word. Records
+- The spans come from the agent's own process, so they are unverified telemetry that the agent supplies. Records
   made outside the agent are the key proxy's and the egress proxy's logs
   (`key-proxy.md`, `private-network.md`). Spans from both proxies are proposed (issue #13).
 
@@ -151,6 +151,6 @@ Not tested: a system unit, a run through the sandbox, and Ubuntu 24.04.
 
 The plugin: offline tests in `tests/test_hermes_plugin.py` and
 `tests/test_telemetry_feature.py`. With Hermes Agent 0.23.5 in a virtual machine, against a
-stand-in collector: `on`, `off`, `adopt` and `remove`, for a running and a stopped agent
+mock collector: `on`, `off`, `adopt` and `remove`, for a running and a stopped agent
 (`trials/hermes-plugin.md`). Not tested: a real collector and backend, and any other
 version of Hermes Agent.

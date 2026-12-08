@@ -52,8 +52,9 @@ Deny it. The agent is given the reason.
 Run as root. Makes the agent able to ask. It makes the agent's requests and
 decisions directories with the right owners, makes the rules file when there is
 none, and writes two grants into the agent's unit: its requests directory, which
-it writes, and the rules file, which it reads. It has systemd read the unit
-again, and restarts the agent when it is running. A unit the harness did
+it writes, and the rules file, which it reads. It runs
+.B systemctl daemon\-reload
+and restarts the agent when it is running. A unit the harness did
 not write is left alone, and the two lines are printed for the owner to add.
 .TP
 .BI off " AGENT"

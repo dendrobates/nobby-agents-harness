@@ -112,8 +112,8 @@ has and which model services they are good for and, for today and for each model
 many requests the service answered; how many the service refused
 or did not answer, by its status; and how many the proxy refused and did not forward, by the
 reason. Then the requests that carried no token the proxy gave. The counts are read from the
-proxy's own lines in the journal. A status of the service's is the service's word, which the
-agent also got: 401 or 403, the key; 400, the request or the account; 429, too many; 404, an
+proxy's own lines in the journal. A status from the service is the HTTP status the service returned, which the
+agent also received: 401 or 403, the key; 400, the request or the account; 429, too many; 404, an
 address the service has not.
 .SH WHAT THE PROXY WRITES
 One line for each request: the agent, the model service, the path, the status, the sizes and the

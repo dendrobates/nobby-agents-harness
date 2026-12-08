@@ -12,7 +12,7 @@ grants. Enforcement by a service that holds the capability is planned.
     sudo nobby approvals on AGENT
     sudo adduser YOUR-LOGIN nobby-approvers
 
-`on` creates the agent's request and decision folders, creates the rules file if there
+`on` creates the agent's request and decision directories, creates the rules file if there
 is none, writes the two grants the agent needs into its unit, and restarts the agent if it
 is running. For a unit the harness did not write, it prints the two lines for you to add.
 `sudo nobby approvals off AGENT` removes the grants and keeps the agent's requests.
@@ -20,7 +20,7 @@ Members of `nobby-approvers` can answer without sudo. The agents' user is never 
 
     nobby check
 
-`nobby check` reports what is wrong in every part. For approvals: a missing group or folder, a decisions folder an agent
+`nobby check` reports what is wrong in every part. For approvals: a missing group or directory, a decisions directory an agent
 could write, rules that do not parse, a unit without its grants.
 
 ## Write the rules
@@ -51,7 +51,7 @@ The effects are a fixed list:
 |---|---|
 | `leaves-machine` | sends data off this machine |
 | `reaches-outside` | reaches a person or system outside the owner's own |
-| `cannot-undo` | cannot be taken back |
+| `cannot-undo` | cannot be undone |
 | `spends` | costs money |
 | `personal-data` | reads or sends data about a person |
 | `deletes` | removes something |
@@ -82,7 +82,7 @@ A request nobody answers ends as not approved.
 - Asking does not wait. The agent files the request and ends its run. A later run reads
   the answer.
 - `key` identifies one request. Asking again with the same key returns the same request.
-- `take` hands an approval out exactly once. Call it just before acting.
+- `take` consumes an approval: it succeeds exactly once. Call it just before acting.
 - An approval covers exactly what was shown. If the agent changes the summary or the
   detail, the earlier answer no longer applies.
 
@@ -91,7 +91,7 @@ There is no command for this yet, so an agent in another language cannot ask (is
 ## Answer from Slack
 
 Optional. `nobby-approval-service.service` posts each waiting request to one Slack
-channel with Approve and Deny buttons, sends one reminder before it closes, and updates
+channel with Approve and Deny buttons, sends one reminder before it expires, and updates
 the message when it is answered.
 
 1. Create a Slack app with Socket Mode on, the bot scope `chat:write`, and an app-level

@@ -11,7 +11,7 @@ A scheduled agent, one that runs on a timer and exits, is covered in `existing-a
 
 - Get the command that starts the agent from its existing unit.
 - Stop that unit: `systemctl --user stop UNIT` for a user service, `sudo systemctl stop UNIT`
-  for a system service. Disable it if it would start again at login or boot.
+  for a system service. Disable it if it would start at login or boot.
 - `adopt` leaves the old service in place. Remove it once the new one works.
 
 ## Adopt it
@@ -29,8 +29,8 @@ Options for a long-running agent:
 |---|---|
 | `--long-running` | Marks the agent as long-running. Without it, `adopt` asks. |
 | `--memory SIZE` | Memory limit, as systemd writes it. Default `2G`. |
-| `--cgroup NAME` | For an agent that manages control groups of its own. It starts in the group `NAME`. |
-| `--kind KIND` | The kind of agent, for one the harness knows: `openclaw` or `hermes`. It is kept in the unit, and later commands read it there. |
+| `--cgroup NAME` | For an agent that manages control groups of its own. It starts in the cgroup `NAME`. |
+| `--kind KIND` | The kind of agent, for one the harness knows: `openclaw` or `hermes`. It is stored in the unit, and later commands read it there. |
 | `--keys SERVICE` | After it starts, replaces its model key with a key proxy token (`key-proxy.md`). Needs `--kind`. |
 | `--no-telemetry` | With `--kind hermes`, `adopt` offers telemetry from inside the agent (`telemetry.md`). This declines. |
 | `--network limited`, `--network open` | Limits its network to a host list, or leaves it open. Default limited (`private-network.md`). |
@@ -55,7 +55,7 @@ Options for a long-running agent:
 
 Use `nobby exec` for the agent's own commands: status, settings, installing a plugin.
 Run from your own shell they cannot find the agent, because it is in another namespace.
-Root and the agent's own user can run it. A command run this way is not held by the unit's
+Root and the agent's own user can run it. A command run this way is not subject to the unit's
 memory limit or its network limit.
 
 ## OpenClaw
@@ -68,8 +68,8 @@ memory limit or its network limit.
   reports that isolation as unavailable.
 - **Browser:** set OpenClaw's `browser.noSandbox` to `true`. The browser's own sandbox
   cannot start inside the harness's sandbox. The browser then runs inside the harness's
-  sandbox only, so a page that takes over the browser can reach what the agent can reach.
-- **Home folder permissions:** OpenClaw refuses to start when its home, or a folder above
+  sandbox only, so untrusted page content that compromises the browser process can reach what the agent can reach.
+- **Home directory permissions:** OpenClaw refuses to start when its home, or a directory above
   it, is writable by its group or by everyone. It says what to change.
 - **Limited network:** add `--kind openclaw`. The harness then points OpenClaw's browser at
   the egress proxy and allows it DNS, which it needs.
@@ -77,10 +77,10 @@ memory limit or its network limit.
 ## Hermes Agent
 
 - **Memory:** the 2G default is enough. It used up to 0.6 GB in testing.
-- **Grants:** its installer puts the code inside the folder it writes to. Give the code
-  folder as read-only and the folder around it as writable.
+- **Grants:** its installer puts the code inside the directory it writes to. Give the code
+  directory as read-only and the directory around it as writable.
 - **Browser:** works with no setting changed.
-- **Its self-check** reports a missing link in the home folder, which is empty in the sandbox.
+- **Its self-check** reports a missing symbolic link in the home directory, which is empty in the sandbox.
 - **Telemetry:** add `--kind hermes`, and `adopt` offers to turn on telemetry from inside the
   agent: a span for each turn, model call and tool call, and no content. `--no-telemetry`
   declines. For an agent already adopted: `sudo nobby telemetry on AGENT` (`telemetry.md`).

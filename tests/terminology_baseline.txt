@@ -10,9 +10,7 @@
 
 # Text to correct: documentation, man pages, comments, docstrings and the strings programs print.
 # These lines are removed as each directory is corrected.
-again               1  README.md
 again               1  docs/approvals.md
-folder              3  docs/approvals.md
 folder              4  docs/design/approval-service.md
 private-item        3  docs/design/approval-service.md
 stand-in            2  docs/design/approval-service.md
@@ -42,20 +40,9 @@ again               1  docs/design/telemetry-delivery.md
 private-item        4  docs/design/telemetry-delivery.md
 sent-on             8  docs/design/telemetry-delivery.md
 stand-in            1  docs/design/telemetry-delivery.md
-folder              6  docs/existing-agent.md
+folder              3  docs/existing-agent.md
 stays-up            1  docs/existing-agent.md
-request-head        1  docs/key-proxy.md
-again               1  docs/long-running-agents.md
-folder              6  docs/long-running-agents.md
-stand-in            2  docs/model-access.md
-folder              7  docs/new-agent.md
-folder              2  docs/telemetry.md
-stand-in            1  docs/telemetry.md
-folder              5  docs/threat-model.md
-private-item        4  docs/threat-model.md
-again               1  docs/writing-a-service.md
-folder              7  docs/writing-a-service.md
-private-item        5  docs/writing-a-service.md
+folder              4  docs/new-agent.md
 folder              1  examples/README.md
 private-item        4  examples/README.md
 folder              2  examples/echo-service/README.md

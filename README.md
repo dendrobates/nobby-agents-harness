@@ -37,7 +37,7 @@ Use `--long-running` for a gateway or other long-running agent.
 
 Before adopting a gateway, read the command from its existing unit. Stop that unit separately
 with `systemctl --user stop UNIT` for a user service, or `sudo systemctl stop UNIT` for a
-system service. Disable its old startup entry if it would start again at login or boot.
+system service. Disable its old startup entry if it would start at login or boot.
 Adoption leaves the old service in place and normally starts the new one as soon as you
 approve its unit.
 
