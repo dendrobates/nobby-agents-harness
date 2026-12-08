@@ -111,6 +111,7 @@ THROUGH = re.compile(r'127\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5}\Z')
 SOCKET = os.environ.get('NOBBY_TELEMETRY_SOCKET') or '/run/nobby-telemetry/harness.sock'
 SOURCE, HARNESS = 'nobby.source', 'harness'
 TRUSTED = (0,)                 # the UIDs accepted on SOCKET
+REMEMBERED = 4096              # the (trace id, span id) pairs remembered, to drop a span sent on SOCKET a second time
 
 def marked(doc):
     """Whether an OTLP/JSON document has an attribute with the key SOURCE on any resource, scope,
@@ -124,6 +125,11 @@ def marked(doc):
             todo += x.values()
         elif isinstance(x, list): todo += x
     return False
+
+def span_ids(doc):
+    """The (traceId, spanId) of every span in an OTLP/JSON document."""
+    return [(str(_dict(s).get('traceId')), str(_dict(s).get('spanId'))) for rs in _list(_dict(doc).get('resourceSpans'))
+            for ss in _list(_dict(rs).get('scopeSpans')) for s in _list(_dict(ss).get('spans'))]
 
 def from_harness(doc):
     """Whether every span in an OTLP/JSON document has the span attribute SOURCE = HARNESS."""
@@ -445,6 +451,10 @@ def _handler(proxy, harness=False):
             except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes when it is unpacked')
             except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body does not read as OTLP in JSON')
             if harness and not from_harness(doc): return self.refuse(400, f'a span sent here carries {SOURCE} = {HARNESS}')
+            # systemd starts the OnFailure= unit a second time for one invocation when a unit is stopped
+            # while it waits in auto-restart. A request whose spans were all received here before is
+            # answered 200, and is neither written to the journal nor forwarded.
+            if harness and proxy.repeated(span_ids(doc)): return self.answer(200)
             if not harness and marked(doc):
                 proxy.refuse_source()
                 return self.refuse(400, f'{SOURCE} is an attribute only the harness sends, and not on this port')
@@ -469,6 +479,7 @@ class Proxy:
         self.lock, self.held = threading.Lock(), 0
         self.kept, self.lost, self.unread = 0, 0, {}            # kept since it started; the other two since the last line
         self.refused, self.local = 0, None                      # requests refused for carrying SOURCE; the listener on SOCKET
+        self.seen = collections.OrderedDict()                   # the last REMEMBERED (trace id, span id) pairs received on SOCKET
         self.server = _Server(address, _handler(self), bind_and_activate=False)
         self.server.proxy = self
         try: self.server.server_bind(); self.server.server_activate()
@@ -499,6 +510,14 @@ class Proxy:
 
     def count(self, signal, form):
         with self.lock: self.unread[(signal, form)] = self.unread.get((signal, form), 0) + 1
+
+    def repeated(self, ids):
+        """Whether every one of these (trace id, span id) pairs was received on SOCKET before. They are remembered."""
+        with self.lock:
+            known = bool(ids) and all(i in self.seen for i in ids)
+            for i in ids: self.seen[i] = True; self.seen.move_to_end(i)
+            while len(self.seen) > REMEMBERED: self.seen.popitem(last=False)
+        return known
 
     def refuse_source(self):
         with self.lock: self.refused += 1

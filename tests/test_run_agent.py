@@ -171,14 +171,16 @@ class TheUnitsOwnCommand(Base):
         unit = UNIT + f'\n# /etc/systemd/system/agent-mail.service.d/x.conf\n[Service]\nExecStart=\nExecStart={SANDBOX} --ro /srv/x -- /bin/other now\n'
         self.assertEqual(self.own(unit), [SANDBOX, '--ro', '/srv/x', '--', '/bin/other', 'now'])
 
-    def test_only_the_units_own_command_run_by_root_gets_the_span_for_a_run(self):
-        self.run_agent('mail', unit=UNIT)
-        own = [l for l in open(self.ran).read().splitlines() if l.startswith('ExecStopPost=')]
-        self.run_agent('mail', '--', '/bin/true', unit=UNIT)
-        other = [l for l in open(self.ran).read().splitlines() if l.startswith('ExecStopPost=')]
-        here = os.path.dirname(RUN)
-        self.assertEqual((own, other), ([f'ExecStopPost=-+{here}/run-span agent-mail.service'] if ROOT else [], []))
-        with open(RUN) as f: self.assertIn('props+=(-p "ExecStopPost=-+$(cd "$(dirname "$0")" && pwd)/run-span $name")', f.read())
+    def test_only_the_units_own_command_run_by_root_gets_onsuccess_and_onfailure_for_the_run_span(self):
+        def passed():
+            with open(self.ran) as f: return [l for l in f.read().splitlines() if l.startswith(('OnSuccess=', 'OnFailure=', 'ExecStopPost='))]
+        self.run_agent('mail', unit=UNIT); own = passed()
+        self.run_agent('mail', '--', '/bin/true', unit=UNIT); other = passed()
+        want = ['OnSuccess=nobby-run-span-success@agent-mail.service.service', 'OnFailure=nobby-run-span-failure@agent-mail.service.service']
+        self.assertEqual((own, other), (want if ROOT else [], []))
+        with open(RUN) as f: text = f.read()
+        self.assertIn('props+=(-p "OnSuccess=nobby-run-span-success@$name.service" -p "OnFailure=nobby-run-span-failure@$name.service")', text)
+        self.assertNotIn('ExecStopPost', text)                    # no command is started in the transient unit's environment as root (issue #47)
 
     def test_a_unit_with_no_command_is_exit_2_and_nothing_is_run(self):
         r = self.run_agent('mail', unit='[Service]\nUser=nobby-agents\n')

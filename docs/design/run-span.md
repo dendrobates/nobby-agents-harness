@@ -3,7 +3,9 @@
 Status: a proposal for
 [#27](https://github.com/dendrobates/nobby-agents-harness/issues/27), written 2026-12-07.
 Four decisions are made (see "Decided"); one is open. Step 1 of the build order is built;
-steps 2 and 3 are not. It is a feature of 0.8.3.
+steps 2 and 3 are not. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
+to `OnSuccess=` and `OnFailure=` on 2026-12-07
+([#47](https://github.com/dendrobates/nobby-agents-harness/issues/47)).
 
 ## The problem
 
@@ -19,22 +21,33 @@ agent's process, in an `atexit` handler. So:
 
 ## The design in short
 
-systemd runs a harness program in `ExecStopPost=` after every run of every agent unit. That
-program sends the run span. The agent's code is not involved.
+When an agent unit becomes `inactive` or `failed`, systemd starts a template unit of the
+harness, and that unit's process sends the run span. The agent's code is not involved, and no
+process is started with the agent unit's environment.
 
-- **The package ships one drop-in**, `/usr/lib/systemd/system/agent-.service.d/`, which
-  systemd applies to every unit whose name starts with `agent-`. It has one line:
-  `ExecStopPost=-+/usr/libexec/nobby-agents-harness/run-span %n`.
-- **The `+` prefix** makes systemd execute that line with full privileges: as root, without
-  the unit's `User=`, and outside the unit's sandboxing. The `-` prefix means a non-zero exit
-  status of `run-span` does not fail the unit.
-- **systemd sets `$INVOCATION_ID`, `$SERVICE_RESULT`, `$EXIT_CODE` and `$EXIT_STATUS`** in
-  the environment of `ExecStopPost=`. `$SERVICE_RESULT` is `success`, `exit-code`, `signal`,
-  `oom-kill`, `timeout`, and so on.
-- **`run-span` sends one span** to the telemetry proxy: `invoke_agent NAME`. Its start and
-  end times are the unit's `ExecMainStartTimestampMonotonic` and
-  `ExecMainExitTimestampMonotonic`. Its status is `ERROR` unless `$SERVICE_RESULT` is
-  `success`.
+- **The package ships one drop-in**,
+  `/usr/lib/systemd/system/agent-.service.d/10-nobby-run-span.conf`, which systemd applies to
+  every unit whose name starts with `agent-`:
+
+      [Unit]
+      OnSuccess=nobby-run-span-success@%n.service
+      OnFailure=nobby-run-span-failure@%n.service
+
+- **Two template units**, `nobby-run-span-success@.service` and
+  `nobby-run-span-failure@.service`, identical but for the name. Their `ExecStart=` is
+  `/usr/libexec/nobby-agents-harness/run-span %i`, and `%i` is the agent unit's name.
+- **systemd sets `$MONITOR_UNIT`, `$MONITOR_INVOCATION_ID`, `$MONITOR_SERVICE_RESULT`,
+  `$MONITOR_EXIT_CODE` and `$MONITOR_EXIT_STATUS`** in the environment of a unit started
+  through `OnSuccess=` or `OnFailure=` (systemd 251 and later). It sets them only when one
+  dependency type leads to the triggered unit, which is why there are two template units and
+  not one. `$MONITOR_SERVICE_RESULT` is `success`, `exit-code`, `signal`, `oom-kill`,
+  `timeout`, and so on.
+- **The template unit has its own environment and sandboxing.** It runs as UID 0 with
+  `CapabilityBoundingSet=CAP_DAC_OVERRIDE`, `NoNewPrivileges=yes`, `ProtectSystem=strict`,
+  `RestrictAddressFamilies=AF_UNIX` and `IPAddressDeny=any`. The agent unit's `Environment=`
+  and `EnvironmentFile=` do not apply to it.
+- **`run-span` sends one span** to the telemetry proxy: `invoke_agent NAME`. Its status is
+  `ERROR` unless `$MONITOR_SERVICE_RESULT` is `success`.
 - **It connects to a Unix domain socket**, `/run/nobby-telemetry/harness.sock`, and not to
   TCP port 4318. The socket is in the telemetry proxy's `RuntimeDirectory=`, mode 0700, owned
   by the user `nobby-telemetry`. The telemetry proxy reads the peer's UID with `SO_PEERCRED`
@@ -43,15 +56,28 @@ program sends the run span. The agent's code is not involved.
   written by hand, get the run span at their next run.
 - **`nobby run AGENT`, as root, gets one too.** It runs the unit's `ExecStart=` command in a
   transient unit (`systemd-run`), which the drop-in does not apply to, so `libexec/run-agent`
-  passes the same `ExecStopPost=` property to that transient unit. `nobby run AGENT --
-  COMMAND` runs another command, is not a run of the agent, and gets no run span.
+  passes the same `OnSuccess=` and `OnFailure=` properties to that transient unit. `nobby run
+  AGENT -- COMMAND` runs another command, is not a run of the agent, and gets no run span.
+
+## Start and end times
+
+`run-span` runs after the agent unit has stopped, so the unit may already hold another
+invocation.
+
+1. `systemctl show` of `$MONITOR_UNIT`: when its `InvocationID` is still
+   `$MONITOR_INVOCATION_ID`, the times are `ExecMainStartTimestampMonotonic` and
+   `ExecMainExitTimestampMonotonic`, converted from `CLOCK_MONOTONIC`.
+2. Otherwise the unit has restarted, or it was the transient unit of `nobby run AGENT` and is
+   unloaded. The times are then the first and last `__REALTIME_TIMESTAMP` of PID 1's journal
+   entries with `INVOCATION_ID=$MONITOR_INVOCATION_ID`: the unit's `Starting` or `Started`
+   entry, and its `Deactivated` or `Failed` entry.
+3. With neither, start and end are both the current time.
 
 ## Span and trace ids
 
-systemd gives every start of a unit an invocation ID, `$INVOCATION_ID`, 128 bits. The harness
-already uses it as the trace id. The run span's span id is the first 16 hex characters of the
-invocation ID. Any process of the run can compute the run span's id before the span exists,
-with no IPC.
+systemd gives every start of a unit an invocation ID, 128 bits. The harness already uses it
+as the trace id. The run span's span id is the first 16 hex characters of the invocation ID.
+Any process of the run can compute the run span's id before the span exists, with no IPC.
 
 | Sender | What changes |
 |---|---|
@@ -63,14 +89,21 @@ with no IPC.
 The library's root span carried three counters: `calls`, `steps` and `errors`. Under a unit
 they are no longer on the root span. A backend counts the spans of the trace.
 
-## The `nobby.source` attribute
+## What `run-span` reads
 
-`run-span` reads no file and no variable that an agent can write: only what systemd sets in
-the `ExecStopPost=` environment, the unit's `Environment=` lines, which only root can change,
-and `/proc/self/cgroup`. It runs under `python3 -I`, so `PYTHONPATH` and the other `PYTHON*`
-variables of the unit are ignored. A unit that uses `EnvironmentFile=` with a file its agent
-can write lets that agent set `NOBBY_AGENT` and `NOBBY_OTEL` for `run-span`; no unit the
-harness writes does.
+- Its one argument, the agent unit's name.
+- The five `MONITOR_` variables, set by systemd. It reads no other variable from its
+  environment.
+- `/usr/bin/systemctl show` of the agent unit, for the `Environment` property: `NOBBY_AGENT`,
+  `NOBBY_OTEL` and `NOBBY_OTEL_SERVICE`. That property holds the unit's `Environment=` lines.
+  The content of an `EnvironmentFile=` is not in it, so a file an agent can write sets none
+  of the three.
+- `/usr/bin/systemctl show` of `$MONITOR_UNIT` and `/usr/bin/journalctl`, for the times.
+
+Both programs are run by absolute path with an empty environment. `libexec/run-span` starts
+Python with `-I`.
+
+## The `nobby.source` attribute
 
 - **In the journal:** the entry of a span received on the Unix domain socket has the field
   `NOBBY_SOURCE=harness`. The telemetry proxy never sets that field for a span received on
@@ -85,18 +118,25 @@ The key proxy and the egress proxy use the same socket when they send spans
 
 ## `gen_ai.agent.name`
 
-`run-span` takes the name from `$NOBBY_AGENT` when the unit sets it, and otherwise from the
-unit name: `agent-NAME.service` gives `NAME`. So the run span always has
+`run-span` takes the name from `NOBBY_AGENT` in the unit's `Environment=` lines, and
+otherwise from the unit name: `agent-NAME.service` gives `NAME`. So the run span always has
 `gen_ai.agent.name` (part of
 [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)), including for a unit
 the harness did not write (decision 3).
 
 ## A long-running agent
 
-A unit with `Type=exec` and `Restart=` gets one run span each time it stops, covering the time
-from `ExecMainStartTimestamp` to the stop. That span is a trace of its own: a turn recorded by
-the Hermes Agent plugin has its own trace id and is not a child of it. Each restart has a new
-invocation ID, and so its own run span.
+A unit with `Type=exec` and `Restart=` gets one run span each time its main process exits or
+it is stopped. With the default `RestartMode=normal` the unit passes through `failed` or
+`inactive` before systemd restarts it, and `OnFailure=` or `OnSuccess=` is triggered each
+time. The run span is a trace of its own: a turn recorded by the Hermes Agent plugin has its
+own trace id and is not a child of it. Each restart has a new invocation ID, and so its own
+run span.
+
+When a unit is stopped while it waits in `auto-restart`, systemd triggers `OnFailure=` a
+second time for the same invocation. The telemetry proxy remembers the last 4096 trace id and
+span id pairs it received on the socket. A request whose spans were all received before is
+answered 200, and is neither written to the journal nor forwarded.
 
 ## Attributes of the run span
 
@@ -106,11 +146,11 @@ invocation ID, and so its own run span.
 | `gen_ai.agent.name` | The agent's name |
 | `gen_ai.conversation.id` | The trace id |
 | `nobby.source` | `harness` |
-| `process.exit.code` | `$EXIT_STATUS`, when `$EXIT_CODE` is `exited` |
-| `error.type` | `$SERVICE_RESULT`, when it is not `success` |
+| `process.exit.code` | `$MONITOR_EXIT_STATUS`, when `$MONITOR_EXIT_CODE` is `exited` |
+| `error.type` | `$MONITOR_SERVICE_RESULT`, when it is not `success` |
 
-The status message is `$SERVICE_RESULT` with the exit status or the signal name, such as
-`oom-kill: signal KILL`. What else the harness knows about a run
+The status message is `$MONITOR_SERVICE_RESULT` with the exit status or the signal name, such
+as `oom-kill: signal KILL`. What else the harness knows about a run
 ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)) is decision 5:
 `MemoryMax=` and the other resource limits, the model service, whether `IPAddressDeny=` is
 set, `NRestarts`, `MemoryPeak`.
@@ -143,30 +183,45 @@ set, `NRestarts`, `MemoryPeak`.
   `nobby.source` from an agent, so the attribute would prove nothing there.
 - It does not cover an agent started outside systemd, such as a script run from a shell.
   `nobby_harness.otel` sends its own root span there, as today.
-- It does not delay or fail a run. `run-span` always exits 0, the `ExecStopPost=` line has
-  the `-` prefix, and `connect()`, `send()` and `recv()` have a 2 second timeout.
+- It does not delay or fail a run. The template unit is started after the agent unit is
+  already `inactive` or `failed`, as a separate job, and its result does not affect the agent
+  unit. The run span is therefore written a short time after the unit stops, not before.
+- A unit with `RestartMode=direct` does not pass through `failed` or `inactive` on restart,
+  and systemd skips `OnSuccess=` and `OnFailure=`. Such a unit gets a run span only when it
+  finally stops.
+- A unit that is stopped by system shutdown may get no run span: systemd may not run the
+  template unit's job before it exits.
+- It needs systemd 251 or later, for the `MONITOR_` variables. Ubuntu 24.04 has 255.
 
 ## Decided
 
 2026-12-07:
 
-1. The run span is sent from outside the agent's process, by a program in `ExecStopPost=`,
-   through a drop-in the package ships for every `agent-*.service`. It has to work for an
-   agent in any language, and for a run that was killed. The alternatives were:
-   `libexec/sandbox` as the parent process (today it calls `exec` on bubblewrap; after an OOM kill
-   systemd stops the unit, `OOMPolicy=stop`, which kills it too; and it never sees
-   `$SERVICE_RESULT`); a wrapper
-   command in `ExecStart=` (the same losses, and every unit file edited); and a line in the
-   guide.
+1. The run span is sent from outside the agent's process, by a process systemd starts when
+   the unit stops, through a drop-in the package ships for every `agent-*.service`. It has to
+   work for an agent in any language, and for a run that was killed. The alternatives were:
+   `libexec/sandbox` as the parent process (today it calls `exec` on bubblewrap; after an OOM
+   kill systemd stops the unit, `OOMPolicy=stop`, which kills it too; and it never sees the
+   service result); a wrapper command in `ExecStart=` (the same losses, and every unit file
+   edited); and a line in the guide.
+
+   Amended the same day
+   ([#47](https://github.com/dendrobates/nobby-agents-harness/issues/47)): the trigger is
+   `OnSuccess=` and `OnFailure=` with two template units, not `ExecStopPost=` with the `+`
+   prefix. A `+` command runs as UID 0 with the agent unit's environment. For a unit with an
+   `EnvironmentFile=` its agent can write, that gave the agent code execution as root through
+   `PATH` and `LD_PRELOAD`. `/usr/bin/env -i` as the `ExecStopPost=` command does not close
+   it: the dynamic loader processes `LD_PRELOAD` in `env` itself before `env` clears the
+   environment, and systemd has no per-command option to drop the unit's environment.
 2. A reader can tell a span the harness sent from a span an agent sent, in the journal and
-   in a backend. `run-span` runs as root (`+` prefix) and connects to a Unix domain socket
-   that only UID 0 is accepted on (`SO_PEERCRED`); the journal entry has `NOBBY_SOURCE` and
-   the span has `nobby.source`; and the telemetry proxy rejects `nobby.source` on TCP port
-   4318. A record an agent could have written is no evidence of what the agent did, and
-   checking what an agent did against what its owner declared needs that evidence. The
-   alternatives were the journal field without the rejection on the port, and a documented
-   limitation. The cost: the telemetry proxy now rejects some requests on the port, where
-   before it accepted every well-formed one.
+   in a backend. `run-span` runs as UID 0 in a unit of the harness and connects to a Unix
+   domain socket on which only UID 0 is accepted (`SO_PEERCRED`); the journal entry has
+   `NOBBY_SOURCE` and the span has `nobby.source`; and the telemetry proxy rejects
+   `nobby.source` on TCP port 4318. A record an agent could have written is no evidence of
+   what the agent did, and checking what an agent did against what its owner declared needs
+   that evidence. The alternatives were the journal field without the rejection on the port,
+   and a documented limitation. The cost: the telemetry proxy now rejects some requests on
+   the port, where before it accepted every well-formed one.
 3. Every unit named `agent-*.service` gets the run span, whoever wrote the unit file. A unit
    an owner wrote by hand is observed with nothing to set up, and a run always has
    `gen_ai.agent.name`, from the unit name. The alternative was to send only for a unit that
@@ -174,8 +229,8 @@ set, `NRestarts`, `MemoryPeak`.
    agent, until its owner sets `NOBBY_OTEL=off` in it (decision 4).
 4. A unit with `Environment=NOBBY_OTEL=off` gets no run span. One setting disables telemetry
    for an agent: what its own process sends, and what the harness sends about it. The
-   setting is in the unit file, which only root can write, so an agent cannot set it for
-   itself. The alternative was to send the run span anyway.
+   setting is read from the unit's `Environment=` lines, which only root can write, so an
+   agent cannot set it for itself. The alternative was to send the run span anyway.
 
 ## Decisions still to make
 
@@ -187,11 +242,11 @@ set, `NRestarts`, `MemoryPeak`.
 
 Each step stops for review, and each is run in the trial virtual machine.
 
-1. `run-span`, the drop-in and the Unix domain socket: the run span with its name, times,
-   status and `nobby.source`. Run for exit status 0, a non-zero exit status, `SIGKILL`, an
-   OOM kill and a `TimeoutStartSec=` timeout, and checked that an agent inside bubblewrap
-   cannot connect to the socket and that `nobby.source` is rejected on TCP port 4318. Built
-   (`trials/run-span.md`).
+1. `run-span`, the drop-in, the two template units and the Unix domain socket: the run span
+   with its name, times, status and `nobby.source`. Run for exit status 0, a non-zero exit
+   status, `SIGKILL`, an OOM kill and a `TimeoutStartSec=` timeout, and checked that an agent
+   inside bubblewrap cannot connect to the socket and that `nobby.source` is rejected on TCP
+   port 4318. Built (`trials/run-span.md`).
 2. `parentSpanId`: `nobby-agent step` and `note`, `nobby_harness.otel` under a unit,
    `TRACEPARENT` from `libexec/sandbox`. Run with a shell agent and a Python agent, and
    checked in a backend.
@@ -204,7 +259,9 @@ backend. `trials/run-span.md` has what was run and what was not.
 
 Not run:
 
-- A unit with `Restart=on-failure` that systemd restarts after a failure.
+- A second trigger for a unit while the template unit's instance for it is still running.
+  systemd merges a start job into one that is already queued, so that run could get no run
+  span.
 - An agent adopted with `--in-place`, and one with `--groups`.
 - systemd 255, on Ubuntu 24.04.
 - Whether a given OpenTelemetry SDK reads `TRACEPARENT` from its environment. Claude Code

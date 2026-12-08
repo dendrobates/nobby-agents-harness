@@ -69,11 +69,11 @@ if [ "$own" = 1 ]; then
 fi
 props=(); for p in "${kept[@]}"; do props+=(-p "$p"); done
 # The unit's ExecStart= command, run as root in this transient unit, is a run of the agent. The
-# agent-.service.d drop-in does not apply to a transient unit, so its ExecStopPost= is passed here:
-# run-span sends the run span (docs/design/run-span.md). `nobby run AGENT -- COMMAND` runs another
-# command and gets none.
+# agent-.service.d drop-in does not apply to a transient unit, so its OnSuccess= and OnFailure=
+# are passed here: the template unit sends the run span (docs/design/run-span.md).
+# `nobby run AGENT -- COMMAND` runs another command and gets none.
 if [ "$own" = 1 ] && [ "$(id -u)" = 0 ]; then
-  props+=(-p "ExecStopPost=-+$(cd "$(dirname "$0")" && pwd)/run-span $name")
+  props+=(-p "OnSuccess=nobby-run-span-success@$name.service" -p "OnFailure=nobby-run-span-failure@$name.service")
 fi
 # sh -c lets relative commands resolve inside the unit's working directory.
 exec systemd-run "${scope[@]}" --wait --pipe --collect --quiet "${props[@]}" -- /bin/sh -c 'exec "$@"' sh "${sandbox[@]}" "$@"

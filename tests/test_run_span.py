@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The span for a run, sent by the harness (nobby_harness/run_span.py), and the telemetry proxy's
-socket for it. systemd is a stand-in: the environment and the timestamps are given by the test.
-The telemetry proxy is the real program, on a port and a socket in a temporary folder, taking
-this user where the real one takes root; the journal is a stand-in socket. Nothing leaves the
-machine. So these prove what is sent, taken, marked and refused, not that systemd starts the
-program after a run, runs it as root, or that only root opens the real socket."""
-import http.client, io, json, os, socket, struct, sys, tempfile, threading, time, unittest
+"""The run span (nobby_harness/run_span.py) and the telemetry proxy's Unix domain socket for it.
+systemd is a stand-in: the MONITOR_ variables are given by the test, and systemctl and journalctl
+are scripts in a temporary directory that print what the test wrote. The telemetry proxy is the
+real program, on a TCP port and a socket in a temporary directory, accepting this UID where the
+real one accepts UID 0; the journal is a stand-in socket. Nothing leaves the machine. So these
+prove what run-span reads, runs and sends, and what the telemetry proxy accepts and rejects.
+They do not prove that systemd starts the template units, sets the MONITOR_ variables, or gives
+a triggered unit an environment of its own: docs/trials/run-span.md has those."""
+import http.client, io, json, os, re, socket, struct, subprocess, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-run-span-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
@@ -14,6 +16,7 @@ sys.path.insert(0, REPO)
 from nobby_harness import run_span as rs, telemetry_proxy as tp
 
 RUN = '0af7651916cd43dd8448eb211c80319c'
+NOW = 1_800_000_000 * 10**9
 
 def parse(data):
     out, i = {}, 0
@@ -23,72 +26,66 @@ def parse(data):
         else: n = struct.unpack('<Q', data[j + 1:j + 9])[0]; out[line.decode()] = data[j + 9:j + 9 + n].decode(); i = j + 9 + n + 1
     return out
 
-def env(result='success', code='exited', status='0', **more):
-    return {'INVOCATION_ID': RUN, 'SERVICE_RESULT': result, 'EXIT_CODE': code, 'EXIT_STATUS': status, **more}
+def monitor(result='success', code='exited', status='0', unit='agent-mail.service', **more):
+    return {'MONITOR_UNIT': unit, 'MONITOR_INVOCATION_ID': RUN, 'MONITOR_SERVICE_RESULT': result, 'MONITOR_EXIT_CODE': code, 'MONITOR_EXIT_STATUS': status, **more}
 
-def the(doc): return doc['resourceSpans'][0]['scopeSpans'][0]['spans'][0]
-def attrs(doc): return {a['key']: list(a['value'].values())[0] for a in the(doc)['attributes']}
+def doc(unit='agent-mail.service', given=None, start=NOW, end=NOW + 10**9, **m): return rs.span(unit, monitor(**m), given or {}, start, end)
+def the(d): return d['resourceSpans'][0]['scopeSpans'][0]['spans'][0]
+def attrs(d): return {a['key']: list(a['value'].values())[0] for a in the(d)['attributes']}
 
 class TheSpan(unittest.TestCase):
-    def test_a_run_that_ended_well_is_invoke_agent_with_the_runs_id_and_the_mark(self):
-        doc = rs.span('agent-mail.service', env(NOBBY_AGENT='mail'), {})
-        s = the(doc)
+    def test_exit_status_0_is_invoke_agent_with_the_invocation_id_as_trace_id_and_nobby_source(self):
+        d = doc(given={'NOBBY_AGENT': 'mail'}); s = the(d)
         self.assertEqual((s['name'], s['traceId'], s['spanId'], s['status']), ('invoke_agent mail', RUN, RUN[:16], {}))
+        self.assertEqual((s['startTimeUnixNano'], s['endTimeUnixNano']), (str(NOW), str(NOW + 10**9)))
         self.assertNotIn('parentSpanId', s)
-        self.assertEqual(attrs(doc), {'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'mail', 'gen_ai.conversation.id': RUN,
-                                      'nobby.source': 'harness', 'process.exit.code': '0'})
-        self.assertEqual(doc['resourceSpans'][0]['resource']['attributes'][0]['value'], {'stringValue': 'agents'})
+        self.assertEqual(attrs(d), {'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'mail', 'gen_ai.conversation.id': RUN,
+                                    'nobby.source': 'harness', 'process.exit.code': '0'})
+        self.assertEqual(d['resourceSpans'][0]['resource']['attributes'][0]['value'], {'stringValue': 'agents'})
 
-    def test_the_run_id_is_taken_with_or_without_dashes(self):
+    def test_the_invocation_id_is_accepted_with_or_without_dashes(self):
         dashed = f'{RUN[:8]}-{RUN[8:12]}-{RUN[12:16]}-{RUN[16:20]}-{RUN[20:]}'
-        self.assertEqual(the(rs.span('agent-mail.service', {**env(), 'INVOCATION_ID': dashed}, {}))['traceId'], RUN)
+        self.assertEqual(the(doc(MONITOR_INVOCATION_ID=dashed))['traceId'], RUN)
 
-    def test_how_a_run_ended_is_systemds_word_for_it_and_the_status_or_the_signal(self):
-        for given, type_, said, exit_code in ((env('exit-code', 'exited', '3'), 'exit-code', 'exit-code: exit status 3', '3'),
-                                              (env('signal', 'killed', 'KILL'), 'signal', 'signal: signal KILL', None),
-                                              (env('oom-kill', 'killed', 'KILL'), 'oom-kill', 'oom-kill: signal KILL', None),
-                                              (env('timeout', 'killed', 'TERM'), 'timeout', 'timeout: signal TERM', None),
-                                              (env('core-dump', 'dumped', 'SEGV'), 'core-dump', 'core-dump: signal SEGV', None)):
-            doc = rs.span('agent-mail.service', given, {})
-            self.assertEqual(the(doc)['status'], {'code': 2, 'message': said}, given)
-            self.assertEqual((attrs(doc)['error.type'], attrs(doc).get('process.exit.code')), (type_, exit_code), given)
+    def test_error_type_is_the_service_result_and_the_status_message_has_the_exit_status_or_the_signal(self):
+        for given, type_, said, exit_code in ((('exit-code', 'exited', '3'), 'exit-code', 'exit-code: exit status 3', '3'),
+                                              (('signal', 'killed', 'KILL'), 'signal', 'signal: signal KILL', None),
+                                              (('oom-kill', 'killed', 'KILL'), 'oom-kill', 'oom-kill: signal KILL', None),
+                                              (('timeout', 'killed', 'TERM'), 'timeout', 'timeout: signal TERM', None),
+                                              (('core-dump', 'dumped', 'SEGV'), 'core-dump', 'core-dump: signal SEGV', None)):
+            d = doc(result=given[0], code=given[1], status=given[2])
+            self.assertEqual(the(d)['status'], {'code': 2, 'message': said}, given)
+            self.assertEqual((attrs(d)['error.type'], attrs(d).get('process.exit.code')), (type_, exit_code), given)
 
-    def test_a_long_running_agent_that_was_stopped_is_not_an_error(self):
-        doc = rs.span('agent-hermes.service', env('success', 'killed', 'TERM'), {})
-        self.assertEqual(the(doc)['status'], {}); self.assertNotIn('error.type', attrs(doc)); self.assertNotIn('process.exit.code', attrs(doc))
+    def test_a_unit_stopped_with_sigterm_and_result_success_has_no_error_status(self):
+        d = doc('agent-hermes.service', result='success', code='killed', status='TERM')
+        self.assertEqual(the(d)['status'], {}); self.assertNotIn('error.type', attrs(d)); self.assertNotIn('process.exit.code', attrs(d))
 
-    def test_the_name_is_the_units_own_when_the_unit_sets_none(self):
-        self.assertEqual(the(rs.span('agent-by-hand.service', env(), {}))['name'], 'invoke_agent by-hand')
-        self.assertEqual(attrs(rs.span('agent-x.service', env(NOBBY_AGENT='other'), {}))['gen_ai.agent.name'], 'other')
+    def test_gen_ai_agent_name_is_nobby_agent_or_the_unit_name_without_prefix_and_suffix(self):
+        self.assertEqual(the(doc('agent-by-hand.service'))['name'], 'invoke_agent by-hand')
+        self.assertEqual(attrs(doc('agent-x.service', given={'NOBBY_AGENT': 'other'}))['gen_ai.agent.name'], 'other')
+        self.assertEqual(doc(given={'NOBBY_OTEL_SERVICE': 'mine'})['resourceSpans'][0]['resource']['attributes'][0]['value'], {'stringValue': 'mine'})
 
-    def test_no_span_for_a_unit_with_telemetry_off_a_unit_that_is_no_agents_or_a_run_with_no_id(self):
-        self.assertIsNone(rs.span('agent-mail.service', env(NOBBY_OTEL='off'), {}))
+    def test_no_span_for_nobby_otel_off_a_unit_name_that_is_no_agent_unit_or_no_invocation_id(self):
+        self.assertIsNone(doc(given={'NOBBY_OTEL': 'off'}))
         for unit in ('mail.service', 'agent-.service', 'agent-mail.timer', 'agent-a/b.service', '', 'agent-mail.service\n'):
-            self.assertIsNone(rs.span(unit, env(), {}), unit)
-        self.assertIsNone(rs.span('agent-mail.service', {**env(), 'INVOCATION_ID': 'nope'}, {}))
-        self.assertIsNone(rs.span('agent-mail.service', {**env(), 'INVOCATION_ID': '0' * 32}, {}))
+            self.assertIsNone(doc(unit), unit)
+        self.assertIsNone(doc(MONITOR_INVOCATION_ID='nope')); self.assertIsNone(doc(MONITOR_INVOCATION_ID='0' * 32))
 
-    def test_the_times_are_systemds_on_its_own_clock_and_now_for_what_it_does_not_give(self):
-        now, mono = 1_800_000_000 * 10**9, 5_000 * 10**9
-        shown = {'ExecMainStartTimestampMonotonic': 4_990 * 10**6, 'ExecMainExitTimestampMonotonic': 4_998 * 10**6}
-        self.assertEqual(rs.times(shown, now, mono), (now - 10 * 10**9, now - 2 * 10**9))
-        self.assertEqual(rs.times({'InactiveExitTimestampMonotonic': 4_990 * 10**6}, now, mono), (now - 10 * 10**9, now))
-        self.assertEqual(rs.times({}, now, mono), (now, now))
-        # A long-running agent started again: the exit systemd still holds is the earlier run's.
-        self.assertEqual(rs.times({'ExecMainStartTimestampMonotonic': 4_990 * 10**6, 'ExecMainExitTimestampMonotonic': 4_000 * 10**6}, now, mono),
-                         (now - 10 * 10**9, now))
+    def test_the_end_time_is_never_before_the_start_time(self):
+        self.assertEqual(the(doc(start=NOW, end=NOW - 5))['endTimeUnixNano'], str(NOW))
 
-    def test_the_unit_it_was_started_in_is_read_from_its_control_group(self):
-        self.assertEqual(rs._within('0::/system.slice/agent-mail.service\n'), 'agent-mail.service')
-        self.assertEqual(rs._within('0::/system.slice/run-u123.service\n'), 'run-u123.service')
-        self.assertEqual(rs._within('0::/system.slice/agent-oc.service/.control\n'), 'agent-oc.service')
-        self.assertEqual(rs._within('0::/system.slice/system-nobby.slice/agent-x.service/sub\n'), 'agent-x.service')
-        self.assertEqual(rs._within('0::/user.slice/user-1000.slice/session-3.scope\n'), '')
-        self.assertEqual(rs._within('0::/a/bad name.service\n'), '')
+    def test_monotonic_timestamps_are_converted_and_a_missing_one_is_now(self):
+        mono = 5_000 * 10**9
+        both = {'ExecMainStartTimestampMonotonic': 4_990 * 10**6, 'ExecMainExitTimestampMonotonic': 4_998 * 10**6}
+        self.assertEqual(rs.times(both, NOW, mono), (NOW - 10 * 10**9, NOW - 2 * 10**9))
+        self.assertEqual(rs.times({'InactiveExitTimestampMonotonic': 4_990 * 10**6}, NOW, mono), (NOW - 10 * 10**9, NOW))
+        self.assertEqual(rs.times({}, NOW, mono), (NOW, NOW))
+        self.assertEqual(rs.times({'ExecMainStartTimestampMonotonic': 4_990 * 10**6, 'ExecMainExitTimestampMonotonic': 4_000 * 10**6}, NOW, mono), (NOW - 10 * 10**9, NOW))
 
-    def test_a_long_word_from_the_environment_is_cut(self):
-        doc = rs.span('agent-mail.service', env('x' * 5000, NOBBY_AGENT='n' * 5000), {})
-        self.assertEqual((len(attrs(doc)['gen_ai.agent.name']), len(attrs(doc)['error.type'])), (200, 200))
+    def test_a_long_value_is_truncated(self):
+        d = doc(result='x' * 5000, given={'NOBBY_AGENT': 'n' * 5000})
+        self.assertEqual((len(attrs(d)['gen_ai.agent.name']), len(attrs(d)['error.type'])), (200, 200))
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -104,145 +101,298 @@ class Base(unittest.TestCase):
     def nothing_written(self):
         self.there.settimeout(0.3)
         with self.assertRaises(socket.timeout): self.there.recv(1 << 20)
-    def post(self, doc, kind='application/json'):
+    def post(self, d, kind='application/json'):
         c = http.client.HTTPConnection(*self.proxy.address, timeout=5)
-        c.request('POST', '/v1/traces', body=json.dumps(doc).encode() if isinstance(doc, dict) else doc, headers={'Content-Type': kind})
+        c.request('POST', '/v1/traces', body=json.dumps(d).encode() if isinstance(d, dict) else d, headers={'Content-Type': kind})
         r = c.getresponse(); got = r.status, r.read(); c.close()
         return got
 
 class TheSocket(Base):
-    def test_a_span_handed_over_on_the_socket_is_kept_with_the_mark(self):
-        self.assertEqual(rs.send(rs.span('agent-mail.service', env('exit-code', 'exited', '3'), {}), self.path), 200)
+    def test_a_span_received_on_the_socket_gets_the_journal_field_nobby_source(self):
+        self.assertEqual(rs.send(doc(result='exit-code', code='exited', status='3'), self.path), 200)
         e = self.entry()
         self.assertEqual((e['NOBBY_SOURCE'], e['NOBBY_AGENT'], e['NOBBY_SPAN_NAME'], e['NOBBY_STATUS'], e['NOBBY_TRACE_ID'], e['NOBBY_SPAN_ID']),
                          ('harness', 'mail', 'invoke_agent mail', 'error', RUN, RUN[:16]))
         self.assertEqual((e['SPAN_NOBBY_SOURCE'], e['SPAN_ERROR_TYPE'], e['NOBBY_STATUS_MESSAGE']), ('harness', 'exit-code', 'exit-code: exit status 3'))
 
-    def test_a_span_sent_to_the_port_has_no_mark_in_its_entry(self):
-        doc = rs.span('agent-mail.service', env(), {})
-        the(doc)['attributes'] = [a for a in the(doc)['attributes'] if a['key'] != 'nobby.source']
-        self.assertEqual(self.post(doc)[0], 200)
+    def test_a_span_received_on_the_tcp_port_has_no_nobby_source_field(self):
+        d = doc(); the(d)['attributes'] = [a for a in the(d)['attributes'] if a['key'] != 'nobby.source']
+        self.assertEqual(self.post(d)[0], 200)
         self.assertNotIn('NOBBY_SOURCE', self.entry())
 
-    def test_the_mark_is_refused_on_the_port_wherever_it_is_and_nothing_is_kept(self):
+    def test_the_tcp_port_rejects_the_attribute_key_nobby_source_anywhere_with_http_400(self):
         mark = {'key': 'nobby.source', 'value': {'stringValue': 'harness'}}
-        plain = rs.span('agent-mail.service', env(), {}); the(plain)['attributes'] = []
+        plain = doc(); the(plain)['attributes'] = []
         def with_(change):
-            doc = json.loads(json.dumps(plain)); change(doc); return doc
-        claims = [rs.span('agent-mail.service', env(), {}),
+            d = json.loads(json.dumps(plain)); change(d); return d
+        claims = [doc(),
                   with_(lambda d: d['resourceSpans'][0]['resource']['attributes'].append(mark)),
                   with_(lambda d: d['resourceSpans'][0]['scopeSpans'][0]['scope'].update(attributes=[mark])),
                   with_(lambda d: the(d).update(events=[{'name': 'e', 'attributes': [mark]}])),
                   with_(lambda d: the(d).update(links=[{'traceId': RUN, 'spanId': RUN[:16], 'attributes': [mark]}])),
                   with_(lambda d: the(d)['attributes'].append({'key': ' Nobby.Source ', 'value': {'stringValue': 'x'}})),
                   with_(lambda d: the(d)['attributes'].append({'key': 'k', 'value': {'kvlistValue': {'values': [mark]}}}))]
-        for doc in claims:
-            status, said = self.post(doc)
-            self.assertEqual(status, 400, doc); self.assertIn(b'nobby.source', said)
+        for d in claims:
+            status, said = self.post(d)
+            self.assertEqual(status, 400, d); self.assertIn(b'nobby.source', said)
         self.nothing_written()
         self.assertEqual(self.proxy.refused, len(claims))
         line = self.proxy.tell()
         self.assertIn(f'{len(claims)} requests refused on the port for carrying nobby.source', line['MESSAGE'])
         self.assertEqual(line['NOBBY_NOT_KEPT_REFUSED'], str(len(claims)))
 
-    def test_a_span_with_the_word_as_a_value_and_not_as_a_key_is_kept(self):
-        doc = rs.span('agent-mail.service', env(), {})
-        the(doc)['attributes'] = [{'key': 'note', 'value': {'stringValue': 'nobby.source'}}]
-        self.assertEqual(self.post(doc)[0], 200); self.assertEqual(self.entry()['SPAN_NOTE'], 'nobby.source')
+    def test_nobby_source_as_an_attribute_value_and_not_a_key_is_accepted(self):
+        d = doc(); the(d)['attributes'] = [{'key': 'note', 'value': {'stringValue': 'nobby.source'}}]
+        self.assertEqual(self.post(d)[0], 200); self.assertEqual(self.entry()['SPAN_NOTE'], 'nobby.source')
 
-    def test_the_socket_takes_only_spans_that_carry_the_mark_and_only_traces_as_json(self):
-        doc = rs.span('agent-mail.service', env(), {})
-        the(doc)['attributes'] = [a for a in the(doc)['attributes'] if a['key'] != 'nobby.source']
-        self.assertEqual(rs.send(doc, self.path), 400)
+    def test_the_socket_accepts_only_spans_with_nobby_source_and_only_otlp_json_traces(self):
+        d = doc(); the(d)['attributes'] = [a for a in the(d)['attributes'] if a['key'] != 'nobby.source']
+        self.assertEqual(rs.send(d, self.path), 400)
         self.assertEqual(rs.send({'resourceSpans': []}, self.path), 400)
         self.nothing_written()
 
-    def test_a_sender_that_goes_away_before_the_answer_has_its_span_kept_on_the_socket_and_on_the_port(self):
-        doc = rs.span('agent-mail.service', env(), {})
-        body = json.dumps(doc).encode()
-        plain = json.loads(body); the(plain)['attributes'] = []; plain = json.dumps(plain).encode()
+    def test_a_client_that_closes_before_the_response_is_written_still_gets_its_journal_entry(self):
+        def pair(i):                                               # one invocation ID for each request: a repeated span id is dropped
+            body = json.dumps(doc(MONITOR_INVOCATION_ID=f'{i + 1:032x}')).encode()
+            plain = json.loads(body); the(plain)['attributes'] = []
+            return body, json.dumps(plain).encode()
         def gone(s, body):
             s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n' + f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
-            s.close()                                              # closed at once, nothing read
+            s.close()                                              # close() at once, nothing read
         for i in range(20):
+            body, plain = pair(i)
             s = socket.socket(socket.AF_UNIX); s.connect(self.path); gone(s, body)
             self.assertEqual(self.entry()['NOBBY_SOURCE'], 'harness')
             s = socket.create_connection(self.proxy.address); gone(s, plain)
             self.assertNotIn('NOBBY_SOURCE', self.entry())
 
-    def test_a_user_who_is_not_trusted_is_not_taken_on_the_socket(self):
+    def test_a_span_sent_on_the_socket_a_second_time_is_answered_200_and_neither_written_nor_forwarded(self):
+        got = []
+        class Sender:
+            def put(self, path, kind, packed, body): got.append(body)
+        self.proxy.sender = Sender()
+        d = doc()
+        self.assertEqual(rs.send(d, self.path), 200); self.entry()
+        self.assertEqual(rs.send(d, self.path), 200); self.nothing_written()
+        self.assertEqual(len(got), 1)
+        other = doc(MONITOR_INVOCATION_ID='1' * 32)                 # another invocation is another span
+        self.there.settimeout(3); self.assertEqual(rs.send(other, self.path), 200); self.assertEqual(self.entry()['NOBBY_TRACE_ID'], '1' * 32)
+
+    def test_only_the_last_pairs_are_remembered(self):
+        was = tp.REMEMBERED; self.addCleanup(setattr, tp, 'REMEMBERED', was); tp.REMEMBERED = 2
+        for i in (1, 2, 3): self.assertFalse(self.proxy.repeated([(f'{i:032x}', 'a' * 16)]))
+        self.assertFalse(self.proxy.repeated([(f'{1:032x}', 'a' * 16)]))      # dropped from the remembered pairs, so not a repeat
+        self.assertTrue(self.proxy.repeated([(f'{3:032x}', 'a' * 16)]))
+        self.assertFalse(self.proxy.repeated([]))
+
+    def test_a_peer_uid_that_is_not_trusted_is_not_accepted_on_the_socket(self):
         self.proxy.trusted = (os.getuid() + 1,)
-        self.assertEqual(rs.send(rs.span('agent-mail.service', env(), {}), self.path), 0)
+        self.assertEqual(rs.send(doc(), self.path), 0)
         self.nothing_written()
 
-    def test_what_arrives_on_the_socket_is_sent_on_as_it_came(self):
+    def test_a_request_received_on_the_socket_is_forwarded_unchanged(self):
         got = []
         class Sender:
             def put(self, path, kind, packed, body): got.append((path, kind, json.loads(body)))
         self.proxy.sender = Sender()
-        doc = rs.span('agent-mail.service', env(), {})
-        self.assertEqual(rs.send(doc, self.path), 200); self.entry()
-        self.assertEqual(got, [('/v1/traces', 'application/json', doc)])
+        d = doc()
+        self.assertEqual(rs.send(d, self.path), 200); self.entry()
+        self.assertEqual(got, [('/v1/traces', 'application/json', d)])
 
-    def test_closing_the_proxy_takes_the_socket_away_and_a_socket_left_behind_is_replaced(self):
+    def test_close_unlinks_the_socket_and_a_stale_socket_file_is_replaced(self):
         other = tp.Proxy(self.journal.write, ('127.0.0.1', 0), trusted=(os.getuid(),))
         path = os.path.join(TOP, 'left.sock')
         left = socket.socket(socket.AF_UNIX); left.bind(path); left.close()          # the file stays
         other.listen(path); threading.Thread(target=other.serve, daemon=True).start()
-        self.assertEqual(rs.send(rs.span('agent-mail.service', env(), {}), path), 200); self.entry()
+        self.assertEqual(rs.send(doc(), path), 200); self.entry()
         other.close()
         self.assertFalse(os.path.exists(path))
 
-class TheProgram(Base):
-    within = ''
+class Programs(Base):
+    """run-span with stand-ins for /usr/bin/systemctl and /usr/bin/journalctl: scripts that write down
+    their arguments and environment and print what the test prepared for them."""
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp(dir=TOP)
+        self.show, self.journal_lines = {}, ''                     # unit name -> the text `systemctl show` prints; what journalctl prints
+        for name in ('systemctl', 'journalctl'):
+            with open(os.path.join(self.dir, name), 'w') as f:
+                f.write(f'#!/bin/sh\necho "{name} $*" >> "{self.dir}/ran"\n/usr/bin/env >> "{self.dir}/environment"\n'
+                        + (f'/bin/cat "{self.dir}/show-$2" 2>/dev/null\n' if name == 'systemctl' else f'/bin/cat "{self.dir}/journal" 2>/dev/null\n'))
+            os.chmod(os.path.join(self.dir, name), 0o755)
+        was = (rs.SYSTEMCTL, rs.JOURNALCTL, tp.SOCKET)
+        self.addCleanup(lambda: (setattr(rs, 'SYSTEMCTL', was[0]), setattr(rs, 'JOURNALCTL', was[1]), setattr(tp, 'SOCKET', was[2])))
+        rs.SYSTEMCTL, rs.JOURNALCTL, tp.SOCKET = os.path.join(self.dir, 'systemctl'), os.path.join(self.dir, 'journalctl'), self.path
 
-    def test_the_times_are_asked_of_the_unit_it_was_started_in_and_the_name_is_the_agents(self):
-        self.within = 'run-u77.service'
-        self.assertEqual(self.run_it('agent-mail.service', env()), (0, ''))
-        self.assertEqual((self.asked, self.entry()['NOBBY_AGENT']), (['run-u77.service'], 'mail'))
-
-    def run_it(self, unit, environ):
-        was = (rs._show, tp.SOCKET, rs._within)
-        self.addCleanup(lambda: (setattr(rs, '_show', was[0]), setattr(tp, 'SOCKET', was[1]), setattr(rs, '_within', was[2])))
-        self.asked = []
-        rs._show = lambda unit: self.asked.append(unit) or {}; tp.SOCKET = self.path; rs._within = lambda: self.within
+    def unit(self, name, **properties):
+        with open(os.path.join(self.dir, f'show-{name}'), 'w') as f: f.write(''.join(f'{k}={v}\n' for k, v in properties.items()))
+    def journal_has(self, *usec):
+        with open(os.path.join(self.dir, 'journal'), 'w') as f: f.write(''.join(json.dumps({'__REALTIME_TIMESTAMP': str(u)}) + '\n' for u in usec))
+    def ran(self):
+        try:
+            with open(os.path.join(self.dir, 'ran')) as f: return f.read().splitlines()
+        except OSError: return []
+    def run_it(self, unit='agent-mail.service', environ=None):
         err = io.StringIO()
-        return rs.main([unit] if unit is not None else [], environ, err), err.getvalue()
+        return rs.main([unit] if unit is not None else [], monitor() if environ is None else environ, err), err.getvalue()
 
-    def test_it_sends_the_span_and_its_status_is_0(self):
-        self.assertEqual(self.run_it('agent-mail.service', env()), (0, ''))
-        self.assertEqual(self.entry()['NOBBY_SOURCE'], 'harness')
+class TheProgram(Programs):
+    def test_it_sends_the_run_span_and_exits_0(self):
+        self.assertEqual(self.run_it(), (0, ''))
+        e = self.entry(); self.assertEqual((e['NOBBY_SOURCE'], e['NOBBY_AGENT'], e['NOBBY_TRACE_ID']), ('harness', 'mail', RUN))
 
-    def test_with_no_socket_it_sends_nothing_says_nothing_and_its_status_is_0(self):
+    def test_nobby_agent_and_nobby_otel_service_come_from_the_units_environment_property(self):
+        self.unit('agent-mail.service', Environment='NOBBY_AGENTS_CODE=/usr/local/share/nobby-agents NOBBY_AGENT=named-in-the-unit "OTHER=a b" NOBBY_OTEL_SERVICE=mine')
+        self.assertEqual(self.run_it(), (0, ''))
+        e = self.entry(); self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_SERVICE']), ('named-in-the-unit', 'mine'))
+
+    def test_nobby_otel_off_in_the_units_environment_property_sends_no_span(self):
+        self.unit('agent-mail.service', Environment='NOBBY_AGENT=mail NOBBY_OTEL=off')
+        self.assertEqual(self.run_it(), (0, '')); self.nothing_written()
+
+    def test_an_environment_property_that_does_not_parse_gives_the_unit_name(self):
+        self.unit('agent-mail.service', Environment='NOBBY_AGENT="unterminated')
+        self.assertEqual(self.run_it(), (0, '')); self.assertEqual(self.entry()['NOBBY_AGENT'], 'mail')
+
+    def test_the_times_are_the_execmain_timestamps_when_the_unit_still_has_the_invocation_id(self):
+        mono = time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000
+        self.unit('agent-mail.service', InvocationID=RUN, ExecMainStartTimestampMonotonic=mono - 7_000_000, ExecMainExitTimestampMonotonic=mono - 2_000_000)
+        self.journal_has(1, 2)                                     # not used: the unit answers for this invocation
+        self.assertEqual(self.run_it(), (0, ''))
+        self.assertAlmostEqual(float(self.entry()['NOBBY_DURATION_MS']), 5000, delta=50)
+        self.assertFalse([l for l in self.ran() if l.startswith('journalctl')])
+
+    def test_the_times_are_pid_1s_journal_entries_when_the_unit_has_another_invocation_id_or_is_unloaded(self):
+        for invocation, properties in (('a' * 32, {'InvocationID': 'f' * 32, 'ExecMainStartTimestampMonotonic': 5, 'ExecMainExitTimestampMonotonic': 6}), ('b' * 32, {})):
+            self.unit('agent-mail.service', **properties)
+            self.journal_has(1_800_000_000_000_000, 1_800_000_000_250_000, 1_800_000_003_000_000)
+            self.assertEqual(self.run_it(environ=monitor(MONITOR_INVOCATION_ID=invocation)), (0, ''))
+            e = self.entry()
+            self.assertEqual((e['NOBBY_START_NS'], e['NOBBY_END_NS']), ('1800000000000000000', '1800000003000000000'), properties)
+            asked = [l for l in self.ran() if l.startswith('journalctl')][-1]
+            self.assertIn('_PID=1', asked); self.assertIn(f'INVOCATION_ID={invocation}', asked)
+
+    def test_with_neither_the_start_and_end_are_now(self):
+        before = time.time_ns(); self.assertEqual(self.run_it(), (0, '')); e = self.entry()
+        self.assertEqual(e['NOBBY_START_NS'], e['NOBBY_END_NS']); self.assertGreaterEqual(int(e['NOBBY_START_NS']), before)
+
+    def test_a_transient_unit_of_nobby_run_is_asked_for_the_times_and_the_agents_unit_for_the_name(self):
+        self.unit('agent-mail.service', Environment='NOBBY_AGENT=mail-from-its-unit', InvocationID='e' * 32)
+        mono = time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000
+        self.unit('run-p77-i78.service', InvocationID=RUN, ExecMainStartTimestampMonotonic=mono - 3_000_000, ExecMainExitTimestampMonotonic=mono - 1_000_000)
+        self.assertEqual(self.run_it(environ=monitor(unit='run-p77-i78.service')), (0, ''))
+        e = self.entry()
+        self.assertEqual(e['NOBBY_AGENT'], 'mail-from-its-unit'); self.assertAlmostEqual(float(e['NOBBY_DURATION_MS']), 2000, delta=50)
+
+    def test_no_socket_sends_nothing_logs_nothing_and_exits_0(self):
         self.proxy.close()
-        self.assertEqual(self.run_it('agent-mail.service', env()), (0, ''))
+        self.assertEqual(self.run_it(), (0, ''))
 
-    def test_a_span_the_proxy_does_not_take_is_said_and_its_status_is_0(self):
+    def test_a_span_the_proxy_does_not_accept_is_logged_and_the_exit_status_is_0(self):
         self.proxy.trusted = ()
-        status, said = self.run_it('agent-mail.service', env())
-        self.assertEqual(status, 0); self.assertIn('did not take the span', said)
+        status, said = self.run_it()
+        self.assertEqual(status, 0); self.assertIn('did not accept the run span', said)
 
-    def test_a_wrong_command_line_or_whatever_goes_wrong_is_status_0(self):
-        self.assertEqual(self.run_it(None, env())[0], 0)
-        self.assertEqual(self.run_it('agent-mail.service', {})[0], 0)
-        rs._show = lambda unit: 1 / 0
-        status, said = rs.main(['agent-mail.service'], env(), err := io.StringIO()), err.getvalue()
+    def test_wrong_arguments_missing_monitor_variables_and_any_exception_exit_0_with_no_span(self):
+        self.assertEqual(self.run_it(unit=None)[0], 0)
+        self.assertEqual(self.run_it(environ={})[0], 0)
+        self.assertEqual(self.run_it(environ=monitor(unit='not a unit'))[0], 0)
+        self.assertEqual(self.run_it(unit='other.service')[0], 0)
+        was = rs.settings; self.addCleanup(setattr, rs, 'settings', was); rs.settings = lambda unit: 1 / 0
+        status, said = self.run_it()
         self.assertEqual(status, 0); self.assertIn('ZeroDivisionError', said)
         self.nothing_written()
 
-class ThePackage(unittest.TestCase):
-    def test_the_drop_in_runs_the_program_as_root_after_a_run_and_its_failure_is_not_the_units(self):
-        with open(os.path.join(REPO, 'units', 'agent-.service.d', '10-nobby-run-span.conf')) as f: lines = [l.strip() for l in f if not l.startswith('#')]
-        self.assertEqual(lines, ['[Service]', 'ExecStopPost=-+/usr/libexec/nobby-agents-harness/run-span %n'])
-        with open(os.path.join(REPO, 'packaging', 'debian', 'nobby-agents-harness.install')) as f: text = f.read()
-        self.assertIn('units/agent-.service.d/10-nobby-run-span.conf usr/lib/systemd/system/agent-.service.d/\n', text)
-        self.assertIn('libexec/run-span usr/libexec/nobby-agents-harness/\n', text)
+class Issue47(Programs):
+    """Issue #47: run-span must not take a program or a setting from the environment it is started with."""
+    def test_every_program_is_run_by_absolute_path_with_an_empty_environment(self):
+        calls = []
+        real = subprocess.run
+        def run(argv, **kw): calls.append((list(argv), kw.get('env'))); return real(argv, **kw)
+        self.addCleanup(setattr, subprocess, 'run', real); subprocess.run = run
+        self.unit('agent-mail.service', InvocationID='f' * 32)      # so that journalctl is run too
+        self.assertEqual(self.run_it(), (0, '')); self.entry()
+        self.assertEqual(sorted({os.path.basename(argv[0]) for argv, env in calls}), ['journalctl', 'systemctl'])
+        for argv, env in calls:
+            self.assertTrue(os.path.isabs(argv[0]), argv); self.assertEqual(env, {}, argv)
+        with open(os.path.join(self.dir, 'environment')) as f: passed = {l.split('=', 1)[0] for l in f.read().splitlines()}
+        self.assertFalse(passed & {'PATH', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NOBBY_AGENT', 'E47_MARKER'}, passed)
 
-    def test_the_program_is_started_without_the_units_python_variables(self):
+    def test_the_programs_it_runs_are_usr_bin_systemctl_and_usr_bin_journalctl(self):
+        import importlib
+        fresh = importlib.reload(rs)
+        try: self.assertEqual((fresh.SYSTEMCTL, fresh.JOURNALCTL), ('/usr/bin/systemctl', '/usr/bin/journalctl'))
+        finally: fresh.SYSTEMCTL, fresh.JOURNALCTL = os.path.join(self.dir, 'systemctl'), os.path.join(self.dir, 'journalctl')
+
+    def test_a_systemctl_and_a_journalctl_first_on_path_are_not_run(self):
+        hostile = tempfile.mkdtemp(dir=TOP)
+        for name in ('systemctl', 'journalctl', 'python3', 'sh', 'env'):
+            with open(os.path.join(hostile, name), 'w') as f: f.write(f'#!/bin/sh\necho ran >> "{hostile}/proof"\n')
+            os.chmod(os.path.join(hostile, name), 0o755)
+        was = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(was)))
+        os.environ.update({'PATH': f'{hostile}:{was.get("PATH", "")}', 'LD_PRELOAD': os.path.join(hostile, 'absent.so'), **monitor()})
+        self.unit('agent-mail.service', InvocationID='f' * 32)
+        self.assertEqual(rs.main(['agent-mail.service'], None, io.StringIO()), 0)          # environ=None: the real os.environ
+        self.assertEqual(self.entry()['NOBBY_AGENT'], 'mail')
+        self.assertFalse(os.path.exists(os.path.join(hostile, 'proof')))
+        self.assertTrue(self.ran())                                                         # the stand-ins at their absolute paths were run
+
+    def test_only_the_monitor_variables_are_read_from_the_process_environment(self):
+        read = []
+        class Watched(dict):
+            def get(self, key, default=None): read.append(key); return super().get(key, default)
+            def __getitem__(self, key): read.append(key); return super().__getitem__(key)
+            def __contains__(self, key): read.append(key); return super().__contains__(key)
+        environ = Watched(monitor(), NOBBY_AGENT='renamed-by-the-agent', NOBBY_OTEL='off', NOBBY_OTEL_SERVICE='other', PATH='/nonexistent')
+        self.assertEqual(self.run_it(environ=environ), (0, ''))
+        e = self.entry()
+        self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_SERVICE']), ('mail', 'agents'))        # not renamed, not off, not `other`
+        self.assertEqual(sorted(set(read)), sorted(rs.MONITOR))
+
+    def test_the_source_reads_os_environ_once_and_no_nobby_variable_from_it(self):
+        with open(os.path.join(REPO, 'nobby_harness', 'run_span.py')) as f: code = f.read().split('"""', 2)[2]
+        self.assertEqual(code.count('os.environ'), 1); self.assertNotIn('os.getenv', code)
+        self.assertFalse(re.findall(r'environ(?:\.get\(|\[)\s*[\'"]NOBBY_', code))
+        self.assertFalse(re.findall(r'subprocess\.\w+\(\s*\[\s*[\'"](?!/)', code))          # no argv[0] that is a bare program name
+
+class ThePackage(unittest.TestCase):
+    def lines(self, *path):
+        with open(os.path.join(REPO, *path)) as f: return [l.rstrip('\n') for l in f if not l.startswith('#')]
+
+    def test_the_drop_in_starts_one_template_unit_for_each_dependency_type_and_runs_no_command(self):
+        self.assertEqual(self.lines('units', 'agent-.service.d', '10-nobby-run-span.conf'),
+                         ['[Unit]', 'OnSuccess=nobby-run-span-success@%n.service', 'OnFailure=nobby-run-span-failure@%n.service'])
+
+    def test_no_unit_of_the_package_and_not_nobby_run_start_a_command_in_an_agent_units_environment(self):
+        for d, _, files in os.walk(os.path.join(REPO, 'units')):
+            for name in files:
+                if name.startswith('agent-') or os.path.basename(d).startswith('agent-'):
+                    self.assertFalse([l for l in self.lines(d, name) if l.startswith('Exec')], name)
+        self.assertNotIn('ExecStopPost', '\n'.join(self.lines('libexec', 'run-agent')))
+        self.assertIn('props+=(-p "OnSuccess=nobby-run-span-success@$name.service" -p "OnFailure=nobby-run-span-failure@$name.service")',
+                      '\n'.join(self.lines('libexec', 'run-agent')))
+
+    def test_the_two_template_units_differ_only_in_comments_and_run_run_span_with_the_instance_name(self):
+        ok, failed = self.lines('units', 'nobby-run-span-success@.service'), self.lines('units', 'nobby-run-span-failure@.service')
+        self.assertEqual(ok, failed)
+        self.assertIn('ExecStart=/usr/libexec/nobby-agents-harness/run-span %i', ok)
+        self.assertFalse([l for l in ok if l.startswith(('Environment', 'PassEnvironment', 'User=', 'ExecStartPre', 'ExecStopPost'))])
+        for need in ('Type=oneshot', 'StartLimitIntervalSec=0', 'CollectMode=inactive-or-failed', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
+                     'CapabilityBoundingSet=CAP_DAC_OVERRIDE', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any'):
+            self.assertIn(need, ok)
+        self.assertLess(ok.index('CollectMode=inactive-or-failed'), ok.index('[Service]'))  # a [Unit] setting
+
+    def test_the_package_installs_the_drop_in_the_two_template_units_and_run_span(self):
+        text = '\n'.join(self.lines('packaging', 'debian', 'nobby-agents-harness.install')) + '\n'
+        for line in ('units/agent-.service.d/10-nobby-run-span.conf usr/lib/systemd/system/agent-.service.d/', 'libexec/run-span usr/libexec/nobby-agents-harness/',
+                     'units/nobby-run-span-success@.service usr/lib/systemd/system/', 'units/nobby-run-span-failure@.service usr/lib/systemd/system/'):
+            self.assertIn(line + '\n', text)
+
+    def test_run_span_is_started_with_python_in_isolated_mode(self):
         with open(os.path.join(REPO, 'libexec', 'run-span')) as f: self.assertIn('exec /usr/bin/python3 -I -c', f.read())
         self.assertTrue(os.access(os.path.join(REPO, 'libexec', 'run-span'), os.X_OK))
 
-    def test_the_telemetry_proxys_unit_gives_it_a_folder_for_the_socket_that_no_other_user_enters(self):
+    def test_the_telemetry_proxys_unit_has_a_runtime_directory_with_mode_0700_for_the_socket(self):
         with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: text = f.read()
         self.assertIn('\nRuntimeDirectory=nobby-telemetry\nRuntimeDirectoryMode=0700\n', text)
         self.assertEqual(tp.SOCKET, '/run/nobby-telemetry/harness.sock')

@@ -33,7 +33,7 @@ Two goals decide what is built and in what order:
   turns and tool calls, which only the agent knows. The harness's processes, outside the
   sandbox, record the traffic they proxy: the key proxy each model API request, and the egress
   proxy each connection. Those are journald entries today, and spans in the agent's trace when #13
-  is built. A span for each run, sent from `ExecStopPost=`, is #27. A span the harness sent has
+  is built. A span for each run, sent through `OnSuccess=` and `OnFailure=`, is #27. A span the harness sent has
   the attribute `nobby.source` with the value `harness`, and the telemetry proxy rejects a span
   with that attribute on port 4318, the port agents send to (`design/run-span.md`). Not built.
 
@@ -240,7 +240,7 @@ Built, in 0.8.3 (#23):
 
 Not built:
 
-- A span for each run, sent from `ExecStopPost=` with the attribute `nobby.source=harness`
+- A span for each run, sent through `OnSuccess=` and `OnFailure=` with the attribute `nobby.source=harness`
   (#27, `design/run-span.md`). For 0.8.3.
 - The agent's name on every span (#28). For 0.8.3.
 - Spans from the key proxy and the egress proxy, in the agent's trace (#13). After 0.8.3, and

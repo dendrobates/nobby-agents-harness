@@ -52,18 +52,23 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     the harness and not by the agent's process. The package ships a drop-in
     for every unit named agent-*.service, written by nobby or by hand:
     /usr/lib/systemd/system/agent-.service.d/10-nobby-run-span.conf, with
-    ExecStopPost=-+/usr/libexec/nobby-agents-harness/run-span %n. systemd
-    runs it as root (the + prefix) after each run, with INVOCATION_ID,
-    SERVICE_RESULT, EXIT_CODE and EXIT_STATUS. The span's trace id is the
-    invocation ID and its span id the first 16 hex characters of it. Its
-    status is ERROR unless SERVICE_RESULT is success; then error.type is
-    SERVICE_RESULT (exit-code, signal, oom-kill, timeout) and the status
-    message has the exit status or the signal name. process.exit.code is
-    set when the process exited. gen_ai.agent.name is NOBBY_AGENT, or the
-    unit name without agent- and .service. A unit with
+    OnSuccess=nobby-run-span-success@%n.service and
+    OnFailure=nobby-run-span-failure@%n.service. When the agent unit becomes
+    inactive or failed, systemd starts one of the two template units with
+    MONITOR_INVOCATION_ID, MONITOR_SERVICE_RESULT, MONITOR_EXIT_CODE and
+    MONITOR_EXIT_STATUS, and its process, run-span, sends the span. The
+    template unit has its own environment and sandboxing: no process is
+    started with the agent unit's Environment= or EnvironmentFile=. The
+    span's trace id is the invocation ID and its span id the first 16 hex
+    characters of it. Its status is ERROR unless the service result is
+    success; then error.type is the service result (exit-code, signal,
+    oom-kill, timeout) and the status message has the exit status or the
+    signal name. process.exit.code is set when the process exited.
+    gen_ai.agent.name is NOBBY_AGENT from the unit's Environment= lines, or
+    the unit name without agent- and .service. A unit with
     Environment=NOBBY_OTEL=off gets no run span. nobby run AGENT, as root,
-    passes the same ExecStopPost= to its transient unit. No unit file is
-    edited. (#27, step 1)
+    passes the same OnSuccess= and OnFailure= to its transient unit. No
+    unit file is edited. Needs systemd 251 or later. (#27 step 1, #47)
   * The nobby.source attribute. run-span connects to a Unix domain socket,
     /run/nobby-telemetry/harness.sock, in the telemetry proxy's
     RuntimeDirectory= (mode 0700). The telemetry proxy reads the peer's UID
@@ -74,7 +79,9 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     span link is rejected with HTTP 400 and counted in the journal
     (NOBBY_NOT_KEPT_REFUSED). nobby telemetry show prints "sent by the
     harness" on such a span. An OTLP/protobuf request is not parsed, and is
-    forwarded to a backend unchanged. (#27)
+    forwarded to a backend unchanged. A span received on the socket a
+    second time, by trace id and span id, is not written or forwarded
+    again. (#27)
   * Fix: the telemetry proxy wrote no journal entry for a span when the
     client closed the connection before the HTTP response was written. The
     write raised EPIPE and the handler ended before the entry was written,

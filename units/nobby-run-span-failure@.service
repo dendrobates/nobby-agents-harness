@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# Started by systemd through OnFailure= of an agent unit, when that unit becomes failed (the drop-in
+# agent-.service.d/10-nobby-run-span.conf). The instance name, %i, is the agent unit's name.
+# run-span sends the run span for that run to the telemetry proxy (nobby_harness/run_span.py,
+# docs/design/run-span.md). nobby-run-span-success@.service and nobby-run-span-failure@.service
+# differ only in which dependency starts them.
+# It runs as UID 0 because the telemetry proxy accepts only UID 0 on its Unix domain socket
+# (SO_PEERCRED). CAP_DAC_OVERRIDE is the one capability it keeps: the socket is in a directory
+# with mode 0700 owned by nobby-telemetry. It reads the journal and writes no file.
+[Unit]
+Description=Run span for %i
+Documentation=man:nobby-telemetry(1)
+# One start for each run of an agent: no start rate limit.
+StartLimitIntervalSec=0
+# A failed instance is unloaded, so that none accumulates in `systemctl --failed`.
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nobby-agents-harness/run-span %i
+TimeoutStartSec=15
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=128M
