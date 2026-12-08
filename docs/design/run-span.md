@@ -2,8 +2,8 @@
 
 Status: a proposal for
 [#27](https://github.com/dendrobates/nobby-agents-harness/issues/27), written 2026-12-07.
-Four decisions are made (see "Decided"); one is open. Step 1 of the build order is built;
-steps 2 and 3 are not. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
+Five decisions are made (see "Decided"); none is open. Step 1 of the build order is built;
+steps 2 to 4 are not. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
 to `OnSuccess=` and `OnFailure=` on 2026-12-07
 ([#47](https://github.com/dendrobates/nobby-agents-harness/issues/47)).
 
@@ -99,6 +99,11 @@ they are no longer on the root span. A backend counts the spans of the trace.
   The content of an `EnvironmentFile=` is not in it, so a file an agent can write sets none
   of the three.
 - `/usr/bin/systemctl show` of `$MONITOR_UNIT` and `/usr/bin/journalctl`, for the times.
+- Not built (decision 5): `/usr/bin/systemctl show` of the agent unit for `ExecStart`, `User`,
+  `MemoryMax` and `IPAddressDeny`, and, when the unit still holds the invocation, for
+  `MemoryPeak`, `CPUUsageNSec` and `NRestarts`.
+- Not built (decision 5): `/etc/nobby-agents/hosts/AGENT.conf`, the agent's egress allowlist,
+  for the number of entries in `names`. Only root can write that file.
 
 Both programs are run by absolute path with an empty environment. `libexec/run-span` starts
 Python with `-I`.
@@ -150,10 +155,41 @@ answered 200, and is neither written to the journal nor forwarded.
 | `error.type` | `$MONITOR_SERVICE_RESULT`, when it is not `success` |
 
 The status message is `$MONITOR_SERVICE_RESULT` with the exit status or the signal name, such
-as `oom-kill: signal KILL`. What else the harness knows about a run
-([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)) is decision 5:
-`MemoryMax=` and the other resource limits, the model service, whether `IPAddressDeny=` is
-set, `NRestarts`, `MemoryPeak`.
+as `oom-kill: signal KILL`.
+
+Decision 5 adds what the harness and systemd know about the run
+([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)). Not built (step 2):
+
+| Attribute | Value | Source |
+|---|---|---|
+| `nobby.version` | The harness's version, such as `0.8.3` | `nobby_harness.__version__` |
+| `nobby.unit` | The agent unit's name, `agent-NAME.service` | The argument of `run-span` |
+| `nobby.agent.kind` | The agent's kind, such as `hermes`. Omitted when not set | `NOBBY_AGENT_KIND` in the unit's `Environment=` lines |
+| `nobby.agent.mode` | `scheduled` or `long-running` | `--long-running` in the unit's `ExecStart=`, as `nobby list` reads it |
+| `nobby.model.service` | The model service the unit names. Omitted when it names none | `--model NAME` in the unit's `ExecStart=` |
+| `nobby.network.limited` | `true` or `false` | Whether the unit's `IPAddressDeny=` is set |
+| `nobby.network.allowed_hosts` | The number of entries in the agent's egress allowlist. Omitted when `nobby.network.limited` is `false` | `names` in `/etc/nobby-agents/hosts/AGENT.conf` |
+| `nobby.memory.max` | Bytes. Omitted when the unit has no `MemoryMax=` | `MemoryMax` |
+| `nobby.memory.peak` | Bytes | `MemoryPeak` |
+| `nobby.cpu.time` | Seconds of CPU time | `CPUUsageNSec` |
+| `nobby.restarts` | The number of automatic restarts | `NRestarts` |
+| `process.owner` | The Unix user the unit runs as | `User` |
+| `nobby.run.trigger` | `timer`, `manual` or `restart` | Not verified that systemd reports it |
+| `nobby.tasks.peak` | The peak number of tasks | Not verified that systemd reports it |
+
+- `process.owner` is the name in the OpenTelemetry semantic conventions (1.41.0, stability
+  `development`). The conventions have no attribute for the others, so they are under `nobby.`.
+- `service.version` is not used for the harness's version. It is the version of the service
+  the span belongs to, which is the agent.
+- An attribute whose value cannot be attributed to this invocation is omitted. `MemoryPeak`,
+  `CPUUsageNSec` and `NRestarts` are read only when the unit's `InvocationID` is still
+  `$MONITOR_INVOCATION_ID`.
+- `MemoryMax`, `IPAddressDeny`, `ExecStart`, `User` and the egress allowlist are the unit's
+  settings when `run-span` reads them, after the run. They are not the settings at the run's
+  start.
+- `nobby.run.trigger` and `nobby.tasks.peak` are sent only if systemd reports the value for a
+  finished invocation. If it does not, the attribute is not sent. No value is derived from the
+  text of journal messages.
 
 ## What it does not prevent
 
@@ -186,6 +222,14 @@ set, `NRestarts`, `MemoryPeak`.
 - It does not delay or fail a run. The template unit is started after the agent unit is
   already `inactive` or `failed`, as a separate job, and its result does not affect the agent
   unit. The run span is therefore written a short time after the unit stops, not before.
+- The attributes of decision 5 are on the run span only. A long-running agent gets a run span
+  when it stops or restarts, and the spans of its turns, model calls and tool calls are in
+  other traces. No query on those spans can filter by these attributes. Spans from the key
+  proxy and the egress proxy
+  ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)) are sent on the same
+  socket and can have them. Whether the telemetry proxy adds them to every span of an agent,
+  once it can identify the client of a request by UID, is part of the design for
+  [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46).
 - A unit with `RestartMode=direct` does not pass through `failed` or `inactive` on restart,
   and systemd skips `OnSuccess=` and `OnFailure=`. Such a unit gets a run span only when it
   finally stops.
@@ -232,11 +276,24 @@ set, `NRestarts`, `MemoryPeak`.
    setting is read from the unit's `Environment=` lines, which only root can write, so an
    agent cannot set it for itself. The alternative was to send the run span anyway.
 
+2026-12-08:
+
+5. The run span has what the harness and systemd know about the run: the 14 attributes in
+   the second table of "Attributes of the run span". An owner can then query a backend for the
+   failed runs of agents with an egress allowlist, or the runs that were OOM killed and their
+   `MemoryMax=`. The values come from systemd and root-owned files, on a span with
+   `nobby.source`, so they are evidence and not unverified telemetry that the agent supplies.
+   The alternatives were the six attributes of the first table only, and all of
+   [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) in 0.8.3: the same
+   attributes as resource attributes on every span the agent's own process sends, and
+   `host.name`. Those stay in #43. The costs: `run-span`, a UID 0 process, reads one file that
+   is not systemd's, the agent's egress allowlist; and for a long-running agent the
+   attributes are on no span of a turn, a model call or a tool call (see "What it does not
+   do").
+
 ## Decisions still to make
 
-| # | Question | Recommendation | Why | Other choice |
-|---|---|---|---|---|
-| 5 | Which attributes the run span has beyond the ones above ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)) | Decide with #43, before step 2 | One list, documented once | Only the attributes above in 0.8.3 |
+None.
 
 ## Build order
 
@@ -247,10 +304,15 @@ Each step stops for review, and each is run in the trial virtual machine.
    status, `SIGKILL`, an OOM kill and a `TimeoutStartSec=` timeout, and checked that an agent
    inside bubblewrap cannot connect to the socket and that `nobby.source` is rejected on TCP
    port 4318. Built (`trials/run-span.md`).
-2. `parentSpanId`: `nobby-agent step` and `note`, `nobby_harness.otel` under a unit,
+2. The attributes of decision 5. Run for a scheduled agent, a long-running agent that
+   restarts, an OOM kill at `MemoryMax=`, and an agent with and without an egress allowlist.
+   `nobby.run.trigger` and `nobby.tasks.peak` are kept or dropped by what systemd reports for
+   a finished invocation.
+3. `parentSpanId`: `nobby-agent step` and `note`, `nobby_harness.otel` under a unit,
    `TRACEPARENT` from `libexec/sandbox`. Run with a shell agent and a Python agent, and
    checked in a backend.
-3. `telemetry.md`, the man page, and the row in `threat-model.md`.
+4. `telemetry.md` with the list of attributes, the man page, and the row in
+   `threat-model.md`.
 
 ## Not proven
 
@@ -263,6 +325,10 @@ Not run:
   systemd merges a start job into one that is already queued, so that run could get no run
   span.
 - An agent adopted with `--in-place`, and one with `--cgroup`.
+- Any attribute of decision 5. Not verified: that systemd reports `MemoryPeak`,
+  `CPUUsageNSec` and `NRestarts` for a unit that has stopped, what started a run, or a peak
+  number of tasks; and how `nobby.model.service` is written for a unit that names more than
+  one model service.
 - systemd 255, on Ubuntu 24.04.
 - Whether a given OpenTelemetry SDK reads `TRACEPARENT` from its environment. Claude Code
   does.
