@@ -28,15 +28,15 @@ Read from `main` after the shared-service contract was merged.
 | Fact | Where | What follows |
 |---|---|---|
 | The sandbox hides the state and configuration roots only when `$NOBBY_AGENTS_STATE` and `$NOBBY_AGENTS_ETC` are set and name a directory | `libexec/sandbox` | A unit that sets neither sees every agent's state and all of `/etc/nobby-agents`. The library falls back to the packaged locations when the variables are unset (`paths.py`), so such a unit works and is open. |
-| The probe walks the same roots by the same rule, and looks at nothing on the network | `libexec/sandbox-probe` | With the variables unset the probe does not walk the packaged roots, so it does not show the open view either. It has no line for a local port. |
+| The probe walks the same roots by the same rule, and inspects nothing on the network | `libexec/sandbox-probe` | With the variables unset the probe does not walk the packaged roots, so it does not show the open view either. It has no line for a local port. |
 | `nobby-run-agent` reads the unit file alone | `bin/nobby-run-agent` | A grant or a limit written in a drop-in is missing from a manual run, and from a probe run through it. |
 | Agents share the machine's network namespace | `libexec/sandbox` passes no network option to bwrap | Every local port is reachable from every agent. `threat-model.md` marks this open. |
 
-The agents' own units were not looked at for this note. They are not in this repository.
+The agents' own units were not examined for this note. They are not in this repository.
 
 ## The changes
 
-Each change says what it does, what it does not do, and how it is proven. None adds a file to
+Each change states what it does, what it does not do, and how it is proven. None adds a file to
 the library or a new command.
 
 ### 1. `nobby-run-agent` reads the unit with its drop-ins
@@ -45,9 +45,9 @@ the library or a new command.
   drop-in, prefix drop-ins such as `agent-.service.d` included, in the order systemd applies
   them. It takes the `[Service]` lines from all of them. A later line replaces an earlier one
   where systemd would, and an empty assignment (`ExecStart=`) clears what came before it. The
-  sandbox options come from the `ExecStart` that is left.
+  sandbox options come from the `ExecStart` that remains.
 - **Why this way.** `nobby-service check` already reads units through `systemctl cat`.
-  `systemctl show` prints the merged result, but many properties do not come back in a form
+  `systemctl show` prints the merged result, but many properties are not printed in a form
   `systemd-run -p` accepts, so the text of the files is the safer source.
 - **Does not.** It does not parse `[Unit]` or `[Install]`, as today. It does not promise that
   every `[Service]` line is one a transient unit accepts. That limit exists today and is
@@ -64,7 +64,7 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 |---|---|
 | `listen ADDRESS PORT reachable` | A TCP listener the kernel lists for this network namespace, and a connection to it was accepted |
 | `listen ADDRESS PORT refused` | Listed, and the connection was refused |
-| `listen ADDRESS PORT no-answer` | Listed, and nothing came back within one second. When the connection failed at once with an error other than a refusal, the error's name follows: `no-answer EPERM`. What a denied address looks like is one of the things change 4 finds out. |
+| `listen ADDRESS PORT no-answer` | Listed, and no response arrived within one second. When the connection failed immediately with an error other than a refusal, the error's name follows: `no-answer EPERM`. How a denied address appears is one of the things change 4 determines. |
 | `listen none` | The kernel's TCP tables were read and hold no listener |
 | `listen not-measured TABLE` | A table under `/proc/net` could not be read, so what it holds is not known: `tcp`, `tcp6`, or the table that lists the machine's addresses (`fib_trie`, `if_inet6`) when a listener on the wildcard address needed it. `listen none` is then never printed, and what the other tables hold is still reported. |
 | `abstract NAME` | An abstract Unix socket visible to the agent. Listed, not connected to. `abstract none` when the table was read and holds none; `abstract not-measured` when it could not be read. |
@@ -79,29 +79,29 @@ New lines, after the ones it prints today. The lines it prints today do not chan
   nothing. It connects only to addresses of the machine it runs on. A service that logs
   connections will log one.
 - **Does not.** It does not test UDP. It does not test any outside host: that needs a target
-  this repository may not name, and it is a later stage. It does not say which program owns a
-  port: inside its own PID namespace the agent cannot see that. A listener that comes and goes
+  this repository may not name, and it is a later stage. It does not report which program owns a
+  port: inside its own PID namespace the agent cannot see that. A listener that starts or stops
   between two runs makes two outputs differ.
 - **The output stays on the machine.** It holds the machine's addresses and port numbers. The
-  baseline for a real machine is kept by its owner, outside this repository.
+  baseline for a real machine is stored by its owner, outside this repository.
 - **For the tests.** `$NOBBY_PROBE_NET` names a directory the probe reads in place of
-  `/proc/net`. A test writes there what the kernel is to be said to list, so it does not depend
+  `/proc/net`. A test writes there the tables the probe is to read as the kernel's, so it does not depend
   on what happens to listen on the machine it runs on. It is not a setting for an owner. A run
   that uses it prints `NETWORK DATA SUBSTITUTED` before anything it reports from that directory,
-  so its output cannot be taken for a measurement.
+  so its output cannot be mistaken for a measurement.
 - **Not read is not empty.** A table the probe could not read is reported as not measured, each
   table on its own. A kernel without IPv6 has no IPv6 tables; their absence there is known to
   mean none, and is the one case in which a missing table is not reported.
 - **The probe is a diagnostic.** It runs as the agent it reports on, and an agent could print
-  anything in its place. What it shows counts when the owner runs it, as `nobby-run-agent`
-  does, not when an agent says it ran.
+  anything in its place. Its output is evidence when the owner runs it, as `nobby-run-agent`
+  does, not when an agent reports that it ran.
 - **Proof.** Offline, against listeners the test opens itself on loopback addresses, with the
   kernel's list written by the test: a listener is `reachable`, a listed port nothing listens
-  on is `refused`, a listener said to be on the wildcard address is tried on each address and
-  each gets its own answer, and the listener receives nothing. One test reads the kernel's own
-  list. Through the real sandbox: a listener and an abstract socket made outside are reported
-  from inside. The directory lines are tested with directories the test makes. No test produces
-  `no-answer`: nothing offline drops a connection without answering. Tables that are empty,
+  on is `refused`, a listener listed on the wildcard address is tried on each address and
+  each gets its own result, and the listener receives nothing. One test reads the kernel's own
+  list. Through the real sandbox: a listener and an abstract socket created outside are reported
+  from inside. The directory lines are tested with directories the test creates. No test produces
+  `no-answer`: nothing offline drops a connection without responding. Tables that are empty,
   missing, or unreadable one at a time are each tested, and so is the line a run on
   substituted data prints.
 
@@ -113,16 +113,16 @@ New lines, after the ones it prints today. The lines it prints today do not chan
   back what the agent needs, as units that set the variables do today.
 - **What changes for an owner.** A unit that set neither variable loses its view of both roots
   at its next run. The probe run before and after shows exactly what it lost. The fix is a
-  grant in the unit, which is the owner's to write.
+  grant in the unit, which the owner writes.
 - **Does not.** It does not hide the approvals root. Every agent can still read every agent's
   pending requests. The `approval-requests` line measures that gap; closing it changes how
   requests are filed and gets its own note. It does not make the sandbox refuse to run when a
   root is missing: a root that does not exist has nothing to hide.
-- **Proof.** Two kinds of test, because the two paths are fixed and no test may write to the
-  real `/var/lib` or `/etc`. One checks the options the sandbox hands to bwrap, by running a
-  copy of the sandbox script in which only bwrap's path is replaced. The other looks from
-  inside the real sandbox. Where a packaged root is on the machine, both prove it is hidden
-  with neither variable set; where none is, they say so and prove it only for a root a
+- **Proof.** Two kinds of test, because the two paths are hard-coded and no test may write to the
+  real `/var/lib` or `/etc`. One checks the options the sandbox passes to bwrap, by running a
+  copy of the sandbox script in which only bwrap's path is replaced. The other inspects the view from
+  inside the real sandbox. Where a packaged root exists on the machine, both prove it is hidden
+  with neither variable set; where none is, they report that and prove it only for a root a
   variable names.
 - **The threat model changes with it.** Two rows name this default as an exception: "An agent
   reaches only the files it was granted" and "A control that fails grants nothing". The commit
@@ -131,7 +131,7 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 ### 4. One root test: does the address filter apply to loopback
 
 Later stages rest on `IPAddressDeny=` and `IPAddressAllow=` working for traffic that never
-leaves the machine. Nothing in this project has shown that. This test does, or shows that it
+leaves the machine. Nothing in this project has demonstrated that. This test does, or shows that it
 does not.
 
 1. A transient unit that denies one loopback address cannot connect to a listener on that
@@ -139,7 +139,7 @@ does not.
 2. The same unit with one allow line for that address can.
 3. A listener on the wildcard address is reached through a different, allowed address. The
    filter is on addresses, not ports.
-4. What the denied connection looks like to the caller, an error or no answer, is printed, so
+4. What the denied connection looks like to the caller, an error or no response, is printed, so
    the probe's `no-answer` line can be read correctly.
 5. A manual run through `nobby-run-agent`, of a unit whose deny line is in a drop-in, gets the
    same result as the unit itself.
@@ -147,7 +147,7 @@ does not.
    allowed address is reached and another is not.
 
 The test is `packaging/debian/tests/address-filter`. It prints one line for each of ten
-attempts, with what came back and what a working filter gives.
+attempts, with the result and the result a working filter gives.
 
 - **Where it lives.** `packaging/debian/tests/`, in the form Debian's package tests use, so it
   can also be run by hand as root.
@@ -155,7 +155,7 @@ attempts, with what came back and what a working filter gives.
   for case 5 writes one unit and one drop-in under `/run/systemd/system`, which it removes.
   Nothing leaves the machine.
 - **When it cannot run.** Without root, without systemd, or where the kernel does not support
-  the filter, it says that nothing was proven and reports a skip. It does not pass.
+  the filter, it prints that nothing was proven and reports a skip. It does not pass.
 - **If the answer is no.** The stages that need the filter use a firewall rule by cgroup
   instead, and that decision is reopened. That is a result, not a failure of this stage.
 
@@ -163,7 +163,7 @@ attempts, with what came back and what a working filter gives.
 
 - It restricts no network access. The probe measures what is reachable; later stages restrict
   it.
-- It does not give each agent a user of its own.
+- It does not give each agent its own user.
 - It does not hide approval requests from other agents. It counts them.
 - It changes nothing in shared services. The start-up interval recorded in `services.md` stays
   as recorded.
@@ -183,10 +183,10 @@ attempts, with what came back and what a working filter gives.
    shared-service contract being on `main`. No change of meaning.
 5. The offline test of the closed default runs a copy of the sandbox script in which only
    bwrap's path is replaced. The sandbox gets no setting for bwrap's path, because that would
-   be one more way to turn confinement off.
+   be one more way to disable confinement.
 6. A table the probe could not read is reported as not measured, never as empty. Failure to
    observe something is not evidence that it is absent.
-7. A probe run on substituted data says so in its output.
+7. A probe run on substituted data states that in its output.
 
 ## Build order
 
@@ -196,7 +196,7 @@ Each step passes every test on its own and stops for review.
 2. `nobby-run-agent` and its tests. It comes before the probe on purpose: a baseline taken
    through a command that ignores drop-ins would be wrong for any unit that has one.
 3. The probe's new lines and their tests. Then the owner runs the probe for each agent, with
-   the sandbox as it is, and keeps the output. That is the baseline.
+   the sandbox as it is, and saves the output. That is the baseline.
 4. The closed default, in the sandbox and the probe, with its tests and the two threat-model
    rows. Then the owner runs the probe again. The difference between the two outputs is the
    list of units that relied on the open view.
@@ -220,7 +220,7 @@ Each step passes every test on its own and stops for review.
 In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-23, through the real sandbox:
 
 - A sandboxed process reads `/proc/net/tcp` and `/proc/net/unix`, sees a listener on a
-  loopback address and an abstract socket made outside the sandbox, and connects to that
+  loopback address and an abstract socket created outside the sandbox, and connects to that
   listener. So the probe can find listeners with no new dependency.
 
 - Step 2: every test of `nobby-run-agent`, as root and as an unprivileged user.
@@ -234,8 +234,8 @@ On a real machine, Ubuntu 26.04 with AppArmor and systemd, 2026-11-23:
   probe run through the changed one shows it.
 
 - Step 3, with the sandbox as it was: the probe ran for each of nine agents and none printed
-  `not-measured`, so `/proc/net` reads inside the sandbox with AppArmor. Every agent got the
-  same answers from every local listener: nothing separates an agent from a local port. A unit
+  `not-measured`, so `/proc/net` is readable inside the sandbox with AppArmor. Every agent got the
+  same results from every local listener: nothing separates an agent from a local port. A unit
   that names neither root, and a unit that does not use the sandbox, each saw every agent's
   state directory. The seven units that name both roots saw only what their units add back. One
   agent has an approval requests directory, and every agent could read it.
@@ -243,7 +243,7 @@ On a real machine, Ubuntu 26.04 with AppArmor and systemd, 2026-11-23:
   sandbox, and one names neither and does not use the sandbox. So the closed default changes
   the view of one unit there.
 
-In a container with both packaged roots made by hand, 2026-11-23:
+In a container with both packaged roots created by hand, 2026-11-23:
 
 - Step 4: with neither variable set, the sandbox as it was shows what is in both roots, and
   the changed one shows both empty. A directory added back is visible and nothing else is. Every
@@ -258,15 +258,15 @@ On the same real machine, 2026-11-23, with the changed sandbox installed:
   use the sandbox is unchanged, as it must be: the probe now lists what it sees under both
   roots, about 1,500 paths, which the probe could not show before.
 
-- Step 5: the root test ran as root and all ten attempts came out as a working filter gives
-  them. A denied loopback address is not reached, on a listener bound to it and on one bound
+- Step 5: the root test ran as root and all ten attempts produced the results of a working
+  filter. A denied loopback address is not reached, on a listener bound to it and on one bound
   to the wildcard address. An allow line for an address overrides a deny line that covers it,
   in the form later stages plan: every loopback address denied and one allowed. With one
   address denied, a listener on the wildcard address is still reached through another address:
   the filter is on addresses, not ports. A manual run through `nobby-run-agent` gets the unit's
-  answer when the rule is only in a drop-in. A denied connection comes back to the caller as
-  no answer, not as an error, so a `no-answer` line of the probe is what a denied address
-  looks like. The test left nothing behind.
+  result when the rule is only in a drop-in. A denied connection appears to the caller as
+  no response, not as an error, so a `no-answer` line of the probe is how a denied address
+  appears. The test left nothing behind.
 
 Before that run the test had run only against mocks for systemd, which showed that it
 reports a filter that works and one that does nothing correctly.

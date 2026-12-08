@@ -4,9 +4,9 @@ Status: decided by the maintainer 2026-11-14 (see "Decided" at the end). The fir
 released in 0.2.0. It began as a design proposal, and the text below is as it was written then.
 The guide is `approvals.md`; the dated test runs are in `trials/approvals.md`.
 
-Since this was written: the per-agent manifest and the model broker were taken out of the
+Since this was written: the per-agent manifest and the model broker were removed from the
 project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
-(`key-proxy.md`) now keeps a model key away from an agent.
+(`key-proxy.md`) now keeps a model key out of an agent.
 
 ## The problem
 
@@ -148,7 +148,7 @@ the command the owner answers with has to read the same rules the agents read. R
   agent's one action: a standing approval, or a switch that turns an action off without touching
   the agent. It is the general form of the on/off file one agent has today.
 - When more than one line applies, they are settled in this order:
-  1. Any `deny` that applies, on an effect or on the action, wins. A standing approval never
+  1. Any `deny` that applies, on an effect or on the action, takes precedence. A standing approval never
      overrides a `deny` on an effect.
   2. Otherwise the action's own `[standing]` line decides, if it has one. This is how the example
      above works: reaching an outside party needs a yes, except for the one action the owner has
@@ -185,9 +185,9 @@ Surfaces are separate from the core, the same way notification channels are.
   request is open; once it is used, withdrawn or expired there is nothing left to answer. A yes
   against a `deny` in the rules is refused, and the refusal names the rule.
 
-  `setup`, run by root, makes an agent's two directories with the ownership described below, makes
+  `setup`, run by root, creates an agent's two directories with the ownership described below, creates
   the rules file when there is none, and prints the two lines the agent's unit needs. `check`
-  looks for what is wrong: a missing group or directory, a `decisions` directory an agent could write,
+  reports problems: a missing group or directory, a `decisions` directory an agent could write,
   rules that cannot be parsed, a unit without its grants, and whether the person running it can
   answer.
 
@@ -205,12 +205,12 @@ Surfaces are separate from the core, the same way notification channels are.
 No new process is needed for the first form. It is files and permissions.
 
 Approvals have a root of their own, `/var/lib/nobby-agents-harness/approvals`, owned by root.
-They are not kept under the agents' state. Agents share one user and several are granted the
+They are not stored under the agents' state. Agents share one user and several are granted the
 whole harness state directory for their usage logs, so anything there could be written by an agent
 it does not belong to, and the owner's own login cannot reach it at all.
 
-- Each agent has `<root>/<agent>/requests/` and `<root>/<agent>/decisions/`. The owner makes
-  them; an agent never makes its own.
+- Each agent has `<root>/<agent>/requests/` and `<root>/<agent>/decisions/`. The owner creates
+  them; an agent never creates its own.
 - A request is a file the agent writes in its `requests` directory. Its unit grants it that one
   directory to write (`--rw`), and the rules file to read (`--ro`). The sandbox already shows the
   approvals root read-only, so the agent reads its `decisions` directory with no grant, and nothing
@@ -226,28 +226,28 @@ it does not belong to, and the owner's own login cannot reach it at all.
   and detail. The library accepts a decision only when the hash matches what the agent is asking
   now. That is what makes an approval cover exactly what was shown.
 - An agent writes its own request files, so a file there can hold anything. `nobby-approve` and
-  the approval service read a file as a request only when it is one as the library writes it:
-  every part of its kind, its id the one its agent, action and key give, and its hash the one
-  worked out again from the parts a person is shown. A decision therefore carries the hash of
+  the approval service accept a file as a request only when it has the form the library writes:
+  every field of the right type, its id equal to the one derived from its agent, action and key, and its hash equal to the one
+  recomputed from the fields a person is shown. A decision therefore carries the hash of
   what was shown, and is written under no name an agent chose. A file that is not a request is
-  shown to nobody and holds up no other request; `nobby-approve check` counts such files. The
-  same holds for a file nested deeper than the reader goes, and for one whose times this machine
-  cannot show.
-- An agent owns its requests directory and can close it. To someone who may answer that agent's
-  requests, a directory that cannot be listed is that agent's alone: none of its requests is shown,
+  shown to nobody and blocks no other request; `nobby-approve check` counts such files. The
+  same holds for a file nested deeper than the reader descends, and for one whose timestamps this machine
+  cannot represent.
+- An agent owns its requests directory and can make it unreadable. To someone who may answer that agent's
+  requests, a directory that cannot be listed affects that agent alone: none of its requests is shown,
   the other agents' are, and `nobby-approve check` names it. Whether the person may answer is
-  told by the agent's decisions directory, which belongs to root.
+  determined from the agent's decisions directory, which belongs to root.
 - `nobby-approve` prints an agent's summary and detail so that the person reads the text the hash
-  covers. A character that steers a terminal or turns the order of the text around is written
-  out, as `\x1b` or `\u202e`, and does nothing. Every other character is shown as it is.
-- Requests and decisions are kept after they are settled. They are the record of what was asked,
+  covers. A terminal control character or a bidirectional override character is printed
+  escaped, as `\x1b` or `\u202e`, and has no effect. Every other character is shown unchanged.
+- Requests and decisions are retained after they are settled. They are the record of what was asked,
   what was answered and when.
 
 What this form does not prevent, stated plainly:
 
 - All agents run as one user, so an agent can read another agent's requests. Separating what
   agents can read belongs to the confinement work.
-- An agent can rewrite its own request file, for example to move its closing time. Like an agent
+- An agent can rewrite its own request file, for example to change its expiry time. Like an agent
   understating its effects, that ends only when a service holds the capability.
 - An agent whose unit is not granted the owner's rules sees no rules, so a `deny` meant for it
   becomes `ask`. Nothing is approved without a person in that case, but the `deny` is lost.
@@ -295,7 +295,7 @@ about.
 1. The first version is answered from a terminal on the machine. The approval service, and
    answers from a phone, come after.
 2. The starting list of effects is the six above.
-3. Two rule lines are settled in the order given under Policy: a `deny` always wins, then the
+3. Two rule lines are settled in the order given under Policy: a `deny` always takes precedence, then the
    action's own line, then its strictest effect.
 4. A request nobody answers ends as not approved. No setting changes that.
 5. Root and the members of the group `nobby-approvers` may answer.

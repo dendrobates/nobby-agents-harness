@@ -98,8 +98,8 @@ One secret named `notify`, a root-only file like every other secret:
 ### Why one file, and why it is private
 
 A unit grants secrets by name, and the sandbox shows an agent only the paths its unit lists.
-If routes lived in one file and each channel's secret in its own item, adding a channel would mean
-editing every alerting unit. With one item, a unit carries one line for good:
+If routes lived in one file and each channel's secret in its own credential, adding a channel would mean
+editing every alerting unit. With one credential, a unit has one permanent line:
 
     LoadCredential=notify:/etc/nobby-agents/private/notify
 
@@ -138,7 +138,7 @@ has no list of known channels.
   `channels/` directory. This matches the direction already set for third-party agents, which
   drop their definition into a directory the harness owns.
 
-A channel shipped with the harness wins over an added file of the same name.
+A channel shipped with the harness takes precedence over an added file of the same name.
 
 ### The first three
 
@@ -162,7 +162,7 @@ Email and a plain webhook are the likely next two. Each is one more file.
 - **Fan-out.** An alert goes to every channel on its route. One channel failing does not stop the
   others.
 - **Failures are recorded.** A failed send writes one line to standard error, which the unit's
-  journal keeps: the channel, the title and the reason. Never a secret. Today a failed send is
+  journal records: the channel, the title and the reason. Never a secret. Today a failed send is
   silent.
 - **Exit status.** 0 when every routed channel accepted the alert, or the route is empty. 1 when
   any channel failed or the configuration is wrong. Agents may ignore it, as they do now.
@@ -183,7 +183,7 @@ an alert reach me right now".
 
 ## Compatibility
 
-- A unit that still grants only `ntfy-url`, with no `notify` item, behaves exactly as today.
+- A unit that still grants only `ntfy-url`, with no `notify` credential, behaves exactly as today.
 - `NOBBY_NTFY=off` keeps working. `NOBBY_NOTIFY=off` is the new name for the same switch.
 - `NOBBY_NTFY_URL` keeps working for a run from a checkout.
 

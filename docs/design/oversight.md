@@ -3,9 +3,9 @@
 Status: a design proposal, first drafted 2026-11-10. Only the part marked "built" exists.
 Everything else here is direction, open to change.
 
-Since this was written: the per-agent manifest and the model broker were taken out of the
+Since this was written: the per-agent manifest and the model broker were removed from the
 project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
-(`key-proxy.md`) now keeps a model key away from an agent.
+(`key-proxy.md`) now keeps a model key out of an agent.
 
 ## The problem
 
@@ -44,9 +44,9 @@ Built (`nobby_harness.otel`, `claude_call`, `local_call`):
 
 - one trace per run, one span per model call, following the OpenTelemetry GenAI conventions
 - agent name, conversation id, operation, provider, requested and responding model
-- token counts, duration, turns, finish reasons, outcome, and a fixed error class
+- token counts, duration, turns, finish reasons, outcome, and an enumerated error type
 - no content: no prompt text, no model output, no tool arguments, no tool results, and no free
-  text copied from a child process. An error is a class (`timeout`, `auth`, `bad_output`), never
+  text copied from a child process. An error is an enumerated type (`timeout`, `auth`, `bad_output`), never
   a message. The message stays in the local usage log.
 - destination and service name follow the standard `OTEL_*` environment variables, so any OTLP
   backend works
@@ -72,7 +72,7 @@ be used alone unless a dependency is stated.
 | recorder | Keeps each run's full inputs, outputs and tool calls in a local store with restricted, logged access. The trace holds a reference, not the content. Private data stays private through access control, not through absence. | |
 | invariants | Checks rules over the evidence on every run. Hard rules may never be broken. Soft rules may be broken if the run recovers within a stated window. | |
 | reconciliation | The run declares what should be true at close (totals, counts). The harness computes the same figures from recorded actions and reports any difference. Balancing is arithmetic; it does not need the agent to be deterministic. | |
-| drift | Builds a baseline of an agent's behavior (decision mix, tool use, turns, tokens) and reports sustained movement from it. Records input features so a change in inputs can be told apart from a change in the agent. | |
+| drift | Builds a baseline of an agent's behavior (decision mix, tool use, turns, tokens) and reports sustained movement from it. Records input features so a change in inputs can be distinguished from a change in the agent. | |
 | probe | Runs the agent on fixed inputs on a schedule, labeled synthetic, so a change in behavior cannot be a change in traffic. | |
 | review | Sends a sample of runs, or runs above a stated bound, to an independent reviewer (another model, a judge the user supplies, or a person) that does not see the first agent's reasoning. Only the verdict enters telemetry. | recorder, when the reviewer needs content |
 | replay | Re-runs recorded inputs on a fresh instance and reports divergence. It catches the agent that works only because of accumulated state. | recorder |

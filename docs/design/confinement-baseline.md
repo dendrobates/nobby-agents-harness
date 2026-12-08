@@ -11,9 +11,9 @@ Written from the repository alone. `direction.md` said a fix for the first three
 been tested and not yet applied". That fix is not in this repository and this note was written
 without it. Where the two differ, the tested one decides.
 
-Since this was written: the per-agent manifest and the model broker were taken out of the
+Since this was written: the per-agent manifest and the model broker were removed from the
 project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
-(`key-proxy.md`) now keeps a model key away from an agent. "The roadmap" it cites no longer
+(`key-proxy.md`) now keeps a model key out of an agent. "The roadmap" it cites no longer
 exists: `direction.md` lists what is built and what is next.
 
 ## What it is for
@@ -36,8 +36,8 @@ not prevent".
 
 - **The agent's secrets.** The sandbox already binds `$CREDENTIALS_DIRECTORY` after the
   empty directories. No change.
-- **The resolver configuration file.** On Ubuntu `/etc/resolv.conf` is a link to a file under
-  `/run/systemd/resolve`. With an empty `/run` no agent could resolve a hostname. When the link
+- **The resolver configuration file.** On Ubuntu `/etc/resolv.conf` is a symlink to a file under
+  `/run/systemd/resolve`. With an empty `/run` no agent could resolve a hostname. When the symlink
   points into `/run`, the sandbox adds back that one file, read-only. It does not add back the
   directory, which also holds the resolver's sockets.
 - **The user systemd sockets**, only with `--systemd`, as today.
@@ -49,7 +49,7 @@ What an agent loses that it had before:
 
 - The system D-Bus socket.
 - journald's sockets. An agent's output still reaches the journal, because the unit's output
-  pipes are handed to the process. A program that calls `syslog()` or writes to the journal
+  pipes are passed to the process. A program that calls `syslog()` or writes to the journal
   socket itself does not.
 - The sockets of every other daemon: a container runtime, a database, a print server.
 - Lookup services that answer over a socket in `/run`. Users and groups in `/etc/passwd` and
@@ -123,15 +123,15 @@ removed. The order of the lines does not depend on the language setting of whoev
 - **Agents reading each other through what both are granted.** Two agents that are both given
   `--rw` on the harness's usage logs can each change the other's lines.
 - **What a unit adds back.** An agent given the system bus socket, as the watcher example is,
-  can ask the system bus anything the service user is allowed to ask.
+  can make any system bus call the service user is allowed to make.
 - **An agent its owner runs outside the sandbox.** The baseline applies to units that call
   `libexec/sandbox`. A unit that does not is unchanged, and the probe shows that.
 
 ## Decided, 2026-11-15
 
-1. The baseline is on for every agent, released as 0.3.0, with the changelog saying what an
+1. The baseline is on for every agent, released as 0.3.0, with the changelog stating what an
    agent loses. Fail safe means the default is the closed one. An agent that needs something
-   back says so in its unit, where grants already are.
+   back declares it in its unit, where grants already are.
 2. `--host-pids` keeps the host's process view, and `--systemd` implies it.
 3. The resolver configuration file is added back without being asked for. Otherwise every agent that uses
    the network would need the same line.
@@ -151,8 +151,8 @@ Each step stops for review.
 5. On a real machine, outside this repository: the probe for each agent before and after, and
    one real run of each agent. Done on one machine.
 
-The probe's tests run it outside any sandbox, against directories made for the test. The sandbox's
-tests run the real sandbox with the probe as the command. Where bwrap cannot make a user
+The probe's tests run it outside any sandbox, against directories created for the test. The sandbox's
+tests run the real sandbox with the probe as the command. Where bwrap cannot create a user
 namespace, as on some build machines, a test prints that it was skipped and that nothing was
 proven. It does not pass.
 
@@ -161,11 +161,11 @@ proven. It does not pass.
 In a container, with bwrap 0.9.0 on Ubuntu 24.04, no AppArmor and no systemd, as root and as an
 unprivileged user:
 
-- Inside the sandbox `/run` holds only the directories that lead to the resolver configuration file, and
+- Inside the sandbox `/run` holds only the parent directories of the resolver configuration file, and
   nothing can be written there.
 - The resolver configuration file reads the same inside and cannot be written; its directory shows only that
   file.
-- A directory under `/run` added with `--ro` is visible, and only that one. Secrets kept
+- A directory under `/run` added with `--ro` is visible, and only that one. Secrets stored
   under `/run` stay readable.
 - The agent sees at most three processes, the first is bwrap, and it cannot signal a process
   outside. Its IPC, UTS and cgroup namespaces are its own; the network namespace is the host's.
@@ -180,7 +180,7 @@ branch installed, and eight agents:
   entries under `/run` are gone for each, the system bus is not reachable, and the agent sees 2
   processes, the first bwrap. Nothing else changed. Sign-ins and code read the same before and
   after: the service user's own sign-in or none, and code read-only.
-- A watcher whose unit adds back the system bus socket: `systemctl --failed` answers from inside
+- A watcher whose unit adds back the system bus socket: `systemctl --failed` works from inside
   the sandbox, in the agent's own PID namespace.
 - One real run each. Claude Code completes a call, which also shows that a hostname resolves.
   An agent that uses Google's client library runs without an error. An agent reaches a browser on a
@@ -198,9 +198,9 @@ branch installed, and eight agents:
 - A real machine with Ubuntu 24.04 and its AppArmor profile for bwrap. 24.04 was a container.
 - A browser run inside the sandbox.
 - That `--systemd` still lets an agent talk to a real user manager. It was tested with two empty
-  files standing in for the sockets, and no agent on the real machine uses it.
+  files in place of the sockets, and no agent on the real machine uses it.
 - `--host-pids` through `nobby-run-agent`. The other options passed through it as written.
-- Name resolution on a system where `/etc/resolv.conf` is not a link into `/run`, or where
+- Name resolution on a system where `/etc/resolv.conf` is not a symlink into `/run`, or where
   lookups go through a socket instead of the file.
 - Why an agent that uses the user's systemd manager cannot have its own PID namespace. This note
   takes it from `direction.md`.
