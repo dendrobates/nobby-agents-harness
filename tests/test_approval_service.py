@@ -82,10 +82,10 @@ class Settling(Svc):
         self.ask(); self.svc.step(); self.decide('approved'); self.svc.step(); self.svc.step()
         self.assertEqual(self.surface.settled, [('1', self.request()['detail'], 'Approved by owner')])
 
-    def test_each_way_a_request_ends_is_said_plainly(self):
+    def test_each_way_a_request_ends_is_reported(self):
         self.ask(); self.svc.step(); self.decide('denied', reason='wrong week'); self.svc.step()
         self.ask(agent='mailer', action='a', key='k'); self.svc.step(); self.now += 3 * 86400; self.svc.step()
-        self.assertEqual([s[2] for s in self.surface.settled], ['Denied by owner: wrong week', 'Closed without an answer'])
+        self.assertEqual([s[2] for s in self.surface.settled], ['Denied by owner: wrong week', 'Expired without an answer'])
 
     def test_withdrawn_used_and_a_rule_added_later(self):
         self.ask(); self.ask(agent='mailer', action='a', key='k'); self.ask(key='thread-2'); self.svc.step()
@@ -109,7 +109,7 @@ class Settling(Svc):
         self.ask(); self.ask(key='thread-2'); self.svc.step(); self.decide('approved'); self.svc.step()
         first, second = self.request()['id'], self.request(key='thread-2')['id']
         self.now += 15 * 86400; self.svc.step()                     # the second one expired meanwhile and is settled now
-        self.assertEqual(list(self.svc.shown), [second]); self.assertEqual(self.svc.shown[second]['settled'], 'Closed without an answer')
+        self.assertEqual(list(self.svc.shown), [second]); self.assertEqual(self.svc.shown[second]['settled'], 'Expired without an answer')
         self.now += 15 * 86400; self.svc.step(); self.assertEqual(self.svc.shown, {})
 
 class Reminding(Svc):
@@ -156,7 +156,7 @@ class Clicking(Svc):
         other = self.ask(key='thread-2'); req = self.request(key='thread-2')
         self.assertIsNone(self.click(req=req, ts='1')); self.assertTrue(self.ask(key='thread-2').pending)
 
-    def test_a_button_made_for_other_text_changes_nothing(self):
+    def test_a_button_created_for_other_text_changes_nothing(self):
         self.assertIsNone(self.click(hash='f' * 64)); self.assertEqual(self.state(), 'pending')
         self.assertIn('out of date', self.surface.told[0])
 
@@ -176,7 +176,7 @@ class Clicking(Svc):
         self.rules('[effects]\ncannot-undo = deny\n')
         self.assertIsNone(self.click()); self.assertIn('the rules deny this', self.surface.told[0])
 
-    def test_a_decision_that_cannot_be_written_is_said_and_nothing_is_marked(self):
+    def test_a_decision_that_cannot_be_written_is_reported_and_nothing_is_marked(self):
         d = approval.folder('scheduler', 'decisions'); os.chmod(d, 0o555)
         try:
             if os.access(d, os.W_OK): self.skipTest('running as root: every directory is writable')
@@ -184,13 +184,13 @@ class Clicking(Svc):
             self.assertEqual(self.surface.settled, []); self.assertTrue(any('COULD NOT BE WRITTEN' in l for l in self.logged))
         finally: os.chmod(d, 0o755)
 
-    def test_the_answer_stands_even_if_the_message_cannot_be_updated_and_it_is_updated_later(self):
+    def test_the_answer_is_recorded_even_if_the_message_cannot_be_updated_and_it_is_updated_later(self):
         self.surface.down = True; self.assertEqual(self.click(), 'approved'); self.assertEqual(self.state(), 'approved')
         self.surface.down = False; self.now += 61; self.svc.step()
         self.assertEqual([s[2] for s in self.surface.settled], ['Approved by rick via test'])
 
 class Running(Svc):
-    def test_run_handles_clicks_at_once_and_looks_at_requests_on_every_event(self):
+    def test_run_handles_clicks_at_once_and_polls_requests_on_every_event(self):
         self.ask(); req = self.request()
         def events(idle):
             yield 'connected', None
@@ -214,12 +214,12 @@ class Settings(Svc):
         module, private, plain, approvers, remind = approval_service.settings()
         self.assertEqual((module.Surface.NAME, private['bot_token'], plain['channel'], approvers, remind), ('slack', 'xoxb-1', 'C1', {'rick': 'U1'}, 21600))
 
-    def test_the_reminder_is_six_hours_unless_the_file_says_otherwise(self):
+    def test_the_reminder_is_six_hours_unless_the_file_sets_another(self):
         self.plain('[slack]\nchannel = C1\n[approvers]\nrick = U1\n'); self.assertEqual(approval_service.settings()[4], 21600)
         self.plain('[service]\nremind = off\n[slack]\nchannel = C1\n[approvers]\nrick = U1\n'); self.assertIsNone(approval_service.settings()[4])
         self.plain('[service]\nremind = 90m\n[slack]\nchannel = C1\n[approvers]\nrick = U1\n'); self.assertEqual(approval_service.settings()[4], 5400)
 
-    def test_what_is_wrong_is_said_and_never_shows_a_token(self):
+    def test_what_is_wrong_is_reported_and_never_shows_a_token(self):
         cases = (('[slack]\nchannel = C1\n', None, 'nobody may answer'),
                  ('[slack]\nchannel = C1\n[approvers]\nrick = U1\nsam = U1\n', None, 'one id is listed for two logins'),
                  ('[approvers]\nrick = U1\n', None, 'exactly one surface section'),

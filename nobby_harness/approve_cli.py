@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby approvals: a person sees what agents are asking and answers.
+"""The command line of nobby approvals: it lists the requests agents have filed and records answers.
 The rules for what counts are in approval.py; this file reads arguments and prints.
 
     nobby approvals list [--all]                             requests waiting for an answer (--all: every request)
-    nobby approvals show ID                                  one request in full, and how it stands
+    nobby approvals show ID                                  one request in full, and its state
     nobby approvals approve ID                               approve it
     nobby approvals deny ID [REASON...]                      deny it
-    nobby approvals on AGENT                                 make the agent able to ask: its directories, and two grants in its unit (root)
+    nobby approvals on AGENT                                 enable approvals for the agent: its directories, and two grants in its unit (root)
     nobby approvals off AGENT                                remove the two grants from its unit (root)
 
 ID is the id from list, or the start of it. Answering needs root or membership of the group
@@ -20,7 +20,7 @@ USAGE = __doc__.split('\n\n')[1]
 GROUP, SERVICE_USER = 'nobby-approvers', 'nobby-agents'
 RULES = 'approvals.conf'
 SERVICE_CONF = 'approval-service.conf'
-STALE = 150        # seconds without a sign of life before the approval service counts as not running
+STALE = 150        # seconds without a heartbeat before the approval service is reported as not running
 HEADER = """# The owner's rules for what agents may do without asking. Not a secret: no values belong here
 # that should be hidden. Agents read it; only root writes it.
 # An effect or an action with no line is "ask". Words: ask, approve, deny.
@@ -48,7 +48,7 @@ def _group():
 def _owner(path): return os.stat(path).st_uid
 
 def who():
-    """The login of the person at the keyboard, through sudo too."""
+    """The login of the invoking user, also under sudo."""
     return (os.environ.get('SUDO_USER') if os.geteuid() == 0 else None) or pwd.getpwuid(os.getuid()).pw_name
 
 def _span(seconds):
@@ -57,14 +57,14 @@ def _span(seconds):
 
 def _when(t): return time.strftime('%Y-%m-%d %H:%M', time.localtime(t))
 
-# Characters that turn the order of what a terminal shows around, so that text reads as other text.
+# Bidirectional control characters, which reorder displayed text so that it reads as other text.
 _TURNS = '\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c\u2028\u2029'
 def _plain(text, lines=False):
     """An agent's text as it can be printed for a person to decide from. The hash covers the
-    text; what the person reads has to be that text too. A character that steers a terminal
-    (moves the cursor, clears a line, hides what follows) or turns the order of the text around
-    is written out, as \\x1b or \\u202e, and does nothing. Every other character is left as it
-    is. lines: a new line is kept, for the detail."""
+    text; what the person reads has to be that text too. A terminal control character
+    (one that moves the cursor, clears a line or hides what follows) or a bidirectional control character
+    is printed escaped, as \\x1b or \\u202e, and has no effect. Every other character is left as it
+    is. lines: a newline is kept, for the detail."""
     return ''.join(c if (c == '\n' and lines) or c == '\t' or not (unicodedata.category(c) in ('Cc', 'Cs') or c in _TURNS)
                    else c.encode('unicode_escape').decode() for c in str(text))
 
@@ -107,15 +107,15 @@ def answer(req, decision, reason, out):
     after = approval.decide(req, decision, who(), reason)
     earlier = f' (replaces the earlier answer: {before.state})' if before.by not in (None, 'policy') and before.state != after.state else ''
     print(f'{req["agent"]} {req["action"]} {str(req["id"])[:8]}: {after.state} by {after.by}{earlier}', file=out)
-    if after.state != decision: print(f'note: it stands as {after.state}, not {decision}', file=out)
+    if after.state != decision: print(f'note: its state is {after.state}, not {decision}', file=out)
     return after.state == decision
 
 def setup(agent, out):
-    """Make <root>/<agent>/requests (the agent writes, approvers read) and decisions (approvers
-    write, everyone reads). The directories above them stay root's, so neither can be replaced.
-    Make the rules file too when there is none."""
+    """Create <root>/<agent>/requests (the agent writes, approvers read) and decisions (approvers
+    write, everyone reads). The directories above them stay owned by root, so neither can be replaced.
+    Create the rules file too when there is none."""
     approval._names(agent, 'x', 'x')
-    if os.geteuid() != 0: raise approval.NotAllowed('setup makes directories that belong to root: run it with sudo')
+    if os.geteuid() != 0: raise approval.NotAllowed('on creates directories owned by root: run it with sudo')
     uid, group = _service_uid(), _group()
     if uid is None or group is None:
         raise approval.Refused(f'this machine has no {"user " + SERVICE_USER if uid is None else "group " + GROUP}; is nobby-agents-harness installed?')
@@ -129,8 +129,8 @@ def setup(agent, out):
     if not os.path.exists(rules):       # the unit's grant names this file, so it has to exist; it is never overwritten
         try:
             with open(rules, 'x') as f: f.write(HEADER)
-            os.chmod(rules, 0o644); print(f'made {rules}, with no rules in it: every request is asked', file=out)
-        except OSError as e: raise approval.Refused(f'{rules} could not be made ({e.strerror}); is nobby-agents-harness installed?') from None
+            os.chmod(rules, 0o644); print(f'created {rules}, with no rules in it: every request is asked', file=out)
+        except OSError as e: raise approval.Refused(f'{rules} could not be created ({e.strerror}); is nobby-agents-harness installed?') from None
     wanted = [('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES))]
     did = [unit_file.add(agent, option, path) for option, path in wanted]
     if None in did:
@@ -146,8 +146,8 @@ def setup(agent, out):
     else: print(f'its unit, {unit_file.path(agent)}, has the two grants already', file=out)
 
 def _reread(agent, out):
-    """Have systemd read the unit again, and start the agent again when it is running, so that what
-    was changed holds for it. An agent that is not running has it from its next start."""
+    """Run systemctl daemon-reload, and restart the agent when it is running, so that the
+    change applies to it. For an agent that is not running it applies from its next start."""
     service = f'agent-{agent}.service'
     try:
         subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60)
@@ -155,12 +155,12 @@ def _reread(agent, out):
         if running:
             again = subprocess.run(['systemctl', 'restart', service], capture_output=True, timeout=120).returncode == 0
             print('It was restarted.' if again else f'It could not be restarted. See: systemctl status {service}', file=out)
-        else: print('It is not running: that holds from its next start.', file=out)
+        else: print('It is not running: that applies from its next start.', file=out)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f'systemd could not be asked to read its units again ({type(e).__name__}): sudo systemctl daemon-reload', file=out)
+        print(f'systemctl daemon-reload could not be run ({type(e).__name__}): sudo systemctl daemon-reload', file=out)
 
 def status(agent, units=None):
-    """Whether an agent's unit holds the two grants approvals need -> 'on', 'off', 'partly', or
+    """Whether an agent's unit has the two grants approvals need -> 'on', 'off', 'partly', or
     'not known' for a unit the harness did not write. Never raises."""
     try:
         grants = unit_file.grants(agent, units)
@@ -170,14 +170,14 @@ def status(agent, units=None):
     return 'on' if all(have) else 'off' if not any(have) else 'partly'
 
 def off(agent, out):
-    """Take the two grants out of the agent's unit. Its directories and what is in them stay: they are
+    """Remove the two grants from the agent's unit. Its directories and what is in them stay: they are
     the record of what it asked and what was answered."""
     approval._names(agent, 'x', 'x')
-    if os.geteuid() != 0: raise approval.NotAllowed('off changes the agent\'s unit, which belongs to root: run it with sudo')
+    if os.geteuid() != 0: raise approval.NotAllowed('off changes the agent\'s unit, which root owns: run it with sudo')
     wanted = [('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES))]
     did = [unit_file.remove(agent, option, path) for option, path in wanted]
     if None in did:
-        print('The agent\'s unit is not one this command changes. Take these two lines out of its sandbox grants:', file=out)
+        print('The agent\'s unit is not one this command changes. Remove these two lines from its sandbox grants:', file=out)
         for option, path in wanted: print(f'    {option} {path} \\', file=out)
         return
     if 'removed' in did:
@@ -204,7 +204,7 @@ def check(out):
     if service is None: bad(f'there is no user {SERVICE_USER}')
     if group is None: bad(f'there is no group {GROUP}')
     else: ok(f'group {GROUP}: ' + (', '.join(group[1]) or 'no members; only root can answer'))
-    try: approval.policy(); ok(f'the rules in {paths.etc(RULES)} read correctly' if os.path.exists(paths.etc(RULES)) else f'no {paths.etc(RULES)}: every request is asked')
+    try: approval.policy(); ok(f'the rules in {paths.etc(RULES)} are valid' if os.path.exists(paths.etc(RULES)) else f'no {paths.etc(RULES)}: every request is asked')
     except config.ConfigError as e: bad(str(e))
     if not os.path.isdir(root): bad(f'{root} does not exist'); agents = []
     else: agents = sorted(a for a in os.listdir(root) if os.path.isdir(paths.approvals(a)))
@@ -215,18 +215,18 @@ def check(out):
         before = len(wrong)
         for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.folder(agent, 'decisions')):
             if not os.path.isdir(path): bad(f'{path} does not exist'); continue
-            if _owner(path) == service or os.stat(path).st_mode & 0o002: bad(f'{path} can be written by an agent: it must not belong to {SERVICE_USER} or be open to everyone')
+            if _owner(path) == service or os.stat(path).st_mode & 0o002: bad(f'{path} can be written by an agent: it must not be owned by {SERVICE_USER} or be world-writable')
         req = approval.folder(agent, 'requests')
         if not os.path.isdir(req): bad(f'{req} does not exist')
-        elif service is not None and _owner(req) != service: bad(f'{req} does not belong to {SERVICE_USER}, so the agent cannot ask')
+        elif service is not None and _owner(req) != service: bad(f'{req} is not owned by {SERVICE_USER}, so the agent cannot ask')
         unit = _unit(agent)
         if unit is not None:
             if f'--rw {req}' not in unit: bad(f'{agent}: its unit does not grant --rw {req}, so it cannot ask')
             if os.path.exists(paths.etc(RULES)) and paths.etc(RULES) not in unit:
-                bad(f'{agent}: its unit does not show it {paths.etc(RULES)}, so it sees no rules and a deny meant for it becomes ask')
-        if agent in shut: bad(f'{agent}: {req} cannot be listed. Its agent owns it and has closed it, so none of its requests is shown or can be answered')
+                bad(f'{agent}: its unit does not grant it {paths.etc(RULES)}, so it sees no rules and a deny meant for it becomes ask')
+        if agent in shut: bad(f'{agent}: {req} cannot be listed. Its agent owns it and has made it unreadable, so none of its requests is shown or can be answered')
         if not_requests.get(agent): bad(f'{agent}: {not_requests[agent]} file(s) in {req} are not requests as an agent files them. They are shown to nobody and cannot be answered')
-        if len(wrong) == before: ok(f'{agent}: directories in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to look at'))
+        if len(wrong) == before: ok(f'{agent}: directories in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to check'))
     there = [approval.folder(a, 'decisions') for a in agents if os.path.isdir(approval.folder(a, 'decisions'))]
     if there:
         if all(os.access(p, os.W_OK) for p in there): ok(f'{who()} can answer')

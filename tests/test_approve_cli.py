@@ -101,7 +101,7 @@ class WhatAnAgentWrote(Cli):
         self.assertEqual(self.run_cli('list'), 0); self.assertEqual(len(self.out.getvalue().splitlines()), 1); self.assertIn('mailer', self.out.getvalue())
         self.assertEqual(self.run_cli('yes', good.id), 0)
 
-    def test_brackets_nested_deeper_than_the_reader_goes_are_one_more_file_that_is_not_a_request(self):
+    def test_brackets_nested_deeper_than_the_parsers_recursion_limit_are_one_more_file_that_is_not_a_request(self):
         good = self.ask(agent='mailer', key='m1')
         with open(os.path.join(approval.folder('scheduler', 'requests'), 'deep.json'), 'w') as f: f.write('[' * 200_000)
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.unread(), {'scheduler': 1})
@@ -113,7 +113,7 @@ class WhatAnAgentWrote(Cli):
         self.write({**r, 'expires_at': self.now + 50 * 365 * 86400})          # no word on how long a request may stay open
         self.assertEqual(len(approval.all_requests()), 1); self.assertEqual(self.run_cli('show', r['id']), 0)
 
-    def test_a_requests_folder_its_agent_closed_holds_up_no_other_agent_and_check_says_so(self):
+    def test_a_requests_directory_its_agent_made_unreadable_blocks_no_other_agent_and_check_says_so(self):
         if os.geteuid() == 0: self.skipTest('root lists a closed directory')
         good = self.ask(agent='mailer', key='m1'); self.ask()
         d = approval.folder('scheduler', 'requests'); os.chmod(d, 0)          # the directory goes with the temporary one it is in
@@ -209,7 +209,7 @@ class Answering(Cli):
         a = self.ask(); self.rules('[effects]\ncannot-undo = deny\n')
         self.assertEqual(self.run_cli('yes', a.id), 1); self.assertIn('the rules deny this ([effects] cannot-undo = deny)', self.err.getvalue())
 
-    def test_a_no_stands_over_a_standing_approval(self):
+    def test_a_no_takes_precedence_over_a_standing_approval(self):
         self.rules('[standing]\nscheduler.send-reply = approve\n'); a = self.ask(); self.assertTrue(a.approved)
         self.assertEqual(self.run_cli('no', a.id, 'not this one'), 0)
         self.assertEqual(self.ask().state, 'denied')
@@ -231,7 +231,7 @@ class Checking(Cli):
         if os.geteuid() == 0: self.skipTest('running as root')
         self.assertEqual(self.run_cli('setup', 'scheduler'), 1); self.assertIn('run it with sudo', self.err.getvalue())
 
-    def test_setup_makes_the_folders_with_the_right_owners_and_modes(self):
+    def test_on_creates_the_directories_with_the_required_owners_and_modes(self):
         made = []
         old = (os.geteuid, os.chown)
         os.geteuid = lambda: 0; os.chown = lambda path, uid, gid: made.append((os.path.relpath(path, paths.APPROVALS), uid, gid))
@@ -250,7 +250,7 @@ class Checking(Cli):
         old = (os.geteuid, os.chown); os.geteuid = lambda: 0; os.chown = lambda *a: None
         try: self.assertEqual(self.run_cli('setup', 'newcomer'), 0)
         finally: os.geteuid, os.chown = old
-        self.assertEqual(approval.policy()['effects'], {'spends': 'deny'}); self.assertNotIn('made ' + paths.etc('approvals.conf'), self.out.getvalue())
+        self.assertEqual(approval.policy()['effects'], {'spends': 'deny'}); self.assertNotIn('created ' + paths.etc('approvals.conf'), self.out.getvalue())
 
     def test_check_reports_a_unit_that_cannot_ask_or_cannot_see_the_rules(self):
         self.rules('[effects]\nspends = deny\n')
@@ -270,7 +270,7 @@ class Checking(Cli):
         self.rules('[effects]\nspends = maybe\n')
         self.assertEqual(self.run_cli('check'), 1); self.assertIn('WRONG  approvals [effects]: "spends" must be ask, approve or deny', self.out.getvalue())
 
-    def test_check_reports_a_decisions_folder_open_to_everyone(self):
+    def test_check_reports_a_decisions_directory_open_to_everyone(self):
         d = approval.folder('scheduler', 'decisions'); os.chmod(d, 0o777)
         self.assertEqual(self.run_cli('check'), 1); self.assertIn(f'{d} can be written by an agent', self.out.getvalue())
 
@@ -279,15 +279,15 @@ class Checking(Cli):
         self.assertEqual(self.run_cli('check'), 1)
         self.assertIn('WRONG  there is no user nobby-agents', self.out.getvalue()); self.assertIn('WRONG  there is no group nobby-approvers', self.out.getvalue())
 
-    def test_check_reports_a_requests_folder_the_agent_does_not_own(self):
+    def test_check_reports_a_requests_directory_the_agent_does_not_own(self):
         approve_cli._owner = lambda path: 0
-        self.assertEqual(self.run_cli('check'), 1); self.assertIn('does not belong to nobby-agents, so the agent cannot ask', self.out.getvalue())
+        self.assertEqual(self.run_cli('check'), 1); self.assertIn('is not owned by nobby-agents, so the agent cannot ask', self.out.getvalue())
 
     def test_a_clean_setup_checks_clean(self):
         self.assertEqual(self.run_cli('check'), 0)
         self.assertIn('ok     group nobby-approvers: owner', self.out.getvalue()); self.assertTrue(self.out.getvalue().endswith('nothing wrong found\n'))
 
-    def test_check_reports_a_decisions_folder_that_belongs_to_the_agents(self):
+    def test_check_reports_a_decisions_directory_that_belongs_to_the_agents(self):
         approve_cli._owner = lambda path: 555
         self.assertEqual(self.run_cli('check'), 1)
         text = self.out.getvalue()

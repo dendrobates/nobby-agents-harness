@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the approval library, nobby_harness/approval.py.
 
-Nothing leaves a temporary directory: the alert that tells the owner an answer is wanted is caught
+Nothing leaves a temporary directory: the notification that tells the owner an answer is needed is captured
 here, and "a person's answer" is a decision file this test writes the way nobby approvals will.
 Run: python3 tests/test_approval.py
 """
@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
             json.dump({'id': req['id'], 'hash': hash or req['hash'], 'decision': decision, 'by': 'owner', 'at': at or self.now, 'reason': reason}, f)
 
 class Asking(Base):
-    def test_a_new_request_is_pending_and_is_written_down(self):
+    def test_a_new_request_is_pending_and_is_logged(self):
         a = self.ask()
         self.assertTrue(a.pending); self.assertFalse(a.approved); self.assertEqual(a.state, 'pending')
         r = self.request()
@@ -70,26 +70,26 @@ class Asking(Base):
         self.ask(); self.ask(detail='other')
         self.assertEqual(os.listdir(approval.folder('scheduler', 'decisions')), [])
 
-    def test_an_agent_with_no_folder_of_its_own_cannot_ask_and_none_is_made_for_it(self):
+    def test_an_agent_with_no_directory_of_its_own_cannot_ask_and_none_is_created_for_it(self):
         with self.assertRaises(approval.NotSetUp) as e: self.ask(agent='newcomer')
         self.assertIn(os.path.join('newcomer', 'requests'), str(e.exception))
         self.assertFalse(os.path.exists(paths.approvals('newcomer'))); self.assertEqual(self.alerts, [])
 
-    def test_the_folders_are_under_their_own_root_not_under_the_agents_state(self):
+    def test_the_directories_are_under_their_own_root_not_under_the_agents_state(self):
         self.assertEqual(approval.folder('scheduler', 'requests'), os.path.join(paths.APPROVALS, 'scheduler', 'requests'))
         self.assertFalse(paths.APPROVALS.startswith(paths.STATE))
         import importlib, nobby_harness.paths as fresh
         self.assertEqual(os.environ.get('NOBBY_HARNESS_APPROVALS') or '/var/lib/nobby-agents-harness/approvals',
                          importlib.reload(fresh).APPROVALS); fresh.APPROVALS, fresh.ETC = paths.APPROVALS, paths.ETC
 
-    def test_an_alert_that_failed_is_tried_again_until_one_is_accepted(self):
+    def test_an_alert_that_failed_is_retried_until_one_is_accepted(self):
         accepted = []
         approval.notify.send = lambda *a, **k: (self.alerts.append(a), accepted[0] if accepted else False)[1]
         self.ask(); self.ask(); self.assertEqual(len(self.alerts), 2, 'not accepted, so retried')
         accepted.append(True); self.ask(); self.assertEqual(len(self.alerts), 3)
         self.ask(); self.ask(); self.assertEqual(len(self.alerts), 3, 'accepted once, so no more')
 
-    def test_each_agent_has_its_own_folder_and_its_own_requests(self):
+    def test_each_agent_has_its_own_directory_and_its_own_requests(self):
         a, b = self.ask(agent='scheduler'), self.ask(agent='mailer')
         self.assertNotEqual(a.id, b.id)
         self.assertEqual(len(os.listdir(approval.folder('scheduler', 'requests'))), 1); self.assertEqual(len(os.listdir(approval.folder('mailer', 'requests'))), 1)
@@ -145,7 +145,7 @@ class Answers(Base):
         a = self.ask()
         self.assertEqual((a.state, a.approved, a.pending), ('expired', False, False))
 
-    def test_a_yes_that_comes_after_the_question_closed_does_not_count(self):
+    def test_a_yes_that_comes_after_the_request_expired_has_no_effect(self):
         self.ask(); self.now += 2 * 86400 + 10; self.decide('approved')
         self.assertEqual(self.ask().state, 'expired')
 
@@ -185,7 +185,7 @@ class Taking(Base):
         self.assertTrue(approval.take(*self.T)); self.assertFalse(approval.take(*self.T))
         self.ask(key='thread-2'); self.assertTrue(approval.take('scheduler', 'send-reply', 'thread-2'))
 
-    def test_take_goes_by_the_rules_as_they_are_now_not_as_they_were_at_the_ask(self):
+    def test_take_uses_the_rules_as_they_are_now_not_as_they_were_at_the_ask(self):
         self.rules('[standing]\nscheduler.send-reply = approve\n'); self.assertTrue(self.ask().approved)
         self.rules('[effects]\ncannot-undo = deny\n')
         self.assertFalse(approval.take(*self.T))
@@ -239,12 +239,12 @@ class Policy(Base):
         a = self.ask()
         self.assertTrue(a.pending); self.assertEqual(len(self.alerts), 1); self.assertNotIn('policy', self.request())
 
-    def test_a_deny_on_an_effect_wins_over_a_standing_approval(self):
+    def test_a_deny_on_an_effect_takes_precedence_over_a_standing_approval(self):
         self.rules('[effects]\ncannot-undo = deny\n[standing]\nscheduler.send-reply = approve\n')
         a = self.ask()
         self.assertEqual((a.state, a.by, a.rule), ('denied', 'policy', '[effects] cannot-undo = deny'))
 
-    def test_a_deny_in_the_rules_wins_over_a_persons_yes(self):
+    def test_a_deny_in_the_rules_takes_precedence_over_a_persons_yes(self):
         self.ask(); self.decide('approved'); self.rules('[effects]\nreaches-outside = deny\n')
         self.assertEqual(self.ask().state, 'denied')
 
@@ -252,7 +252,7 @@ class Policy(Base):
         self.rules('[standing]\nscheduler.send-reply = deny\n')
         self.assertEqual(self.ask().state, 'denied'); self.assertTrue(self.ask(agent='mailer').pending)
 
-    def test_a_persons_no_stands_over_a_standing_approval_given_later(self):
+    def test_a_persons_no_takes_precedence_over_a_standing_approval_given_later(self):
         self.ask(); self.decide('denied', reason='not this one'); self.rules('[standing]\nscheduler.send-reply = approve\n')
         a = self.ask()
         self.assertEqual((a.state, a.by, a.reason), ('denied', 'owner', 'not this one'))
@@ -270,8 +270,8 @@ class Policy(Base):
     def test_settings_that_are_wrong_stop_the_agent_and_grant_nothing(self):
         for text, says in (('[effects]\nsends-mail = ask\n', '"sends-mail" is not an effect'),
                            ('[effects]\nspends = yes\n', '"spends" must be ask, approve or deny'),
-                           ('[standing]\nscheduler = approve\n', 'is not written <agent>.<action>'),
-                           ('[standing]\na.b.c = approve\n', 'is not written <agent>.<action>'),
+                           ('[standing]\nscheduler = approve\n', 'does not have the form <agent>.<action>'),
+                           ('[standing]\na.b.c = approve\n', 'does not have the form <agent>.<action>'),
                            ('[standing]\nscheduler.send-reply = always\n', 'must be ask, approve or deny'),
                            ('[limits]\nlongest = forever\n', '"longest" is written like'),
                            ('[limits]\nshortest = 1h\n', '"shortest" is not a setting here'),

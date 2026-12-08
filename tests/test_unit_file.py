@@ -118,7 +118,7 @@ class Approvals(Base):
         self.assertEqual((status, self.read(), self.reread), (0, before, []))
         for option, path in self.two: self.assertIn(f'    {option} {path} \\', out)
         status, out, err = self.cli('off', 'mail')
-        self.assertEqual((status, self.read()), (0, before)); self.assertIn('Take these two lines out', out)
+        self.assertEqual((status, self.read()), (0, before)); self.assertIn('Remove these two lines', out)
 
     def test_off_needs_root(self):
         os.geteuid = lambda: 1000

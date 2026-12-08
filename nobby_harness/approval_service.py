@@ -12,7 +12,7 @@ A click counts only when all of these hold:
   1. The person who clicked is on the owner's list ([approvers]).
   2. The message that was clicked is the one this service posted for that request. That is
      checked against this service's own record, never against what the click says.
-  3. The request is still open, and what it asks is what the button was made for.
+  3. The request is still open, and what it asks is what the button was created for.
 
 A surface is one file in nobby_harness/surfaces: it shows a request to the people who may answer,
 replaces it with its settled form, reminds, reads clicks. This file knows no surface by name.
@@ -21,7 +21,7 @@ Settings: the secret "approval-<surface>" holds the surface's secrets; the plain
 /etc/nobby-agents/approval-service.conf holds the rest:
 
     [service]
-    remind = 6h          (how long before a request closes; this is the default; "off" for none)
+    remind = 6h          (how long before a request expires; this is the default; "off" for none)
 
     [slack]
     channel = <channel id>
@@ -32,11 +32,11 @@ Settings: the secret "approval-<surface>" holds the surface's secrets; the plain
 import importlib, json, os, sys, time
 from . import approval, config, paths
 
-IDLE = 5            # seconds between looks at the requests when nothing arrives
-RETRY = 60          # after a surface failure, leave the surface alone this long
+IDLE = 5            # seconds between polls of the requests when no event arrives
+RETRY = 60          # after a surface failure, do not call the surface for this long
 KEEP = 14 * 86400   # forget a settled request's record after this long
 SERVICE = {'remind': 'optional'}
-REMIND = '6h'       # when the owner's file does not say; 'off' for no reminder
+REMIND = '6h'       # the default when the owner's file sets none; 'off' for no reminder
 
 def describe(result):
     """One line for how a request ended."""
@@ -45,13 +45,13 @@ def describe(result):
     if s == 'denied':
         if by == 'policy': return f'Denied by your rules ({result.rule})'
         return f'Denied by {by}' + (f': {result.reason}' if result.reason else '')
-    return {'expired': 'Closed without an answer', 'withdrawn': 'Withdrawn by the agent',
+    return {'expired': 'Expired without an answer', 'withdrawn': 'Withdrawn by the agent',
             'used': 'Approved, and the agent has acted'}.get(s, s)
 
 class Service:
     def __init__(self, surface, approvers, remind=None, log=print, now=time.time):
         """approvers: {login: that person's id on the surface}. remind: seconds before a request
-        closes, or None for no reminder."""
+        expires, or None for no reminder."""
         self.surface, self.remind, self.log, self.now = surface, remind, log, now
         self.logins = {id: login for login, id in approvers.items()}
         self.path = paths.approval_service('shown.json')
@@ -78,11 +78,11 @@ class Service:
         try: return call(*args) or True
         except self.surface.Failed as e:
             self.quiet_until = self.now() + RETRY
-            self.log(f'approval-service: could not {what} ({e}); trying again in {RETRY} seconds')
+            self.log(f'approval-service: could not {what} ({e}); retrying in {RETRY} seconds')
             return None
 
     def step(self):
-        """Make the surface true: show what waits and was not shown, settle what no longer waits,
+        """Reconcile the surface with the requests: show what waits and was not shown, settle what no longer waits,
         remind once."""
         now = self.now()
         if now < self.quiet_until: return
@@ -90,7 +90,7 @@ class Service:
         for id, req in requests.items():
             result, rec = approval.stands(req), self.shown.get(id)
             if rec and not rec['settled'] and rec['hash'] != req['hash']:
-                # The agent now asks for something different under the same key: the old picture is retired.
+                # The agent now asks for something different under the same key: the old message is retired.
                 if not self._surface('retire a replaced request', self.surface.settle, rec['ref'], rec['req'], 'Replaced: the agent now asks for something different'): return
                 self.log(f'approval-service: {id[:8]} replaced by a new request'); rec = None; del self.shown[id]; self._save()
             if result.pending:
@@ -117,7 +117,7 @@ class Service:
             self.log(f'approval-service: {id[:8]} {line}')
 
     def _tell(self, click, text):
-        self._surface('answer a click', self.surface.tell, click, text)
+        self._surface('acknowledge a click', self.surface.tell, click, text)
 
     def clicked(self, click):
         """A click from the surface. Returns the decision written, or None when it did not count."""
@@ -160,7 +160,7 @@ class Service:
 
     def run(self):
         """Until stopped. The surface's events drive it: a click is handled at once, and the
-        requests are looked at after every event, which is at least every IDLE seconds."""
+        requests are polled after every event, which is at least every IDLE seconds."""
         self.step(); self.status()
         for kind, what in self.surface.events(IDLE):
             if kind == 'click': self.clicked(what)

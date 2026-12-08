@@ -24,7 +24,7 @@ nobby-approvals \- nobby approvals: see what agents are asking to do, and answer
 An agent that is about to do something with an effect outside itself asks
 first. The owner's rules answer some requests; the rest wait for a person.
 .B nobby approvals
-is how that person sees the requests and answers them.
+lists the requests and records that person's answers.
 .PP
 .I ID
 is the id shown by
@@ -34,23 +34,23 @@ or the first four or more characters of it.
 .BR list " [" \-\-all ]
 The requests waiting for an answer. With
 .BR \-\-all ,
-every request and how it stands.
+every request and its state.
 .TP
 .BI show " ID"
 One request in full: the agent, the action, its effects, what the rules say,
-how it stands, and the text the agent would act on.
+its state, and the text the agent would act on.
 .TP
 .BI approve " ID"
 Approve it. The answer covers exactly what
 .B show
-displays; if the agent changes what it asks, the answer no longer counts.
+displays; if the agent changes what it asks, the answer no longer applies.
 .TP
 .BI deny " ID \fR[\fIREASON\fR...]"
 Deny it. The agent is given the reason.
 .TP
 .BI on " AGENT"
-Run as root. Makes the agent able to ask. It makes the agent's requests and
-decisions directories with the right owners, makes the rules file when there is
+Run as root. Enables approvals for the agent. It creates the agent's requests and
+decisions directories with the required owners, creates the rules file when there is
 none, and writes two grants into the agent's unit: its requests directory, which
 it writes, and the rules file, which it reads. It runs
 .B systemctl daemon\-reload
@@ -67,7 +67,7 @@ that was used, withdrawn or has expired cannot be answered. A request nobody
 answers ends as not approved.
 .PP
 .B nobby check
-looks for what is wrong with the setup, and says whether the person running
+checks the setup, and says whether the user running
 it can answer.
 .B nobby show
 .I AGENT
