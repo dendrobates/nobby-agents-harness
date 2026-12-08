@@ -46,7 +46,7 @@ and each can be given as an option in place of the question:
                     own, and itself starts in the cgroup NAME
     --kind KIND     the kind of agent it is, for one the harness knows (hermes, openclaw). It is
                     stored in the unit, and no later command asks for it
-    --keys SERVICE  once it runs, give it a token of the key proxy in place of its key for that
+    --keys SERVICE  once it runs, give it a key proxy token in place of its key for that
                     model service (nobby keys grant). It needs --kind;
                     --provider NAME when the agent calls the service by another name
     --network limited   its network is limited: it reaches this machine and the hosts on a list
@@ -68,7 +68,7 @@ agent before it asks to write anything. When the limit cannot be applied, the ag
 started.
 It shows the unit it would write and asks before writing it. It moves no secret of the agent's;
 its own client finds a model service through the unit. It changes nothing in the agent but what
-it says before it asks: a token of the key proxy (--keys), the egress proxy for a component
+it lists before it asks: a key proxy token (--keys), the egress proxy for a component
 that has settings of its own, and the telemetry plugin. Each is done with the agent's own
 command.
 
@@ -167,7 +167,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
               '#   --ro PATH      a directory or a file it may read',
               '#   --rw PATH      one it may write',
               '#   --tmp PATH     an empty directory it may write, discarded when it stops',
-              '#   --model NAME   a model service it may ask (nobby model list)',
+              '#   --model NAME   a model service it may call (nobby model list)',
               code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
               f'ExecStart={LIBEXEC}/sandbox \\']
     if stays: lines.append('    --long-running \\')
@@ -183,12 +183,12 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     if stays:
         lines += ['# What it may use.', f'MemoryMax={memory}', 'NoNewPrivileges=yes',
                   '# It is long-running. systemd restarts it whenever it exits, also when it exits in order to be',
-                  '# restarted; a stop keeps it down, and gives it this long to shut down before killing',
+                  '# restarted; a stop leaves it stopped, and gives it this long to shut down before killing',
                   '# the processes that remain.',
                   'Restart=always', 'RestartSec=5', 'TimeoutStopSec=90',
-                  '# It may keep the processes it starts in cgroups of its own (Delegate=). An agent that does not ignores this.',
+                  '# It may keep the processes it starts in its own cgroups (Delegate=). An agent that does not ignores this.',
                   'Delegate=yes']
-        if groups: lines += ['# It starts in this cgroup, and the sandbox lets it write the unit\'s own cgroup directory (--cgroup).',
+        if groups: lines += ['# It starts in this cgroup, and the sandbox allows it to write the unit\'s own cgroup directory (--cgroup).',
                              f'DelegateSubgroup={groups}']
         lines += ['', '[Install]', 'WantedBy=multi-user.target', '']
     else:
@@ -269,13 +269,13 @@ def new(name, kind, asked, run, out):
     try: reloaded = subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError): reloaded = False
 
-    say(f'Made the agent "{name}":')
+    say(f'Created the agent "{name}":')
     say(f'  code      {program}' + ('    yours to edit, no sudo' if author else ''))
     say(f'  unit      {unit}')
     say(f'  timer     {timer}    not enabled')
     say(f'  settings  {etc}/')
-    say(f'  state     {paths.state(name)}/    made when it first runs')
-    say(f'  model     {service["name"]}    the service it asks' if service
+    say(f'  state     {paths.state(name)}/    created when it first runs')
+    say(f'  model     {service["name"]}    the service it calls' if service
         else '  model     none: sudo nobby model add, then add --model NAME to its unit')
     if not reloaded:
         say(); say('systemctl daemon-reload failed, so systemd has not loaded the new unit. Run it, then: '
@@ -423,7 +423,7 @@ def adopt(name, command, given, out, stdin):
         try: return model.service(text)
         except model.Error as e: raise ValueError(str(e)) from None
     if given.get('model') is not None: service = asked('model', '', None, which)
-    elif there: service = asked('model', f'The model service it asks: {", ".join(there)}, or none', there[0], which)
+    elif there: service = asked('model', f'The model service it calls: {", ".join(there)}, or none', there[0], which)
     else: service = None
 
     # 5. Whether it is scheduled or long-running, and for a long-running one, its memory limit.
@@ -434,7 +434,7 @@ def adopt(name, command, given, out, stdin):
         raise ValueError('answer "scheduled" or "long-running"')
     def size(text):
         text = text.strip()
-        if not re.fullmatch(r'[1-9][0-9]*[KMGT]|infinity', text): raise ValueError('say a size as systemd writes it, such as 512M or 2G')
+        if not re.fullmatch(r'[1-9][0-9]*[KMGT]|infinity', text): raise ValueError('give a size in systemd syntax, such as 512M or 2G')
         return text
     stays = asked('stays', 'Is it scheduled, to run and exit, or long-running? "scheduled" or "long-running"', 'scheduled', kind)
     if stays and given.get('every') is not None: raise Refused('a long-running agent has no timer: --every does not go with --long-running. Nothing was written.')
@@ -450,7 +450,7 @@ def adopt(name, command, given, out, stdin):
         if text in ('open', 'o'): return False
         raise ValueError('answer "limited" or "open"')
     if given.get('net') is None and not given.get('yes'):
-        say('Its network can be limited: it then reaches this machine and the hosts on a list of its own,')
+        say('Its network can be limited: it then reaches this machine and the hosts on its own list,')
         say('which starts empty (nobby network). Open, it reaches any host.')
     limited = asked('net', 'Its network, "limited" or "open"', 'limited', net)
     # A token of the key proxy in place of its key (nobby keys grant). What can be known to be wrong is found now, before anything is written.
@@ -460,7 +460,7 @@ def adopt(name, command, given, out, stdin):
     recipe = None
     if kind is not None:
         from . import agents
-        if kind not in agents.names(): raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. Nothing was written.')
+        if kind not in agents.names(): raise Refused(f'the harness does not support the agent kind "{kind}". It supports: {", ".join(agents.names())}. Nothing was written.')
         recipe = agents.recipe(kind)
     # A model service on another machine is a host the limited agent has to reach: it starts on the list.
     listed, private = [], None
@@ -498,7 +498,7 @@ def adopt(name, command, given, out, stdin):
     # 6. Its schedule, for a scheduled one.
     def when(text):
         text = ' '.join(text.split())
-        if not text or '\n' in text: raise ValueError('say when, as systemd writes it: hourly, daily, Mon..Fri 08:00')
+        if not text or '\n' in text: raise ValueError('give a schedule in systemd calendar syntax: hourly, daily, Mon..Fri 08:00')
         return text
     every = None if stays else asked('every', 'How often its timer runs it, as systemd writes it', 'hourly', when)
 
@@ -527,14 +527,14 @@ def adopt(name, command, given, out, stdin):
         if listed: say(f'  Its list starts with the host of the model service {service["name"]}: {listed[0]}')
         if private:
             say(f'  That name resolves to a private address, {private}. The egress proxy refuses such a name, so the')
-            say(f'  agent gets no answer from {service["name"]}. Name the service by its numeric address in')
-            say(f'  {service["source"]}, then put that address on the list:  sudo nobby network allow {name} ADDRESS')
-        elif service: say(f'  The model service {service["name"]} is on this machine, so it answers.')
-        if keys is not None: say(f'  It asks {keys} through the key proxy, which is on this machine, so that model answers.')
+            say(f'  agent gets no response from {service["name"]}. Name the service by its numeric address in')
+            say(f'  {service["source"]}, then add that address to the list:  sudo nobby network allow {name} ADDRESS')
+        elif service: say(f'  The model service {service["name"]} is on this machine, so it is reachable.')
+        if keys is not None: say(f'  It calls {keys} through the key proxy, which is on this machine, so that model is reachable.')
         if not service and keys is None:
-            say('  It is given no model service here. If it asks one on another machine with a key of its own, it gets no')
-            say('  answer until that host is on its list, or until it is given a token of the key proxy (--keys SERVICE, with --kind KIND).')
-        if recipe is not None and hasattr(recipe, 'network'): say(f'  {recipe.SUMMARY} has a component that takes the egress proxy from its own settings: they are set once it runs.')
+            say('  It is given no model service here. If it calls one on another machine with its own key, it gets no')
+            say('  response until that host is on its list, or until it is given a key proxy token (--keys SERVICE, with --kind KIND).')
+        if recipe is not None and hasattr(recipe, 'network'): say(f'  {recipe.SUMMARY} has a component that reads the egress proxy from its own settings: they are set once it runs.')
         if recipe is not None and getattr(recipe, 'RESOLVER', False): say(f'  DNS is allowed for it, as {recipe.SUMMARY} needs.')
         say('  To find the hosts it needs, allow every host for a day, then see which it requested:')
         say(f'      sudo nobby network watch {name}        nobby network show {name}')
@@ -587,7 +587,7 @@ def adopt(name, command, given, out, stdin):
                 _systemctl('stop', service)          # or systemd would restart it every five seconds
                 say('It is not running, and was stopped so that systemd does not restart it in a loop.')
                 say(); say('An agent in the sandbox often fails at first on a directory or file that was not granted.')
-                say(f'What it said:           sudo journalctl -u {service} -n 50')
+                say(f'Its log:                sudo journalctl -u {service} -n 50')
                 say(f'See what it can reach:  sudo nobby show {name}')
                 say(f'Add a line to ExecStart in {unit} (--ro PATH or --rw PATH), then:')
                 say(f'                        sudo systemctl daemon-reload && sudo systemctl start {service}')
@@ -626,7 +626,7 @@ def adopt(name, command, given, out, stdin):
         say(f'Start it now and at every boot:               sudo systemctl enable --now {service}')
         say(f'Follow its log:                               sudo journalctl -u {service} -f')
         say(f'See what it can reach:                        sudo nobby show {name}')
-        say('What started it before, a unit of its own or a cron line, is still there. Remove that once this one works.')
+        say('What started it before, its own unit or a cron line, still exists. Remove that once this one works.')
         return 0
     status = 0
     if given.get('run', True):
@@ -643,7 +643,7 @@ def adopt(name, command, given, out, stdin):
     say(f'Run it again:           sudo nobby run {name}')
     say(f'See what it can reach:  sudo nobby show {name}')
     say(f'Schedule it:            sudo systemctl enable --now agent-{name}.timer')
-    say(f'What started it before, a cron line or another unit, is still there. Remove that once this one works.')
+    say(f'What started it before, a cron line or another unit, still exists. Remove that once this one works.')
     return status
 
 def agent_process(main, proc='/proc'):
@@ -777,7 +777,7 @@ def listing(out):
     except OSError: names = []
     names = [n for n in names if NAME.match(n)]
     if not names:
-        print('There is no agent on this machine. Make one: sudo nobby new AGENT', file=out); return 0
+        print('There is no agent on this machine. Create one: sudo nobby new AGENT', file=out); return 0
     rows = [('AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK', 'TELEMETRY')]
     for name in names:
         unit = os.path.join(UNITS, f'agent-{name}.service')
@@ -799,7 +799,7 @@ def about(name):
     try: limited = 'limited' if hosts_cli.state(name) else 'open'
     except Exception: limited = 'not known'
     kind, telemetry = agents.kind_of(name, UNITS), telemetry_feature.status(name, UNITS)
-    rows = [('agent', name, f'{kind or "no kind the harness knows"}, {"long-running" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
+    rows = [('agent', name, f'{kind or "no supported kind"}, {"long-running" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
             ('network', limited, f'nobby network show {name}'),
             ('telemetry', telemetry, 'the harness has no plugin for this agent' if telemetry == '-' else f'sudo nobby telemetry on {name}    sudo nobby telemetry off {name}'),
             ('approvals', approve_cli.status(name, UNITS), f'sudo nobby approvals on {name}    sudo nobby approvals off {name}'),
@@ -867,7 +867,7 @@ def remove(name, purge, sure, out, stdin):
     for what in (f'agent-{name}.service', f'agent-{name}.timer'):
         runs = _state(what)
         if runs not in ('inactive', 'failed'):
-            say(); say(f'{what} could not be stopped: systemd ' + (f'says it is {runs}' if runs else 'did not report whether it is running') + '. Nothing was removed.')
+            say(); say(f'{what} could not be stopped: systemd ' + (f'reports it as {runs}' if runs else 'did not report whether it is running') + '. Nothing was removed.')
             say(f'See: systemctl status {what}    then    sudo nobby remove {name}')
             return 1
     # Its tokens are revoked before anything else is removed. The proxy identifies an agent by its
@@ -896,7 +896,7 @@ def main(argv, out=None, err=None, stdin=None):
     if len(argv) < 2: return usage()
     cmd, rest = argv[0], argv[1:]
     def reserved(name):
-        print(f'nobby: "{name}" is a name the harness uses for a directory of its own. Choose another.', file=err)
+        print(f'nobby: "{name}" is a name the harness uses for its own directory. Choose another.', file=err)
         return 2
     try:
         if cmd == 'see':
@@ -907,7 +907,7 @@ def main(argv, out=None, err=None, stdin=None):
             if whole: return _run_agent(rest[0], probe)[0]
             status, text = _run_agent(rest[0], probe, capture=True)
             head = about(rest[0])
-            if head: out.write('\n'.join(head) + '\n\nWhat its sandbox lets it see and reach:\n')
+            if head: out.write('\n'.join(head) + '\n\nWhat its sandbox allows it to see and reach:\n')
             out.write(summary(text, rest[0])); out.flush()
             return status
         if cmd == 'adopt':

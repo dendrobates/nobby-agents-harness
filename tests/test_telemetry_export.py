@@ -106,7 +106,7 @@ class Export(Base):
     def test_a_backend_with_no_such_path_that_refuses_a_request_with_no_span_is_reachable_and_not_reported_as_refusing_the_key(self):
         self.b.status = 400
         status, out, err = self.run_it('mock')
-        self.assertEqual(status, 0, out); self.assertIn('answered a request with no span with status 400. It is reachable.', out); self.assertNotIn('refused the key', out)
+        self.assertEqual(status, 0, out); self.assertIn('responded to a request with no span with status 400. It is reachable.', out); self.assertNotIn('refused the key', out)
 
     def test_when_the_egress_proxy_or_the_telemetry_proxy_is_not_running_it_says_so(self):
         self.up = False

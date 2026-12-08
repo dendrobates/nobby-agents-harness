@@ -152,7 +152,7 @@ def _again(agent):
     _systemctl('restart', f'agent-{agent}.service'); return True
 
 def _property(name, which):
-    """One property of a unit as systemd reports it now. None when systemd did not answer: a
+    """One property of a unit as systemd reports it now. None when systemd did not respond: a
     missing answer is never treated as an answer, such as "not running"."""
     r = _systemctl('show', name, '-p', which, '--value')
     return (r.stdout or '').strip() if r.returncode == 0 else None
@@ -164,7 +164,7 @@ def _loaded(agent):
     return '0.0.0.0/0' in deny and '::/0' in deny
 def _beyond(agent, address, resolver):
     """The addresses in the unit's IPAddressAllow= beyond those the limit sets -> a
-    list, empty when there are none; None when systemd did not answer. Another drop-in of the unit
+    list, empty when there are none; None when systemd did not respond. Another drop-in of the unit
     can add to them, and the unit then reaches more than "this machine and its list"."""
     given = {ipaddress.ip_network(a) for a in ('127.0.0.1', '::1', address) + (RESOLVER if resolver else ())}
     held = _property(f'agent-{agent}.service', 'IPAddressAllow')
@@ -224,7 +224,7 @@ def _shown(names): return ', '.join(names) if names else 'none: it reaches no ot
 
 def _recipe(kind):
     try: return agents.recipe(kind)
-    except KeyError: raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}') from None
+    except KeyError: raise Refused(f'the harness does not support the agent kind "{kind}". It supports: {", ".join(agents.names())}') from None
 
 def _command(agent):
     """The command that starts an agent, from its unit: what follows " -- " in its ExecStart."""
@@ -318,7 +318,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     print(f'  unit      {dropin(agent)}', file=out)
     print(f'  DNS is {"allowed for it: it can exfiltrate data in DNS queries" if resolver else "blocked for it: the egress proxy resolves names"}.', file=out)
     print('It was restarted, to be limited.' if again else f'It was stopped to be limited and did not restart. See: systemctl status {service}' if stopped
-          else f'It was restarted, to be limited. systemd did not report it as active ({"state: " + runs if runs else "systemd did not answer"}). See: systemctl status {service}' if unsure
+          else f'It was restarted, to be limited. systemd did not report it as active ({"state: " + runs if runs else "systemd did not respond"}). See: systemctl status {service}' if unsure
           else 'It is not running: it is limited from its next start.', file=out)
     if not way: print(f'The egress proxy did not start, so the agent reaches no other machine. See: systemctl status {UNIT}', file=out)
     failed = False
@@ -347,7 +347,7 @@ def open_(agent, out):
     recipe = agents.recipe(kind) if kind in agents.names() else None
     if recipe is not None and hasattr(recipe, 'network'):
         if not _active(f'agent-{agent}.service'):
-            raise Refused(f'{recipe.SUMMARY} holds settings of its own that name the egress proxy. They are reverted with its own commands while it runs. '
+            raise Refused(f'{recipe.SUMMARY} has its own settings that name the egress proxy. They are reverted with its own commands while it runs. '
                           f'Start it, then open it: sudo systemctl start agent-{agent}.service')
         _own(agent, recipe, None)
     for p in had: os.unlink(p)

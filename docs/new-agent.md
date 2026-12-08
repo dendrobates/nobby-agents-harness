@@ -8,13 +8,13 @@ and edit it.
 
     sudo nobby new my-agent
 
-    Made the agent "my-agent":
+    Created the agent "my-agent":
       code      /usr/local/share/nobby-agents/my-agent/agent.py    yours to edit, no sudo
       unit      /etc/systemd/system/agent-my-agent.service
       timer     /etc/systemd/system/agent-my-agent.timer    not enabled
       settings  /etc/nobby-agents/my-agent/
-      state     /var/lib/nobby-agents/my-agent/    made when it first runs
-      model     local    the service it asks
+      state     /var/lib/nobby-agents/my-agent/    created when it first runs
+      model     local    the service it calls
 
     Ran it once, in its sandbox:
     hello from my-agent

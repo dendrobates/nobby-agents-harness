@@ -108,7 +108,7 @@ class Approvals(Base):
         self.written(); before = self.read(); self.cli('setup', 'mail'); self.reread.clear()
         status, out, err = self.cli('off', 'mail')
         self.assertEqual((status, err, self.read(), self.reread), (0, '', before, ['mail']))
-        self.assertTrue(os.path.isdir(approval.folder('mail', 'requests'))); self.assertIn('are kept', out)
+        self.assertTrue(os.path.isdir(approval.folder('mail', 'requests'))); self.assertIn('are retained', out)
         status, out, err = self.cli('off', 'mail')
         self.assertEqual(status, 0); self.assertIn('has neither grant', out)
 

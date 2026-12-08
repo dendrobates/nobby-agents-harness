@@ -167,7 +167,7 @@ def setup(name, out):
         os.chmod(path + '.new', 0o644); os.replace(path + '.new', path)
         print(f'wrote {path}: the unit is granted the secret "{decl["private"]}"', file=out)
         shared = _shared(name, decl)
-        if shared: print(f'NOTE: the secret "{decl["private"]}" is also held by {", ".join(shared)}. A service is meant to hold a secret of its own.', file=out)
+        if shared: print(f'NOTE: the secret "{decl["private"]}" is also held by {", ".join(shared)}. A service is meant to hold its own secret.', file=out)
     elif os.path.exists(path):
         os.unlink(path); print(f'removed {path}: the declaration names no secret now', file=out)
     _do(['systemctl', 'daemon-reload'])
@@ -219,7 +219,7 @@ def check(out):
             if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the secret "{decl["private"]}" (sudo nobby services add {name})')
             if _there(item(decl['private'])) is False: bad(f'{name}: the secret {item(decl["private"])} does not exist')
             shared = _shared(name, decl)
-            if shared: bad(f'{name}: the secret "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold a secret of its own')
+            if shared: bad(f'{name}: the secret "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold its own secret')
         elif written is not None: bad(f'{name}: {path} grants a secret the declaration no longer names (sudo nobby services add {name})')
         try: agents = service.served(name)
         except config.ConfigError as e: bad(str(e)); agents = []

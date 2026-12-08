@@ -246,7 +246,7 @@ class Check(Cli):
 
     def test_a_secret_that_another_unit_or_another_service_also_holds(self):
         self.in_order(); self.loaders = ['/usr/lib/systemd/system/nobby-approval-service.service', self.dropin()]
-        self.wrong('echo: the secret "echo-secret" is also held by /usr/lib/systemd/system/nobby-approval-service.service; a service is meant to hold a secret of its own')
+        self.wrong('echo: the secret "echo-secret" is also held by /usr/lib/systemd/system/nobby-approval-service.service; a service is meant to hold its own secret')
         self.loaders = []; self.declare(WITH_ITEM, name='other', where='added'); self.users.add('nobby-svc-other'); self.run_cli('setup', 'other')
         self.assertEqual(self.run_cli('check'), 1)
         self.assertIn('WRONG  echo: the secret "echo-secret" is also held by the service other', self.out.getvalue())

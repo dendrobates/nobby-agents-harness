@@ -214,7 +214,7 @@ class Failures(Base):
     def test_another_error_carries_the_services_own_words_cut_and_without_the_key(self):
         self.openai(reply={'error': {'message': f'max_tokens is too large for {KEY} ' + 'x' * 900}}, status=400)
         m = self.fails('http_400', 'hello')
-        self.assertIn('The service said: max_tokens is too large for ***', m)
+        self.assertIn('The service returned: max_tokens is too large for ***', m)
         self.assertLess(len(m), 500)
 
     def test_an_address_nothing_listens_on_is_no_answer(self):

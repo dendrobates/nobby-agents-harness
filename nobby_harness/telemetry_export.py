@@ -182,13 +182,13 @@ def set_(name, address, header, out, stdin):
     print(f'  settings  {settings()}', file=out)
     ok = True
     if not way: ok = False; print(f'The egress proxy is not running, so nothing reaches the backend. See: systemctl status {hosts_cli.UNIT}', file=out)
-    elif how == 'sent': print((f'The backend accepted the key (status {status}).' if key else f'The backend answered (status {status}).') if to['check'] else f'The backend accepted a request with no span (status {status}).', file=out)
+    elif how == 'sent': print((f'The backend accepted the key (status {status}).' if key else f'The backend responded (status {status}).') if to['check'] else f'The backend accepted a request with no span (status {status}).', file=out)
     elif how == 'refused' and (to['check'] or status in (401, 403)):
         ok = False
         print(f'The backend refused the key, with status {status}.' if key else f'The backend refused, with status {status}.', file=out)
         print(f'  Set it again:  sudo nobby telemetry export {name}', file=out)
-    elif how == 'refused': print(f'The backend answered a request with no span with status {status}. It is reachable. Whether it accepts spans is known when an agent sends one:  journalctl -u {UNIT} NOBBY_TELEMETRY=not-sent', file=out)
-    else: ok = False; print(f'The backend did not answer ({"status " + str(status) if status else "no answer"}). Requests are queued, and are sent when it answers.', file=out)
+    elif how == 'refused': print(f'The backend responded to a request with no span with status {status}. It is reachable. Whether it accepts spans is known when an agent sends one:  journalctl -u {UNIT} NOBBY_TELEMETRY=not-sent', file=out)
+    else: ok = False; print(f'The backend did not respond ({"status " + str(status) if status else "no response"}). Requests are queued, and are sent when it responds.', file=out)
     if not runs: ok = False; print(f'The telemetry proxy is not running, so nothing is stored or exported. See: systemctl status {UNIT}', file=out)
     print('Spans are still stored in the journal.  Stop the export:  sudo nobby telemetry export off', file=out)
     return 0 if ok else 1

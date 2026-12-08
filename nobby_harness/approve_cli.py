@@ -186,7 +186,7 @@ def off(agent, out):
             if how == 'removed': print(f'    {option} {path}', file=out)
         _reread(agent, out)
     else: print(f'its unit, {unit_file.path(agent)}, has neither grant', file=out)
-    print(f'Its requests and their answers are kept: {paths.approvals(agent)}', file=out)
+    print(f'Its requests and their answers are retained: {paths.approvals(agent)}', file=out)
 
 def _unit(agent):
     """The text of the agent's unit file, or None when there is none to read."""

@@ -248,7 +248,7 @@ def _detail(e, secret):
         text = ' '.join(str(text or '').split())[:DETAIL]
     except Exception: return ''
     if secret: text = text.replace(secret, '***')
-    return f' The service said: {text}' if text else ''
+    return f' The service returned: {text}' if text else ''
 
 def send(svc, address, body=None, timeout=300, secret=None):
     """One request to a service -> the reply, parsed. A GET when there is no body. Raises Error."""
@@ -268,17 +268,17 @@ def send(svc, address, body=None, timeout=300, secret=None):
                 raise Error('refused', f'The model service "{name}" refused the key ({e.code}). Check the secret "{svc["key"]}".'
                             if svc['key'] else f'The model service "{name}" refused the request ({e.code}): it requires a key, and {svc["source"]} names none.')
             if 300 <= e.code < 400:
-                raise Error('redirect', f'The model service "{name}" answered with a redirect ({e.code}), which is not followed. '
+                raise Error('redirect', f'The model service "{name}" responded with a redirect ({e.code}), which is not followed. '
                                         f'Check "url" in {svc["source"]}.')
             raise Error(f'http_{e.code}', f'The model service "{name}" answered {e.code}.{_detail(e, secret)}')
     except Exception as e:
         reason = getattr(e, 'reason', e)
         if isinstance(reason, (TimeoutError, socket.timeout)):
-            raise Error('timeout', f'The model service "{name}" did not answer within {timeout} seconds.')
-        raise Error('no_answer', f'The model service "{name}" gave no answer at {svc["url"]} ({type(reason).__name__}). '
+            raise Error('timeout', f'The model service "{name}" did not respond within {timeout} seconds.')
+        raise Error('no_answer', f'The model service "{name}" did not respond at {svc["url"]} ({type(reason).__name__}). '
                                  f'Is it running, and is "url" in {svc["source"]} right?')
     try: return json.loads(raw)
-    except ValueError: raise Error('bad_reply', f'The model service "{name}" gave a reply that is not JSON. Check "url" and "form" in {svc["source"]}.')
+    except ValueError: raise Error('bad_reply', f'The model service "{name}" returned a response that is not JSON. Check "url" and "form" in {svc["source"]}.')
 
 def ask(instructions, input=None, service=None, model=None, timeout=300):
     """Instructions and text in, text out. See the top of this file. Raises Error."""
@@ -294,7 +294,7 @@ def ask(instructions, input=None, service=None, model=None, timeout=300):
         reply = send(svc, address, body, timeout)
         try: answer, usage = svc['module'].answer(reply)
         except Exception:
-            raise Error('bad_reply', f'The model service "{svc["name"]}" gave a reply the form {svc["form"]} cannot parse. '
+            raise Error('bad_reply', f'The model service "{svc["name"]}" returned a response the form {svc["form"]} cannot parse. '
                                      f'Check "form" in {svc["source"]}.')
         rec.update({k: v for k, v in usage.items() if v not in (None, [])}, ok=True)
         return answer

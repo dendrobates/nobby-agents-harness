@@ -38,7 +38,7 @@ except for a setting an earlier command changed.
 revoke invalidates every token of an agent. The proxy refuses the agent's next request.
 
 list reads the proxy's journal lines for today. For each agent: how many requests the model
-service answered; how many the service refused or did not answer, by HTTP status; and how many
+service answered; how many the service refused or did not respond, by HTTP status; and how many
 the proxy refused and did not forward, by reason. Then the requests that carried no token the
 proxy issued. A status from the service is the HTTP status the service returned, which the agent
 also received: 401 or 403, the key; 400, the request or the account; 429, rate limited; 404, a
@@ -70,7 +70,7 @@ def _owner():
     return u.pw_uid, u.pw_gid
 def _systemctl(*argv): return subprocess.run(['systemctl', *argv], capture_output=True, text=True)
 def _property(name, which):
-    """One property of a unit as systemd reports it now. None when systemd did not answer: a
+    """One property of a unit as systemd reports it now. None when systemd did not respond: a
     missing answer is never treated as an answer."""
     r = _systemctl('show', name, '-p', which, '--value')
     return (r.stdout or '').strip() if r.returncode == 0 else None
@@ -175,7 +175,7 @@ def ready(name, kind, command, provider, program=None):
     service -> (its file, its own program, the address, the provider). Refused with the reason.
     program: the arguments of its own program, when the person names it; otherwise it is determined from the unit."""
     try: recipe = agents.recipe(kind)
-    except KeyError: raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}. For another, give it by hand: sudo nobby keys grant AGENT SERVICE') from None
+    except KeyError: raise Refused(f'the harness does not support the agent kind "{kind}". It supports: {", ".join(agents.names())}. For another, give it by hand: sudo nobby keys grant AGENT SERVICE') from None
     try: s = key_proxy.settings()
     except config.ConfigError as e: raise Refused(str(e)) from None
     if name not in s['services']:
@@ -213,10 +213,10 @@ def give(agent, name, kind, program, provider, out, command=None):
     if state != 'active':
         if r.returncode: why = 'systemd could not restart it: ' + ((getattr(r, 'stderr', '') or '').strip().splitlines() or [f'status {r.returncode}'])[-1][:200].rstrip('.')
         else: why = f'systemd reports it as "{state}"' if state else 'systemd did not report whether it is running'
-        raise NotUp(f'the agent "{agent}" ({recipe.SUMMARY}) was given the address of the key proxy and a token of its own for {name}, and did not start after the restart to load them: {why}.'
+        raise NotUp(f'the agent "{agent}" ({recipe.SUMMARY}) was given the address of the key proxy and its own token for {name}, and did not start after the restart to load them: {why}.'
                     f'{before} If it is still running, it has not loaded them{", and the proxy refuses the token it holds" if older else ""}.'
                     f' Restart it:  sudo systemctl restart {service}')
-    print(f'The agent "{agent}" ({recipe.SUMMARY}) now calls {name} through the key proxy, with a token of its own.', file=out)
+    print(f'The agent "{agent}" ({recipe.SUMMARY}) now calls {name} through the key proxy, with its own token.', file=out)
     print(f'  address   {address}    given to it as the address of its provider "{provider}"', file=out)
     print('  token     given to the agent, not shown; only its SHA-256 is stored', file=out)
     print('It was restarted, to load them.' + before, file=out)
@@ -271,7 +271,7 @@ def list_(out):
         print(f'  {a:<24} ' + (f'{len(held)} token{"" if len(held) == 1 else "s"}, for {", ".join(held)}' if held else '0 tokens, revoked'), file=out)
         for service, row in sorted(today.get(a, {}).items()):
             print(f'      {service:<20} today: {row["answered"]} answered', file=out)
-            if row['service']: print(f'      {"":<20} the model service refused or did not answer: {_by(row["service"])}', file=out)
+            if row['service']: print(f'      {"":<20} the model service refused or did not respond: {_by(row["service"])}', file=out)
             if row['here']: print(f'      {"":<20} the proxy refused, and forwarded nothing: {_by(row["here"])}', file=out)
     none = {}
     for row in today.get('-', {}).values():

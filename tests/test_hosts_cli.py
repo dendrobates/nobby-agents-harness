@@ -151,7 +151,7 @@ class Limit(Base):
         self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out); self.assertIn('did not restart', out)
 
     def test_one_restarted_whose_state_systemd_does_not_report_as_active_or_down_is_not_said_to_be_stopped(self):
-        for state, said in (('', 'systemd did not answer'), ('activating', 'state: activating'), ('deactivating', 'state: deactivating')):
+        for state, said in (('', 'systemd did not respond'), ('activating', 'state: activating'), ('deactivating', 'state: deactivating')):
             self.restarted.clear(); self.active.add('agent-bot.service'); self.state_after_restart = state
             status, out, err = self.hosts('limit', 'bot')
             self.assertEqual((status, err), (1, ''), out); self.assertIn('The agent "bot" is limited', out)
@@ -397,7 +397,7 @@ class AKind(Base):
         self.assertEqual(self.did('restart'), [('restart', 'agent-bot.service')])
 
     def test_a_kind_the_harness_does_not_know_writes_nothing(self):
-        self.assertIn('knows no agent "nobody"', self.no('limit', 'bot', '--kind', 'nobody'))
+        self.assertIn('does not support the agent kind "nobody"', self.no('limit', 'bot', '--kind', 'nobody'))
         self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
 
     def test_open_reverts_its_own_settings_first_and_needs_it_running(self):

@@ -155,7 +155,7 @@ class List(Base):
         status, out, err = self.keys('list')
         self.assertEqual((status, err), (0, ''))
         self.assertIn('The key proxy is running: serves anthropic on 127.0.0.1:9400, 50 requests a day for each agent\n', out)
-        self.assertRegex(out, r'  bot +1 token, for anthropic\n      anthropic +today: 2 answered\n +the model service refused or did not answer: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
+        self.assertRegex(out, r'  bot +1 token, for anthropic\n      anthropic +today: 2 answered\n +the model service refused or did not respond: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
                               r' +the proxy refused, and forwarded nothing: 1 \(over-limit: 1\)\n')
         self.assertRegex(out, r'  gone +0 tokens, revoked\n      anthropic +today: 1 answered\n')
         self.assertIn('requests today with no token the proxy issued, refused: 2 (no-token: 1, unknown-token: 1)\n', out)
@@ -303,7 +303,7 @@ class Give(Base):
         self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {})
 
     def test_what_cannot_work_is_refused_before_a_token_is_created(self):
-        for argv, word in ((['give', 'bot', 'anthropic', '--kind', 'other'], 'knows no agent "other"'), (['give', 'bot', 'absent', '--kind', 'openclaw'], 'does not serve "absent"')):
+        for argv, word in ((['give', 'bot', 'anthropic', '--kind', 'other'], 'does not support the agent kind "other"'), (['give', 'bot', 'absent', '--kind', 'openclaw'], 'does not serve "absent"')):
             status, out, err = self.keys(*argv)
             self.assertEqual(status, 1, argv); self.assertIn(word, err)
         keys_cli._unit_command = lambda agent: ['/bin/sh', 'run.sh']

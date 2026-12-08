@@ -29,11 +29,11 @@ For an agent that is stopped, on and off do the same except for starting it: the
 command is run in a transient unit with the agent's sandbox, as nobby run AGENT -- COMMAND
 does, and the agent loads the plugin when it is next started.
 What a kind needs is in its file in nobby_harness/agents (PLUGIN and the plugin_ functions):
-this file knows no agent. The kind is read from the agent's unit; --kind says it once for an
+this file names no agent. The kind is read from the agent's unit; --kind sets it once for an
 agent adopted before the kind was stored there.
 
 The plugin runs inside the agent, so what it records is unverified telemetry that the agent supplies, and the agent can
-turn it off in its own settings. nobby list says whether it is on.
+turn it off in its own settings. nobby list shows whether it is on.
 
 The agent's plugins directory is owned by the agent. The files are written there, and removed,
 through directories opened one at a time with O_NOFOLLOW, so that a symbolic link the agent
@@ -84,8 +84,8 @@ def _owner(agent):
 def _recipe(agent, kind):
     kind = kind or agents.kind_of(agent, unit_file.UNITS)
     if not kind:
-        raise Refused(f'the harness does not know what kind of agent "{agent}" is. For a kind it knows ({", ".join(agents.names())}):  sudo nobby telemetry on {agent} --kind KIND')
-    if kind not in agents.names(): raise Refused(f'the harness knows no agent "{kind}". It knows: {", ".join(agents.names())}')
+        raise Refused(f'the harness does not know what kind of agent "{agent}" is. For a kind it supports ({", ".join(agents.names())}):  sudo nobby telemetry on {agent} --kind KIND')
+    if kind not in agents.names(): raise Refused(f'the harness does not support the agent kind "{kind}". It supports: {", ".join(agents.names())}')
     recipe = agents.recipe(kind)
     if not getattr(recipe, 'PLUGIN', None): raise Refused(f'the harness has no telemetry plugin for {recipe.SUMMARY}')
     return kind, recipe
@@ -253,7 +253,7 @@ def on(agent, kind, out):
         return 1
     say(f'The plugin was enabled with {recipe.SUMMARY}\'s own command, and the agent was restarted: it loads the plugin, and sees its directory read-only.')
     say('It sends a span for each turn, model call and tool call to the OTLP endpoint on this machine, and no content.')
-    say('The agent cannot change the plugin\'s files. It can turn the plugin off in its own settings: nobby list says whether it is on.')
+    say('The agent cannot change the plugin\'s files. It can turn the plugin off in its own settings: nobby list shows whether it is on.')
     say(f'Turn it off:  sudo nobby telemetry off {agent}')
     return 0
 
