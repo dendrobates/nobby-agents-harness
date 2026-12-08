@@ -17,7 +17,7 @@ nobby-model \- nobby model: set up a model service, see the ones there are, and 
 .SH DESCRIPTION
 A model service is a file the owner wrote,
 .IR /etc/nobby-agents/models/ NAME .conf :
-a URL, the request format (form) the service accepts, the name of the
+a URL, the API the service accepts, the name of the
 secret that holds its key, and the default model. An agent
 calls a service and holds no URL and no key in its code.
 .B nobby model
@@ -42,10 +42,10 @@ question about the service is answered. Run it as root. A file written by hand
 does the same; see below.
 .TP
 .B list
-One line for each service: its name, its URL, its form, whether it
-answers, and its model. "answers" means the URL replied and did not refuse
+One line for each service: its name, its URL, its API, whether it
+responds, and its model. "responds" means the URL replied and did not refuse
 the key. No prompt is sent, so it does not show that a model answers.
-The other states are "refused the key", "no answer", "redirects", "key not
+The other states are "refused the key", "no response", "redirects", "key not
 readable" and "key is empty". An invalid file is shown with its error.
 
 .B \-\-no\-check
@@ -69,7 +69,7 @@ A service's file:
 .PP
 .nf
     [service]
-    form = openai-chat
+    api = openai-chat
     url = https://api.example.com/v1
     key = model-hosted
     model = some-model
@@ -84,13 +84,13 @@ that has none. What is under
 .B [request]
 is sent with every request, as written. Two more sections are optional:
 .B [headers]
-are sent in place of the form's own of the same name, for a service that requires
-another version of its form or reads the key from another header, and
+are sent in place of the API's own of the same name, for a service that requires
+another version of its API or reads the key from another header, and
 .B [env]
 sets extra variables for an agent whose client reads the usual ones
 differently. In both,
 .B {key}
-stands for the key. The forms are
+stands for the key. The APIs are
 .B openai-chat
 and
 .BR anthropic-messages ;
@@ -108,16 +108,16 @@ and grants the key:
 .fi
 .PP
 The sandbox binds that service's file into the agent's view, and gives the command the variables
-the official clients of the service's form read (OPENAI_BASE_URL and
+the official clients of the service's API read (OPENAI_BASE_URL and
 OPENAI_API_KEY, or ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY), and
-NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL for each service. So an agent
+NOBBY_MODEL_<NAME>_URL, _KEY, _API and _MODEL for each service. So an agent
 that has its own client needs no change. In a unit's run the key is the one the
 unit granted and no other. At a terminal only root can read the directory of
 secrets, so a service with a key is called as root.
 .PP
 Each
 .B ask
-is one telemetry record: the service, the form, the model, the tokens the
+is one telemetry record: the service, the API, the model, the tokens the
 service reports, the duration and, for a failure, an error code for what
 went wrong. Neither the prompt nor the reply is recorded.
 .SH ENVIRONMENT
@@ -136,7 +136,7 @@ The configuration root, when it is not
 0. 1 when a service did not respond or its settings are wrong; the reason is on
 standard error and never holds a key. For
 .BR list ,
-1 when any service is not "answers". 2 when the command line is wrong.
+1 when any service is not "responds". 2 when the command line is wrong.
 .SH EXAMPLES
 .nf
 sudo nobby model add

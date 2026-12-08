@@ -25,7 +25,7 @@
 #   --model NAME a model service the agent may call (docs/model-access.md). Its file,
 #                /etc/nobby-agents/models/NAME.conf, is added back read-only, that one file, and
 #                the command gets the variables a client reads to find the service: the usual
-#                ones of the service's form, and NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL.
+#                ones of the service's API, and NOBBY_MODEL_<NAME>_URL, _KEY, _API and _MODEL.
 #                So an agent's own client works unchanged, and so do nobby_harness.model and
 #                nobby-agent ask. The unit grants the service's key as a systemd credential. The agent
 #                does not start when the service's file is invalid or its key was not granted.

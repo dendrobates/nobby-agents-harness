@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""Form: anthropic-messages, the messages form.
+"""API: anthropic-messages, the messages API.
 
     [service]
-    form = anthropic-messages
+    api = anthropic-messages
     url = https://api.example.com
 
     [request]
     max_tokens = 4096
 
-The url is the one the form's official clients take as their base URL: it has no /v1, and the form
-adds /v1/messages. The form rejects a request without max_tokens, and the right value depends on
+The url is the one the API's official clients take as their base URL: it has no /v1, and the API
+adds /v1/messages. The API rejects a request without max_tokens, and the right value depends on
 the model, so the owner writes it under [request]; nothing here supplies one.
 
 Every request carries the API version, and the key as a bearer token. Both follow the
-form's own documentation and its official clients as of 2026-11-24. The version determines what
+API's own documentation and its official clients as of 2026-11-24. The version determines what
 a request may contain, so a service that requires another one, or a gateway that reads the key from
 the older x-api-key header, sets that in its file:
 

@@ -116,6 +116,18 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     "finishes" or
     "stays". tests/test_terminology.py fails when a file gains a coined
     phrase it has a rule for.
+  * Interface names use standard terms. A model service's file has "api"
+    where it had "form"; "form" is still accepted, so a file written by an
+    earlier release works unchanged. The variable NOBBY_MODEL_<NAME>_FORM is
+    NOBBY_MODEL_<NAME>_API, with no alias. nobby model list prints
+    "responds" and "no response". The journal reasons of the egress proxy
+    and the key proxy are renamed, for example not-listed to
+    host-not-allowed and over-limit to daily-limit-exceeded. The telemetry
+    proxy's journal fields are NOBBY_TELEMETRY=not-stored and not-exported,
+    NOBBY_NOT_STORED_*, NOBBY_NOT_EXPORTED_* and NOBBY_TRUNCATED. The
+    module directory for approval frontends is nobby_harness/frontends, and
+    the approval service's status file has "frontend". docs/releases/0.8.3.md
+    lists every old and new name.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 

@@ -7,12 +7,12 @@ A model service is one file in `/etc/nobby-agents/models/`. These three are the 
 
 | File | Service | Tested against the real service |
 |---|---|---|
-| `local.conf` | a model server on this machine, chat completions form | yes, one server on one machine; see `docs/model-access.md` |
+| `local.conf` | a model server on this machine, chat completions API | yes, one server on one machine; see `docs/model-access.md` |
 | `openai.conf` | OpenAI's API | no |
 | `anthropic.conf` | Anthropic's API | no |
 
 No file here names a model: each has `model = CHANGE-ME`, and you choose the model from
-the service's own list. A service that uses the chat completions form at another URL is
+the service's own list. A service that uses the chat completions API at another URL is
 `openai.conf` with another `url`.
 
 After copying one:

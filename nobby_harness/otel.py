@@ -409,7 +409,7 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
                  'gen_ai.usage.cache_read.input_tokens': rec.get('cache_read_tokens'),
                  'gen_ai.usage.cache_creation.input_tokens': rec.get('cache_create_tokens'),
                  'cached_tokens': rec.get('cached_tokens'), 'cost_usd': rec.get('cost_usd'), 'turns': rec.get('turns'),
-                 'service': rec.get('service'), 'form': rec.get('form')}     # model.ask: which model service, which form
+                 'service': rec.get('service'), 'api': rec.get('api')}     # model.ask: which model service, which API
         name = f'chat {req_model}' if req_model else 'chat'
         if _root['agent'] is None:
             _root['agent'] = rec.get('agent')

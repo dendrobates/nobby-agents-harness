@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""Surface: Slack. How an approval request looks there, and what a click on it says.
+"""Frontend: Slack. How an approval request looks there, and what a click on it says.
 
 This file knows Slack and nothing about deciding. It builds the message for a request, posts and
 updates it, and reads a click into plain facts. Whether the click counts (who clicked, whether
@@ -125,12 +125,12 @@ def tell(click, text):
     """A line only the person who clicked can see. The request's message is left as it is."""
     slack_api.respond(click.response_url, response_type='ephemeral', replace_original=False, text=text)
 
-# ---- The surface as the approval service uses it. The service knows these names and no Slack.
+# ---- The frontend as the approval service uses it. The service knows these names and no Slack.
 
 PRIVATE = {'bot_token': 'required secret', 'app_token': 'required secret'}    # the secret's [slack]
 PLAIN = {'channel': 'required'}                                                # the plain file's [slack]
 
-class Surface:
+class Frontend:
     NAME = 'slack'
     Failed = slack_api.SlackError     # what every call below raises when Slack returns an error or cannot be reached
 

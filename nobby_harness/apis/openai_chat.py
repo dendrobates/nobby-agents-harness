@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""Form: openai-chat, the chat completions form.
+"""API: openai-chat, the chat completions API.
 
     [service]
-    form = openai-chat
+    api = openai-chat
     url = https://api.example.com/v1
 
-The url is the one the form's official clients take as their base URL: it ends in /v1 for most
-services, and the form adds /chat/completions. The key, when the service has one, is sent as a
-bearer token. Many hosted services and most local model servers use this form.
+The url is the one the API's official clients take as their base URL: it ends in /v1 for most
+services, and the API adds /chat/completions. The key, when the service has one, is sent as a
+bearer token. Many hosted services and most local model servers use this API.
 """
 ENV = {'url': 'OPENAI_BASE_URL', 'key': 'OPENAI_API_KEY'}
 REQUIRED = ()

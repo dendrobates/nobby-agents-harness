@@ -166,7 +166,7 @@ something else for another.
 
 ## How the owner sees and answers
 
-Surfaces are separate from the core, the same way notification channels are.
+Frontends are separate from the core, the same way notification channels are.
 
 - **Reaching the owner.** A new request that policy does not answer sends one alert through
   `notify.sh`, at a priority the agent gives. The alert says an answer is wanted and how to give
@@ -269,7 +269,7 @@ The first form is incomplete. Two things are missing from it, and the second is 
 
 - **Answers from anywhere.** Something has to listen for the owner's answer when it does not come
   from a terminal on the machine. That is a small approval service running outside the agents.
-  It takes answers from a surface and writes the decision files.
+  It takes answers from a frontend and writes the decision files.
 - **Enforcement.** In the first form an agent that holds the means to act can act without asking,
   and an agent can understate its effects. A rule that depends on every author's care is a
   convention. For the platform to honor a rule, the capability has to sit with a service and not

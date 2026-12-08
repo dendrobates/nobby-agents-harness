@@ -241,11 +241,11 @@ def check(out):
         if status == 'hidden': ok(f'the approval service is set up; {who()} may not read its status')
         elif not isinstance(status, dict) or approval._now() - status.get('at', 0) > STALE:
             bad('the approval service is set up but not running (systemctl status nobby-approval-service)')
-        elif not status.get('connected'): bad(f'the approval service is running but not connected to {status.get("surface", "its surface")}')
+        elif not status.get('connected'): bad(f'the approval service is running but not connected to {status.get("frontend", "its frontend")}')
         else:
             waiting = sum(1 for r in approval.all_requests() if approval.stands(r).pending)
-            if waiting > status.get('shown', 0): bad(f'{waiting - status.get("shown", 0)} waiting request(s) not shown on {status.get("surface")} yet')
-            else: ok(f'the approval service is running and connected to {status.get("surface")}; {status.get("shown", 0)} request(s) shown')
+            if waiting > status.get('shown', 0): bad(f'{waiting - status.get("shown", 0)} waiting request(s) not shown on {status.get("frontend")} yet')
+            else: ok(f'the approval service is running and connected to {status.get("frontend")}; {status.get("shown", 0)} request(s) shown')
     print('nothing wrong found' if not wrong else f'{len(wrong)} thing(s) wrong', file=out)
     return not wrong
 

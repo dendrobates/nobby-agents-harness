@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The approval service: shows waiting requests on a surface the owner can answer from, and
+"""The approval service: shows waiting requests on a frontend the owner can answer from, and
 writes the owner's answer as the same decision file nobby approvals writes.
 
 It decides nothing. What counts as approved, the hash, expiry and the owner's rules are in
@@ -14,10 +14,10 @@ A click counts only when all of these hold:
      checked against this service's own record, never against what the click says.
   3. The request is still open, and what it asks is what the button was created for.
 
-A surface is one file in nobby_harness/surfaces: it shows a request to the people who may answer,
-replaces it with its settled form, reminds, reads clicks. This file knows no surface by name.
+A frontend is one file in nobby_harness/frontends: it shows a request to the people who may answer,
+replaces it with its settled form, reminds, reads clicks. This file knows no frontend by name.
 
-Settings: the secret "approval-<surface>" holds the surface's secrets; the plain file
+Settings: the secret "approval-<frontend>" holds the frontend's secrets; the plain file
 /etc/nobby-agents/approval-service.conf holds the rest:
 
     [service]
@@ -27,13 +27,13 @@ Settings: the secret "approval-<surface>" holds the surface's secrets; the plain
     channel = <channel id>
 
     [approvers]
-    <login> = <that person's id on the surface>
+    <login> = <that person's id on the frontend>
 """
 import importlib, json, os, sys, time
 from . import approval, config, paths
 
 IDLE = 5            # seconds between polls of the requests when no event arrives
-RETRY = 60          # after a surface failure, do not call the surface for this long
+RETRY = 60          # after a frontend failure, do not call the frontend for this long
 KEEP = 14 * 86400   # forget a settled request's record after this long
 SERVICE = {'remind': 'optional'}
 REMIND = '6h'       # the default when the owner's file sets none; 'off' for no reminder
@@ -49,10 +49,10 @@ def describe(result):
             'used': 'Approved, and the agent has acted'}.get(s, s)
 
 class Service:
-    def __init__(self, surface, approvers, remind=None, log=print, now=time.time):
-        """approvers: {login: that person's id on the surface}. remind: seconds before a request
+    def __init__(self, frontend, approvers, remind=None, log=print, now=time.time):
+        """approvers: {login: that person's id on the frontend}. remind: seconds before a request
         expires, or None for no reminder."""
-        self.surface, self.remind, self.log, self.now = surface, remind, log, now
+        self.frontend, self.remind, self.log, self.now = frontend, remind, log, now
         self.logins = {id: login for login, id in approvers.items()}
         self.path = paths.approval_service('shown.json')
         self.shown = self._load()
@@ -72,17 +72,17 @@ class Service:
         with os.fdopen(fd, 'w') as f: json.dump(self.shown, f, indent=1)
         os.replace(tmp, self.path)
 
-    def _surface(self, what, call, *args):
-        """One call to the surface -> its answer, or None when it failed (and the surface is then
+    def _frontend(self, what, call, *args):
+        """One call to the frontend -> its answer, or None when it failed (and the frontend is then
         left alone for a while)."""
         try: return call(*args) or True
-        except self.surface.Failed as e:
+        except self.frontend.Failed as e:
             self.quiet_until = self.now() + RETRY
             self.log(f'approval-service: could not {what} ({e}); retrying in {RETRY} seconds')
             return None
 
     def step(self):
-        """Reconcile the surface with the requests: show what waits and was not shown, settle what no longer waits,
+        """Reconcile the frontend with the requests: show what waits and was not shown, settle what no longer waits,
         remind once."""
         now = self.now()
         if now < self.quiet_until: return
@@ -91,18 +91,18 @@ class Service:
             result, rec = approval.stands(req), self.shown.get(id)
             if rec and not rec['settled'] and rec['hash'] != req['hash']:
                 # The agent now asks for something different under the same key: the old message is retired.
-                if not self._surface('retire a replaced request', self.surface.settle, rec['ref'], rec['req'], 'Replaced: the agent now asks for something different'): return
+                if not self._frontend('retire a replaced request', self.frontend.settle, rec['ref'], rec['req'], 'Replaced: the agent now asks for something different'): return
                 self.log(f'approval-service: {id[:8]} replaced by a new request'); rec = None; del self.shown[id]; self._save()
             if result.pending:
                 if rec is None:
-                    ref = self._surface('show a request', self.surface.show, req, list(self.logins))
+                    ref = self._frontend('show a request', self.frontend.show, req, list(self.logins))
                     if not ref: return
                     self.shown[id] = {'hash': req['hash'], 'ref': ref, 'req': req, 'shown_at': int(now), 'reminded': False, 'settled': None, 'settled_at': None}
                     self._save(); self.log(f'approval-service: showed {id[:8]} ({req["agent"]} {req["action"]})')
                 elif (self.remind and not rec['reminded'] and req['expires_at'] - now <= self.remind
                       and req['expires_at'] - req.get('asked_at', now) >= 2 * self.remind):
                     for person in self.logins:
-                        if not self._surface('remind', self.surface.remind, rec['ref'], req, person): return
+                        if not self._frontend('remind', self.frontend.remind, rec['ref'], req, person): return
                     rec['reminded'] = True; self._save(); self.log(f'approval-service: reminded about {id[:8]}')
             elif rec and not rec['settled']:
                 self._settle(id, describe(result))
@@ -112,19 +112,19 @@ class Service:
 
     def _settle(self, id, line):
         rec = self.shown[id]
-        if self._surface('update a settled request', self.surface.settle, rec['ref'], rec['req'], line):
+        if self._frontend('update a settled request', self.frontend.settle, rec['ref'], rec['req'], line):
             rec['settled'], rec['settled_at'] = line, int(self.now()); self._save()
             self.log(f'approval-service: {id[:8]} {line}')
 
     def _tell(self, click, text):
-        self._surface('acknowledge a click', self.surface.tell, click, text)
+        self._frontend('acknowledge a click', self.frontend.tell, click, text)
 
     def clicked(self, click):
-        """A click from the surface. Returns the decision written, or None when it did not count."""
+        """A click from the frontend. Returns the decision written, or None when it did not count."""
         login = self.logins.get(click.user)
         if not login:
             self.log(f'approval-service: a click by someone not on the list ({click.user}); nothing done')
-            self._tell(click, f'You are not on the list of people who may answer. {self.surface.identity(click)} Nothing was done.')
+            self._tell(click, f'You are not on the list of people who may answer. {self.frontend.identity(click)} Nothing was done.')
             return None
         rec = self.shown.get(click.request)
         if not rec or rec['ref'] != click.ref:
@@ -138,14 +138,14 @@ class Service:
             self._tell(click, 'The agent has since asked for something different, so this message is out of date. Nothing was done.')
             return None
         try:
-            result = approval.decide(req, click.decision, f'{login} via {self.surface.NAME}')
+            result = approval.decide(req, click.decision, f'{login} via {self.frontend.NAME}')
         except approval.Refused as e:
             self._tell(click, f'Not recorded: {e}.'); return None
         except approval.NotAllowed as e:
             self.log(f'approval-service: THE DECISION COULD NOT BE WRITTEN ({e})')
             self._tell(click, 'Your answer could not be recorded on the machine. Nothing was done. Answer from the terminal.')
             return None
-        self.log(f'approval-service: {click.request[:8]} {result.state} by {login} via {self.surface.NAME}')
+        self.log(f'approval-service: {click.request[:8]} {result.state} by {login} via {self.frontend.NAME}')
         self._settle(click.request, describe(result))
         return result.state
 
@@ -153,27 +153,27 @@ class Service:
         """For nobby check: is it running, connected, and is anything waiting unshown."""
         try:
             with open(paths.approval_service('status.json.new'), 'w') as f:
-                json.dump({'pid': os.getpid(), 'at': int(self.now()), 'connected': bool(self.surface.connected),
-                           'surface': self.surface.NAME, 'shown': sum(1 for r in self.shown.values() if not r['settled'])}, f)
+                json.dump({'pid': os.getpid(), 'at': int(self.now()), 'connected': bool(self.frontend.connected),
+                           'frontend': self.frontend.NAME, 'shown': sum(1 for r in self.shown.values() if not r['settled'])}, f)
             os.replace(paths.approval_service('status.json.new'), paths.approval_service('status.json'))
         except OSError: pass
 
     def run(self):
-        """Until stopped. The surface's events drive it: a click is handled at once, and the
+        """Until stopped. The frontend's events drive it: a click is handled at once, and the
         requests are polled after every event, which is at least every IDLE seconds."""
         self.step(); self.status()
-        for kind, what in self.surface.events(IDLE):
+        for kind, what in self.frontend.events(IDLE):
             if kind == 'click': self.clicked(what)
             self.step(); self.status()
 
 def settings():
-    """-> (surface module, its private settings, its plain settings, approvers, remind seconds)."""
+    """-> (frontend module, its private settings, its plain settings, approvers, remind seconds)."""
     plain = config.load('approval-service')
     names = [n for n in plain if n not in ('service', 'approvers')]
-    if len(names) != 1: raise config.ConfigError('approval-service: exactly one surface section is needed, for example [slack]')
+    if len(names) != 1: raise config.ConfigError('approval-service: exactly one frontend section is needed, for example [slack]')
     name = names[0]
-    try: module = importlib.import_module(f'nobby_harness.surfaces.{name}')
-    except ImportError: raise config.ConfigError(f'approval-service: there is no surface called "{name}"') from None
+    try: module = importlib.import_module(f'nobby_harness.frontends.{name}')
+    except ImportError: raise config.ConfigError(f'approval-service: there is no frontend called "{name}"') from None
     source = paths.etc('approval-service.conf')
     config.check(plain[name], module.PLAIN, source, name)
     service = config.check(plain.get('service', {}), SERVICE, source, 'service')
@@ -182,7 +182,7 @@ def settings():
     if len(set(approvers.values())) != len(approvers): raise config.ConfigError(f'{source} [approvers]: one id is listed for two logins')
     word = service.get('remind') or REMIND
     remind = None if word == 'off' else approval.seconds(word, 'remind')
-    # The surface's secrets must come as a secret granted to this unit, never from a plain file.
+    # The frontend's secrets must come as a secret granted to this unit, never from a plain file.
     d, item = os.environ.get('CREDENTIALS_DIRECTORY'), f'approval-{name}'
     if not d or not os.path.isfile(os.path.join(d, item)):
         raise config.ConfigError(f'the secret "{item}" is not granted to this run')
@@ -197,13 +197,13 @@ def main(argv=None):
     try:
         module, private, plain, approvers, remind = settings()
         os.makedirs(paths.approval_service(), mode=0o700, exist_ok=True)
-        Service(module.Surface(private, plain, log), approvers, remind, log).run()
+        Service(module.Frontend(private, plain, log), approvers, remind, log).run()
     except (config.ConfigError, approval.Refused) as e:
         print(f'approval-service: {e}', file=sys.stderr); return 2
     except approval.NotAllowed as e:
         print(f'approval-service: {e}; is this user in nobby-approvers?', file=sys.stderr); return 1
     except KeyboardInterrupt: return 0
     except Exception as e:
-        if not isinstance(e, getattr(getattr(module, 'Surface', None), 'Failed', ())): raise
+        if not isinstance(e, getattr(getattr(module, 'Frontend', None), 'Failed', ())): raise
         print(f'approval-service: {e}', file=sys.stderr); return 1
     return 0

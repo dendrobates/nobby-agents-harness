@@ -25,8 +25,8 @@ on a yes.
 
     sudo nobby model list
 
-    local    http://127.0.0.1:8080/v1      openai-chat   answers     some-local-model
-    hosted   https://api.example.com/v1    openai-chat   no answer   some-model
+    local    http://127.0.0.1:8080/v1      openai-chat   responds    some-local-model
+    hosted   https://api.example.com/v1    openai-chat   no response   some-model
 
     sudo nobby model ask hosted "hello"
 
@@ -69,9 +69,9 @@ followed, so a key is never sent to an address the service file does not name.
 ## Environment variables
 
 - `OPENAI_BASE_URL` and `OPENAI_API_KEY`, or `ANTHROPIC_BASE_URL` and
-  `ANTHROPIC_API_KEY`, for the first service of each form.
+  `ANTHROPIC_API_KEY`, for the first service of each API.
 - `NOBBY_MODEL`: the name of the first service.
-- `NOBBY_MODEL_<NAME>_URL`, `_KEY`, `_FORM` and `_MODEL` for every service.
+- `NOBBY_MODEL_<NAME>_URL`, `_KEY`, `_API` and `_MODEL` for every service.
 - A service with no key gives `none` as the key, because clients refuse to start without
   one.
 - A variable the unit sets itself is left alone.
@@ -81,7 +81,7 @@ followed, so a key is never sent to an address the service file does not name.
 `/etc/nobby-agents/models/hosted.conf`:
 
     [service]
-    form = openai-chat
+    api = openai-chat
     url = https://api.example.com/v1
     key = model-hosted
     model = some-model
@@ -89,7 +89,7 @@ followed, so a key is never sent to an address the service file does not name.
     [request]
     max_tokens = 4096
 
-- `form` is `openai-chat` or `anthropic-messages`.
+- `api` is `openai-chat` or `anthropic-messages`.
 - `key` is the name of a secret, never the key itself. Leave it out for a service with
   no key.
 - `model` is the default. The harness ships no list of models, limits or prices, so
@@ -97,17 +97,17 @@ followed, so a key is never sent to an address the service file does not name.
 - `[request]` is sent with every request as written. `anthropic-messages` requires
   `max_tokens` here.
 
-Two optional sections: `[headers]` replaces a form's own headers, and `[env]` sets extra
+Two optional sections: `[headers]` replaces an API's own headers, and `[env]` sets extra
 variables for a client that reads different ones. `{key}`, `{url}` and `{model}` are
 substituted.
 
 A file written by hand does everything `setup` does. A new provider is a template file in
 `/usr/share/nobby-agents-harness/models`. A new protocol is one file in
-`nobby_harness/forms/`.
+`nobby_harness/apis/`.
 
 ## Telemetry
 
-Each `model.ask` call is one telemetry record: service, form, model, token counts,
+Each `model.ask` call is one telemetry record: service, API, model, token counts,
 duration, and the error type on failure. The prompt and the reply are not recorded.
 
 A call an agent makes with its own client is not recorded by the harness.
@@ -121,13 +121,13 @@ A call an agent makes with its own client is not recorded by the harness.
 
 ## Tested
 
-- Offline tests against mock model services: both forms, every error type, and that
+- Offline tests against mock model services: both APIs, every error type, and that
   no key appears in a message or a telemetry record.
 - On one machine, against a local model server with no key: `setup`, `list`, `ask`,
   `model.ask` inside the sandbox, and an agent's own client finding the service.
 - The official `openai` and `anthropic` Python clients, against a mock.
 
 Not tested: a service with a key on a real machine, `anthropic-messages` against a real
-service, either form against a hosted service, and clients in other languages.
+service, either API against a hosted service, and clients in other languages.
 
 The dated runs are in `trials/model-access.md`.

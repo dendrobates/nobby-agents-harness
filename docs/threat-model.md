@@ -60,7 +60,7 @@ A property marked enforced holds only if these can be trusted:
 - Each shared service's code, with that service's secret and with everything agents send it.
 - The key proxy, with the keys it holds, and the egress proxy, with each agent's list of hosts.
 - The login of every person who may answer an approval.
-- The surface an approval is answered from: the outside chat service, the application
+- The frontend an approval is answered from: the outside chat service, the application
   registered there, and each approver's account on it. Whoever controls one of those can answer.
 - The model provider, which sees every prompt sent to it.
 - The model runtime an agent starts, with what that agent can reach and no more. It runs inside

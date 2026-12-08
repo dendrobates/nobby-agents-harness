@@ -18,7 +18,7 @@ something here disagrees with a chat's memory, this wins.
   ids. Record where a secret lives, never its value.
 - **Mechanism, not policy.** The owner of a machine decides; the harness provides the means.
 - **Modular.** The core knows no specific service. An addition is a new file with one documented
-  entry point (a notification channel, an approval surface), not an edit to the core. One
+  entry point (a notification channel, an approval frontend), not an edit to the core. One
   settings loader, `nobby_harness.config`.
 - **Design before code.** A new shared service or a change of behaviour gets a note in `docs/`
   that the maintainer decides on, then is built in steps that each stop for review.

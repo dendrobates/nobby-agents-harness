@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of model access (docs/model-access.md): the service files, the two request forms,
+"""Tests of model access (docs/model-access.md): the service files, the two request apis,
 model.ask, the commands nobby model and nobby-agent ask, and what `sandbox --model` gives an agent's command.
 
 The model services are mocks started here on 127.0.0.1, and the configuration root is a
@@ -15,7 +15,7 @@ os.environ['NOBBY_AGENTS_ETC'] = ETC
 os.environ['NOBBY_HARNESS_MODELS'] = os.path.join(REPO, 'examples', 'models')
 for v in ('NOBBY_MODEL', 'NOBBY_AGENT', 'CREDENTIALS_DIRECTORY'): os.environ.pop(v, None)
 sys.path.insert(0, REPO)
-from nobby_harness import forms, model, model_cli, otel
+from nobby_harness import apis, model, model_cli, otel
 
 COMMAND = os.path.join(REPO, 'bin', 'nobby-agent')
 SANDBOX = os.path.join(REPO, 'libexec', 'sandbox')
@@ -89,13 +89,13 @@ class Base(unittest.TestCase):
 
     def openai(self, name='hosted', key='model-hosted', model='some-model', more='', **k):
         s = self.stand_in(OPENAI if 'reply' not in k and 'raw' not in k else k.pop('reply', None), **k)
-        self.write(name, f'[service]\nform = openai-chat\nurl = {s.url}/v1\n' + (f'key = {key}\n' if key else '')
+        self.write(name, f'[service]\napi = openai-chat\nurl = {s.url}/v1\n' + (f'key = {key}\n' if key else '')
                    + (f'model = {model}\n' if model else '') + more)
         return s
 
     def anthropic(self, name='hosted', more='[request]\nmax_tokens = 4096\n'):
         s = self.stand_in(ANTHROPIC)
-        self.write(name, f'[service]\nform = anthropic-messages\nurl = {s.url}\nkey = model-hosted\nmodel = some-model\n' + more)
+        self.write(name, f'[service]\napi = anthropic-messages\nurl = {s.url}\nkey = model-hosted\nmodel = some-model\n' + more)
         return s
 
     def fails(self, type, *a, **k):
@@ -135,7 +135,7 @@ class Ask(Base):
         body = s.seen[0]['body']
         self.assertEqual((body['temperature'], body['max_completion_tokens'], body['stream'], body['reasoning_effort']), (0.2, 900, False, 'low'))
 
-    def test_what_the_file_has_under_headers_replaces_the_forms_own_and_may_carry_the_key(self):
+    def test_what_the_file_has_under_headers_replaces_the_apis_own_and_may_carry_the_key(self):
         s = self.anthropic(more='[request]\nmax_tokens = 9\n[headers]\nAnthropic-Version = 2023-06-01\nx-api-key = {key}\n'.lower())
         model.ask('hello')
         h = s.seen[0]['headers']
@@ -231,7 +231,7 @@ class Failures(Base):
         self.fails('redirect', 'hello')
         self.assertEqual(other.seen, [])
 
-    def test_a_reply_that_is_not_json_or_not_the_forms_shape_is_a_bad_reply(self):
+    def test_a_reply_that_is_not_json_or_not_the_apis_shape_is_a_bad_reply(self):
         self.openai(raw=b'<html>welcome</html>')
         self.assertIn('not JSON', self.fails('bad_reply', 'hello'))
         self.openai(reply={'content': [{'type': 'text', 'text': 'four'}]})
@@ -246,44 +246,48 @@ class Settings(Base):
         for w in words: self.assertIn(w, m)
 
     def test_a_file_is_held_to_what_a_service_file_may_say(self):
-        ok = '[service]\nform = openai-chat\nurl = http://127.0.0.1:9/v1\n'
+        ok = '[service]\napi = openai-chat\nurl = http://127.0.0.1:9/v1\n'
         self.wrong(ok + '[models]\na = b\n', '[models] is not a section here')
         self.wrong(ok + 'models = a b\n', '"models" is not a setting here')
-        self.wrong('[service]\nform = openai-chat\n', '"url" is required')
-        self.wrong('[service]\nform = openai-chat\nurl = file:///etc/passwd\n', 'must begin with http:// or https://')
+        self.wrong('[service]\napi = openai-chat\n', '"url" is required')
+        self.wrong('[service]\napi = openai-chat\nurl = file:///etc/passwd\n', 'must begin with http:// or https://')
         self.wrong(ok + f'key = {KEY}/x\n', 'the name of a secret, not the key itself')
 
-    def test_a_form_there_is_no_file_for_is_answered_with_the_forms_there_are(self):
-        self.wrong('[service]\nform = other-form\nurl = http://127.0.0.1:9\n', 'no form "other-form"', 'anthropic-messages, openai-chat')
-        self.wrong('[service]\nform = ../config\nurl = http://127.0.0.1:9\n', 'no form')
+    def test_an_api_there_is_no_file_for_is_answered_with_the_apis_there_are(self):
+        self.wrong('[service]\napi = other-api\nurl = http://127.0.0.1:9\n', 'no API "other-api"', 'anthropic-messages, openai-chat')
+        self.wrong('[service]\napi = ../config\nurl = http://127.0.0.1:9\n', 'no API')
 
     def test_anthropic_messages_without_max_tokens_is_refused_before_anything_is_sent(self):
         s = self.anthropic(more='')
         self.assertIn('Add it under [request]', self.fails('bad_settings', 'hello'))
         self.assertEqual(s.seen, [])
 
-    def test_a_new_form_is_a_new_file_and_no_other_change(self):
+    def test_form_the_name_of_the_setting_before_0_8_3_is_still_accepted(self):
+        self.write('hosted', '[service]\nform = openai-chat\nurl = http://127.0.0.1:9/v1\n')
+        self.assertEqual(model.service('hosted')['api'], 'openai-chat')
+
+    def test_a_new_api_is_a_new_file_and_no_other_change(self):
         d = tempfile.mkdtemp(dir=ETC)
         with open(os.path.join(d, 'echo_back.py'), 'w') as f:
             f.write("ENV = {}\nREQUIRED = ()\ndef headers(key): return {'X-Key': key}\n"
                     "def ask(url, model, instructions, text, request): return url + '/echo', {'say': instructions}\n"
                     "def answer(reply): return reply['said'], {}\ndef check(url): return url\n")
-        forms.__path__.append(d)
+        apis.__path__.append(d)
         try:
             s = self.stand_in({'said': 'hello back'})
-            self.write('hosted', f'[service]\nform = echo-back\nurl = {s.url}\nkey = model-hosted\nmodel = m\n')
-            self.assertIn('echo-back', model.form_names())
+            self.write('hosted', f'[service]\napi = echo-back\nurl = {s.url}\nkey = model-hosted\nmodel = m\n')
+            self.assertIn('echo-back', model.api_names())
             self.assertEqual(model.ask('hello'), 'hello back')
             self.assertEqual((s.seen[0]['path'], s.seen[0]['headers']['x-key']), ('/echo', KEY))
-        finally: forms.__path__.remove(d)
+        finally: apis.__path__.remove(d)
 
 class Telemetry(Base):
-    def test_each_call_is_one_record_with_the_service_the_form_the_model_and_the_tokens(self):
+    def test_each_call_is_one_record_with_the_service_the_api_the_model_and_the_tokens(self):
         self.openai()
         with otel.step('triage') as step: model.ask('hello')
         span = self.spans[0]; a = attrs(span)
         self.assertEqual(span['name'], 'chat some-model'); self.assertEqual(span['parentSpanId'], step.id)
-        self.assertEqual((a['service'], a['form'], a['model'], a['gen_ai.response.model'], a['input_tokens'], a['output_tokens'], a['ok']),
+        self.assertEqual((a['service'], a['api'], a['model'], a['gen_ai.response.model'], a['input_tokens'], a['output_tokens'], a['ok']),
                          ('hosted', 'openai-chat', 'some-model', 'served-name', 11, 2, True))
 
     def test_a_failed_call_is_recorded_with_its_type_and_never_its_message_or_the_key(self):
@@ -306,13 +310,13 @@ class TheCommand(Base):
         a = self.openai('local', key=None, model='local-model')
         self.openai('refuses', reply={}, status=401)
         gone = self.openai('gone'); gone.close(); self.stand_ins.remove(gone)
-        self.write('broken', '[service]\nform = openai-chat\n')
+        self.write('broken', '[service]\napi = openai-chat\n')
         self.openai('nokey', key='model-none')
         status, out, err = self.run_main('list')
         lines = {l.split()[0]: l for l in out.splitlines()}
         self.assertEqual(status, 1)
-        self.assertRegex(lines['local'], rf'^local +{a.url}/v1 +openai-chat +answers +local-model$')
-        self.assertIn('refused the key', lines['refuses']); self.assertIn('no answer', lines['gone'])
+        self.assertRegex(lines['local'], rf'^local +{a.url}/v1 +openai-chat +responds +local-model$')
+        self.assertIn('refused the key', lines['refuses']); self.assertIn('no response', lines['gone'])
         self.assertIn('key not readable', lines['nokey']); self.assertIn('wrong settings', lines['broken'])
         self.assertEqual([(r['method'], r['path']) for r in a.seen], [('GET', '/v1/models')])
         self.assertNotIn(KEY, out + err)
@@ -395,7 +399,7 @@ class Setup(Base):
         self.assertIn(f'  1  the model server found on this machine at {s.url}/v1', out)
         self.assertNotIn('Key', out)
         text = self.read('models', 'local.conf')
-        self.assertIn(f'form = openai-chat\nurl = {s.url}/v1\nmodel = large\n', text); self.assertNotIn('key =', text)
+        self.assertIn(f'api = openai-chat\nurl = {s.url}/v1\nmodel = large\n', text); self.assertNotIn('key =', text)
         self.assertIn('It answered: four', out)
         self.assertIn('sandbox --model local ... -- COMMAND', out); self.assertNotIn('LoadCredential', out)
         self.assertEqual(s.seen[-1]['body']['model'], 'large')
@@ -418,18 +422,18 @@ class Setup(Base):
         self.assertEqual(status, 0); self.assertIn('The service refused that key.', out)
         self.assertEqual(self.read('private', 'model-hosted'), 'right-key\n')
 
-    def test_the_anthropic_template_asks_for_what_its_form_cannot_do_without(self):
+    def test_the_anthropic_template_asks_for_what_its_api_cannot_do_without(self):
         s = self.stand_in(ANTHROPIC, offers=['m'])
         status, out, _ = self.setup(self.choice('anthropic:'), '', s.url, 'k', '1', '4096', '')
         self.assertEqual(status, 0, out)
         self.assertIn('[request]\nmax_tokens = 4096\n', self.read('models', 'anthropic.conf'))
         self.assertEqual((s.seen[-1]['path'], s.seen[-1]['body']['max_tokens']), ('/v1/messages', 4096))
 
-    def test_another_address_asks_its_form_and_takes_no_key_for_a_service_that_has_none(self):
+    def test_another_address_asks_its_api_and_takes_no_key_for_a_service_that_has_none(self):
         s = self.stand_in(OPENAI, offers=[])
         status, out, _ = self.setup(self.choice('another address'), 'mine', '', s.url + '/v1', '', 'typed-id', 'n')
         self.assertEqual(status, 0, out)
-        self.assertIn(f'form = openai-chat\nurl = {s.url}/v1\nmodel = typed-id\n', self.read('models', 'mine.conf'))
+        self.assertIn(f'api = openai-chat\nurl = {s.url}/v1\nmodel = typed-id\n', self.read('models', 'mine.conf'))
         self.assertFalse(os.path.exists(os.path.join(ETC, 'private', 'model-mine')))
 
     def test_a_request_that_is_declined_is_not_sent(self):
@@ -439,7 +443,7 @@ class Setup(Base):
 
     def test_a_service_there_is_already_is_replaced_only_on_a_yes(self):
         s = self.stand_in(OPENAI, offers=['a'])
-        self.write('mine', '[service]\nform = openai-chat\nurl = http://127.0.0.1:9/v1\n')
+        self.write('mine', '[service]\napi = openai-chat\nurl = http://127.0.0.1:9/v1\n')
         status, out, _ = self.setup(self.choice('another address'), 'mine', '', 'other', '', s.url + '/v1', '', '1', 'n')
         self.assertEqual(status, 0, out)
         self.assertIn('127.0.0.1:9', self.read('models', 'mine.conf')); self.assertIn(s.url, self.read('models', 'other.conf'))
@@ -454,7 +458,7 @@ class Setup(Base):
     def test_a_service_that_gives_no_answer_is_set_up_only_on_a_yes(self):
         gone = self.stand_in(); gone.close(); self.stand_ins.remove(gone)
         status, out, err = self.setup(self.choice('another address'), 'mine', '', gone.url + '/v1', '', '')
-        self.assertEqual(status, 1); self.assertIn('gave no answer', out); self.assertEqual(os.listdir(os.path.join(ETC, 'models')), [])
+        self.assertEqual(status, 1); self.assertIn('gave no response', out); self.assertEqual(os.listdir(os.path.join(ETC, 'models')), [])
 
     def test_a_request_that_fails_leaves_the_service_set_up_and_says_how_to_try_again(self):
         s = self.stand_in({'error': {'message': 'no such model'}}, status=404, offers=['a'])
@@ -475,21 +479,21 @@ class WhatTheSandboxGives(Base):
         d = tempfile.mkdtemp(dir=ETC)
         with open(os.path.join(d, 'model-hosted'), 'w') as f: f.write(KEY + '\n')
         os.environ['CREDENTIALS_DIRECTORY'] = d
-        self.write('local', '[service]\nform = openai-chat\nurl = http://127.0.0.1:8080/v1\nmodel = small\n')
-        self.write('hosted', '[service]\nform = openai-chat\nurl = https://api.example.com/v1\nkey = model-hosted\nmodel = large\n')
-        self.write('other.one', '[service]\nform = anthropic-messages\nurl = https://other.example.com\nkey = model-hosted\n[request]\nmax_tokens = 9\n')
+        self.write('local', '[service]\napi = openai-chat\nurl = http://127.0.0.1:8080/v1\nmodel = small\n')
+        self.write('hosted', '[service]\napi = openai-chat\nurl = https://api.example.com/v1\nkey = model-hosted\nmodel = large\n')
+        self.write('other.one', '[service]\napi = anthropic-messages\nurl = https://other.example.com\nkey = model-hosted\n[request]\nmax_tokens = 9\n')
 
     def test_every_service_gets_variables_under_its_own_name_and_a_key_only_when_it_has_one(self):
         self.files()
         e, files = model.environment(['local', 'hosted', 'other.one'], {})
-        self.assertEqual((e['NOBBY_MODEL_LOCAL_URL'], e['NOBBY_MODEL_LOCAL_FORM'], e['NOBBY_MODEL_LOCAL_MODEL']),
+        self.assertEqual((e['NOBBY_MODEL_LOCAL_URL'], e['NOBBY_MODEL_LOCAL_API'], e['NOBBY_MODEL_LOCAL_MODEL']),
                          ('http://127.0.0.1:8080/v1', 'openai-chat', 'small'))
         self.assertNotIn('NOBBY_MODEL_LOCAL_KEY', e)
         self.assertEqual((e['NOBBY_MODEL_HOSTED_KEY'], e['NOBBY_MODEL_OTHER_ONE_URL']), (KEY, 'https://other.example.com'))
         self.assertNotIn('NOBBY_MODEL_OTHER_ONE_MODEL', e)
         self.assertEqual(files, [os.path.join(ETC, 'models', n + '.conf') for n in ('local', 'hosted', 'other.one')])
 
-    def test_the_first_service_of_each_form_gets_the_variables_that_forms_clients_read(self):
+    def test_the_first_service_of_each_api_gets_the_variables_that_apis_clients_read(self):
         self.files()
         e, _ = model.environment(['hosted', 'local', 'other.one'], {})
         self.assertEqual((e['OPENAI_BASE_URL'], e['OPENAI_API_KEY']), ('https://api.example.com/v1', KEY))
@@ -508,7 +512,7 @@ class WhatTheSandboxGives(Base):
 
     def test_what_the_file_has_under_env_is_set_in_upper_case_with_the_services_own_values_filled_in(self):
         self.files()
-        self.write('hosted', '[service]\nform = anthropic-messages\nurl = https://api.example.com\nkey = model-hosted\nmodel = large\n'
+        self.write('hosted', '[service]\napi = anthropic-messages\nurl = https://api.example.com\nkey = model-hosted\nmodel = large\n'
                              '[request]\nmax_tokens = 9\n[env]\nanthropic_base_url = {url}/v1\nanthropic_auth_token = {key}\nmy-model = {model}\n')
         e, _ = model.environment(['hosted'], {})
         self.assertEqual((e['ANTHROPIC_BASE_URL'], e['ANTHROPIC_AUTH_TOKEN'], e['MY_MODEL']), ('https://api.example.com/v1', KEY, 'large'))
@@ -520,8 +524,8 @@ class WhatTheSandboxGives(Base):
 
     def test_a_wrong_file_a_missing_key_or_a_name_no_variable_can_have_gives_nothing(self):
         self.files()
-        self.write('nokey', '[service]\nform = openai-chat\nurl = http://127.0.0.1:9\nkey = model-none\n')
-        self.write('badenv', '[service]\nform = openai-chat\nurl = http://127.0.0.1:9\n[env]\n9lives = x\n')
+        self.write('nokey', '[service]\napi = openai-chat\nurl = http://127.0.0.1:9\nkey = model-none\n')
+        self.write('badenv', '[service]\napi = openai-chat\nurl = http://127.0.0.1:9\n[env]\n9lives = x\n')
         for names, type in ((['local', 'nowhere'], 'no_service'), (['nokey'], 'no_key'), (['badenv'], 'bad_settings'), (['local', 'local'], 'bad_settings')):
             with self.assertRaises(model.Error) as c: model.environment(names, {})
             self.assertEqual(c.exception.type, type, names)
@@ -567,7 +571,7 @@ class InTheSandbox(Base):
         self.assertEqual((r.returncode, r.stderr), (0, ''))
         got = json.loads(r.stdout)
         self.assertEqual(got['seen'], {'models': ['hosted.conf'], 'private': None})
-        self.assertEqual(got['env'], {'NOBBY_MODEL': 'hosted', 'NOBBY_MODEL_HOSTED_URL': s.url + '/v1', 'NOBBY_MODEL_HOSTED_FORM': 'openai-chat',
+        self.assertEqual(got['env'], {'NOBBY_MODEL': 'hosted', 'NOBBY_MODEL_HOSTED_URL': s.url + '/v1', 'NOBBY_MODEL_HOSTED_API': 'openai-chat',
                                       'NOBBY_MODEL_HOSTED_MODEL': 'some-model', 'NOBBY_MODEL_HOSTED_KEY': KEY,
                                       'OPENAI_BASE_URL': s.url + '/v1', 'OPENAI_API_KEY': KEY})
 

@@ -20,18 +20,18 @@ an approval").
 
 One small process, outside every agent, that does three things:
 
-1. Shows each pending request on a surface the owner can answer from.
-2. Receives the owner's answer from that surface and writes the decision file, the same file
+1. Shows each pending request on a frontend the owner can answer from.
+2. Receives the owner's answer from that frontend and writes the decision file, the same file
    `nobby-approve` writes.
 3. Keeps what it showed up to date: when a request is answered another way, expires or is withdrawn,
-   it shows that on the surface.
+   it shows that on the frontend.
 
 It decides nothing. The rules, the hash, expiry and what counts as approved stay in
 `nobby_harness.approval`, and the service calls that library. A request the service never saw is
 still answered from the terminal. If the service is stopped, nothing is approved by accident:
 silence is never consent.
 
-Surfaces are modules, one file each, the same way notification channels are. Slack is the first.
+Frontends are modules, one file each, the same way notification channels are. Slack is the first.
 The service has no Slack-specific code; the Slack module does.
 
 ## Why Slack, and how it reaches the machine
@@ -74,7 +74,7 @@ One message per request, in one channel the owner chooses for approvals:
 
 **Buttons only when everything was shown.** An approval covers the hash of the whole request. If the
 detail does not fit in a message, the message says so, shows no buttons, and names the terminal
-command. The owner never approves text the surface did not show.
+command. The owner never approves text the frontend did not show.
 
 After an answer the buttons are replaced by one line: who answered, how and when. The same
 happens when the request is answered from the terminal, settled by a rule, expires or is
@@ -145,7 +145,7 @@ runs as the user `nobby-approvals`. Its state directory is readable by `nobby-ap
 
 ## What an agent must not be able to do
 
-A person answers what they are shown. So what has to be protected on any surface is what the
+A person answers what they are shown. So what has to be protected on any frontend is what the
 person is shown, not the decision file. Three rules follow, and the design depends on each.
 
 - **No agent holds the bot token.** With it an agent could change the text of a request's
@@ -200,7 +200,7 @@ The record of requests and decisions stays on the machine either way.
 
 Each step stops for review.
 
-1. The Socket Mode client and the Slack surface module, with tests against a mock for
+1. The Socket Mode client and the Slack frontend module, with tests against a mock for
    Slack. No service yet.
 2. The service: showing, answering, keeping messages up to date, reminders. Tests with the mock.
 3. Packaging: the user, the unit (shipped disabled), the settings, `nobby-approve check`.

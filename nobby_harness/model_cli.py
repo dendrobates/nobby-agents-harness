@@ -3,7 +3,7 @@
 """The command line of nobby model: set up a model service, list the existing ones, and query one.
 
     nobby model add                                          set up a model service, by questions
-    nobby model list [--no-check]                            each service, and whether it answers
+    nobby model list [--no-check]                            each service, and whether it responds
     nobby model ask [SERVICE] [--model ID] [--input FILE] TEXT   ask a model and print its answer
 
 add prompts for the service, its URL, its key and the default model,
@@ -13,7 +13,7 @@ needs. It offers a model server it finds listening on this machine first, then t
 the package ships, then any other address. Run it as root. Nothing is written until every
 question about the service is answered; ending it before then leaves nothing written.
 
-list shows each service's name, address, form, whether it answers, and its default model, used when
+list shows each service's name, address, API, whether it responds, and its default model, used when
 none is named. "answers" means the address replied and did not refuse the key; no prompt is
 sent. --no-check sends nothing.
 
@@ -42,12 +42,12 @@ class Stopped(Exception):
     """The person gave no answer, or said no: add ends and writes nothing more."""
 
 def _listed(svc, secret, timeout=10):
-    """The service's response to a request for its model list -> ('answers', [id]), or (why not, [])."""
+    """The service's response to a request for its model list -> ('responds', [id]), or (why not, [])."""
     try: reply = model.send(svc, svc['module'].check(svc['url']), None, timeout, secret=secret or '')
     except model.Error as e:
-        return {'refused': 'refused', 'no_answer': 'no answer', 'timeout': 'no answer'}.get(e.type, 'answers'), []
-    try: return 'answers', list(svc['module'].models(reply))
-    except Exception: return 'answers', []
+        return {'refused': 'refused', 'no_answer': 'no response', 'timeout': 'no response'}.get(e.type, 'responds'), []
+    try: return 'responds', list(svc['module'].models(reply))
+    except Exception: return 'responds', []
 
 def _write(path, text, mode):
     """Write a whole file, with its mode set at creation, replacing any existing one."""
@@ -91,8 +91,8 @@ def setup(out, err, stdin):
     for port in LOCAL_PORTS:
         url = f'http://127.0.0.1:{port}/v1'
         state, ids = _listed(model.sketch('local', 'openai-chat', url), None, timeout=1)
-        if state == 'answers' and ids:
-            choices.append((f'the model server found on this machine at {url}', {'service': {'form': 'openai-chat', 'url': url}}, 'local'))
+        if state == 'responds' and ids:
+            choices.append((f'the model server found on this machine at {url}', {'service': {'api': 'openai-chat', 'url': url}}, 'local'))
     templates = model.templates()
     for name, sections in templates.items():
         if name == 'local' and choices: continue
@@ -107,7 +107,7 @@ def setup(out, err, stdin):
     _, sections, name = choices[int(pick) - 1]
     start = dict(sections['service']) if sections else {}
 
-    # 2. Its name, its form and its address.
+    # 2. Its name, its API and its address.
     for _ in range(3):
         name = needed('Name for this service', name)
         if not config.NAME.match(name): say('A name is lower-case letters, digits, "-", "_" and ".".'); name = None; continue
@@ -115,16 +115,16 @@ def setup(out, err, stdin):
         break
     else: raise Stopped('no name')
     if not sections:
-        say(f'Forms: {", ".join(model.form_names())}')
-        start['form'] = needed('Form', 'openai-chat')
-    module = model.form(start['form'])
+        say(f'APIs: {", ".join(model.api_names())}')
+        start['api'] = needed('API', 'openai-chat')
+    module = model.api(start['api'])
     for _ in range(3):
         url = needed('Address', start.get('url'))
         if url.startswith(('http://', 'https://')): break
         say('An address begins with http:// or https://.')
     else: raise Stopped('no address')
     headers = dict(sections.get('headers', {})) if sections else {}
-    svc = model.sketch(name, start['form'], url, headers)
+    svc = model.sketch(name, start['api'], url, headers)
 
     # 3. Its key, tested at once, and the models it offers.
     wants = bool(start.get('key')) if sections else None
@@ -135,7 +135,7 @@ def setup(out, err, stdin):
         state, ids = _listed(svc, secret)
         if state == 'refused':
             say('The service refused that key.' if secret else 'The service requires a key.'); wants = True; continue
-        if state != 'answers' and not yes(f'The service gave {state} at {url}. Set it up anyway?', False): raise Stopped('no answer from the service')
+        if state != 'responds' and not yes(f'The service gave {state} at {url}. Set it up anyway?', False): raise Stopped('no response from the service')
         break
     else: raise Stopped('the key was refused')
 
@@ -149,15 +149,15 @@ def setup(out, err, stdin):
                  else 'Default model, used when an agent names none (its id, or empty for none)', chosen)
     chosen = ids[int(answer) - 1] if answer.isdigit() and 1 <= int(answer) <= min(len(ids), SHOWN) else answer or None
 
-    # 5. What the form requires.
+    # 5. What the API requires.
     request = {k: v for k, v in (sections.get('request', {}) if sections else {}).items() if v != 'CHANGE-ME'}
     for need in module.REQUIRED:
-        if need not in request: request[need] = needed(f'{need} (the form {start["form"]} requires it in every request)')
+        if need not in request: request[need] = needed(f'{need} (the API {start["api"]} requires it in every request)')
 
     # 6. Write: the key first, so that the file never names a secret that does not exist.
     item = f'model-{name}' if secret else None
     lines = [f'# Written by nobby model add on {datetime.date.today().isoformat()}. docs/model-access.md says what each line means.',
-             '[service]', f'form = {start["form"]}', f'url = {url}']
+             '[service]', f'api = {start["api"]}', f'url = {url}']
     if start.get('summary'): lines.append(f'summary = {start["summary"]}')
     if item: lines.append(f'key = {item}')
     if chosen: lines.append(f'model = {chosen}')
@@ -196,8 +196,8 @@ def listing(check, out):
         try:
             svc = model.service(name)
             state = model.answers(svc) if check else 'not checked'
-            rows.append((name, svc['url'], svc['form'], state, svc['model'] or '-'))
-            good = good and state in ('answers', 'not checked')
+            rows.append((name, svc['url'], svc['api'], state, svc['model'] or '-'))
+            good = good and state in ('responds', 'not checked')
         except model.Error as e:
             rows.append((name, str(e)))
             good = False

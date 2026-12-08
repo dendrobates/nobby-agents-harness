@@ -9,7 +9,7 @@
 A model service is a file the owner wrote, <configuration root>/models/<name>.conf:
 
     [service]
-    form = openai-chat
+    api = openai-chat
     url = https://api.example.com/v1
     key = model-hosted
     model = some-model
@@ -17,8 +17,8 @@ A model service is a file the owner wrote, <configuration root>/models/<name>.co
     [request]
     max_tokens = 4096
 
-form   the request format the service accepts; one file per form in nobby_harness/forms.
-url    the service's base URL, as the form's official clients take it.
+api    the request format the service accepts; one file per API in nobby_harness/apis.
+url    the service's base URL, as the API's official clients take it.
 key    the name of the secret that holds the key, never the key. Left out when the
        service has none.
 model  the default model, used when a call names none. The owner's choice.
@@ -26,9 +26,9 @@ summary  a line about the service, for a person. `nobby model add` shows it for 
 [request]  settings sent with every request to this service, as written: whatever its model
        needs or the owner wants. A whole number, a decimal number, true and false are
        sent as such, anything else as text.
-[headers]  headers sent with every request, as written, in place of the form's own of the same
+[headers]  headers sent with every request, as written, in place of the API's own of the same
        name. {key} in a value stands for the key. For a service that wants another version of
-       its form, or reads the key from another header.
+       its API, or reads the key from another header.
 [env]  extra variables for an agent whose client reads the usual ones differently. A name is
        written in lower case and set in upper case. In a value, {url}, {key} and {model} stand
        for the service's own. Set when a unit names the service to the sandbox.
@@ -52,15 +52,15 @@ At a terminal the key is read from the secrets directory, which only root can re
 A failure raises Error. Its `type` is one of: no_service, bad_settings, no_model, no_key,
 no_answer, timeout, refused, redirect, http_<status>, bad_reply. Its message says what to do and
 never holds the key. Each call is one telemetry record (otel.py) under the step the agent is
-in: service, form, model, the tokens the service reports, the duration, and the failure's type,
+in: service, API, model, the tokens the service reports, the duration, and the failure's type,
 never its message.
 """
 import importlib, json, os, pkgutil, re, socket, time, urllib.error, urllib.request
-from . import config, forms, otel, paths
+from . import config, apis, otel, paths
 
-ACCEPTS = {'service': {'form': 'required', 'url': 'required', 'key': 'optional', 'model': 'optional', 'summary': 'optional'},
+ACCEPTS = {'service': {'api': 'required', 'url': 'required', 'key': 'optional', 'model': 'optional', 'summary': 'optional'},
            'request': {'*': 'optional'}, 'headers': {'*': 'optional'}, 'env': {'*': 'optional'}}
-FORM = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
+API = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 DETAIL = 300        # the most characters of a service's own error message that are shown
 
 class Error(Exception):
@@ -78,23 +78,23 @@ def names():
     except OSError: return []
     return sorted(n[:-5] for n in found if n.endswith('.conf') and config.NAME.match(n[:-5]))
 
-def form_names():
-    return sorted(m.name.replace('_', '-') for m in pkgutil.iter_modules(forms.__path__))
+def api_names():
+    return sorted(m.name.replace('_', '-') for m in pkgutil.iter_modules(apis.__path__))
 
-def form(name, source='nobby model'):
-    """A form's file, by the form's name. Raises Error when there is none."""
+def api(name, source='nobby model'):
+    """An API's file, by the API's name. Raises Error when there is none."""
     module = None
-    if FORM.match(name or ''):
-        try: module = importlib.import_module(f'{forms.__name__}.{name.replace("-", "_")}')
+    if API.match(name or ''):
+        try: module = importlib.import_module(f'{apis.__name__}.{name.replace("-", "_")}')
         except ImportError: pass
     if module is None:
-        raise Error('bad_settings', f'{source}: there is no form "{name}". There are: {", ".join(form_names())}.')
+        raise Error('bad_settings', f'{source}: there is no API "{name}". There are: {", ".join(api_names())}.')
     return module
 
-def sketch(name, form_name, url, headers=None):
+def sketch(name, api_name, url, headers=None):
     """A service that has no file yet, for `nobby model add` to ask before it writes one: the
     same structure service() returns, with no key item, no model and no request settings."""
-    return {'name': name, 'source': 'what was entered', 'form': form_name, 'module': form(form_name), 'url': url, 'key': None,
+    return {'name': name, 'source': 'what was entered', 'api': api_name, 'module': api(api_name), 'url': url, 'key': None,
             'model': None, 'request': {}, 'headers': dict(headers or {}), 'env': {}}
 
 def templates():
@@ -110,7 +110,7 @@ def templates():
         try:
             with open(os.path.join(d, n)) as f: sections = config.parse(f.read(), n)
         except (OSError, config.ConfigError): continue
-        if sections.get('service', {}).get('form') and sections['service'].get('url'): out[n[:-5]] = sections
+        if sections.get('service', {}).get('api') and sections['service'].get('url'): out[n[:-5]] = sections
     return out
 
 def _value(text):
@@ -120,7 +120,7 @@ def _value(text):
     return text
 
 def service(name):
-    """One service's file, checked -> {name, source, form, module, url, key, model, request,
+    """One service's file, checked -> {name, source, api, module, url, key, model, request,
     headers, env}."""
     source = os.path.join(directory(), f'{name}.conf')
     if not config.NAME.match(name or '') or not os.path.isfile(source):
@@ -129,6 +129,8 @@ def service(name):
             f'There are: {", ".join(there)}.' if there else f'There are none. A service is a file {directory()}/<name>.conf.'))
     try:
         with open(source) as f: sections = config.parse(f.read(), source)
+        named = sections.get('service', {})
+        if 'form' in named and 'api' not in named: named['api'] = named.pop('form')      # form: the setting's name before 0.8.3
         for section in sections:
             if section not in ACCEPTS: raise config.ConfigError(f'{source}: [{section}] is not a section here')
             config.check(sections[section], ACCEPTS[section], source, section)
@@ -139,12 +141,12 @@ def service(name):
         raise Error('bad_settings', f'{source} [service]: "url" must begin with http:// or https://')
     if s.get('key') and not config.NAME.match(s['key']):
         raise Error('bad_settings', f'{source} [service]: "key" is the name of a secret, not the key itself')
-    module = form(s['form'], f'{source} [service]')
+    module = api(s['api'], f'{source} [service]')
     request = {k: _value(v) for k, v in sections.get('request', {}).items()}
     for need in module.REQUIRED:
         if need not in request:
-            raise Error('bad_settings', f'{source}: the form {s["form"]} requires "{need}" in every request. Add it under [request].')
-    return {'name': name, 'source': source, 'form': s['form'], 'module': module, 'url': s['url'], 'key': s.get('key') or None,
+            raise Error('bad_settings', f'{source}: the API {s["api"]} requires "{need}" in every request. Add it under [request].')
+    return {'name': name, 'source': source, 'api': s['api'], 'module': module, 'url': s['url'], 'key': s.get('key') or None,
             'model': s.get('model') or None, 'request': request, 'headers': dict(sections.get('headers', {})),
             'env': dict(sections.get('env', {}))}
 
@@ -183,17 +185,17 @@ def environment(names, environ=None):
     """What `sandbox --model NAME...` gives an agent's command -> ({variable: value}, [the
     services' files]). Raises Error when a service is wrong or its key cannot be read.
 
-    Every service, under its own name: NOBBY_MODEL_<NAME>_URL, _FORM, _MODEL when the file has
+    Every service, under its own name: NOBBY_MODEL_<NAME>_URL, _API, _MODEL when the file has
     one, _KEY when the service has one. <NAME> is the service's name in upper case, with _ for
     anything that is not a letter or a digit.
-    The first service of each form also gives the two variables that form's official clients
+    The first service of each API also gives the two variables that API's official clients
     read, its ENV: the address and the key. A service without a key gives the string "none" for
     the key, because a client refuses to start without one. A variable the unit already set is
     left as the unit set it.
     Then what each file has under [env], which the owner set and which takes precedence.
     NOBBY_MODEL is the first service named, unless the unit set it."""
     environ = os.environ if environ is None else environ
-    out, files, forms_seen = {}, [], set()
+    out, files, apis_seen = {}, [], set()
     for name in names:
         svc = service(name)
         secret = key(svc, granted_only=True)    # what the unit granted, and nothing the sandbox could read besides
@@ -201,12 +203,12 @@ def environment(names, environ=None):
         if prefix + '_URL' in out:
             raise Error('bad_settings', f'The model service "{name}" would have the same variables as another one named here.')
         files.append(svc['source'])
-        out.update({prefix + '_URL': svc['url'], prefix + '_FORM': svc['form']})
+        out.update({prefix + '_URL': svc['url'], prefix + '_API': svc['api']})
         if svc['model']: out[prefix + '_MODEL'] = svc['model']
         if secret: out[prefix + '_KEY'] = secret
         usual = getattr(svc['module'], 'ENV', {})
-        if svc['form'] not in forms_seen:
-            forms_seen.add(svc['form'])
+        if svc['api'] not in apis_seen:
+            apis_seen.add(svc['api'])
             for what, value in (('url', svc['url']), ('key', secret or 'none')):
                 if usual.get(what) and usual[what] not in environ: out[usual[what]] = value
         for k, value in svc['env'].items():
@@ -278,7 +280,7 @@ def send(svc, address, body=None, timeout=300, secret=None):
         raise Error('no_answer', f'The model service "{name}" did not respond at {svc["url"]} ({type(reason).__name__}). '
                                  f'Is it running, and is "url" in {svc["source"]} right?')
     try: return json.loads(raw)
-    except ValueError: raise Error('bad_reply', f'The model service "{name}" returned a response that is not JSON. Check "url" and "form" in {svc["source"]}.')
+    except ValueError: raise Error('bad_reply', f'The model service "{name}" returned a response that is not JSON. Check "url" and "api" in {svc["source"]}.')
 
 def ask(instructions, input=None, service=None, model=None, timeout=300):
     """Instructions and text in, text out. See the top of this file. Raises Error."""
@@ -286,7 +288,7 @@ def ask(instructions, input=None, service=None, model=None, timeout=300):
     start = time.time_ns()
     try:
         svc = chosen(service)
-        rec.update(service=svc['name'], form=svc['form'], model=model or svc['model'])
+        rec.update(service=svc['name'], api=svc['api'], model=model or svc['model'])
         if not rec['model']:
             raise Error('no_model', f'This call names no model and {svc["source"]} has no "model" line. Add one, or name a model.')
         text = None if input is None else input.decode('utf-8', 'replace') if isinstance(input, bytes) else str(input)
@@ -294,8 +296,8 @@ def ask(instructions, input=None, service=None, model=None, timeout=300):
         reply = send(svc, address, body, timeout)
         try: answer, usage = svc['module'].answer(reply)
         except Exception:
-            raise Error('bad_reply', f'The model service "{svc["name"]}" returned a response the form {svc["form"]} cannot parse. '
-                                     f'Check "form" in {svc["source"]}.')
+            raise Error('bad_reply', f'The model service "{svc["name"]}" returned a response the API {svc["api"]} cannot parse. '
+                                     f'Check "api" in {svc["source"]}.')
         rec.update({k: v for k, v in usage.items() if v not in (None, [])}, ok=True)
         return answer
     except Error as e:
@@ -306,11 +308,11 @@ def ask(instructions, input=None, service=None, model=None, timeout=300):
 
 def answers(svc, timeout=10):
     """Whether a service is reachable, without sending a prompt -> a few words for a person.
-    A GET to the address the form gives for it. Any reply that is not a refusal of the key counts:
+    A GET to the address the API gives for it. Any reply that is not a refusal of the key counts:
     it shows that the address answers, not that a model does."""
     try: secret = key(svc)
     except Error as e: return 'key not readable' if 'cannot be read' in str(e) else 'key is empty'
     try: send(svc, svc['module'].check(svc['url']), None, timeout, secret=secret or '')
     except Error as e:
-        return {'refused': 'refused the key', 'no_answer': 'no answer', 'timeout': 'no answer', 'redirect': 'redirects'}.get(e.type, 'answers')
-    return 'answers'
+        return {'refused': 'refused the key', 'no_answer': 'no response', 'timeout': 'no response', 'redirect': 'redirects'}.get(e.type, 'responds')
+    return 'responds'

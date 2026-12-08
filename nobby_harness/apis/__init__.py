@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""Request forms for model services (docs/model-access.md). One file per form.
+"""Request APIs for model services (docs/model-access.md). One file per API.
 
-A form is the request and response format of a model service's API. A service's
-file names its form (`form = openai-chat`); the file here is that name with `_` for `-`. A new
-form is a new file in this directory and no other change. Each file has:
+An API here is the request and response format a model service accepts. A service's
+file names its API (`api = openai-chat`); the file here is that name with `_` for `-`. A new
+API is a new file in this directory and no other change. Each file has:
 
-    ENV       {'url': NAME, 'key': NAME}: the variables the form's official clients read
-    REQUIRED  the request settings the form requires, as a tuple of names
+    ENV       {'url': NAME, 'key': NAME}: the variables the API's official clients read
+    REQUIRED  the request settings the API requires, as a tuple of names
     headers(key) -> {header: value}             the header that carries the key, and the headers every request needs;
                                                 the service's file may replace any under [headers]
     ask(url, model, instructions, text, request) -> (address, body)
@@ -19,6 +19,6 @@ form is a new file in this directory and no other change. Each file has:
     models(reply) -> [id]                       the models listed in the response to that GET, for
                                                 `nobby model add` to offer; [] when it names none
 
-A form holds no model data: no name, no limit and no price. `request` is the settings the
+An API holds no model data: no name, no limit and no price. `request` is the settings the
 owner wrote under [request] in the service's file; they are copied into the body unchanged.
 """

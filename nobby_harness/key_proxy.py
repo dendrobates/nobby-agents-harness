@@ -5,7 +5,7 @@
 An agent's own client is pointed at http://127.0.0.1:PORT/SERVICE, where SERVICE is a model
 service (docs/model-access.md), and is given a token in place of the key. The proxy receives a
 request for /SERVICE/..., looks the token up, and forwards the request to the service's own
-URL with the real key added by the service's form. The agent never holds the real key: what
+URL with the real key added by the service's API module. The agent never holds the real key: what
 it stores is a token that this proxy alone accepts, on this machine alone, for one agent and,
 when it was issued for one, for one model service.
 

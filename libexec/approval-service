@@ -3,11 +3,11 @@
 # Copyright 2026 Rick Clark
 # approval-service
 #
-# The approval service: shows agents' pending requests on a surface the owner can answer from
+# The approval service: shows agents' pending requests on a frontend the owner can answer from
 # (Slack first) and records the owner's answer. Started by nobby-approval-service.service, as its
 # own user. It decides nothing; nobby_harness/approval.py does. Design: docs/design/approval-service.md.
 #
-# Settings: /etc/nobby-agents/approval-service.conf, and the surface's secrets as a systemd credential
+# Settings: /etc/nobby-agents/approval-service.conf, and the frontend's secrets as a systemd credential
 # of the unit (LoadCredential=approval-slack:/etc/nobby-agents/private/approval-slack).
 #
 # This file is only the entry point; the service is nobby_harness/approval_service.py.

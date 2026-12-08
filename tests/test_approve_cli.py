@@ -307,7 +307,7 @@ class ServiceStatus(Cli):
         import json
         with open(os.path.join(paths.ETC, 'approval-service.conf'), 'w') as f: f.write('[slack]\nchannel = C1\n')
         if status:
-            with open(paths.approval_service('status.json'), 'w') as f: json.dump({'pid': 1, 'at': self.now, 'connected': True, 'surface': 'slack', 'shown': 0, **status}, f)
+            with open(paths.approval_service('status.json'), 'w') as f: json.dump({'pid': 1, 'at': self.now, 'connected': True, 'frontend': 'slack', 'shown': 0, **status}, f)
 
     def test_no_service_set_up_is_not_a_fault(self):
         self.assertEqual(self.run_cli('check'), 0); self.assertIn('the approval service is not set up; answers come from this command', self.out.getvalue())
