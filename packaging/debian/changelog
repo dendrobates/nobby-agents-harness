@@ -1,53 +1,52 @@
 nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
 
-  * Telemetry is kept with nothing to set up. The package starts a telemetry
-    proxy, nobby-telemetry-proxy.service, which listens where every agent
-    sends its spans, 127.0.0.1:4318, and keeps each span as one entry in the
-    journal: its ids, name, times and status, every attribute as a field of
-    its own, and the span as it was sent. Before, nothing listened there
-    unless the owner ran a collector, and every span was dropped. It runs as
-    a user of its own, nobby-telemetry, holds no key, writes no file and
-    sends nothing on. When the port is already in use it does not start, and
-    the program that has the port goes on receiving. Protobuf, logs and
-    metrics are answered and counted, and not kept. This is the first
-    service the package enables and starts by itself. Turn it off with
-    systemctl disable --now nobby-telemetry-proxy.service. (#23, step 1)
-  * The telemetry proxy forwards each request to a backend, when its
-    settings name one: the same path and body, byte for byte, with the
-    backend's key added. The key is a secret of its unit. A backend on
-    another machine is reached through the egress proxy, with a list that
-    holds the backend's host alone, so the unit still reaches no address but
-    this machine's. Requests wait in a queue with a limit; the oldest is
-    dropped when it is full, a request to a busy backend is retried, a
-    refused request is not, a redirect is not followed, and a line says what
-    was not sent.
-    Wrong settings do not stop spans being kept. (#23, step 2)
-  * nobby telemetry export BACKEND exports telemetry to a backend by name.
-    It asks for the backend's key without showing it, stores it as a
-    secret of the telemetry proxy's unit, gives the telemetry proxy egress
-    through the egress proxy to that backend's host alone, asks the backend
-    whether it takes the key, and starts the telemetry proxy again. The
-    package ships one backend, honeycomb. --address and --header define a
-    backend of the owner's own; one on this machine, such as a collector,
-    needs no way out and often no key. nobby telemetry export alone says
-    where telemetry goes and lists the backends, and nobby telemetry export
-    off stops the export. nobby network list says which list is the
-    telemetry proxy's. (#23, step 2)
-  * No agent can be named telemetry-backends or nobby-telemetry: the first
-    is a directory of the harness's own settings, the second the name the
-    telemetry proxy has at the egress proxy.
+  * Telemetry is stored with no setup. The package starts a telemetry proxy,
+    nobby-telemetry-proxy.service, which listens on 127.0.0.1:4318, where
+    every agent sends its spans, and stores each span as one journal entry:
+    its ids, name, times and status, each attribute as its own field, and the
+    span as it was sent. Before, nothing listened there unless the owner ran a
+    collector, and every span was dropped. It runs as its own user, nobby-
+    telemetry, holds no key, writes no file and forwards nothing. When the
+    port is already in use it does not start, and the program that has the
+    port continues to receive. Protobuf, logs and metrics get a response and
+    are counted, and are not stored. This is the first service the package
+    enables and starts on its own. Disable it with systemctl disable --now
+    nobby-telemetry-proxy.service. (#23, step 1)
+  * The telemetry proxy forwards each request to a backend, when its settings
+    name one: the same path and body, byte for byte, with the backend's key
+    added. The key is a systemd credential of its unit. A backend on another
+    machine is reached through the egress proxy, with a host list that holds
+    the backend's host alone, so the unit still reaches no address but this
+    machine's. Requests wait in a bounded queue; the oldest is dropped when it
+    is full, a request to a busy backend is retried, a refused request is not,
+    a redirect is not followed, and a journal line reports what was not
+    exported. Invalid settings do not stop spans being stored. (#23, step 2)
+  * nobby telemetry export BACKEND exports telemetry to a backend by name. It
+    prompts for the backend's key without showing it, stores it as a systemd
+    credential of the telemetry proxy's unit, allows the telemetry proxy to
+    reach that backend's host alone through the egress proxy, checks that the
+    backend accepts the key, and restarts the telemetry proxy. The package
+    ships one backend, honeycomb. --address and --header define the owner's
+    own backend; one on this machine, such as a collector, needs no egress and
+    often no key. nobby telemetry export alone prints where telemetry is
+    exported and lists the backends, and nobby telemetry export off stops the
+    export. nobby network list marks the telemetry proxy's host list. (#23,
+    step 2)
+  * No agent can be named telemetry-backends or nobby-telemetry: the first is
+    a directory of the harness's own settings, the second the telemetry
+    proxy's name at the egress proxy.
   * nobby telemetry list and nobby telemetry show AGENT read what the
-    telemetry proxy kept. list prints one line for each agent that sent a
-    span today: its runs, how many failed, the tokens its model calls used
-    and when the last run ended. show prints one agent's runs, the latest
-    first, and the spans of each. --since takes what journalctl takes. Both
-    read only the entries the journal says the telemetry proxy wrote, print
-    a name without its control characters, and count nothing else: every
-    span is in the journal whole, for the journal or a backend to answer
-    any other question. A user who cannot read the journal of the system is
-    told so, with status 1. nobby check has a line for telemetry: whether
-    the telemetry proxy runs, how many spans it kept today, where they are
-    exported to, and, when it does not run, which program has its port.
+    telemetry proxy stored. list prints one line for each agent that sent a
+    span today: its runs, how many failed, the tokens its model calls used and
+    when the last run ended. show prints one agent's runs, the latest first,
+    and the spans of each. --since takes the values journalctl --since takes.
+    Both read only the entries the journal attributes to the telemetry proxy's
+    unit, print a name without its control characters, and count nothing else:
+    every span is in the journal in full, so any other question is answered
+    from the journal or a backend. A user who cannot read the system journal
+    gets an error and status 1. nobby check has a line for telemetry: whether
+    the telemetry proxy is running, how many spans it stored today, where they
+    are exported to, and, when it is not running, which program has its port.
     (#23, step 3)
   * The run span: an invoke_agent span for every run of an agent, sent by
     the harness and not by the agent's process. The package ships a drop-in
@@ -78,14 +77,14 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     NOBBY_SOURCE=harness. On TCP port 4318 an OTLP/JSON request with an
     attribute key nobby.source on any resource, scope, span, span event or
     span link is rejected with HTTP 400 and counted in the journal
-    (NOBBY_NOT_KEPT_REFUSED). nobby telemetry show prints "sent by the
+    (NOBBY_NOT_STORED_REFUSED). nobby telemetry show prints "sent by the
     harness" on such a span. An OTLP/protobuf request is not parsed, and is
     forwarded to a backend unchanged. A span received on the socket a
     second time, by trace id and span id, is not written or forwarded
     again. (#27)
   * Fix: the telemetry proxy wrote no journal entry for a span when the
     client closed the connection before the HTTP response was written. The
-    write raised EPIPE and the handler ended before the entry was written,
+    write raised EPIPE and the handler exited before the entry was written,
     with no log line. It now writes the entry regardless.
   * Fix: the egress proxy forwarded the client's Host header on a plain HTTP
     request. It authorized the host in the request target and connected to
@@ -113,9 +112,8 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     release works unchanged. The sandbox probe's line for the directories
     under the state root is named state-directories. nobby adopt asks
     whether an agent is "scheduled" or "long-running", and no longer takes
-    "finishes" or
-    "stays". tests/test_terminology.py fails when a file gains a coined
-    phrase it has a rule for.
+    "finishes" or "stays". tests/test_terminology.py fails when a file gains
+    a coined phrase it has a rule for.
   * Interface names use standard terms. A model service's file has "api"
     where it had "form"; "form" is still accepted, so a file written by an
     earlier release works unchanged. The variable NOBBY_MODEL_<NAME>_FORM is
