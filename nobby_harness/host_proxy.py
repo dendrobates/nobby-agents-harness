@@ -299,7 +299,12 @@ def _handler(out, agent):
             size, sent, why, asked = int(next(iter(lengths), 0)), 0, None, time.monotonic()
             try:
                 head = [f'{self.command} {url.path or "/"}{"?" + url.query if url.query else ""} HTTP/1.1']
-                head += [f'{k}: {v}' for k, v in self.headers.items() if k.lower() not in ('proxy-connection', 'proxy-authorization', 'connection', 'keep-alive')]
+                # RFC 9112 section 3.2.2: a proxy that receives an absolute-form request target ignores the
+                # received Host field and sends one built from the request target. That is the host and
+                # port decide() authorized, so the upstream server cannot be given another name (#48).
+                named = f'[{host}]' if ':' in host else host
+                head += [f'Host: {named}' if port == 80 else f'Host: {named}:{port}']
+                head += [f'{k}: {v}' for k, v in self.headers.items() if k.lower() not in ('host', 'proxy-connection', 'proxy-authorization', 'connection', 'keep-alive')]
                 up.sendall(('\r\n'.join(head + ['Connection: close', '', ''])).encode('latin-1'))
                 while sent < size:           # the body in pieces as it arrives, never whole
                     # Asked again every few seconds, as an open connection is: a body goes on only while its host is let through.

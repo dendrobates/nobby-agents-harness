@@ -18,7 +18,7 @@ class There(http.server.BaseHTTPRequestHandler):
     def answer(self):
         import hashlib
         sent = self.rfile.read(int(self.headers.get('Content-Length') or 0))
-        body = f'{self.command} {self.path} host={self.headers.get("Host")} proxy={self.headers.get("Proxy-Authorization")}'.encode()
+        body = f'{self.command} {self.path} host={self.headers.get("Host")} proxy={self.headers.get("Proxy-Authorization")} hosts={len(self.headers.get_all("Host") or [])}'.encode()
         if sent: body += f' body={len(sent)} {hashlib.sha256(sent).hexdigest()}'.encode()
         self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
     do_GET = do_POST = answer
@@ -109,6 +109,36 @@ class LetsThrough(Base):
     def test_every_host_under_a_name_a_port_that_is_written_and_an_address_that_is_written_out(self):
         self.assertEqual([self.tunnel('bot', w)[0] for w in ('a.wide.test:443', 'b.c.wide.test:443', 'other.test:8443', '203.0.113.9:443')], [200, 200, 200, 200])
         self.assertNotIn('203.0.113.9', self.looked_up, 'an address is not looked up')
+
+class HostHeader(Base):
+    """Issue #48: the Host header of the upstream request is built from the request target that was
+    authorized. A Host header from the client is never forwarded."""
+    def ask(self, agent, target, hosts=()):
+        """A GET for an absolute-form request target, with these Host header lines -> the response."""
+        s = socket.create_connection(self.at(agent), timeout=10)
+        s.sendall((f'GET {target} HTTP/1.1\r\n' + ''.join(f'{h}\r\n' for h in hosts) + '\r\n').encode())
+        data = b''
+        while True:
+            more = s.recv(4096)
+            if not more: break
+            data += more
+        s.close()
+        return data.decode()
+
+    def test_the_upstream_request_has_one_host_header_naming_the_request_target(self):
+        for hosts in (['Host: only.test'], ['Host: only.test', 'Host: site.test'], ['hOsT: only.test'], ['Host: site.test'], []):
+            text = self.ask('bot', 'http://site.test/x', hosts)
+            self.assertIn('GET /x host=site.test proxy=None hosts=1', text, hosts)
+            self.assertNotIn('only.test', text, hosts)
+        self.assertEqual(len(self.said(5)), 5)
+        for line in self.lines: self.assertRegex(line, r'^agent=bot host=site\.test:80 allowed in=\d+ out=\d+$')
+
+    def test_a_port_other_than_80_is_in_the_host_header(self):
+        self.assertIn('GET /x host=other.test:8443 proxy=None hosts=1', self.ask('bot', 'http://other.test:8443/x', ['Host: site.test']))
+        self.assertIn('GET / host=203.0.113.9 proxy=None hosts=1', self.ask('bot', 'http://203.0.113.9', ['Host: site.test']))
+
+    def test_a_request_target_that_is_not_allowed_is_refused_whatever_its_host_header(self):
+        self.assertTrue(self.ask('narrow', 'http://site.test/x', ['Host: only.test']).startswith('HTTP/1.1 403'))
 
 class Refuses(Base):
     def no(self, agent, where, why):

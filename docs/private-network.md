@@ -83,6 +83,13 @@ allowed, watched or refused, and why. Never a path, a header or content.
 ## What it does not prevent
 
 - An agent sending what it holds to a host on its own list.
+- An agent reaching another host at the same address as a listed host, through a `CONNECT`
+  tunnel. For `CONNECT` the egress proxy authorizes the TCP destination, host and port. It
+  does not see the TLS server name or the HTTP `Host` header inside the tunnel. Where a
+  listed host shares an address with other hosts, as on a CDN, and the server accepts a
+  `Host` header that differs from the TLS server name, the agent can reach those hosts. For
+  a plain HTTP request the egress proxy sends a `Host` header built from the request target,
+  so this does not apply.
 - A command run with `nobby exec`. It is not a process of the unit.
 - An agent with DNS open sending data out in DNS lookups.
 - A limited agent reaching anything that listens on 127.0.0.1.

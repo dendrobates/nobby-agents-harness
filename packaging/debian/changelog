@@ -86,6 +86,15 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     client closed the connection before the HTTP response was written. The
     write raised EPIPE and the handler ended before the entry was written,
     with no log line. It now writes the entry regardless.
+  * Fix: the egress proxy forwarded the client's Host header on a plain HTTP
+    request. It authorized the host in the request target and connected to
+    that host, but the upstream server received the Host header the agent
+    sent, so an agent could reach another host at the same address as a host
+    on its list. The egress proxy now drops every Host header from the client
+    and sends one built from the request target (RFC 9112 section 3.2.2). In
+    0.8.1 and 0.8.2. For a CONNECT request it authorizes the TCP destination
+    only, which docs/private-network.md and docs/threat-model.md now state.
+    (#48)
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 
