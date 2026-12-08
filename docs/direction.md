@@ -163,10 +163,10 @@ Telemetry that works with nothing to set up, and is right for every agent:
 Decided to come after it: spans from the key proxy and the egress proxy, for every adopted
 agent (#13).
 
-Decided before #13 is started: whether each agent runs as a Unix user of its own, in place of
-one user for all agents (#46). Three services each have their own way to know which agent is
-calling: a socket, a token, an address. Until #46 is decided, nothing more is built that has to
-know which agent is calling.
+Required, and designed before #13 is started: each agent runs as its own Unix user, in place of
+one user for all agents (#46). Three services each have their own way to identify the calling
+agent: a socket, a token, an address. Until the design for #46 is written, nothing more is built
+that has to identify the calling agent.
 
 ## Released
 
@@ -244,7 +244,7 @@ Not built:
   (#27, `design/run-span.md`). For 0.8.3.
 - The agent's name on every span (#28). For 0.8.3.
 - Spans from the key proxy and the egress proxy, in the agent's trace (#13). After 0.8.3, and
-  after #46 is decided.
+  after #46 is designed.
 
 Open: an agent can send a span under another agent's name. The telemetry proxy does not check
 the name (`threat-model.md`).
