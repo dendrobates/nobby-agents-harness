@@ -2,7 +2,7 @@
 """Tests of nobby_harness/service.py and libexec/run-service: declarations, the owner's file,
 calls between an agent and a service, and starting a service's program (docs/design/services.md).
 
-A service here is serve() running in a thread of this process, on sockets in a temporary folder.
+A service here is serve() running in a thread of this process, on sockets in a temporary directory.
 So these prove the library and the launcher. They prove nothing about a service's unit or the
 sandbox. Who may connect is tested with three made-up users, and only when run as root; as
 anyone else that group of tests is skipped and says so. Nothing leaves this machine.
@@ -311,12 +311,12 @@ class Settings(Running):
     def test_a_secret_in_the_plain_file_is_refused_and_not_shown(self):
         self.put('etc', 'echo.conf', f'[echo]\nhost = h\npassword = {SECRET}\n')
         says = self.fails(self.SHOW, declaration=self.WITH, settings=self.ACCEPTS)
-        self.assertIn('"password" is a secret and is accepted only in the private item', says); self.assertNotIn(SECRET, says)
+        self.assertIn('"password" is a secret and is accepted only in the secret', says); self.assertNotIn(SECRET, says)
 
     def test_what_is_wrong_with_the_settings_stops_the_service_at_the_start(self):
         for cred, plain, says in ((f'[echo]\npassword = {SECRET}\n', '', '"host" is required'),
                                   (f'[echo]\npassword = {SECRET}\n', '[echo]\nhost = h\nextra = 1\n', '"extra" is not a setting here'),
-                                  (f'[echo]\npassword = {SECRET}\nhost = a\n', '[echo]\nhost = b\n', '"host" is already set in the private item'),
+                                  (f'[echo]\npassword = {SECRET}\nhost = a\n', '[echo]\nhost = b\n', '"host" is already set in the secret'),
                                   (f'[other]\npassword = {SECRET}\n', '[echo]\nhost = h\n', '[other] is not a section here; the service reads [echo]')):
             self.put('cred', 'echo-secret', cred); self.put('etc', 'echo.conf', plain)
             got = self.fails(self.SHOW, declaration=self.WITH, settings=self.ACCEPTS)
@@ -350,9 +350,9 @@ try: s.connect(sys.argv[1]); print('connected' if s.recv(8) else 'nothing')
 except OSError as e: print('refused')
 """
 
-@unittest.skipUnless(os.geteuid() == 0, 'not run as root: who may connect to a socket in a folder root prepared is not proven here')
+@unittest.skipUnless(os.geteuid() == 0, 'not run as root: who may connect to a socket in a directory root prepared is not proven here')
 class WhoMayConnect(unittest.TestCase):
-    """The service's socket folder as its unit prepares it: made by root, owned by the service's
+    """The service's socket directory as its unit prepares it: made by root, owned by the service's
     user, given to the callers group with the set-group-id bit. The service's user is not in
     that group. The users and the group are numbers nobody on this machine has."""
     def setUp(self):

@@ -5,7 +5,7 @@ up, and looks for what is wrong. What a service is, is in service.py; this file 
 and prints. Design: docs/design/services.md.
 
     nobby services list                                      the declared services, whether each runs, and for whom
-    nobby services add NAME                                  make the service's user, socket folder and drop-in (root)
+    nobby services add NAME                                  make the service's user, socket directory and drop-in (root)
 
 setup starts nothing and enables nothing. Exit status: 0 done, 1 not done or check found
 something wrong, 2 the command line is wrong.
@@ -18,7 +18,7 @@ PREFIX, CALLERS, AGENTS_USER = 'nobby-svc-', 'nobby-callers', 'nobby-agents'
 LONGEST = 32 - len(PREFIX)             # a user name holds 32 characters
 DROPINS = '/etc/systemd/system'        # where setup writes a service's drop-in
 DROPIN = '10-private-item.conf'
-TMPFILES = '/etc/tmpfiles.d'           # where setup writes the line that makes a service's socket folder
+TMPFILES = '/etc/tmpfiles.d'           # where setup writes the line that makes a service's socket directory
 UNIT_DIRS = ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system')   # where units and their drop-ins are
 
 class Refused(Exception):
@@ -66,7 +66,7 @@ def _units():
     return out
 
 def _loaders(private):
-    """The unit files and drop-ins on this machine that grant the private item `private`."""
+    """The unit files and drop-ins on this machine that grant the secret `private`."""
     out, line = [], re.compile(r'^LoadCredential(Encrypted)?=' + re.escape(private) + r':', re.M)
     for top in UNIT_DIRS:
         for folder, _, files in os.walk(top):
@@ -80,7 +80,7 @@ def _loaders(private):
     return sorted(set(out))
 
 def _shared(name, decl):
-    """Who else holds the private item this service's declaration names -> a list of words. A
+    """Who else holds the secret this service's declaration names -> a list of words. A
     service is meant to hold an item of its own: one that another unit also loads is a secret two
     programs can read."""
     private, out = decl['private'], []
@@ -93,7 +93,7 @@ def _shared(name, decl):
     return out
 
 def _there(path):
-    """Whether the file exists. None when this person may not look: the private items store is
+    """Whether the file exists. None when this person may not look: the secrets store is
     root's, and a missing file and a hidden one must not be told the same way."""
     try: os.stat(path); return True
     except FileNotFoundError: return False
@@ -136,14 +136,14 @@ def _dropin_text(name, private):
             f'[Service]\nLoadCredential={private}:{item(private)}\n')
 
 def _tmpfile_text(name):
-    return (f'# Written by nobby services add {name}. The socket folder of the shared service {name}: its\n'
+    return (f'# Written by nobby services add {name}. The socket directory of the shared service {name}: its\n'
             f'# own user, the group agents connect through, and the bit that gives that group to what is\n'
-            f'# made inside. /run is empty after a boot; systemd-tmpfiles makes the folder again.\n'
+            f'# made inside. /run is empty after a boot; systemd-tmpfiles makes the directory again.\n'
             f'd {paths.service("run", name)} 2750 {user(name)} {CALLERS} -\n')
 
 def setup(name, out):
-    """Make what the service needs before its unit can start: its user, its socket folder, and
-    the drop-in that grants it the private item its declaration names. Starts and enables nothing."""
+    """Make what the service needs before its unit can start: its user, its socket directory, and
+    the drop-in that grants it the secret its declaration names. Starts and enables nothing."""
     decl = _declaration(name)
     if not _root(): raise Refused('setup makes a user and writes a unit drop-in: run it with sudo')
     if _in_group(AGENTS_USER, CALLERS) is None:
@@ -159,21 +159,21 @@ def setup(name, out):
     with open(lines + '.new', 'w') as f: f.write(_tmpfile_text(name))
     os.chmod(lines + '.new', 0o644); os.replace(lines + '.new', lines)
     _do(['systemd-tmpfiles', '--create', lines])
-    print(f'wrote {lines}: its socket folder {paths.service("run", name)} is made now and at every boot', file=out)
+    print(f'wrote {lines}: its socket directory {paths.service("run", name)} is made now and at every boot', file=out)
     path = dropin(name)
     if decl['private']:
         os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
         with open(path + '.new', 'w') as f: f.write(_dropin_text(name, decl['private']))
         os.chmod(path + '.new', 0o644); os.replace(path + '.new', path)
-        print(f'wrote {path}: the unit is granted the private item "{decl["private"]}"', file=out)
+        print(f'wrote {path}: the unit is granted the secret "{decl["private"]}"', file=out)
         shared = _shared(name, decl)
-        if shared: print(f'NOTE: the private item "{decl["private"]}" is also held by {", ".join(shared)}. A service is meant to hold an item of its own.', file=out)
+        if shared: print(f'NOTE: the secret "{decl["private"]}" is also held by {", ".join(shared)}. A service is meant to hold an item of its own.', file=out)
     elif os.path.exists(path):
-        os.unlink(path); print(f'removed {path}: the declaration names no private item now', file=out)
+        os.unlink(path); print(f'removed {path}: the declaration names no secret now', file=out)
     _do(['systemctl', 'daemon-reload'])
     print('What is left for you:', file=out)
     if decl['private'] and not _there(item(decl['private'])):
-        print(f'  make the private item {item(decl["private"])} (root only, mode 600), with a section [{name}]', file=out)
+        print(f'  make the secret {item(decl["private"])} (root only, mode 600), with a section [{name}]', file=out)
     agents = service.served(name)
     if not agents:
         print(f'  list the agents it serves in {paths.etc(service.OWNERS + ".conf")}:', file=out)
@@ -210,31 +210,31 @@ def check(out):
             with open(tmpfile(name)) as f: lines = f.read()
         except OSError: lines = None
         if not _user(user(name)): bad(f'{name}: there is no user {user(name)} (sudo nobby services add {name})')
-        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not make its socket folder, so the service cannot start after a boot (sudo nobby services add {name})')
+        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not make its socket directory, so the service cannot start after a boot (sudo nobby services add {name})')
         path = dropin(name)
         try:
             with open(path) as f: written = f.read()
         except OSError: written = None
         if decl['private']:
-            if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the private item "{decl["private"]}" (sudo nobby services add {name})')
-            if _there(item(decl['private'])) is False: bad(f'{name}: the private item {item(decl["private"])} does not exist')
+            if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the secret "{decl["private"]}" (sudo nobby services add {name})')
+            if _there(item(decl['private'])) is False: bad(f'{name}: the secret {item(decl["private"])} does not exist')
             shared = _shared(name, decl)
-            if shared: bad(f'{name}: the private item "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold an item of its own')
-        elif written is not None: bad(f'{name}: {path} grants a private item the declaration no longer names (sudo nobby services add {name})')
+            if shared: bad(f'{name}: the secret "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold an item of its own')
+        elif written is not None: bad(f'{name}: {path} grants a secret the declaration no longer names (sudo nobby services add {name})')
         try: agents = service.served(name)
         except config.ConfigError as e: bad(str(e)); agents = []
         root = paths.service('run', name)
         for agent in agents:
             if agent not in units: bad(f'{name}: {agent} is listed, and there is no unit agent-{agent}.service to give it the socket')
             elif strict(name, agent) in units[agent]:
-                bad(f'{name}: the unit of {agent} adds its socket folder back with --ro; while the service is not running the agent cannot start at all. Use {grant(name, agent)}')
+                bad(f'{name}: the unit of {agent} adds its socket directory back with --ro; while the service is not running the agent cannot start at all. Use {grant(name, agent)}')
             elif grant(name, agent) not in units[agent]: bad(f'{name}: {agent} is listed, and its unit does not have the line {grant(name, agent)}')
         for agent, text in sorted(units.items()):
             for other in sorted(set(re.findall(re.escape(root) + r'/([a-z0-9_-]+)', text))):
-                if other != agent: bad(f'{name}: the unit of {agent} adds back the socket folder of {other}; a service would take it for {other}')
+                if other != agent: bad(f'{name}: the unit of {agent} adds back the socket directory of {other}; a service would take it for {other}')
                 elif agent not in agents: bad(f'{name}: the unit of {agent} has the socket line, and the owner\'s file does not list {agent}, so there is no socket')
             for added in sorted(set(p.rstrip('/') or '/' for p in re.findall(r'--(?:ro|ro-try|rw)\s+(\S+)', text))):
-                if added == root: bad(f'{name}: the unit of {agent} adds back the whole folder {root}, every agent\'s socket')
+                if added == root: bad(f'{name}: the unit of {agent} adds back the whole directory {root}, every agent\'s socket')
                 elif root.startswith(added.rstrip('/') + '/'): bad(f'{name}: the unit of {agent} adds back {added}, which holds every agent\'s socket of {name}')
         if len(wrong) == before:
             ok(f'{name}: {"running" if _active(unit(name)) else "not running"}; serves ' + (', '.join(agents) or 'nobody yet') + '; its user, its drop-in and the agents\' units agree')

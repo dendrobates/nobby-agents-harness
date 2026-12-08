@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of nobby_harness/slack_api.py: Web API calls and the Socket Mode client.
 
-Slack is a stand-in throughout. The HTTP layer is replaced by a function that records the call;
+Slack is a mock throughout. The HTTP layer is replaced by a function that records the call;
 the WebSocket is replaced by a scripted wire. One test class talks to a real WebSocket server
 that the test starts on this machine, to prove the one piece of code that touches the websocket
 library; it is skipped where python3-websocket is not installed.

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The telemetry proxy (nobby_harness/telemetry_proxy.py). The journal is a stand-in: a socket in
-a temporary folder that takes entries as the journal's own socket does. The senders are this
-file and the harness's own library. A backend is a stand-in server here. Nothing leaves the machine.
+"""The telemetry proxy (nobby_harness/telemetry_proxy.py). The journal is a mock: a socket in
+a temporary directory that takes entries as the journal's own socket does. The senders are this
+file and the harness's own library. A backend is a mock server here. Nothing leaves the machine.
 So these prove what the proxy reads, answers, writes and sends on, not that the real journal
 keeps it or that a real backend takes it."""
 import gzip, http.client, json, os, shutil, socket, struct, sys, tempfile, threading, time, unittest
@@ -187,7 +187,7 @@ class Limits(Base):
         self.assertEqual(s.recv(100), b''); self.assertLess(time.monotonic() - began, 5); s.close()
 
 class Backend:
-    """A stand-in backend on this machine: keeps what it is sent, and answers with `status`."""
+    """A mock backend on this machine: keeps what it is sent, and answers with `status`."""
     def __init__(self, status=200, port=0, to=None):
         self.got, self.status, self.to = [], status, to
         me = self
@@ -216,7 +216,7 @@ def a_free_port():
 
 class SendingOn(Base):
     KEY = 'SECRET-key-0123'
-    def to(self, port, **more): return {'name': 'stand-in', 'address': f'http://127.0.0.1:{port}', 'header': 'x-stand-in-key', 'key': self.KEY, 'through': None, 'host': '127.0.0.1', **more}
+    def to(self, port, **more): return {'name': 'mock', 'address': f'http://127.0.0.1:{port}', 'header': 'x-mock-key', 'key': self.KEY, 'through': None, 'host': '127.0.0.1', **more}
     def sender(self, port, **how):
         s = tp.Sender(self.to(port), again=(0.1,), wait=3, **how); self.addCleanup(s.close); self.proxy.sender = s; return s
     def backend(self, **how):
@@ -230,7 +230,7 @@ class SendingOn(Base):
         self.assertEqual([(p, h['content-type'], h.get('content-encoding'), sent) for p, h, sent in b.got],
                          [('/v1/traces', 'application/json', None, traces), ('/v1/traces', 'application/x-protobuf', None, b'\x0a\x00'),
                           ('/v1/logs', 'application/json', None, b'{"resourceLogs":[]}'), ('/v1/traces', 'application/json', 'gzip', packed)])
-        self.assertEqual({h['x-stand-in-key'] for _, h, _ in b.got}, {self.KEY})
+        self.assertEqual({h['x-mock-key'] for _, h, _ in b.got}, {self.KEY})
         self.assertEqual([self.entry()['NOBBY_SPAN_NAME'] for _ in range(2)], ['one', 'two'])
         self.assertIsNone(self.proxy.tell_sent())
 
@@ -239,7 +239,7 @@ class SendingOn(Base):
         for n in ('a', 'b', 'c'): self.post(body(span(n)))
         self.assertTrue(until(lambda: s.failing == 'no answer' and len(s.items) == 3))      # a sender is answered before its request is put in the queue
         e = self.proxy.tell_sent()
-        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not sent on to stand-in: it does not take requests now (no answer), and 3 wait', 'not-sent', '3'))
+        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not sent on to mock: it does not take requests now (no answer), and 3 wait', 'not-sent', '3'))
         b = self.backend(port=port)
         self.assertTrue(until(lambda: len(b.got) == 3))
         self.assertEqual([json.loads(sent)['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['name'] for _, _, sent in b.got], ['a', 'b', 'c'])
@@ -263,7 +263,7 @@ class SendingOn(Base):
         self.assertTrue(until(lambda: sum(s.refused.values()) == 2)); time.sleep(0.4)
         self.assertEqual(len(b.got), 2)
         e = self.proxy.tell_sent()
-        self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_SENT_REFUSED']), ('not sent on to stand-in: 2 requests were refused with status 401', '2'))
+        self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_SENT_REFUSED']), ('not sent on to mock: 2 requests were refused with status 401', '2'))
         self.assertNotIn(self.KEY, json.dumps(e) + json.dumps([self.entry(), self.entry()]))
 
     def test_a_backend_that_is_busy_is_asked_again_until_it_takes_the_request(self):
@@ -280,7 +280,7 @@ class SendingOn(Base):
         s = Slow(self.to(a_free_port()), wait=0.1); self.addCleanup(s.close); self.proxy.sender = s
         s.put('/v1/traces', 'application/json', '', b'{}')
         self.assertIsNone(self.proxy.tell_sent()); time.sleep(0.4)
-        self.assertEqual(self.proxy.tell_sent()['MESSAGE'], 'not sent on to stand-in: it does not take requests now (no answer yet), and 1 wait')
+        self.assertEqual(self.proxy.tell_sent()['MESSAGE'], 'not sent on to mock: it does not take requests now (no answer yet), and 1 wait')
         held.set(); self.assertTrue(until(lambda: s.sent == 1)); self.assertIsNone(self.proxy.tell_sent())
 
     def test_a_backend_that_points_elsewhere_is_not_followed_so_the_key_goes_to_its_address_only(self):
@@ -294,7 +294,7 @@ class SendingOn(Base):
         s = tp.Sender({**self.to(0), 'address': 'http://backend.example:8080', 'through': f'127.0.0.1:{way.port}'}, again=(0.1,), wait=3); self.addCleanup(s.close)
         s.put('/v1/traces', 'application/json', '', b'{}')
         self.assertTrue(until(lambda: len(way.got) == 1))
-        self.assertEqual((way.got[0][0], way.got[0][1]['x-stand-in-key'], way.got[0][2]), ('http://backend.example:8080/v1/traces', self.KEY, b'{}'))
+        self.assertEqual((way.got[0][0], way.got[0][1]['x-mock-key'], way.got[0][2]), ('http://backend.example:8080/v1/traces', self.KEY, b'{}'))
 
     def test_a_proxy_the_environment_names_is_not_used(self):
         b = self.backend(); old = {k: os.environ.get(k) for k in ('http_proxy', 'HTTP_PROXY')}

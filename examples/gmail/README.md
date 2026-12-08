@@ -21,7 +21,7 @@ unit gives it the triage agent's decision log read-only and nothing else.
   before it, or that hides invisible characters, is a scam whatever the model thought. A
   calendar invitation is never drafted.
 - **Mail is untrusted input.** Claude runs with every tool and every MCP server off, in its own
-  work folder. The worst a hostile message can do is produce a bad draft, which a person reads
+  work directory. The worst a hostile message can do is produce a bad draft, which a person reads
   before it goes anywhere.
 - **No send path.** There is no call to send in the code. Gmail has no drafts-only permission,
   so the token could send; the guarantee is the code and the sandbox around it.
@@ -30,7 +30,7 @@ unit gives it the triage agent's decision log read-only and nothing else.
 
 Read-only: the owner's voice file. Writable: its own state, the harness's usage logs and the
 service user's Claude sign-in. Nothing under `/home` or `/srv`, and nothing under `/run` but its
-private items and the name server file. It sees only its own processes.
+secrets and the resolver configuration file. It sees only its own processes.
 
 It reaches Gmail, Claude and the local model over the network, which the sandbox does not limit.
 Claude Code and Google's client library each ran that way on a real machine on 2026-11-15, in
@@ -40,7 +40,7 @@ separate agents, and needed nothing else.
 
 After the steps in `../README.md`:
 
-1. Private items: `gmail-address` (your address), `ntfy-url`, and optionally `priority-domains`
+1. Secrets: `gmail-address` (your address), `ntfy-url`, and optionally `priority-domains`
    (uncomment its line in the unit).
 2. In `agent-gmail.service`, set `MAIL_SORT_MODEL` to a model your local endpoint serves.
 3. Copy `voice.default.md` to `/etc/nobby-agents/gmail/voice.md` and make it yours.
@@ -64,7 +64,7 @@ After the steps in `../README.md`:
 
 State, under `/var/lib/nobby-agents/`: `gmail/token.json` and `gmail/credentials.json`;
 `gmail/state/` (`log.jsonl`, the decision log and audit trail; `processed.json`; `budget.json`);
-`gmail/work/` (Claude's working folder); `gmail-digest/last_digest`.
+`gmail/work/` (Claude's working directory); `gmail-digest/last_digest`.
 
 Python packages beyond the standard library: `google-api-python-client`, `google-auth`,
 `google-auth-oauthlib` (Debian and Ubuntu: `python3-googleapi`, `python3-google-auth`,

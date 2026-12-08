@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The run span (nobby_harness/run_span.py) and the telemetry proxy's Unix domain socket for it.
-systemd is a stand-in: the MONITOR_ variables are given by the test, and systemctl and journalctl
+systemd is a mock: the MONITOR_ variables are given by the test, and systemctl and journalctl
 are scripts in a temporary directory that print what the test wrote. The telemetry proxy is the
 real program, on a TCP port and a socket in a temporary directory, accepting this UID where the
-real one accepts UID 0; the journal is a stand-in socket. Nothing leaves the machine. So these
+real one accepts UID 0; the journal is a mock socket. Nothing leaves the machine. So these
 prove what run-span reads, runs and sends, and what the telemetry proxy accepts and rejects.
 They do not prove that systemd starts the template units, sets the MONITOR_ variables, or gives
 a triggered unit an environment of its own: docs/trials/run-span.md has those."""
@@ -209,7 +209,7 @@ class TheSocket(Base):
         self.assertFalse(os.path.exists(path))
 
 class Programs(Base):
-    """run-span with stand-ins for /usr/bin/systemctl and /usr/bin/journalctl: scripts that write down
+    """run-span with mocks for /usr/bin/systemctl and /usr/bin/journalctl: scripts that write down
     their arguments and environment and print what the test prepared for them."""
     def setUp(self):
         super().setUp()
@@ -335,7 +335,7 @@ class Issue47(Programs):
         self.assertEqual(rs.main(['agent-mail.service'], None, io.StringIO()), 0)          # environ=None: the real os.environ
         self.assertEqual(self.entry()['NOBBY_AGENT'], 'mail')
         self.assertFalse(os.path.exists(os.path.join(hostile, 'proof')))
-        self.assertTrue(self.ran())                                                         # the stand-ins at their absolute paths were run
+        self.assertTrue(self.ran())                                                         # the mocks at their absolute paths were run
 
     def test_only_the_monitor_variables_are_read_from_the_process_environment(self):
         read = []

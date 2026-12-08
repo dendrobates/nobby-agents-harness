@@ -66,7 +66,7 @@ no new file format and no new error style.
 
 ### The notifications file
 
-One private item named `notify`, a root-only file like every other private item:
+One secret named `notify`, a root-only file like every other secret:
 
     /etc/nobby-agents/private/notify
 
@@ -97,7 +97,7 @@ One private item named `notify`, a root-only file like every other private item:
 
 ### Why one file, and why it is private
 
-A unit grants private items by name, and the sandbox shows an agent only the paths its unit lists.
+A unit grants secrets by name, and the sandbox shows an agent only the paths its unit lists.
 If routes lived in one file and each channel's secret in its own item, adding a channel would mean
 editing every alerting unit. With one item, a unit carries one line for good:
 

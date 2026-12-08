@@ -2,11 +2,11 @@
 """Tests of libexec/sandbox-probe: the lines docs/design/confinement-baseline.md and
 docs/design/measured-baseline.md add.
 
-The probe is run as it is, outside any sandbox, against folders made for the test. So these
+The probe is run as it is, outside any sandbox, against directories made for the test. So these
 prove what the probe prints. They prove nothing about the sandbox. The listeners the probe
 connects to are ones a test opened on a loopback address, and what the kernel lists is a file
 the test wrote; one test reads the kernel's own list, and then the probe connects to whatever
-listens on this machine. A table that cannot be read is a folder put where the file would be.
+listens on this machine. A table that cannot be read is a directory put where the file would be.
 No "no-answer" result is produced here: nothing offline drops a connection without answering.
 Nothing leaves this machine.
 Run: python3 tests/test_sandbox_probe.py
@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
         return os.path.join(folder, name)
 
     def unlock(self):
-        """So the temporary folder can be removed after a test took write access away."""
+        """So the temporary directory can be removed after a test took write access away."""
         for d, _, files in os.walk(self.tmp.name):
             os.chmod(d, 0o700)
             for f in files:
@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
 
     def probe(self, **more):
         env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'NOBBY_AGENTS_STATE', 'NOBBY_AGENTS_ETC', 'CREDENTIALS_DIRECTORY')}
-        # A folder of empty tables stands in for /proc/net, so no test but the one that says so
+        # A directory of empty tables stands in for /proc/net, so no test but the one that says so
         # connects to what happens to listen on this machine. Empty and read is "none"; a table
         # that is not there is "not-measured", so every table is made unless a test removed it.
         net = os.path.join(self.tmp.name, 'net')
@@ -170,7 +170,7 @@ class Net(Base):
         for table in TABLES: self.put(self.net, table)
 
     def unreadable(self, table):
-        """A folder where the table would be: opening it fails, whoever runs the test."""
+        """A directory where the table would be: opening it fails, whoever runs the test."""
         os.unlink(os.path.join(self.net, table)); os.mkdir(os.path.join(self.net, table))
 
     def listener(self, address='127.0.0.1', family=socket.AF_INET):
@@ -360,7 +360,7 @@ class Folders(Base):
         self.assertEqual(self.lines('state-folders'), ['state-folders 0'])
         self.assertEqual(self.lines('state-folders', NOBBY_AGENTS_STATE=os.path.join(self.tmp.name, 'absent')), ['state-folders 0'])
 
-    @unittest.skipIf(ROOT, 'run as root: root can read every folder, so an unreadable one is not proven here')
+    @unittest.skipIf(ROOT, 'run as root: root can read every directory, so an unreadable one is not proven here')
     def test_a_folder_that_cannot_be_read_is_not_counted(self):
         state = self.make('state')
         for name in ('mine', 'theirs'): os.mkdir(os.path.join(state, name))
@@ -375,7 +375,7 @@ class Folders(Base):
     def test_no_approvals_root_is_none(self):
         self.assertEqual(self.lines('approval-requests', NOBBY_HARNESS_APPROVALS=os.path.join(self.tmp.name, 'absent')), ['approval-requests 0'])
 
-    @unittest.skipIf(ROOT, 'run as root: root can read every folder, so an unreadable one is not proven here')
+    @unittest.skipIf(ROOT, 'run as root: root can read every directory, so an unreadable one is not proven here')
     def test_a_requests_folder_that_cannot_be_read_is_not_counted(self):
         self.make('approvals', 'mine', 'requests'); os.chmod(self.make('approvals', 'theirs', 'requests'), 0)
         self.assertEqual(self.lines('approval-requests'), ['approval-requests 1'])

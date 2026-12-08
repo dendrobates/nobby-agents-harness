@@ -28,7 +28,7 @@ Configuration, all from the unit:
   MAIL_SORT_MODEL    the local model's name, as the local endpoint knows it (required)
   MAIL_SORT_URL      the endpoint; default is nobby_harness.local_call's
   MAIL_DRAFT_CAP     Claude drafts per calendar day; default 15
-  private items      gmail-address (the owner's address), priority-domains (optional: sender
+  secrets      gmail-address (the owner's address), priority-domains (optional: sender
                      domains that are never ignored and alert louder, one per line)
 The owner's name and voice come from <etc>/gmail/voice.md.
 
@@ -64,7 +64,7 @@ def notify(title, msg, prio=3):
     if not DRY: subprocess.run([NOTIFY, title, msg, str(prio)], timeout=30)
 
 def optional_list(name):
-    """A private item that a unit may leave out."""
+    """A secret that a unit may leave out."""
     if not os.path.exists(os.path.join(os.environ.get('CREDENTIALS_DIRECTORY', ''), name)): return []
     return settings.get_list(name)
 
@@ -178,8 +178,8 @@ def classify(name, where, frm, subj, text, to='', cc=''):
 
 def draft_with_claude(name, frm, subj, text):
     """The reply, drafted by headless Claude Code with every tool and MCP server off: it can
-    read the message on stdin and write text, nothing else. Runs in the agent's own work folder
-    so no instructions file from another folder is picked up. None on any failure; the message
+    read the message on stdin and write text, nothing else. Runs in the agent's own work directory
+    so no instructions file from another directory is picked up. None on any failure; the message
     is then logged without a draft."""
     work = paths.state('gmail/work')
     system = prompt.write(f'{D}/prompt.md', VOICE, f'{work}/system.md', VOICE_DEFAULT)

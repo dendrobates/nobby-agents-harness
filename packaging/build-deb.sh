@@ -10,7 +10,7 @@
 # Source: this checkout at HEAD, without packaging/ (it is left out of the source tarball).
 # Packaging: packaging/debian from the same checkout. The checkout must be clean, so that what is
 # built is what the commit holds.
-# Output: $OUT, by default a folder named nobby-agents-harness-build beside the checkout. What an
+# Output: $OUT, by default a directory named nobby-agents-harness-build beside the checkout. What an
 # earlier build left there is moved into $OUT/prev/<time>, never deleted.
 # Needs: debhelper, dh-python, devscripts, lintian.
 set -euo pipefail
@@ -37,7 +37,7 @@ if [ -z "${RELEASE:-}" ]; then
 fi
 echo "building $V from $(git -C "$SRC" log -1 --format=%h)"
 dpkg-buildpackage -us -uc > "$OUT/build.log" 2>&1 || { tail -30 "$OUT/build.log"; echo "BUILD FAILED (full log: $OUT/build.log)"; exit 1; }
-# The build leaves working files in debian/. release-ppa.sh compares that folder with the tag's,
+# The build leaves working files in debian/. release-ppa.sh compares that directory with the tag's,
 # so the tree is cleaned here. The packages are already in $OUT and are not touched.
 make -f debian/rules clean >> "$OUT/build.log" 2>&1 || echo "could not clean $T: run 'make -f debian/rules clean' there before release-ppa.sh"
 cd "$OUT"; ls -1 ./*.deb

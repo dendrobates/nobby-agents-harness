@@ -2,7 +2,7 @@
 """Tests of the Hermes Agent plugin's telemetry (plugins/hermes, docs/design/hermes-plugin.md),
 and of otel.record and otel.trace_for, which it sends through.
 
-Hermes Agent is a stand-in here: the hooks are called with the fields Hermes Agent 0.23.5 gave
+Hermes Agent is a mock here: the hooks are called with the fields Hermes Agent 0.23.5 gave
 them in the trial machine, and the spans are collected in place of being sent. Nothing leaves
 this machine. Run: python3 tests/test_hermes_plugin.py
 """
@@ -202,7 +202,7 @@ class Plugin(Base):
 
     def test_it_finds_the_library_from_a_python_that_does_not_have_it_on_its_path(self):
         # Hermes Agent runs its own Python, isolated (-I). The plugin loads the one package by its
-        # file, and nothing else in that folder becomes importable.
+        # file, and nothing else in that directory becomes importable.
         code = ('import importlib.util, sys\n'
                 'spec = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)\n'
                 'p.LIBRARY = (sys.argv[2],)\n'

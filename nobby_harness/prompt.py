@@ -46,7 +46,7 @@ def build(template, owner, default=None):
     return re.sub(r'\{([a-z]+)\}( ?)', sub, open(template).read())
 
 def write(template, owner, out, default=None):
-    """build(), written to `out` (folders created); returns `out` for --system-prompt-file."""
+    """build(), written to `out` (directories created); returns `out` for --system-prompt-file."""
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, 'w') as f: f.write(build(template, owner, default))
     return out

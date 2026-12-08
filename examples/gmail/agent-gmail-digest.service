@@ -13,9 +13,9 @@ Environment=NOBBY_AGENTS_ETC=/etc/nobby-agents
 RuntimeDirectory=nobby-agents/gmail-digest
 Environment=XDG_RUNTIME_DIR=/run/nobby-agents/gmail-digest
 StateDirectory=nobby-agents/gmail-digest
-# A second agent reading the first one's output: it gets the triage agent's state folder
+# A second agent reading the first one's output: it gets the triage agent's state directory
 # read-only (the decision log; not the Gmail token, which sits one level up) and writes only
-# its own folder.
+# its own directory.
 ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
     --ro /var/lib/nobby-agents/gmail/state \
     --rw /var/lib/nobby-agents/gmail-digest \

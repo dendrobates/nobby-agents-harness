@@ -37,14 +37,14 @@ that runs as the same user as the agent reading the agent's token; and an agent 
 proxy to any host, which it can do until its network is limited. Nor a program on this machine
 holding connections whose request it does not send, up to the proxy's number of them, a minute
 each, and making them again: who asks is known only by the token, which comes with the request. The count of a day's requests
-is kept in the file "counts" in the proxy's state folder, so that starting the proxy again does
+is kept in the file "counts" in the proxy's state directory, so that starting the proxy again does
 not begin it again; where that file cannot be written the count is kept in memory only, and a
 line says so.
 
 It runs as a service of its own, nobby-key-proxy.service, as its own user. run() is that
 service: it reads its settings, [key-proxy] in /etc/nobby-agents/key-proxy.conf (port, services
-and, when wanted, cap, requests and connections), and its tokens, the file "tokens" in its state folder. The keys reach
-it as private items of its unit. nobby keys (keys_cli.py) is the command for a person.
+and, when wanted, cap, requests and connections), and its tokens, the file "tokens" in its state directory. The keys reach
+it as secrets of its unit. nobby keys (keys_cli.py) is the command for a person.
 
     python3 -m nobby_harness.key_proxy serve --port PORT --tokens FILE [--cap N] SERVICE...
     python3 -m nobby_harness.key_proxy issue --tokens FILE AGENT [PREFIX]
@@ -74,7 +74,7 @@ def tokens_file(): return os.path.join(STATE, 'tokens')
 def settings():
     """The proxy's settings, checked -> {port, services, cap, requests, connections, source, given}.
     given: the lines for requests and connections that the file holds, as written, for setup to
-    keep. config.ConfigError when the file is not there, does not read, or says something the
+    keep. config.ConfigError when the file is not there, cannot be parsed, or says something the
     proxy cannot do."""
     source = paths.etc(SETTINGS + '.conf')
     try:
@@ -99,7 +99,7 @@ def settings():
 
 def run():
     """The service: nobby-key-proxy.service starts this. Exit status 2 when its settings, a model
-    service or a key is wrong, and the unit does not start it again."""
+    service or a key is wrong, and the unit does not restart it."""
     try:
         s = settings()
         proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'])
@@ -151,7 +151,7 @@ def revoke(path, agent, only=None, service=None, keep=None):
     return len(lines) - len(kept)
 
 def _lines(path):
-    """The tokens file -> [(SHA-256, agent, service or None)]. A line that does not read grants nothing."""
+    """The tokens file -> [(SHA-256, agent, service or None)]. A line that cannot be parsed grants nothing."""
     out = []
     try:
         with open(path) as f:
@@ -346,7 +346,7 @@ def _handler(proxy):
                 if size > MAX_BODY: raise Refused(413, 'too-large', 'the request is larger than the proxy takes')
                 proxy.enter(agent)
             except Refused as e: return self.refuse(e, agent)
-            except ValueError: return self.refuse(Refused(400, 'bad-request', 'the request does not read'), agent)
+            except ValueError: return self.refuse(Refused(400, 'bad-request', 'the request cannot be parsed'), agent)
             try: self.send_on(agent, svc, url, rest, size, started)
             finally: proxy.leave(agent)
 

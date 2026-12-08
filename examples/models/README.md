@@ -20,5 +20,5 @@ After copying one:
     sudo nobby model list
     sudo nobby model ask <name> "hello"
 
-`sudo` because a key is a private item and only root reads the store. A service without a key
+`sudo` because a key is a secret and only root reads the store. A service without a key
 needs none.

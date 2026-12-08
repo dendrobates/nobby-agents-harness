@@ -4,7 +4,7 @@
 #     sudo nobby run @NAME@      run it now, the way its unit does, with its output here
 #     sudo nobby show @NAME@      what its sandbox lets it see and reach
 #
-# What it may see, which private items it holds and which model service it asks are in its unit,
+# What it may see, which secrets it holds and which model service it asks are in its unit,
 # /etc/systemd/system/agent-@NAME@.service, one line each.
 set -eu
 STATE="${NOBBY_AGENTS_STATE:-/var/lib/nobby-agents}/@NAME@"      # the one folder this agent may write

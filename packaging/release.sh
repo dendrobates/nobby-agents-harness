@@ -13,8 +13,8 @@
 #   4. installs that build on this machine
 #   5. as root, with the installed build: makes an agent, has systemd start it, runs it, looks at
 #      what it can reach, and removes it again; then adopts an agent that exists, both ways it
-#      can run, and removes those too; then adopts one that stays up, stops it and sees that it
-#      shut down, kills it and sees systemd start it again, and removes it
+#      can run, and removes those too; then adopts a long-running one, stops it and sees that it
+#      shut down, kills it and sees systemd restart it, and removes it
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
 #   7. pushes the branch and the tag, and makes a release on the code host: the notes in
 #      docs/releases/<version>.md, no packages. Without that file nothing is started.
@@ -141,7 +141,7 @@ for p in "/etc/systemd/system/agent-$a.service" "/etc/systemd/system/agent-$a.ti
 done
 echo "   ok removed, and nothing of it is left"
 
-# An agent that exists, adopted both ways. It lives under the home folder, as a real one does,
+# An agent that exists, adopted both ways. It lives under the home directory, as a real one does,
 # so that the sandbox hides it until the unit adds it back.
 work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
 me=$(id -un); b="release-inplace-$$"; c="release-copy-$$"
@@ -165,7 +165,7 @@ for x in "$b" "$c"; do sudo nobby remove "$x" --purge --yes > "$log" 2>&1 || { t
 rm -rf "$work"
 echo "   ok both removed; the folder the agent was in to begin with was not touched"
 
-# An agent that stays up (docs/long-running-agents.md), adopted in place. The stand-in takes a
+# A long-running agent (docs/long-running-agents.md), adopted in place. The mock takes a
 # second to shut down and leaves a file when it has, and writes a line each time it starts.
 work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
 d="release-stays-$$"

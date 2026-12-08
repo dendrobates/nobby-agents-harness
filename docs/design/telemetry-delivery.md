@@ -25,7 +25,7 @@ says so. `telemetry.md` tells the owner to run an OpenTelemetry Collector and do
 **For a larger setup, one command:**
 
 - A hosted backend, by name: `sudo nobby telemetry export honeycomb`. It asks for the key and
-  keeps it as a private item. The proxy then also sends on everything it receives.
+  keeps it as a secret. The proxy then also sends on everything it receives.
 - A backend the harness has no name for, or the owner's own collector: the owner gives it a
   name and an address, with a key or with none. Sampling, transforms and several backends are
   a collector's work.
@@ -68,7 +68,7 @@ the egress proxy.
 - **With a destination set, it sends each request on unchanged**, with the owner's header
   added. It keeps a queue with a limit. When the destination is down and the queue is full,
   the oldest request is dropped, and one line says how many.
-- **When port 4318 is taken, it does not start, and systemd does not start it again.** An owner
+- **When port 4318 is taken, it does not start, and systemd does not restart it.** An owner
   who already runs a collector there keeps it, and the senders keep reaching it. `nobby check`
   says which program has the port.
 
@@ -80,7 +80,7 @@ Turning it off is systemd's: `sudo systemctl disable --now nobby-telemetry-proxy
 |---|---|
 | `nobby telemetry list [--since WHEN]` | Each agent: its runs today, how many failed, its tokens, and the last run |
 | `nobby telemetry show AGENT [--since WHEN]` | One agent's runs today, and the spans of each |
-| `sudo nobby telemetry export BACKEND` | Sends on to a backend the harness or the owner has defined, such as `honeycomb`. It asks for the key, when the backend has one, and stores it as a private item |
+| `sudo nobby telemetry export BACKEND` | Sends on to a backend the harness or the owner has defined, such as `honeycomb`. It asks for the key, when the backend has one, and stores it as a secret |
 | `sudo nobby telemetry export BACKEND --address URL [--header HEADER]` | Defines a backend of the owner's own and sends on to it. With `--header` it asks for a key; without, there is none |
 | `nobby telemetry export` | Says where telemetry is sent on to, and lists the backends that are defined |
 | `sudo nobby telemetry export off` | Stops sending on. What is kept on the machine goes on |
@@ -104,7 +104,7 @@ shipped one of the same name. A new backend is a new file, and nothing in the pr
 backend by name.
 
 Which backend is in use is one file, `/etc/nobby-agents/telemetry.conf`, read by the shared
-loader. The key is a private item granted to the proxy's unit and to nothing else, named in
+loader. The key is a secret granted to the proxy's unit and to nothing else, named in
 that file, as a model service's key is.
 
 ## What it does not prevent
@@ -200,7 +200,7 @@ of the telemetry against observability by wide events:
 Each step stops for review, and each is shown in the trial machine.
 
 1. The proxy: receive, write journal entries, the unit, the package starting it, port 4318 taken. Built.
-2. `nobby telemetry export`: the backend files, the settings, the private item, the queue. Built.
+2. `nobby telemetry export`: the backend files, the settings, the secret, the queue. Built.
 3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`. Built.
 4. The guide, the man page, the threat model's rows, and the example collector configuration.
 
@@ -216,7 +216,7 @@ Each step stops for review, and each is shown in the trial machine.
 - Whether the upstream release's files are signed, and what the snap listens on.
 
 Shown before, and relied on here: an agent in the sandbox with a limited network reaches a
-listener on `127.0.0.1:4318`. A stand-in collector received the Hermes Agent plugin's spans
+listener on `127.0.0.1:4318`. A mock collector received the Hermes Agent plugin's spans
 that way (`trials/hermes-plugin.md`).
 
 Honeycomb took the harness's OTLP as JSON, sent on unchanged with a key in a header, from a

@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 """One-time Gmail authorization for the triage agent. Writes state gmail/token.json.
 
-Needs gmail/credentials.json in the agent's state folder first: an OAuth client of type
+Needs gmail/credentials.json in the agent's state directory first: an OAuth client of type
 "Desktop app" from a Google Cloud project of your own with the Gmail API enabled.
 
 Run it the way the agent runs, so the token belongs to the service user:

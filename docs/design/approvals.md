@@ -19,7 +19,7 @@ differently:
 
 - One never sends. It saves a draft in the owner's mail program and stops.
 - One has a file whose existence turns all sending on. It is all or nothing, and it lives in the
-  agent's own state folder.
+  agent's own state directory.
 - One takes instructions from labels the owner puts on a mail thread.
 - All of them push an alert, and nothing checks that the owner saw it.
 
@@ -77,7 +77,7 @@ wait. The agent files a request and ends its run. A later run reads the answer.
     else:            give_up()   # denied, expired, withdrawn or already used
 
 - The first argument is the agent's own name, as with the model calls. An agent can file a
-  request only in its own folder, so the name it gives has to be its own.
+  request only in its own directory, so the name it gives has to be its own.
 - `action` (here `send-reply`) names the kind of thing being asked.
 - `effects` says what the action does, in words from a short fixed list (next section). Rules are
   written against these.
@@ -128,7 +128,7 @@ agent:
 ## Policy
 
 One settings file, read through the shared loader (`nobby_harness.config`), named `approvals`. It
-is the plain file `/etc/nobby-agents/approvals.conf`, not a private item: it holds no secret, and
+is the plain file `/etc/nobby-agents/approvals.conf`, not a secret: it holds no secret, and
 the command the owner answers with has to read the same rules the agents read. Root writes it.
 
     [effects]
@@ -185,10 +185,10 @@ Surfaces are separate from the core, the same way notification channels are.
   request is open; once it is used, withdrawn or expired there is nothing left to answer. A yes
   against a `deny` in the rules is refused, and the refusal names the rule.
 
-  `setup`, run by root, makes an agent's two folders with the ownership described below, makes
+  `setup`, run by root, makes an agent's two directories with the ownership described below, makes
   the rules file when there is none, and prints the two lines the agent's unit needs. `check`
-  looks for what is wrong: a missing group or folder, a `decisions` folder an agent could write,
-  rules that do not read, a unit without its grants, and whether the person running it can
+  looks for what is wrong: a missing group or directory, a `decisions` directory an agent could write,
+  rules that cannot be parsed, a unit without its grants, and whether the person running it can
   answer.
 
   Decisions may be written by root and by the members of one group, `nobby-approvers`. The owner
@@ -206,21 +206,21 @@ No new process is needed for the first form. It is files and permissions.
 
 Approvals have a root of their own, `/var/lib/nobby-agents-harness/approvals`, owned by root.
 They are not kept under the agents' state. Agents share one user and several are granted the
-whole harness state folder for their usage logs, so anything there could be written by an agent
+whole harness state directory for their usage logs, so anything there could be written by an agent
 it does not belong to, and the owner's own login cannot reach it at all.
 
 - Each agent has `<root>/<agent>/requests/` and `<root>/<agent>/decisions/`. The owner makes
   them; an agent never makes its own.
-- A request is a file the agent writes in its `requests` folder. Its unit grants it that one
-  folder to write (`--rw`), and the rules file to read (`--ro`). The sandbox already shows the
-  approvals root read-only, so the agent reads its `decisions` folder with no grant, and nothing
+- A request is a file the agent writes in its `requests` directory. Its unit grants it that one
+  directory to write (`--rw`), and the rules file to read (`--ro`). The sandbox already shows the
+  approvals root read-only, so the agent reads its `decisions` directory with no grant, and nothing
   else there is writable to it.
 - `requests` belongs to the service user and the group `nobby-approvers`, mode 2750: the agent
   writes, approvers read, nobody else sees it. `decisions` belongs to root and `nobby-approvers`,
   mode 2775: approvers write, the agent reads.
 - A decision is a file in `decisions`, which belongs to root and the group `nobby-approvers`. The
   service user is not in that group, so no agent can write there, inside its sandbox or outside
-  it. The folders above it belong to root too, so an agent cannot move a `decisions` folder aside
+  it. The directories above it belong to root too, so an agent cannot move a `decisions` directory aside
   and put its own in its place.
 - A decision names the request and carries a hash of the request's action, key, effects, summary
   and detail. The library accepts a decision only when the hash matches what the agent is asking
@@ -233,10 +233,10 @@ it does not belong to, and the owner's own login cannot reach it at all.
   shown to nobody and holds up no other request; `nobby-approve check` counts such files. The
   same holds for a file nested deeper than the reader goes, and for one whose times this machine
   cannot show.
-- An agent owns its requests folder and can close it. To someone who may answer that agent's
-  requests, a folder that cannot be listed is that agent's alone: none of its requests is shown,
+- An agent owns its requests directory and can close it. To someone who may answer that agent's
+  requests, a directory that cannot be listed is that agent's alone: none of its requests is shown,
   the other agents' are, and `nobby-approve check` names it. Whether the person may answer is
-  told by the agent's decisions folder, which belongs to root.
+  told by the agent's decisions directory, which belongs to root.
 - `nobby-approve` prints an agent's summary and detail so that the person reads the text the hash
   covers. A character that steers a terminal or turns the order of the text around is written
   out, as `\x1b` or `\u202e`, and does nothing. Every other character is shown as it is.
@@ -310,7 +310,7 @@ Each step stops for review before the next.
 
 1. The library, `nobby_harness.approval`, with tests: asking, the request's hash, expiry, and
    settling a request against the owner's rules.
-2. The `nobby-approve` command, and packaging for the group and the folders.
+2. The `nobby-approve` command, and packaging for the group and the directories.
 3. The first agent asks through it, in place of its on/off file.
 
 Telemetry events for requests and decisions follow once the first three steps are in use.

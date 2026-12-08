@@ -1,6 +1,6 @@
 #!/bin/sh
 # Creates what agent packages rely on: the service user and the state and configuration roots.
-# Idempotent. Existing folders keep the owner and mode the owner gave them.
+# Idempotent. Existing directories keep the owner and mode the owner gave them.
 set -e
 
 if [ "$1" = "configure" ]; then
@@ -15,17 +15,17 @@ if [ "$1" = "configure" ]; then
     # State root: the service user's home. Agents keep state under it; the usage logs are in harness/.
     [ -d /var/lib/nobby-agents ] || install -d -o nobby-agents -g nobby-agents -m 0750 /var/lib/nobby-agents
     [ -d /var/lib/nobby-agents/harness ] || install -d -o nobby-agents -g nobby-agents -m 0750 /var/lib/nobby-agents/harness
-    # Configuration root, and the private items store. systemd reads the store as root when a
+    # Configuration root, and the secrets store. systemd reads the store as root when a
     # unit has a LoadCredential line, so the service user never needs to read it.
     [ -d /etc/nobby-agents ] || install -d -o root -g root -m 0755 /etc/nobby-agents
     [ -d /etc/nobby-agents/private ] || install -d -o root -g root -m 0700 /etc/nobby-agents/private
     # Model services (docs/model-access.md): one file each, written by the owner. A file
-    # holds an address and the name of a private item, never a key, so the folder is world-readable.
+    # holds an address and the name of a secret, never a key, so the directory is world-readable.
     [ -d /etc/nobby-agents/models ] || install -d -o root -g root -m 0755 /etc/nobby-agents/models
     # Approvals. The people who may answer an agent's request are the members of this group; it
     # starts empty and the service user is never added to it. The root of the requests and
     # decisions belongs to root, apart from the agents' state, so that no agent can write there.
-    # nobby approvals on AGENT makes an agent's folders under it.
+    # nobby approvals on AGENT makes an agent's directories under it.
     if ! getent group nobby-approvers >/dev/null; then
         addgroup --system --quiet nobby-approvers
     fi
@@ -33,7 +33,7 @@ if [ "$1" = "configure" ]; then
     [ -d /var/lib/nobby-agents-harness/approvals ] || install -d -o root -g root -m 0755 /var/lib/nobby-agents-harness/approvals
     # The approval service runs as its own user: a member of nobby-approvers, so it may write
     # decisions, and never the agents' user, so no agent can read what the service holds. Its
-    # state folder is readable by nobby-approvers so that nobby check can read its status.
+    # state directory is readable by nobby-approvers so that nobby check can read its status.
     if ! getent passwd nobby-approvals >/dev/null; then
         adduser --system --group --quiet \
             --home /var/lib/nobby-agents-harness/approval-service --no-create-home \
@@ -46,8 +46,8 @@ if [ "$1" = "configure" ]; then
     # Shared services (docs/design/services.md). An agent connects to a service's socket as a member of
     # this group, and the group grants nothing else. Its only member is the agents' user. A
     # service's own user is never added, so a service cannot connect to another service's sockets.
-    # Each service keeps its state in a folder of its own under the root made here; systemd makes
-    # that folder when the service first starts.
+    # Each service keeps its state in a directory of its own under the root made here; systemd makes
+    # that directory when the service first starts.
     if ! getent group nobby-callers >/dev/null; then
         addgroup --system --quiet nobby-callers
     fi
@@ -55,7 +55,7 @@ if [ "$1" = "configure" ]; then
         adduser --quiet nobby-agents nobby-callers
     fi
     [ -d /var/lib/nobby-agents-harness/services ] || install -d -o root -g root -m 0755 /var/lib/nobby-agents-harness/services
-    # The key proxy's own user and the folder its tokens are kept in. Only that user reads it.
+    # The key proxy's own user and the directory its tokens are kept in. Only that user reads it.
     if ! getent passwd nobby-keys >/dev/null; then
         adduser --system --group --quiet \
             --home /var/lib/nobby-agents-harness/key-proxy --no-create-home \
@@ -64,9 +64,9 @@ if [ "$1" = "configure" ]; then
             nobby-keys
     fi
     [ -d /var/lib/nobby-agents-harness/key-proxy ] || install -d -o nobby-keys -g nobby-keys -m 0700 /var/lib/nobby-agents-harness/key-proxy
-    # The way out's own user. It holds no key and has no folder of its own. Each limited agent's
-    # list of hosts is one file in the folder made here: names and an address, never a secret,
-    # so the folder is world-readable and only root writes it.
+    # The way out's own user. It holds no key and has no directory of its own. Each limited agent's
+    # list of hosts is one file in the directory made here: names and an address, never a secret,
+    # so the directory is world-readable and only root writes it.
     if ! getent passwd nobby-hosts >/dev/null; then
         adduser --system --group --quiet \
             --home /nonexistent --no-create-home \
@@ -75,7 +75,7 @@ if [ "$1" = "configure" ]; then
             nobby-hosts
     fi
     [ -d /etc/nobby-agents/hosts ] || install -d -o root -g root -m 0755 /etc/nobby-agents/hosts
-    # The telemetry proxy's own user. It holds no key, has no folder of its own and writes no
+    # The telemetry proxy's own user. It holds no key, has no directory of its own and writes no
     # file: it keeps each span an agent sends as an entry in the journal.
     if ! getent passwd nobby-telemetry >/dev/null; then
         adduser --system --group --quiet \

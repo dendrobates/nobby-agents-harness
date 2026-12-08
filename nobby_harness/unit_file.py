@@ -13,7 +13,7 @@ nobby adopt write:
 
 A command that turns a feature on for an agent (nobby approvals on, nobby telemetry on) adds a
 grant to those lines, and off takes it out again. The grant goes last, before the command: the
-sandbox applies its options in order, so one that narrows a folder comes after the one that
+sandbox applies its options in order, so one that narrows a directory comes after the one that
 opens it.
 
 A unit is changed only when it reads as one the harness wrote: one ExecStart that starts the
@@ -31,7 +31,7 @@ def path(agent, units=None): return os.path.join(units or UNITS, f'agent-{agent}
 
 def _read(agent, units):
     """The unit's lines, and where its grants are: (lines, first grant, the command's line).
-    None when there is no such unit or it does not read as one the harness wrote."""
+    None when there is no such unit or it cannot be parsed as one the harness wrote."""
     try:
         with open(path(agent, units)) as f: lines = f.read().split('\n')
     except OSError: return None

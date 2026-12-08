@@ -5,7 +5,7 @@
 
 What each command does is tested with its own file. Here: that a command typed reaches the
 part it belongs to with the words that part knows, and what help, --help and --version say.
-The parts are stand-ins that write down what they were handed. Nothing leaves this machine.
+The parts are mocks that write down what they were handed. Nothing leaves this machine.
 Run: python3 tests/test_cli.py
 """
 import io, os, re, subprocess, sys, tempfile, unittest
@@ -321,7 +321,7 @@ class Units(unittest.TestCase):
         with open(os.path.join(REPO, 'packaging', 'debian', 'nobby-agents-harness.postinst')) as f: made = f.read()
         units = os.path.join(REPO, 'units')
         seen = 0
-        for path in sorted(os.path.join(d, f) for d, _, files in os.walk(units) for f in files):      # the units, and the drop-ins in their folders
+        for path in sorted(os.path.join(d, f) for d, _, files in os.walk(units) for f in files):      # the units, and the drop-ins in their directories
             name = os.path.relpath(path, units)
             with open(path) as f: lines = f.read().splitlines()
             for line in lines:

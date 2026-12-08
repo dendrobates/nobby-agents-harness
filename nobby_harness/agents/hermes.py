@@ -5,7 +5,7 @@ its command line. It takes the address as model.base_url and keeps keys in a poo
 held is taken out of the pool and the token put in. For its Anthropic provider it accepts only an
 address that looks like one of Anthropic's, which one that ends in /anthropic does.
 
-It takes plugins: a folder under plugins/ in its own folder, ~/.hermes, enabled and removed with
+It takes plugins: a directory under plugins/ in its own directory, ~/.hermes, enabled and removed with
 its own commands. The harness's plugin for it is plugins/hermes (docs/design/hermes-plugin.md),
 and nobby telemetry on puts it in. Which plugins are enabled is a list in its config.yaml."""
 import os
@@ -29,17 +29,17 @@ def wrong(address, provider):
 PLUGIN = 'nobby'                   # the name of the harness's plugin, as Hermes Agent knows it
 
 def plugin_home(grants):
-    """Hermes Agent's own folder, from the grants of the agent's unit: the one it may write
+    """Hermes Agent's own directory, from the grants of the agent's unit: the one it may write
     that is named .hermes. None when no grant is."""
     for option, path in grants:
         if option == '--rw' and path and os.path.basename(path.rstrip('/')) == '.hermes': return path.rstrip('/')
     return None
 
-def plugin_parts(): return ('plugins', PLUGIN)       # where the plugin goes, under that folder
+def plugin_parts(): return ('plugins', PLUGIN)       # where the plugin goes, under that directory
 
 def plugin_on(): return [(['plugins', 'enable', PLUGIN], False)]     # (words of its own command, may fail)
 
-def plugin_off(): return [(['plugins', 'remove', PLUGIN], False)]    # removes the folder and its name from the settings
+def plugin_off(): return [(['plugins', 'remove', PLUGIN], False)]    # removes the directory and its name from the settings
 
 def plugin_enabled(home):
     """Whether Hermes Agent's settings list the plugin as enabled: under "plugins:" in its

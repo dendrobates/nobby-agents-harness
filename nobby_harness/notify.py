@@ -7,7 +7,7 @@ It never names a channel. The owner's settings decide where each priority goes. 
 knows nothing about any channel: it reads the routes, finds each channel's file by name and
 calls it. Design: docs/design/notifications.md.
 
-Settings, the private item `notify` (read through config.py):
+Settings, the secret `notify` (read through config.py):
 
     [routes]
     default = ntfy
@@ -33,10 +33,10 @@ secrets. post.py has the one HTTPS request most channels need.
 
 Channel files are looked for in two places, in this order:
 
-  1. the `channels` folder beside this file: channels shipped with the harness or by a package
+  1. the `channels` directory beside this file: channels shipped with the harness or by a package
   2. paths.CHANNELS (/usr/local/lib/nobby-agents-harness/channels): channels the owner added
 
-Everything in those folders runs inside every alerting agent, so only root may write there.
+Everything in those directories runs inside every alerting agent, so only root may write there.
 
 Before the `notify` item existed, a unit granted the single item `ntfy-url`. A run that still has
 only that behaves as it always did: every alert to that ntfy topic.
@@ -71,7 +71,7 @@ def settings():
         d = os.environ.get('CREDENTIALS_DIRECTORY')
         if not d: raise
         try:
-            with open(os.path.join(d, 'ntfy-url')) as f: return _ntfy_only(f.read().strip()), 'private item "ntfy-url"'
+            with open(os.path.join(d, 'ntfy-url')) as f: return _ntfy_only(f.read().strip()), 'secret "ntfy-url"'
         except OSError:
             raise missing
 

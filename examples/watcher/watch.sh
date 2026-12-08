@@ -59,7 +59,7 @@ fi
 #    mount point, then an optional name for the alert. No file means the root disk only.
 #    The path must be reachable inside the sandbox. A drive mounted under /home or /srv is
 #    hidden there, and a device name does not help (the sandbox has its own /dev): give the
-#    unit a path on that drive, for example with BindReadOnlyPaths= to a folder outside /home.
+#    unit a path on that drive, for example with BindReadOnlyPaths= to a directory outside /home.
 d=off; pct=$(cfg DISK_MAX_PCT)
 if num "$pct"; then
   d=ok

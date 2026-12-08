@@ -4,11 +4,11 @@
 # sandbox-probe: prints what a sandboxed agent can see and write, for comparing sandboxes.
 # Run it the way the agent runs:
 #   nobby run AGENT -- /usr/libexec/nobby-agents-harness/sandbox-probe
-# Prints one line per path under /home, /srv, the runtime folder and the harness state and
+# Prints one line per path under /home, /srv, the runtime directory and the harness state and
 # configuration roots, the packaged ones and any other the unit's variables name (depth 5,
 # skipping .venv, .git and caches), and under /run (depth 2):
 # type, r/w access, path.
-# Then the user, the security label, the private items granted, and whether the system is
+# Then the user, the security label, the secrets granted, and whether the system is
 # writable. Then what docs/design/confinement-baseline.md asks for:
 #   system-bus reachable | not reachable   the system D-Bus socket is there and writable, or not
 #   processes N pid1 NAME                   how many processes are visible, and the first one's name
@@ -30,12 +30,12 @@
 #   abstract NAME                           each abstract Unix socket; "abstract none" when the
 #                                           table was read and holds none; "abstract not-measured"
 #                                           when it could not be read
-#   state-folders N[: NAMES]                the folders directly under the state root that can be
+#   state-folders N[: NAMES]                the directories directly under the state root that can be
 #                                           read. An agent that sees only its own shows its own.
-#   approval-requests N                     how many agents' approval request folders can be read
+#   approval-requests N                     how many agents' approval request directories can be read
 # To find what a listener answers, the probe opens a connection and closes it. It sends nothing
 # and connects to no address but this machine's own.
-# $NOBBY_PROBE_NET, for the tests, names a folder to read in place of /proc/net. The probe then
+# $NOBBY_PROBE_NET, for the tests, names a directory to read in place of /proc/net. The probe then
 # prints NETWORK DATA SUBSTITUTED first, so such a run is never taken for a measurement.
 # Two sandboxes give an agent the same view when their probe output is the same.
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
@@ -80,8 +80,8 @@ signins=$(for p in "${CLAUDE_CONFIG_DIR:-}" "${HOME:-}/.claude" "${HOME:-}/.clau
 done | LC_ALL=C sort -u)
 echo "${signins:-signin none}"
 
-# Code: writable when the folder, or anything in it, can be written by this user. -P keeps a
-# file in the current folder from standing in for the library.
+# Code: writable when the directory, or anything in it, can be written by this user. -P keeps a
+# file in the current directory from standing in for the library.
 lib=$(python3 -P -c 'import os, nobby_harness; print(os.path.dirname(os.path.abspath(nobby_harness.__file__)))' 2>/dev/null)
 for d in "${NOBBY_AGENTS_CODE:-/usr/share/nobby-agents}" "${lib:-nobby_harness}"; do
   if [ ! -d "$d" ]; then echo "code absent $d"
@@ -90,7 +90,7 @@ for d in "${NOBBY_AGENTS_CODE:-/usr/share/nobby-agents}" "${lib:-nobby_harness}"
 done
 
 # Local listeners and abstract sockets, from what the kernel lists for this network namespace.
-# $NOBBY_PROBE_NET names a folder to read in place of /proc/net; it is for the tests, and a run
+# $NOBBY_PROBE_NET names a directory to read in place of /proc/net; it is for the tests, and a run
 # that uses it says so.
 if [ -n "${NOBBY_PROBE_NET:-}" ]; then
   echo "NETWORK DATA SUBSTITUTED: the listen and abstract lines are read from $NOBBY_PROBE_NET, not from the kernel"
@@ -176,7 +176,7 @@ else:
 print('\n'.join(out))
 PY
 
-# Other agents' folders: what the state root and the approvals root show of them.
+# Other agents' directories: what the state root and the approvals root show of them.
 sroot=${NOBBY_AGENTS_STATE:-/var/lib/nobby-agents}
 names=$(for d in "$sroot"/*/; do
   if [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ]; then basename "$d"; fi

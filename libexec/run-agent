@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # nobby run AGENT [-- COMMAND [ARGS...]]
 #
-# Runs a command the way agent-AGENT.service runs: same user, working directory, private items
+# Runs a command the way agent-AGENT.service runs: same user, working directory, secrets
 # (LoadCredential lines), limits and sandbox, in a transient systemd unit. For manual test runs:
 #   nobby run mail -- /usr/bin/python3 triage.py --dry-run
 #   nobby run mail -- /usr/libexec/nobby-agents-harness/sandbox-probe

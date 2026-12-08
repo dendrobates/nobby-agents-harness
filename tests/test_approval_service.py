@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests of the approval service (nobby_harness/approval_service.py) with a stand-in surface.
+"""Tests of the approval service (nobby_harness/approval_service.py) with a mock surface.
 
-Requests are filed the way an agent files them, in a temporary folder; the surface records what
+Requests are filed the way an agent files them, in a temporary directory; the surface records what
 it was asked to show and hands the service the clicks a test makes. Nothing leaves the machine.
 Run: python3 tests/test_approval_service.py
 """
@@ -179,7 +179,7 @@ class Clicking(Svc):
     def test_a_decision_that_cannot_be_written_is_said_and_nothing_is_marked(self):
         d = approval.folder('scheduler', 'decisions'); os.chmod(d, 0o555)
         try:
-            if os.access(d, os.W_OK): self.skipTest('running as root: every folder is writable')
+            if os.access(d, os.W_OK): self.skipTest('running as root: every directory is writable')
             self.assertIsNone(self.click()); self.assertIn('could not be recorded', self.surface.told[0])
             self.assertEqual(self.surface.settled, []); self.assertTrue(any('COULD NOT BE WRITTEN' in l for l in self.logged))
         finally: os.chmod(d, 0o755)
@@ -237,7 +237,7 @@ class Settings(Svc):
         os.remove(os.path.join(self.cred, 'approval-slack'))
         with open(os.path.join(paths.ETC, 'approval-slack.conf'), 'w') as f: f.write('[slack]\nbot_token = xoxb-1\napp_token = xapp-1\n')
         with self.assertRaises(config.ConfigError) as c: approval_service.settings()
-        self.assertIn('private item "approval-slack" is not granted', str(c.exception))
+        self.assertIn('secret "approval-slack" is not granted', str(c.exception))
 
     def test_main_reports_bad_settings_and_exits_2(self):
         import io, contextlib

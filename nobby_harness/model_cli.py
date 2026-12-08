@@ -7,7 +7,7 @@
     nobby model ask [SERVICE] [--model ID] [--input FILE] TEXT   ask a model and print its answer
 
 setup asks which service, its address, its key and which model to ask when an agent names none,
-chosen from the list the service itself gives. It stores the key as a private item, writes the
+chosen from the list the service itself gives. It stores the key as a secret, writes the
 service's file, sends one short request if allowed to, and prints the lines an agent's unit
 needs. It offers a model server it finds listening on this machine first, then the templates
 the package ships, then any other address. Run it as root. Nothing is written until every
@@ -23,7 +23,7 @@ read it whenever it was not a terminal would wait for ever under a caller that l
 Without SERVICE it asks the service $NOBBY_MODEL names, or
 the only one there is. --model asks another model of the same service.
 
-A service's key is a private item. In an agent the unit grants it; at a terminal only root can
+A service's key is a secret. In an agent the unit grants it; at a terminal only root can
 read the store, so run as root.
 
 Exit status: 0; 1 when a service did not answer or its settings are wrong, with the reason on
@@ -154,7 +154,7 @@ def setup(out, err, stdin):
     for need in module.REQUIRED:
         if need not in request: request[need] = needed(f'{need} (the form {start["form"]} takes no request without it)')
 
-    # 6. Write: the key first, so that the file never names a private item that is not there.
+    # 6. Write: the key first, so that the file never names a secret that is not there.
     item = f'model-{name}' if secret else None
     lines = [f'# Written by nobby model add on {datetime.date.today().isoformat()}. docs/model-access.md says what each line means.',
              '[service]', f'form = {start["form"]}', f'url = {url}']
@@ -166,9 +166,9 @@ def setup(out, err, stdin):
     if item: _write(os.path.join(store, item), secret + '\n', 0o600)
     _write(os.path.join(folder, f'{name}.conf'), '\n'.join(lines) + '\n', 0o644)
     say()
-    say(f'Wrote {os.path.join(folder, name + ".conf")}' + (f' and the private item {item}.' if item else '.'))
+    say(f'Wrote {os.path.join(folder, name + ".conf")}' + (f' and the secret {item}.' if item else '.'))
     if not item and os.path.exists(os.path.join(store, f'model-{name}')):
-        say(f'The private item model-{name} from an earlier setup is no longer used. It was left where it is.')
+        say(f'The secret model-{name} from an earlier setup is no longer used. It was left where it is.')
     try: model.service(name)
     except model.Error as e:
         print(f'nobby model: {e}', file=err)

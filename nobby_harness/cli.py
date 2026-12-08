@@ -79,7 +79,7 @@ def check(out, err):
             except config.Missing:
                 print('not set up: there are no notification settings, so nothing is sent' if os.geteuid() == 0 else
                       'no notification settings that this user can read; sudo nobby check reads the owner\'s', file=out); continue
-            except config.ConfigError: pass             # settings that are there and do not read: its own check says what is wrong
+            except config.ConfigError: pass             # settings that are there and cannot be parsed: its own check says what is wrong
         worst = max(worst, 1 if module.main(argv, out, err) else 0)
     print('== telemetry', file=out)
     worst = max(worst, 1 if telemetry_read.check(out) else 0)

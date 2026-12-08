@@ -7,7 +7,7 @@ checkout, set the variables.
 
   variable                packaged location                    holds
   NOBBY_AGENTS_CODE       /usr/share/nobby-agents              agent code and prompts
-  NOBBY_AGENTS_STATE      /var/lib/nobby-agents                state, tokens, work folders
+  NOBBY_AGENTS_STATE      /var/lib/nobby-agents                state, tokens, work directories
   NOBBY_AGENTS_ETC        /etc/nobby-agents                    what the admin edits
   NOBBY_HARNESS_LIBEXEC   /usr/libexec/nobby-agents-harness    notify.sh, sandbox
   NOBBY_HARNESS_STATE     /var/lib/nobby-agents/harness        the two usage logs

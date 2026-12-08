@@ -8,8 +8,8 @@ Group=nobby-agents
 # The unit gets its own runtime directory; the sandbox hides it from the agent.
 RuntimeDirectory=nobby-agents/echo-caller
 Environment=XDG_RUNTIME_DIR=/run/nobby-agents/echo-caller
-# Everything this agent may see beyond the read-only system: its own socket folder of the echo
-# service. --ro-try, not --ro: while the service has not been started the folder is not there,
+# Everything this agent may see beyond the read-only system: its own socket directory of the echo
+# service. --ro-try, not --ro: while the service has not been started the directory is not there,
 # and the agent must still run and be told the service is unavailable.
 ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
     --ro-try /run/nobby-agents-harness/services/echo/echo-caller \

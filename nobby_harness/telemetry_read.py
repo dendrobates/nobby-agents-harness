@@ -40,7 +40,7 @@ UNIT = 'nobby-telemetry-proxy.service'
 FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', 'NOBBY_PARENT_SPAN_ID', 'NOBBY_SPAN_NAME',
           'NOBBY_START_NS', 'NOBBY_END_NS', 'NOBBY_STATUS', 'NOBBY_STATUS_MESSAGE', 'NOBBY_SOURCE', 'SPAN_GEN_AI_OPERATION_NAME',
           'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE')
-JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald keeps the journal of the system, one folder a machine
+JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald keeps the journal of the system, one directory a machine
 NONE = '-'                         # how an agent with no name is written, and asked for
 SHOWN = 120                        # the characters printed of a name or a message
 DEEP = 20                          # how far a span is moved in under the spans it is inside
@@ -222,7 +222,7 @@ def check(out):
         except Refused: kept = 'the journal is not read by this user, so its spans are not counted'
         try: name, _ = telemetry_export.named()
         except Exception as e:
-            print(f'the telemetry proxy is running, {kept}; its settings do not read, so nothing is sent on: {e}', file=out); return 1
+            print(f'the telemetry proxy is running, {kept}; its settings cannot be parsed, so nothing is sent on: {e}', file=out); return 1
         print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is sent on to "{name}"' if name else 'nothing is sent on'), file=out)
         return 0
     holder = _holder()

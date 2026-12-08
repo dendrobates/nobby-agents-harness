@@ -4,7 +4,7 @@
     sudo nobby run @NAME@      run it now, the way its unit does, with its output here
     sudo nobby show @NAME@      what its sandbox lets it see and reach
 
-What it may see, which private items it holds and which model service it asks are in its unit,
+What it may see, which secrets it holds and which model service it asks are in its unit,
 /etc/systemd/system/agent-@NAME@.service, one line each.
 """
 from nobby_harness import model, otel, paths

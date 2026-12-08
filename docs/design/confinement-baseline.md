@@ -31,15 +31,15 @@ not prevent".
 
 ## 1. An empty /run
 
-`/run` joins the folders the sandbox replaces with an empty read-only folder, beside `/home` and
+`/run` joins the directories the sandbox replaces with an empty read-only directory, beside `/home` and
 `/srv`. Three things are added back:
 
-- **The agent's private items.** The sandbox already binds `$CREDENTIALS_DIRECTORY` after the
-  empty folders. No change.
-- **The name server file.** On Ubuntu `/etc/resolv.conf` is a link to a file under
+- **The agent's secrets.** The sandbox already binds `$CREDENTIALS_DIRECTORY` after the
+  empty directories. No change.
+- **The resolver configuration file.** On Ubuntu `/etc/resolv.conf` is a link to a file under
   `/run/systemd/resolve`. With an empty `/run` no agent could resolve a hostname. When the link
   points into `/run`, the sandbox adds back that one file, read-only. It does not add back the
-  folder, which also holds the resolver's sockets.
+  directory, which also holds the resolver's sockets.
 - **The user systemd sockets**, only with `--systemd`, as today.
 
 Anything else under `/run` that an agent needs is added by its unit with `--ro` or `--rw`, the
@@ -82,18 +82,18 @@ The mechanism was already here and nothing in the sandbox changes for it:
 - The service user has its own sign-in under the state root, and a unit that calls Claude adds
   it with two `--rw` lines (see `examples/gmail`).
 
-What this step adds is a way to see it: the probe prints which sign-in folders the agent can
+What this step adds is a way to see it: the probe prints which sign-in directories the agent can
 read and whether each is under `/home`. Moving a machine's agents onto the service user's
 sign-in is done on that machine and is not part of this repository.
 
 ## 4. Read-only code
 
 Agent code under `/usr/share` or `/usr/local/share` is inside the read-only system view. It is
-writable only when a unit adds it with `--rw`, or when the code root is inside a folder a unit
-added with `--rw`, such as code kept in the state folder.
+writable only when a unit adds it with `--rw`, or when the code root is inside a directory a unit
+added with `--rw`, such as code kept in the state directory.
 
 The sandbox does not refuse that; where code lives is the owner's decision. The probe prints
-`code read-only` or `CODE WRITABLE` for `$NOBBY_AGENTS_CODE` and for the folder the
+`code read-only` or `CODE WRITABLE` for `$NOBBY_AGENTS_CODE` and for the directory the
 `nobby_harness` library is imported from.
 
 ## The probe
@@ -104,7 +104,7 @@ The probe is the proof for every point above, so it changed first. New lines:
 - `system-bus reachable` or `system-bus not reachable`.
 - `processes N pid1 NAME`: how many processes are visible and the name of process 1.
 - `signin PATH r|rw home|not-home` for each Claude sign-in that can be read, or `signin none`.
-- `code read-only PATH`, `CODE WRITABLE PATH` or `code absent PATH`, for the two code folders of
+- `code read-only PATH`, `CODE WRITABLE PATH` or `code absent PATH`, for the two code directories of
   section 4.
 
 Run before and after the change, the two outputs differ in exactly what this note says is taken
@@ -133,7 +133,7 @@ away. The order of the lines does not depend on the language setting of whoever 
    agent loses. Fail safe means the default is the closed one. An agent that needs something
    back says so in its unit, where grants already are.
 2. `--host-pids` keeps the host's process view, and `--systemd` implies it.
-3. The name server file is added back without being asked for. Otherwise every agent that uses
+3. The resolver configuration file is added back without being asked for. Otherwise every agent that uses
    the network would need the same line.
 4. Writable code is reported by the probe, not refused by the sandbox. Mechanism, not policy.
 5. seccomp stays out of this step. It needs its own note: which calls a model CLI and a browser
@@ -144,14 +144,14 @@ away. The order of the lines does not depend on the language setting of whoever 
 Each step stops for review.
 
 1. The probe's new lines, and a test for each. Built.
-2. The sandbox: empty `/run` and the name server file. Built.
+2. The sandbox: empty `/run` and the resolver configuration file. Built.
 3. The sandbox: the namespaces and `--host-pids`. Built.
 4. The examples, `README.md` and the weaknesses section of `direction.md`, and the changelog.
    Built. The watcher example's unit adds back the system bus socket.
 5. On a real machine, outside this repository: the probe for each agent before and after, and
    one real run of each agent. Done on one machine.
 
-The probe's tests run it outside any sandbox, against folders made for the test. The sandbox's
+The probe's tests run it outside any sandbox, against directories made for the test. The sandbox's
 tests run the real sandbox with the probe as the command. Where bwrap cannot make a user
 namespace, as on some build machines, a test prints that it was skipped and that nothing was
 proven. It does not pass.
@@ -161,11 +161,11 @@ proven. It does not pass.
 In a container, with bwrap 0.9.0 on Ubuntu 24.04, no AppArmor and no systemd, as root and as an
 unprivileged user:
 
-- Inside the sandbox `/run` holds only the folders that lead to the name server file, and
+- Inside the sandbox `/run` holds only the directories that lead to the resolver configuration file, and
   nothing can be written there.
-- The name server file reads the same inside and cannot be written; its folder shows only that
+- The resolver configuration file reads the same inside and cannot be written; its directory shows only that
   file.
-- A folder under `/run` added with `--ro` is visible, and only that one. Private items kept
+- A directory under `/run` added with `--ro` is visible, and only that one. Secrets kept
   under `/run` stay readable.
 - The agent sees at most three processes, the first is bwrap, and it cannot signal a process
   outside. Its IPC, UTS and cgroup namespaces are its own; the network namespace is the host's.

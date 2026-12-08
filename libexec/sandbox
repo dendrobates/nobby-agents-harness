@@ -6,44 +6,44 @@
 #   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--tmp PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--groups] [--stays-up] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
-# empty read-only folders: /run, /home, /srv, the runtime folder ($XDG_RUNTIME_DIR), and the
+# empty read-only directories: /run, /home, /srv, the runtime directory ($XDG_RUNTIME_DIR), and the
 # harness state and configuration roots. The roots are the packaged ones, /var/lib/nobby-agents
-# and /etc/nobby-agents, whether or not the unit names them, and any other folder that
+# and /etc/nobby-agents, whether or not the unit names them, and any other directory that
 # $NOBBY_AGENTS_STATE or $NOBBY_AGENTS_ETC names (docs/design/measured-baseline.md). Only the listed
 # paths are added back:
 #   --ro PATH    visible, read-only
 #   --ro-try PATH  the same when PATH exists, and nothing when it does not. For a shared service's
-#                socket folder, which is not there while the service has not been started: the
+#                socket directory, which is not there while the service has not been started: the
 #                agent then runs and finds the service unavailable. Every other option fails when
 #                its path is missing, so that a mistyped grant is seen.
 #   --rw PATH    visible, writable
-#   --tmp PATH   an empty folder it may write, in memory: nothing of the real folder is seen,
-#                and what it writes there is gone when it stops. For the home folder of an
+#   --tmp PATH   an empty directory it may write, in memory: nothing of the real directory is seen,
+#                and what it writes there is gone when it stops. For the home directory of an
 #                agent that runs as a person: its tools find a home they can write, and none
 #                of the person's files. List it before what is added back inside it.
-#   --hide PATH  hidden again inside an earlier --ro/--rw (an empty folder, or an empty file)
+#   --hide PATH  hidden again inside an earlier --ro/--rw (an empty directory, or an empty file)
 #   --model NAME a model service the agent may ask (docs/model-access.md). Its file,
 #                /etc/nobby-agents/models/NAME.conf, is added back read-only, that one file, and
 #                the command gets the variables a client reads to find the service: the usual
 #                ones of the service's form, and NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL.
 #                So an agent's own client works unchanged, and so do nobby_harness.model and
-#                nobby-agent ask. The unit grants the service's key as a private item. The agent
+#                nobby-agent ask. The unit grants the service's key as a secret. The agent
 #                does not start when the service's file is wrong or its key was not granted.
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
 #   --host-pids  the agent sees every process on the machine, not only its own
 #   --groups     for an agent that keeps the processes it starts in control groups of its own,
 #                under a unit with Delegate=yes: it sees the unit's real group path and may
-#                write the unit's own group folder, and no other. Outside a unit it does nothing.
+#                write the unit's own group directory, and no other. Outside a unit it does nothing.
 #   --stays-up   for an agent that stays running under a systemd unit (docs/long-running-agents.md).
 #                Without it the agent is killed the moment the sandbox ends, so that a manual run
 #                leaves nothing behind; a stop then kills the agent before it can shut down. With
 #                it the agent is not tied to the sandbox: systemd signals every process of the
 #                unit, the agent shuts down, and systemd kills what is left when the unit's stop
 #                time runs out. Outside a unit nothing does that last part.
-# Its private items ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
-# So does the name server file, when /etc/resolv.conf is a link to a file under /run: that one
-# file, read-only, not the folder it is in. Without it no hostname would resolve.
+# Its secrets ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
+# So does the resolver configuration file, when /etc/resolv.conf is a link to a file under /run: that one
+# file, read-only, not the directory it is in. Without it no hostname would resolve.
 # Options apply in order, so list a parent before what it adds back or hides.
 #
 # The agent also gets its own PID, IPC, UTS and cgroup namespaces: it sees only the processes
@@ -62,7 +62,7 @@
 # Units call this in ExecStart; nobby run applies the same options to manual runs.
 set -euo pipefail
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-# /run comes first: the runtime folder and the private items are usually inside it.
+# /run comes first: the runtime directory and the secrets are usually inside it.
 hide=(/run /home /srv)
 pids=own
 tied=1
@@ -116,7 +116,7 @@ sys.exit(model.for_sandbox(sys.argv[1:]))' "${models[@]}" && s=0 || s=$?; printf
 fi
 for d in "${hide[@]}"; do a+=(--remount-ro "$d"); done
 a+=(--unshare-ipc --unshare-uts)
-# --groups: the unit's own group folder, found from this process's group path up to the unit's
+# --groups: the unit's own group directory, found from this process's group path up to the unit's
 # name. Without the option, or outside a unit, the agent gets a group namespace of its own.
 own=
 if [ "$groups" = 1 ] && [[ "$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)" =~ ^(/.*\.service)(/.*)?$ ]]; then

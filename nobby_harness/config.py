@@ -30,8 +30,8 @@ any key and gives the words for keys not named. check() holds a section to its d
 
 Where settings live is this module's business, not the caller's. load(name) looks in two places:
 
-  1. the private item `name` granted to this run (see settings.py), for settings with secrets
-  2. `<name>.conf` in the admin's folder (paths.etc), for settings without
+  1. the secret `name` granted to this run (see settings.py), for settings with secrets
+  2. `<name>.conf` in the admin's directory (paths.etc), for settings without
 
 Errors are ConfigError and always name the source, then the line, section or key. They never
 include a value, so a mistake in a private file cannot put a secret in a log.
@@ -98,10 +98,10 @@ def load(name):
     if not NAME.match(name): raise ConfigError(f'"{name}" is not a settings name')
     d = os.environ.get('CREDENTIALS_DIRECTORY')
     plain = paths.etc(name + '.conf')
-    for path, source in ((os.path.join(d, name) if d else None, f'private item "{name}"'), (plain, plain)):
+    for path, source in ((os.path.join(d, name) if d else None, f'secret "{name}"'), (plain, plain)):
         if not path: continue
         try:
             with open(path) as f: return parse(f.read(), source)
         except FileNotFoundError: continue
         except OSError as e: raise ConfigError(f'{source}: cannot be read ({e.strerror})')
-    raise Missing(f'no settings named "{name}": not granted to this run as a private item, and no {plain}')
+    raise Missing(f'no settings named "{name}": not granted to this run as a secret, and no {plain}')

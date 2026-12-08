@@ -23,7 +23,7 @@ address is reached only when it is written out. A name that leads to an address 
 or of a private network is refused, so that a listed name cannot be turned into a way in.
 
 While it watches, every host is let through and written down, for the owner to make the list
-from; the watch ends by itself. A file that does not read lets nothing through.
+from; the watch ends by itself. A file that cannot be parsed lets nothing through.
 
 One line is written for each request: the agent, the host and port, and whether it was allowed,
 watched or refused and why. Never a path, a header or any content.
@@ -112,7 +112,7 @@ class Rules:
         return any(line == host for line, _ in self.lines)
 
 def read(agent):
-    """An agent's file -> {address, rules, watch}. config.ConfigError when it does not read."""
+    """An agent's file -> {address, rules, watch}. config.ConfigError when it cannot be parsed."""
     source = file_of(agent)
     try:
         with open(source) as f: sections = config.parse(f.read(), source)
@@ -153,7 +153,7 @@ class Out:
         self.listeners, self._files, self._lock, self._said = {}, {}, threading.Lock(), {}
 
     def of(self, agent):
-        """An agent's file as it is now, read again when it changed. A file that does not read is
+        """An agent's file as it is now, read again when it changed. A file that cannot be parsed is
         said once and lets nothing through."""
         try: st = os.stat(file_of(agent)); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
         except OSError: seen = None
@@ -189,7 +189,7 @@ class Out:
 
     def still(self, agent, host, port):
         """Whether a host that was let through is let through now, by the agent's list and its watch
-        as they are now. Nothing is looked up. A file that is gone or does not read lets nothing through."""
+        as they are now. Nothing is looked up. A file that is gone or cannot be parsed lets nothing through."""
         mine = self.of(agent)
         if mine is None: return False
         host = host.lower().rstrip('.')
@@ -377,7 +377,7 @@ def settings():
     return _settings()['port']
 
 def run():
-    """The service. Exit status 2 when its settings are wrong, and the unit does not start it again."""
+    """The service. Exit status 2 when its settings are wrong, and the unit does not restart it."""
     try: s = _settings(); out = Out(s['port'], connections=s['connections'], total=s['total'])
     except config.ConfigError as e:
         print(f'host-proxy: {e}', file=sys.stderr); return 2

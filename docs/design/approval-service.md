@@ -50,12 +50,12 @@ already use.
 - Its own system user, `nobby-approvals`. That user is a member of `nobby-approvers` and is
   never the agents' user. So it can read every agent's requests and write decisions, and no
   agent can read its files.
-- The Slack tokens are a private item granted to this one unit (`LoadCredential`). No agent's
+- The Slack tokens are a secret granted to this one unit (`LoadCredential`). No agent's
   unit is ever granted it. This is a rule, not a convenience: see "What an agent must not be
   able to do".
 - The unit is confined by systemd: no home, a read-only system, write access only to the
-  approvals root and its own state folder, no new privileges.
-- Its own state folder, `/var/lib/nobby-agents-harness/approval-service`, holds which request
+  approvals root and its own state directory, no new privileges.
+- Its own state directory, `/var/lib/nobby-agents-harness/approval-service`, holds which request
   was posted where. Nothing else.
 
 ## What the owner sees
@@ -105,7 +105,7 @@ less than twice that time.
 ## After a yes
 
 The agent acts at its next run. To make that soon, the agent's package ships a path unit that
-starts the agent when a file appears in its `decisions` folder. That needs no privilege, works
+starts the agent when a file appears in its `decisions` directory. That needs no privilege, works
 for an answer from the terminal as well, and keeps the service from starting anything: the
 service never starts, stops or signals an agent.
 
@@ -116,7 +116,7 @@ scheduled run picks the answer up.
 
 Two files, both read through `nobby_harness.config`.
 
-The private item `approval-slack`, granted only to the service:
+The secret `approval-slack`, granted only to the service:
 
     [slack]
     bot_token = ...
@@ -133,14 +133,14 @@ The plain file `/etc/nobby-agents/approval-service.conf`:
     [approvers]
     <login> = <that person's Slack member id>
 
-The tokens are accepted only as a private item. The same lines in a plain file are refused.
+The tokens are accepted only as a secret. The same lines in a plain file are refused.
 `remind` may be left out (6 hours) or set to `off`.
 
 `nobby-approve check` reports on the service: whether it is set up, running and connected, and
 whether a request that waits has been shown.
 
 The service is `nobby-approval-service.service`, installed and never enabled by the package. It
-runs as the user `nobby-approvals`. Its state folder is readable by `nobby-approvers` so that
+runs as the user `nobby-approvals`. Its state directory is readable by `nobby-approvers` so that
 `check` can read its status; the record of what it showed is readable by the service alone.
 
 ## What an agent must not be able to do
@@ -200,9 +200,9 @@ The record of requests and decisions stays on the machine either way.
 
 Each step stops for review.
 
-1. The Socket Mode client and the Slack surface module, with tests against a stand-in for
+1. The Socket Mode client and the Slack surface module, with tests against a mock for
    Slack. No service yet.
-2. The service: showing, answering, keeping messages up to date, reminders. Tests with the stand-in.
+2. The service: showing, answering, keeping messages up to date, reminders. Tests with the mock.
 3. Packaging: the user, the unit (shipped disabled), the settings, `nobby-approve check`.
 4. First run against the real workspace with a proof request, then with the first agent.
 

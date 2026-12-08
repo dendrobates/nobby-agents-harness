@@ -16,11 +16,11 @@ useful. It is here to be read and copied, and to show every part of the contract
 - **A service is a declaration and a program.** It ships no unit. The harness's one template
   unit runs it, as a user of its own.
 - **The service knows which agent is asking.** `echo` answers with the agent's name, and the
-  agent never stated one: it is the name of the socket folder the call arrived on.
+  agent never stated one: it is the name of the socket directory the call arrived on.
 - **A secret reaches the service and no agent.** `hello` says whether a token was set and never
-  returns it. The token is accepted only in the service's private item.
+  returns it. The token is accepted only in the service's secret.
 - **An agent is granted a service in two places that must agree.** The owner lists it in
-  `/etc/nobby-agents/services.conf`, and its unit adds back its own socket folder.
+  `/etc/nobby-agents/services.conf`, and its unit adds back its own socket directory.
 - **A service that is not running is `unavailable`, not a failure to start.** Stop the service
   and run the agent again.
 
@@ -33,13 +33,13 @@ As root, with the `nobby-agents-harness` package installed.
        install -D -m 0755 serve /usr/local/lib/nobby-agents-harness/services/echo/serve
        install -D -m 0644 echo.conf /usr/local/share/nobby-agents-harness/services/echo.conf
 
-2. Its user, and the drop-in that grants its unit the private item:
+2. Its user, and the drop-in that grants its unit the secret:
 
        nobby services add echo
 
    It prints what is left, which is the next three steps.
 
-3. Its private item, readable by root only. The value is made up; the service only says whether
+3. Its secret, readable by root only. The value is made up; the service only says whether
    one is set:
 
        printf '[echo]\ntoken = not-a-real-secret\n' > /etc/nobby-agents/private/echo

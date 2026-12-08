@@ -73,7 +73,7 @@ class Check(Cli):
     def test_a_file_that_cannot_be_parsed(self):
         self.settings(f'[routes]\n{SECRET}\n')
         self.assertEqual(self.run_cli('--check'), 1)
-        self.assertEqual(self.out.getvalue(), 'WRONG: private item "notify", line 2: not a "key = value" line\n')
+        self.assertEqual(self.out.getvalue(), 'WRONG: secret "notify", line 2: not a "key = value" line\n')
 
     def test_no_settings(self):
         self.assertEqual(self.run_cli('--check'), 1); self.assertIn('WRONG: no settings named "notify"', self.out.getvalue())
@@ -81,7 +81,7 @@ class Check(Cli):
     def test_the_older_ntfy_url_item_is_shown_as_what_it_is(self):
         self.put(self.cred, 'ntfy-url', SECRET)
         self.assertEqual(self.run_cli('--check'), 0)
-        self.assertEqual(self.out.getvalue(), 'settings: private item "ntfy-url"\n[routes]\n  default = ntfy\n[ntfy]\n  url = ***\nnothing wrong found\n')
+        self.assertEqual(self.out.getvalue(), 'settings: secret "ntfy-url"\n[routes]\n  default = ntfy\n[ntfy]\n  url = ***\nnothing wrong found\n')
 
 class Test(Cli):
     def test_every_configured_channel_gets_a_labeled_message_even_one_on_no_route(self):

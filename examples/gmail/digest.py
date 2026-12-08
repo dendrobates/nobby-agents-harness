@@ -4,7 +4,7 @@
 """Mail digest: one alert summarizing what triage.py logged since the last digest.
 
 Reads state/log.jsonl (written by triage.py; this agent's unit gets it read-only) and keeps the
-time of the previous digest in its own state folder. Groups the entries into "Needs your reply",
+time of the previous digest in its own state directory. Groups the entries into "Needs your reply",
 "Worth reading", "Calendar invites" and "Suspected scams". Sends nothing when there is nothing
 new. No model call.
 

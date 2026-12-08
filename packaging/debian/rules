@@ -6,11 +6,11 @@
 
 # The services an owner sets up are installed and never enabled or started by the package: the
 # owner sets each up and enables it. --no-stop-on-upgrade: with --no-start alone, debhelper stops
-# a running unit on upgrade and nothing starts it again. After an upgrade the owner restarts it
+# a running unit on upgrade and nothing restarts it. After an upgrade the owner restarts it
 # to get the new code.
 # The two nobby-run-span templates are started by systemd through OnSuccess= and OnFailure= of an
 # agent unit, and by nothing else (docs/design/run-span.md).
-# The telemetry proxy is the one service the package enables and starts, and starts again on an
+# The telemetry proxy is the one service the package enables and starts, and restarts on an
 # upgrade: telemetry is kept with nothing to set up (docs/design/telemetry-delivery.md).
 override_dh_installsystemd:
 	dh_installsystemd -p nobby-agents-harness --no-enable --no-start --no-stop-on-upgrade nobby-approval-service.service nobby-key-proxy.service nobby-host-proxy.service nobby-service@.service nobby-run-span-success@.service nobby-run-span-failure@.service

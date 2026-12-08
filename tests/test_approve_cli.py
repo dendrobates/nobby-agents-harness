@@ -2,7 +2,7 @@
 """Tests of nobby approvals (nobby_harness/approve_cli.py) and of the answering half of approval.py.
 
 A request is filed the way an agent files one, then answered the way a person does, and the agent
-asks again. Nothing leaves a temporary folder. Run: python3 tests/test_approve_cli.py
+asks again. Nothing leaves a temporary directory. Run: python3 tests/test_approve_cli.py
 """
 import io, os, stat, subprocess, sys, unittest
 
@@ -15,7 +15,7 @@ class Cli(Base):
     def setUp(self):
         super().setUp()
         # The machine's own accounts are stood in for: the user running the tests plays the service
-        # user (it owns the temporary folders), and the approvers group has one member.
+        # user (it owns the temporary directories), and the approvers group has one member.
         c = approve_cli; self.old = (c.who, c._unit, c._service_uid, c._group, c._owner)
         c.who = lambda: 'owner'; c._unit = lambda agent: None; c._service_uid = lambda: 555; c._group = lambda: (777, ['owner'])
         c._owner = lambda path: 555 if path.endswith('requests') else 0      # as setup leaves them
@@ -114,16 +114,16 @@ class WhatAnAgentWrote(Cli):
         self.assertEqual(len(approval.all_requests()), 1); self.assertEqual(self.run_cli('show', r['id']), 0)
 
     def test_a_requests_folder_its_agent_closed_holds_up_no_other_agent_and_check_says_so(self):
-        if os.geteuid() == 0: self.skipTest('root lists a closed folder')
+        if os.geteuid() == 0: self.skipTest('root lists a closed directory')
         good = self.ask(agent='mailer', key='m1'); self.ask()
-        d = approval.folder('scheduler', 'requests'); os.chmod(d, 0)          # the folder goes with the temporary one it is in
+        d = approval.folder('scheduler', 'requests'); os.chmod(d, 0)          # the directory goes with the temporary one it is in
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.closed(), ['scheduler'])
         self.assertEqual(self.run_cli('list'), 0); self.assertIn('mailer', self.out.getvalue())
         self.assertEqual(self.run_cli('yes', good.id), 0)
         self.assertEqual(self.run_cli('check'), 1); self.assertIn('scheduler: ', self.out.getvalue()); self.assertIn('cannot be listed', self.out.getvalue())
 
     def test_someone_who_may_not_answer_is_still_told_so_and_not_shown_a_part(self):
-        if os.geteuid() == 0: self.skipTest('root lists a closed folder')
+        if os.geteuid() == 0: self.skipTest('root lists a closed directory')
         self.ask(agent='mailer', key='m1')
         d, dec = approval.folder('scheduler', 'requests'), approval.folder('scheduler', 'decisions')
         os.chmod(d, 0); os.chmod(dec, 0o555)
@@ -217,7 +217,7 @@ class Answering(Cli):
     def test_someone_who_may_not_write_decisions_is_told_so(self):
         a = self.ask(); d = approval.folder('scheduler', 'decisions'); os.chmod(d, 0o555)
         try:
-            if os.access(d, os.W_OK): self.skipTest('running as root: every folder is writable')
+            if os.access(d, os.W_OK): self.skipTest('running as root: every directory is writable')
             self.assertEqual(self.run_cli('yes', a.id), 1); self.assertIn('you may not write a decision', self.err.getvalue())
             self.assertTrue(self.ask().pending)
         finally: os.chmod(d, 0o755)
@@ -263,7 +263,7 @@ class Checking(Cli):
     def test_check_accepts_a_unit_with_both_grants(self):
         self.rules('[effects]\nspends = deny\n')
         approve_cli._unit = lambda agent: f'--rw {approval.folder(agent, "requests")} \\\n --ro {paths.etc("approvals.conf")} \\\n'
-        self.run_cli('check'); self.assertIn('scheduler: folders in order and its unit grants them', self.out.getvalue())
+        self.run_cli('check'); self.assertIn('scheduler: directories in order and its unit grants them', self.out.getvalue())
         self.assertNotIn('its unit does not', self.out.getvalue())
 
     def test_check_reports_rules_that_are_wrong(self):

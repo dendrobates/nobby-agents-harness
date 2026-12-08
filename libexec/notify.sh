@@ -11,7 +11,7 @@
 # This file is only the entry point. Routing is nobby_harness/notify.py, each channel is a file in
 # nobby_harness/channels/, and the design is docs/design/notifications.md.
 #
-# Settings: the private item "notify", granted to each alerting agent by its unit
+# Settings: the secret "notify", granted to each alerting agent by its unit
 #     LoadCredential=notify:/etc/nobby-agents/private/notify
 # A unit that still grants only the older item "ntfy-url" works as before: every alert goes to
 # that ntfy topic.

@@ -39,8 +39,8 @@ undone by a rule that says yes in general. A `deny` in the rules stands over eve
 Files, under paths.approvals(<agent>), a root of its own outside the agents' state:
   requests/<id>.json    written by the agent. What it asked, and how policy settled it if it did.
   decisions/<id>.json   written by a person, with nobby approvals. No agent can write here.
-Both folders are made for an agent by the owner, never by the agent: the agent is granted
-its own requests folder to write and its own decisions folder to read, and nothing else there.
+Both directories are made for an agent by the owner, never by the agent: the agent is granted
+its own requests directory to write and its own decisions directory to read, and nothing else there.
 A decision counts only while its hash matches the request, so an approval covers exactly what was
 shown: change the summary, the detail or the effects and the question is open again.
 
@@ -61,7 +61,7 @@ class Refused(ValueError):
     """The request cannot be filed as written: the caller has to change it."""
 
 class NotSetUp(RuntimeError):
-    """This agent has no approvals folder it can write. An owner has to make it."""
+    """This agent has no approvals directory it can write. An owner has to make it."""
 
 class Result:
     """How a request stands. state is pending, approved, denied, expired, withdrawn or used."""
@@ -96,7 +96,7 @@ def _write(path, record):
         with open(path + '.new', 'w') as f: json.dump(record, f, indent=1)
         os.replace(path + '.new', path)
     except (FileNotFoundError, PermissionError):
-        raise NotSetUp(f'no approvals folder this agent can write: {os.path.dirname(path)}') from None
+        raise NotSetUp(f'no approvals directory this agent can write: {os.path.dirname(path)}') from None
 
 def _marker(req): return os.path.join(folder(req['agent'], 'requests'), f"{req['id']}.{req['hash'][:16]}.taken")
 
@@ -203,7 +203,7 @@ def take(agent, action, key):
         fd = os.open(_marker(req), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o640)
     except FileExistsError: return False
     except (FileNotFoundError, PermissionError):
-        raise NotSetUp(f'no approvals folder this agent can write: {folder(agent, "requests")}') from None
+        raise NotSetUp(f'no approvals directory this agent can write: {folder(agent, "requests")}') from None
     with os.fdopen(fd, 'w') as f: f.write(str(int(_now())))
     return True
 
@@ -219,7 +219,7 @@ def withdraw(agent, action, key):
     return True
 
 # ---- For nobby approvals, the command a person answers with. An agent has no use for these: it
-# ---- cannot write a decision, and it is granted only its own folders.
+# ---- cannot write a decision, and it is granted only its own directories.
 
 class NotAllowed(PermissionError):
     """The person running the command may not read the requests or write a decision."""
@@ -265,10 +265,10 @@ def _request(path, agent):
 
 def _files():
     """Every request file on this machine -> [(agent, its file's name, the request or None)].
-    An agent owns its requests folder and can close it. A folder that cannot be listed by someone
+    An agent owns its requests directory and can close it. A directory that cannot be listed by someone
     who may answer that agent's requests is the agent's doing and that agent's alone: it is
-    (agent, None, None) here, and the folders of the other agents are read. Whether the caller
-    may answer is told by the agent's decisions folder, which belongs to root and which no agent
+    (agent, None, None) here, and the directories of the other agents are read. Whether the caller
+    may answer is told by the agent's decisions directory, which belongs to root and which no agent
     can change."""
     out, root = [], paths.approvals()
     try: agents = sorted(os.listdir(root)) if os.path.isdir(root) else []
@@ -287,8 +287,8 @@ def _files():
 def all_requests():
     """Every request on this machine, oldest first. A file that is not a request as ask() writes
     one is left out, by itself: the other requests, of its agent and of every other, are not held
-    up by it. So is a file that names an agent other than the one whose folder it is in: the
-    folder is what says who asked."""
+    up by it. So is a file that names an agent other than the one whose directory it is in: the
+    directory is what says who asked."""
     return sorted((r for _, _, r in _files() if r is not None), key=lambda r: r['asked_at'])
 
 def unread():
@@ -299,7 +299,7 @@ def unread():
     return out
 
 def closed():
-    """The agents whose requests folder cannot be listed, so that none of their requests is shown."""
+    """The agents whose requests directory cannot be listed, so that none of their requests is shown."""
     return [agent for agent, name, _ in _files() if name is None]
 
 def stands(req):

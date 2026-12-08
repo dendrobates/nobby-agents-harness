@@ -14,18 +14,18 @@ Type=simple
 # service's sockets.
 User=nobby-svc-%i
 Group=nobby-svc-%i
-# Its sockets, one folder per agent the owner lists, under a folder that belongs to this user and
+# Its sockets, one directory per agent the owner lists, under a directory that belongs to this user and
 # to the group the agents' user is in, with the bit that makes everything created inside belong
 # to that group. The service itself never could give it to that group: it is not a member.
-# systemd-tmpfiles makes the folder, at boot and when nobby services add is run, from the line
+# systemd-tmpfiles makes the directory, at boot and when nobby services add is run, from the line
 # setup writes in /etc/tmpfiles.d. The unit does not make it. A line of the unit that made it,
 # even one run as root, could not: systemd builds the unit's view of the file system first, and
 # that fails when a path named here is not there. Found on the first start after a restart.
 #
-# This is not a RuntimeDirectory= on purpose. systemd sets the owner and mode of a folder it
+# This is not a RuntimeDirectory= on purpose. systemd sets the owner and mode of a directory it
 # manages again each time it starts a process of the unit, which undid the group, and it removes
-# the folder when the unit stops. Nothing removes this one, so an agent that is running, and has
-# the folder added back into its sandbox, finds the same folder when the service is back.
+# the directory when the unit stops. Nothing removes this one, so an agent that is running, and has
+# the directory added back into its sandbox, finds the same directory when the service is back.
 ReadWritePaths=/run/nobby-agents-harness/services/%i
 # Its own state, which nothing else can read.
 StateDirectory=nobby-agents-harness/services/%i
@@ -35,7 +35,7 @@ Restart=on-failure
 RestartSec=30
 # Exit status 2 is "the declaration or the settings are wrong": starting again would not help.
 RestartPreventExitStatus=2
-# What it may touch: its sockets and its state. Its private item, when its declaration names
+# What it may touch: its sockets and its state. Its secret, when its declaration names
 # one, is granted by a drop-in that nobby services add writes; a template cannot read that name.
 ProtectSystem=strict
 ProtectHome=yes

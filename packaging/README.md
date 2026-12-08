@@ -1,7 +1,7 @@
 # Packaging
 
 How the harness is packaged for a distribution. The harness itself is distribution-neutral; what
-is specific to one distribution lives in a folder here.
+is specific to one distribution lives in a directory here.
 
 - `debian/` for Debian and Ubuntu. Two binary packages from one source:
   `python3-nobby-harness` (the library) and `nobby-agents-harness` (the sandbox, the helpers, the
@@ -9,15 +9,15 @@ is specific to one distribution lives in a folder here.
   the agents' user, a user for each of those three services, the groups `nobby-approvers` and
   `nobby-callers`, and the state and configuration roots).
 
-Another distribution gets its own folder beside it.
+Another distribution gets its own directory beside it.
 
 ## How code and packaging stay together
 
 The packaging is in this repository so that one tag names both. A release is built from a tag:
-the upstream source is the tag's files without this folder, and `packaging/debian/` from the same
+the upstream source is the tag's files without this directory, and `packaging/debian/` from the same
 tag is laid over it as `debian/`.
 
-This folder is left out of the source tarball (`export-ignore` in `.gitattributes`), which is the
+This directory is left out of the source tarball (`export-ignore` in `.gitattributes`), which is the
 usual arrangement for a package in the `3.0 (quilt)` source format: the upstream tarball holds no
 packaging, and the packaging travels in its own tarball beside it.
 
@@ -28,13 +28,13 @@ With `debhelper`, `dh-python`, `devscripts` and `lintian` installed, from a clea
     bash packaging/build-deb.sh
 
 That is a test build of HEAD, unsigned, with a version just below the release's so that the
-released build replaces it. The packages land in a folder beside the checkout (`OUT=` chooses
+released build replaces it. The packages land in a directory beside the checkout (`OUT=` chooses
 another). Nothing an earlier build left there is deleted; it is moved into `prev/`.
 
 The packages install nothing that runs on its own: the approval service, the key proxy and the
 egress proxy are installed and never enabled or started by the package.
 
-The package installs `README.md`, `NOTICE`, the `docs/` folder and the `examples/` folder under
+The package installs `README.md`, `NOTICE`, the `docs/` directory and the `examples/` directory under
 `/usr/share/doc/nobby-agents-harness/`, as Debian Policy says for additional documentation. No
 program reads anything there, so it may be deleted.
 
@@ -64,7 +64,7 @@ It does a whole release in order and stops at the first thing that fails:
 5. As root, with the installed build: makes an agent, has systemd start it, runs it, looks at
    what it can reach, and removes it again. Then it adopts an agent that exists, both ways it
    can run, and removes those. Then it adopts a long-running agent, stops it and sees that it shut
-   down, kills it and sees systemd start it again, and removes it. This is the only test that
+   down, kills it and sees systemd restart it, and removes it. This is the only test that
    runs as root from the installed package, and every release gets it. Since 0.8.1 an agent
    adopted with `--yes` has a limited network (`docs/private-network.md`), so these checks
    also start the egress proxy, and stop it again when they remove the last limited agent on the
@@ -119,7 +119,7 @@ By hand:
         --notes-file docs/releases/<upstream version>.md
 
 `gh` is one way; the code host's web page does the same. `--repo` names the repository, so that
-it works from any folder. `--verify-tag` refuses a tag that is not already pushed, so a release
+it works from any directory. `--verify-tag` refuses a tag that is not already pushed, so a release
 cannot be made from anything but the tag.
 
 ## The release notes
@@ -143,7 +143,7 @@ A release of small fixes still names each fix.
 
 ## Rules for the maintainer scripts
 
-- Idempotent. A folder that exists keeps the owner and mode the owner gave it.
+- Idempotent. A directory that exists keeps the owner and mode the owner gave it.
 - Purge removes what the package created and nothing an agent package owns. Users and groups
   stay, so that a reused id cannot inherit files.
 - After an upgrade the package has systemd read the unit files again (`systemctl daemon-reload`).

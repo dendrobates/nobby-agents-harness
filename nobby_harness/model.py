@@ -19,7 +19,7 @@ A model service is a file the owner wrote, <configuration root>/models/<name>.co
 
 form   the shape of request the service takes; one file per form in nobby_harness/forms.
 url    the service's address, as the form's official clients take it.
-key    the name of the private item that holds the key, never the key. Left out when the
+key    the name of the secret that holds the key, never the key. Left out when the
        service has none.
 model  the model asked when a call names none. The owner's choice.
 summary  a line about the service, for a person. `nobby model add` shows it for a template.
@@ -47,7 +47,7 @@ The sandbox then adds that service's file back, so ask() finds it, and gives the
 the variables environment() below works out, so a client the agent already has finds the
 service too, with no change to the agent.
 
-At a terminal the key is read from the private items store, which only root can read.
+At a terminal the key is read from the secrets store, which only root can read.
 
 A failure raises Error. Its `type` is one of: no_service, bad_settings, no_model, no_key,
 no_answer, timeout, refused, redirect, http_<status>, bad_reply. Its message says what to do and
@@ -64,7 +64,7 @@ FORM = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 DETAIL = 300        # the most characters of a service's own error message that are shown
 
 class Error(Exception):
-    """A call that did not give an answer. `type` is a fixed word; the message says what to do."""
+    """A call that did not give an answer. `type` is an error code; the message says what to do."""
     def __init__(self, type, message):
         super().__init__(message)
         self.type = type
@@ -100,7 +100,7 @@ def sketch(name, form_name, url, headers=None):
 def templates():
     """Services `nobby model add` offers to start from -> {name: sections}. One file each, in the
     format of a service's file, in $NOBBY_HARNESS_MODELS or /usr/share/nobby-agents-harness/models.
-    A new one is a new file. A file that does not read is left out."""
+    A new one is a new file. A file that cannot be parsed is left out."""
     d = os.environ.get('NOBBY_HARNESS_MODELS') or '/usr/share/nobby-agents-harness/models'
     out = {}
     try: found = sorted(os.listdir(d))
@@ -138,7 +138,7 @@ def service(name):
     if not re.match(r'https?://[^/\s]+', s['url']):
         raise Error('bad_settings', f'{source} [service]: "url" must begin with http:// or https://')
     if s.get('key') and not config.NAME.match(s['key']):
-        raise Error('bad_settings', f'{source} [service]: "key" is the name of a private item, not the key itself')
+        raise Error('bad_settings', f'{source} [service]: "key" is the name of a secret, not the key itself')
     module = form(s['form'], f'{source} [service]')
     request = {k: _value(v) for k, v in sections.get('request', {}).items()}
     for need in module.REQUIRED:
@@ -151,9 +151,9 @@ def service(name):
 def key(svc, granted_only=False):
     """The service's key, or None when it has none.
 
-    In a run that has private items (a unit's run), only from those: an item the unit did not
+    In a run that has secrets (a unit's run), only from those: an item the unit did not
     grant does not exist for the agent, whoever it runs as. Otherwise, at a terminal, from the
-    private items store, which only root can read. granted_only: never from the store."""
+    secrets store, which only root can read. granted_only: never from the store."""
     item = svc['key']
     if not item: return None
     store = paths.etc('private', item)
@@ -163,8 +163,8 @@ def key(svc, granted_only=False):
             with open(path) as f: value = f.read().strip()
         except OSError: continue
         if value: return value
-        raise Error('no_key', f'The private item "{item}", the key of the model service "{svc["name"]}", is empty.')
-    raise Error('no_key', f'The key of the model service "{svc["name"]}" is the private item "{item}", and it cannot be read here. '
+        raise Error('no_key', f'The secret "{item}", the key of the model service "{svc["name"]}", is empty.')
+    raise Error('no_key', f'The key of the model service "{svc["name"]}" is the secret "{item}", and it cannot be read here. '
                           f'In a unit, add: LoadCredential={item}:{store}. At a terminal, run as root.')
 
 def chosen(name=None):
@@ -265,7 +265,7 @@ def send(svc, address, body=None, timeout=300, secret=None):
     except urllib.error.HTTPError as e:
         with e:
             if e.code in (401, 403):
-                raise Error('refused', f'The model service "{name}" refused the key ({e.code}). Check the private item "{svc["key"]}".'
+                raise Error('refused', f'The model service "{name}" refused the key ({e.code}). Check the secret "{svc["key"]}".'
                             if svc['key'] else f'The model service "{name}" refused the request ({e.code}): it wants a key, and {svc["source"]} names none.')
             if 300 <= e.code < 400:
                 raise Error('redirect', f'The model service "{name}" answered with a redirect ({e.code}), which is not followed. '

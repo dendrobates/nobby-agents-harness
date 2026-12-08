@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the shared settings loader, nobby_harness/config.py.
 
-No network and nothing outside a temporary folder. Run: python3 tests/test_config.py
+No network and nothing outside a temporary directory. Run: python3 tests/test_config.py
 """
 import os, sys, tempfile, unittest
 
@@ -142,7 +142,7 @@ class Load(unittest.TestCase):
         self.put(self.cred, 'notify', 'oops\n')
         with self.assertRaises(ConfigError) as e: config.load('notify')
         self.assertNotIsInstance(e.exception, config.Missing)
-        self.assertIn('private item "notify", line 1', str(e.exception))
+        self.assertIn('secret "notify", line 1', str(e.exception))
 
     def test_a_name_cannot_leave_the_folder(self):
         for name in ('../x', 'a/b', '', '.hidden'):

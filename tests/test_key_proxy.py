@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The key proxy (nobby_harness/key_proxy.py). The model service is a stand-in on this machine
+"""The key proxy (nobby_harness/key_proxy.py). The model service is a mock on this machine
 that records what it was sent; nothing here leaves the machine. So these prove what the proxy
 sends on and what it refuses, not that a real service accepts it."""
 import hashlib, http.client, http.server, json, os, shutil, socket, sys, tempfile, threading, time, unittest
@@ -15,7 +15,7 @@ from nobby_harness import key_proxy
 REAL = 'the-real-key-0123456789'
 
 class Upstream(http.server.BaseHTTPRequestHandler):
-    """The stand-in model service: records each request, answers in three pieces."""
+    """The mock model service: records each request, answers in three pieces."""
     protocol_version = 'HTTP/1.1'
     seen = []
     go = threading.Event()            # a request for /slow is answered once this is set

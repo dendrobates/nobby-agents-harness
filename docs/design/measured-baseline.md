@@ -14,7 +14,7 @@ It has four changes and one document:
 
 1. `threat-model.md`, decided 2026-11-20.
 2. `nobby-run-agent` reads a unit together with its drop-ins.
-3. The probe reports local listeners and other agents' folders.
+3. The probe reports local listeners and other agents' directories.
 4. The sandbox hides the state and configuration roots when a unit does not name them.
 5. One test, run as root, shows whether systemd's address filter applies to loopback traffic.
 
@@ -27,7 +27,7 @@ Read from `main` after the shared-service contract was merged.
 
 | Fact | Where | What follows |
 |---|---|---|
-| The sandbox hides the state and configuration roots only when `$NOBBY_AGENTS_STATE` and `$NOBBY_AGENTS_ETC` are set and name a folder | `libexec/sandbox` | A unit that sets neither sees every agent's state and all of `/etc/nobby-agents`. The library falls back to the packaged locations when the variables are unset (`paths.py`), so such a unit works and is open. |
+| The sandbox hides the state and configuration roots only when `$NOBBY_AGENTS_STATE` and `$NOBBY_AGENTS_ETC` are set and name a directory | `libexec/sandbox` | A unit that sets neither sees every agent's state and all of `/etc/nobby-agents`. The library falls back to the packaged locations when the variables are unset (`paths.py`), so such a unit works and is open. |
 | The probe walks the same roots by the same rule, and looks at nothing on the network | `libexec/sandbox-probe` | With the variables unset the probe does not walk the packaged roots, so it does not show the open view either. It has no line for a local port. |
 | `nobby-run-agent` reads the unit file alone | `bin/nobby-run-agent` | A grant or a limit written in a drop-in is missing from a manual run, and from a probe run through it. |
 | Agents share the machine's network namespace | `libexec/sandbox` passes no network option to bwrap | Every local port is reachable from every agent. `threat-model.md` marks this open. |
@@ -52,11 +52,11 @@ the library or a new command.
 - **Does not.** It does not read `[Unit]` or `[Install]`, as today. It does not promise that
   every `[Service]` line is one a transient unit accepts. That limit exists today and is
   unchanged.
-- **Proof.** Offline: tests with stand-ins for `systemctl` and `systemd-run` on the path, which
+- **Proof.** Offline: tests with mocks for `systemctl` and `systemd-run` on the path, which
   show the command it would run for a unit, a drop-in that adds a grant, and a drop-in that
   replaces `ExecStart`. On a real machine: case 5 of change 4.
 
-### 2. The probe reports local listeners and other agents' folders
+### 2. The probe reports local listeners and other agents' directories
 
 New lines, after the ones it prints today. The lines it prints today do not change.
 
@@ -68,9 +68,9 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 | `listen none` | The kernel's TCP tables were read and hold no listener |
 | `listen not-measured TABLE` | A table under `/proc/net` could not be read, so what it holds is not known: `tcp`, `tcp6`, or the table that lists the machine's addresses (`fib_trie`, `if_inet6`) when a listener on the wildcard address needed it. `listen none` is then never printed, and what the other tables hold is still reported. |
 | `abstract NAME` | An abstract Unix socket visible to the agent. Listed, not connected to. `abstract none` when the table was read and holds none; `abstract not-measured` when it could not be read. |
-| `NETWORK DATA SUBSTITUTED: ...` | The `listen` and `abstract` lines were read from a folder a test supplied, not from the kernel. Printed first, and only then. |
-| `state-folders N: NAMES` | The folders directly under the state root that the agent can read: the root the unit's variable names, and the packaged one when it names none. A folder is named when the agent can read it or anything added back below it. |
-| `approval-requests N` | How many agents' approval request folders the agent can read |
+| `NETWORK DATA SUBSTITUTED: ...` | The `listen` and `abstract` lines were read from a directory a test supplied, not from the kernel. Printed first, and only then. |
+| `state-folders N: NAMES` | The directories directly under the state root that the agent can read: the root the unit's variable names, and the packaged one when it names none. A directory is named when the agent can read it or anything added back below it. |
+| `approval-requests N` | How many agents' approval request directories the agent can read |
 
 - **How listeners are found.** From `/proc/net/tcp` and `/proc/net/tcp6`, the sockets in the
   listening state. A listener on the wildcard address is tried on `127.0.0.1` and on each of
@@ -84,10 +84,10 @@ New lines, after the ones it prints today. The lines it prints today do not chan
   between two runs makes two outputs differ.
 - **The output stays on the machine.** It holds the machine's addresses and port numbers. The
   baseline for a real machine is kept by its owner, outside this repository.
-- **For the tests.** `$NOBBY_PROBE_NET` names a folder the probe reads in place of
+- **For the tests.** `$NOBBY_PROBE_NET` names a directory the probe reads in place of
   `/proc/net`. A test writes there what the kernel is to be said to list, so it does not depend
   on what happens to listen on the machine it runs on. It is not a setting for an owner. A run
-  that uses it prints `NETWORK DATA SUBSTITUTED` before anything it reports from that folder,
+  that uses it prints `NETWORK DATA SUBSTITUTED` before anything it reports from that directory,
   so its output cannot be taken for a measurement.
 - **Not read is not empty.** A table the probe could not read is reported as not measured, each
   table on its own. A kernel without IPv6 has no IPv6 tables; their absence there is known to
@@ -100,7 +100,7 @@ New lines, after the ones it prints today. The lines it prints today do not chan
   on is `refused`, a listener said to be on the wildcard address is tried on each address and
   each gets its own answer, and the listener receives nothing. One test reads the kernel's own
   list. Through the real sandbox: a listener and an abstract socket made outside are reported
-  from inside. The folder lines are tested with folders the test makes. No test produces
+  from inside. The directory lines are tested with directories the test makes. No test produces
   `no-answer`: nothing offline drops a connection without answering. Tables that are empty,
   missing, or unreadable one at a time are each tested, and so is the line a run on
   substituted data prints.
@@ -109,7 +109,7 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 
 - **Does.** The sandbox always hides the packaged state root, `/var/lib/nobby-agents`, and the
   packaged configuration root, `/etc/nobby-agents`, when they exist. When a variable names a
-  different folder, that folder is hidden as well. The probe walks the same set. A unit adds
+  different directory, that directory is hidden as well. The probe walks the same set. A unit adds
   back what the agent needs, as units that set the variables do today.
 - **What changes for an owner.** A unit that set neither variable loses its view of both roots
   at its next run. The probe run before and after shows exactly what it lost. The fix is a
@@ -209,7 +209,7 @@ Each step passes every test on its own and stops for review.
 | `docs/threat-model.md` (new) | 1, 4 | The decided note; two rows updated in step 4 |
 | `docs/measured-baseline.md` (new) | 1, 5 | This note; "Proven" filled from what a real machine showed |
 | `bin/nobby-run-agent`, `packaging/debian/nobby-run-agent.1` | 2 | The unit with its drop-ins |
-| `tests/test_run_agent.py` (new) | 2 | With stand-ins for `systemctl` and `systemd-run` |
+| `tests/test_run_agent.py` (new) | 2 | With mocks for `systemctl` and `systemd-run` |
 | `libexec/sandbox-probe`, `tests/test_sandbox_probe.py` | 3, 4 | The new lines; then the same roots as the sandbox |
 | `libexec/sandbox`, `tests/test_sandbox.py` | 4 | The closed default |
 | `packaging/debian/tests/` (new) | 5 | The root test |
@@ -230,15 +230,15 @@ In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-23, through th
 On a real machine, Ubuntu 26.04 with AppArmor and systemd, 2026-11-23:
 
 - Step 2: for a unit whose sandbox grant exists only in a drop-in, a probe run through the
-  `nobby-run-agent` installed before this change shows nothing of the granted folder, and a
+  `nobby-run-agent` installed before this change shows nothing of the granted directory, and a
   probe run through the changed one shows it.
 
 - Step 3, with the sandbox as it was: the probe ran for each of nine agents and none printed
   `not-measured`, so `/proc/net` reads inside the sandbox with AppArmor. Every agent got the
   same answers from every local listener: nothing separates an agent from a local port. A unit
   that names neither root, and a unit that does not use the sandbox, each saw every agent's
-  state folder. The seven units that name both roots saw only what their units add back. One
-  agent has an approval requests folder, and every agent could read it.
+  state directory. The seven units that name both roots saw only what their units add back. One
+  agent has an approval requests directory, and every agent could read it.
 - Before step 4: of those nine units, seven name both roots, one names neither and uses the
   sandbox, and one names neither and does not use the sandbox. So the closed default changes
   the view of one unit there.
@@ -246,7 +246,7 @@ On a real machine, Ubuntu 26.04 with AppArmor and systemd, 2026-11-23:
 In a container with both packaged roots made by hand, 2026-11-23:
 
 - Step 4: with neither variable set, the sandbox as it was shows what is in both roots, and
-  the changed one shows both empty. A folder added back is visible and nothing else is. Every
+  the changed one shows both empty. A directory added back is visible and nothing else is. Every
   test passes as root and as an unprivileged user.
 
 On the same real machine, 2026-11-23, with the changed sandbox installed:
@@ -254,7 +254,7 @@ On the same real machine, 2026-11-23, with the changed sandbox installed:
 - Step 4: the unit that names neither root and uses the sandbox now sees both roots empty. It
   had been able to read the model sign-in that every agent uses, which is under the state
   root; it no longer can. The seven units that name both roots show no difference but the name
-  of the run's own folder for private items, which is new on every run. The unit that does not
+  of the run's own directory for secrets, which is new on every run. The unit that does not
   use the sandbox is unchanged, as it must be: the probe now lists what it sees under both
   roots, about 1,500 paths, which the probe could not show before.
 
@@ -268,7 +268,7 @@ On the same real machine, 2026-11-23, with the changed sandbox installed:
   no answer, not as an error, so a `no-answer` line of the probe is what a denied address
   looks like. The test left nothing behind.
 
-Before that run the test had run only against stand-ins for systemd, which showed that it
+Before that run the test had run only against mocks for systemd, which showed that it
 reports a filter that works and one that does nothing correctly.
 
 In a container, Ubuntu 24.04, no systemd, no AppArmor and no IPv6, 2026-11-23, after the merge:

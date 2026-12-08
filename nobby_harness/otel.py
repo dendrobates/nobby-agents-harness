@@ -111,7 +111,7 @@ def _model_name(value):
     """A service's own name for the model that answered, or None when what it gave is not a name.
 
     A model server on a machine can report the path of the file it loaded, and a path names a
-    user and the folders of that machine. That is not sent. Not a name: anything but text, text
+    user and the directories of that machine. That is not sent. Not a name: anything but text, text
     longer than MODEL_NAME, whitespace or a character that does not print, a backslash, or a
     start that makes it a path (/, ~, a dot, or a drive letter). A slash inside is allowed:
     hosted services name models that way (vendor/model)."""
@@ -261,7 +261,7 @@ def _emit(kind, name, start_ns, end_ns, values, ok=True, error=None, span_id=Non
     """Send one step or note. Never raises.
 
     kind    'step' or 'note'.         values  the author's own attributes.
-    error   a fixed word for what went wrong, when not ok.
+    error   an error code for what went wrong, when not ok.
     root    True for a span of this process's own run: it goes under `parent`, or else under the
             run's root span, which is then sent when the process ends. False for the command
             nobby-agent, which is not the run: its span goes under `parent` when there is
@@ -355,7 +355,7 @@ def record(trace, name, start_ns, end_ns, values=None, *, ok=True, error=None, s
     the id systemd gave it: it finds the run's journal and every span of that start of the agent.
 
     values  the caller's attributes, cut as a step's are. The caller sets the GenAI names.
-    error   a fixed word for what went wrong, when not ok.    parent  the span this one is under.
+    error   an error code for what went wrong, when not ok.    parent  the span this one is under.
     client  True for a call to another service, such as a model call.
     No root span is sent for the process, and these spans are not counted in one."""
     span_id = span_id or secrets.token_hex(8)

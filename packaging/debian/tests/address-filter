@@ -36,7 +36,7 @@ tmp=$(mktemp -d); listener=; made_unit=; made_dir=; made_conf=
 cleanup() {
   [ -n "$listener" ] && kill "$listener" 2>/dev/null
   rm -rf "$tmp"
-  # Only what this run made: one file, one file in one folder, and the folder when it is empty.
+  # Only what this run made: one file, one file in one directory, and the directory when it is empty.
   [ -n "$made_conf" ] && rm -f "$unit.d/deny.conf"
   [ -n "$made_dir" ] && rmdir "$unit.d" 2>/dev/null
   [ -n "$made_unit" ] && rm -f "$unit"

@@ -15,7 +15,7 @@ broker, delivering alerts, keeping recordings. Other people will want to add the
 
 The rule is already written: an addition is a new file, not an edit to the core. It holds for a
 notification channel, which is one file of about twenty lines. It does not hold for a service.
-The approval service needed a line per folder in `nobby_harness/paths.py`, a user and a group in
+The approval service needed a line per directory in `nobby_harness/paths.py`, a user and a group in
 the package's install script, a unit of its own, and four build steps. Nobody outside the
 harness could have added it.
 
@@ -49,7 +49,7 @@ Three things, all found by the service's name:
 
 1. **A declaration.** One settings file in the shared format, read through `nobby_harness.config`.
 2. **A program** that answers requests on a socket.
-3. **An account and its folders**, made once by a setup command.
+3. **An account and its directories**, made once by a setup command.
 
 ### The declaration
 
@@ -65,9 +65,9 @@ Three things, all found by the service's name:
 
 - The file's name is the service's name: `mail-send.conf` declares `mail-send`. A name holds at
   most 22 characters, because the service's user is named after it and a user name holds 32.
-- `exec` is the program to run. `private` names the one private item its unit is granted.
+- `exec` is the program to run. `private` names the one secret its unit is granted.
   `settings` names its plain settings file under `/etc/nobby-agents`, if it has one. A setting
-  the service declares secret is accepted only in the private item.
+  the service declares secret is accepted only in the secret.
 - `[ops]` lists what an agent may ask for, each with its effects in the words `approvals.md`
   fixes. An operation with no effect outside the machine lists none. The service that performs
   an action declares what the action does. That is the later form `design/approvals.md` names: the
@@ -98,26 +98,26 @@ The harness ships one template unit, `nobby-service@.service`, and one launcher,
 ships no unit.
 
 The template gives every service the confinement the approval service has today: its own user, a
-read-only system, no home, write access to its own state folder and its socket folder only, and
+read-only system, no home, write access to its own state directory and its socket directory only, and
 no new privileges. A service that needs more gets a drop-in from the owner, who then sees
 exactly what was widened.
 
 Two things the template does in a way that is not the obvious one:
 
-- **The private item.** A template cannot read the name of the private item from the
+- **The secret.** A template cannot read the name of the secret from the
   declaration. `nobby-service setup` writes a drop-in for the service with that one line.
-- **The socket folder.** It is not a folder systemd manages for the unit (`RuntimeDirectory=`),
+- **The socket directory.** It is not a directory systemd manages for the unit (`RuntimeDirectory=`),
   and the unit does not make it. `systemd-tmpfiles` makes it, at boot and when
   `nobby-service setup` is run, from one line that `setup` writes in `/etc/tmpfiles.d`; the unit
-  is given write access to that one path. The package's own `tmpfiles.d` file makes the folder
+  is given write access to that one path. The package's own `tmpfiles.d` file makes the directory
   above it. Two forms came before this one, and each failed on a real machine. The first used
-  `RuntimeDirectory=`. systemd sets the owner and mode of such a folder again each time it
+  `RuntimeDirectory=`. systemd sets the owner and mode of such a directory again each time it
   starts a process of the unit, which undid the group it had been given, so no agent could
-  connect; and systemd removes such a folder when the unit stops, while a running agent still
-  has it added back into its sandbox. The second had the unit make the folder itself, in a line
-  run as root before the service. After a restart of the machine the folder was gone and that
+  connect; and systemd removes such a directory when the unit stops, while a running agent still
+  has it added back into its sandbox. The second had the unit make the directory itself, in a line
+  run as root before the service. After a restart of the machine the directory was gone and that
   line never ran: systemd builds the unit's view of the file system before it runs any line of
-  the unit, and that fails when a path the unit names is not there. Nothing removes the folder
+  the unit, and that fails when a path the unit names is not there. Nothing removes the directory
   now until the machine restarts, and then it is made again before any unit starts.
 
 ## How an agent calls a service
@@ -139,7 +139,7 @@ path back:
 Granting a service is then the same act as granting a file, in the same place, and the probe
 shows it.
 
-**The line is `--ro-try`, not `--ro`.** The folder is under `/run`, so it is not there after a
+**The line is `--ro-try`, not `--ro`.** The directory is under `/run`, so it is not there after a
 boot until the service has started, or ever on a machine where the owner has not turned the
 service on. The sandbox refuses to start when a `--ro` path is missing, and the agent would not
 run at all. `--ro-try` adds the path back when it exists and nothing when it does not, so the
@@ -148,10 +148,10 @@ failing on a missing path, so that a mistyped grant of anything else is still se
 
 **Who is asking is known by which socket the request came on.** All agents run as one user, so
 the kernel cannot tell a service which agent connected. A stated name could be a lie. So a
-service listens on one socket per agent it serves, each in a folder named for the agent, and an
+service listens on one socket per agent it serves, each in a directory named for the agent, and an
 agent's unit adds back only its own. This is the rule approvals already use: an agent can file a
-request only in its own folder, so the name it gives has to be its own. Inside its sandbox an
-agent sees one socket folder for a service, so `call` needs no name from it.
+request only in its own directory, so the name it gives has to be its own. Inside its sandbox an
+agent sees one socket directory for a service, so `call` needs no name from it.
 
 **Which agents a service serves is the owner's file**, `/etc/nobby-agents/services.conf`:
 
@@ -165,7 +165,7 @@ the other. The per-agent manifest on the roadmap will write both from one statem
 **Who may connect.** A service runs as its own user and agents run as another, so they share one
 group, `nobby-callers`. Its only member is the agents' user. A socket is open to its owner and to
 that group and to nobody else. No service's user is a member: before a service starts, root
-gives the service's socket folder to the group and sets the bit that makes everything created
+gives the service's socket directory to the group and sets the bit that makes everything created
 inside belong to it. So a service cannot connect to another service's sockets and be taken for
 an agent.
 
@@ -176,7 +176,7 @@ line of JSON:
     {"ok": true, "result": {...}}
     {"ok": false, "error": "denied"}
 
-`error` is a fixed word, never a message that could hold a secret. A service may be written in
+`error` is an error code, never a message that could hold a secret. A service may be written in
 any language that can listen on a socket.
 
 ## Writing a service in Python
@@ -198,7 +198,7 @@ and the time a call may take. The functions must be exactly the operations the d
 lists. A function refuses with a word of its own (`service.Error('denied')`); any other failure
 reaches the agent as `failed`, and no message of an exception is sent to an agent or written to
 the log. Settings that are wrong end the program with one line and exit status 2, and the unit
-does not start it again.
+does not restart it.
 
 Two limits of this form: a service answers one request at a time, and a function that runs past
 its time limit is answered `timeout` to the agent but is not stopped. Until that function has
@@ -220,26 +220,26 @@ to copy.
 
 - `list` shows each declared service, whether it is running, and which agents it serves.
 - `setup`, run by root, checks the declaration, makes the service's user, writes the line that
-  makes its socket folder and has the folder made, writes the drop-in that grants the private
+  makes its socket directory and has the directory made, writes the drop-in that grants the private
   item, reloads systemd, and prints what is left for the owner: the
-  private item to make, the agents to list, the line each listed agent's unit needs, and the
+  secret to make, the agents to list, the line each listed agent's unit needs, and the
   command that starts the service. It starts and enables nothing. A package that ships a
   service runs it from its own install script.
-- `check` lists everything that is wrong: a declaration that does not read, a service with no
-  user, a service whose socket folder nothing makes at boot, a private item that is not granted
+- `check` lists everything that is wrong: a declaration that cannot be parsed, a service with no
+  user, a service whose socket directory nothing makes at boot, a secret that is not granted
   or does not exist, an agent listed without its unit
-  line or the reverse, a unit that grants the folder with `--ro`, a unit that adds back another
-  agent's socket folder, all of them, or any folder above them, a unit that runs as the agents'
-  user without the sandbox, a private item that another unit or service also holds, and the
+  line or the reverse, a unit that grants the directory with `--ro`, a unit that adds back another
+  agent's socket directory, all of them, or any directory above them, a unit that runs as the agents'
+  user without the sandbox, a secret that another unit or service also holds, and the
   agents' user missing from `nobby-callers`. It reads each agent's unit together with its
   drop-ins. It does not yet look for a service that also listens on a network port, and it does
-  not look at who owns a socket folder, a service's program or the folder declarations are
+  not look at who owns a socket directory, a service's program or the directory declarations are
   added in.
 
 ## What the harness guarantees about a service, and what it does not
 
 - A service cannot read an agent's state or another service's secret. It runs as its own user
-  and is granted one private item.
+  and is granted one secret.
 - An agent cannot read a service's state or secret.
 - A service cannot connect to another service's sockets.
 - A declaration cannot name a user. A service's user follows from its name, so it is never root
@@ -277,7 +277,7 @@ to copy.
   `design/notifications.md` describes that service as a later direction; it is the first real service
   here.
 - **Approvals** stay as they are. Agents ask through files, not a socket, and that works. The
-  approval service keeps its unit and its folders.
+  approval service keeps its unit and its directories.
 - **The model broker** on the roadmap would be a service under this contract.
 
 ## Decided
@@ -298,7 +298,7 @@ to copy.
 2026-11-16:
 
 7. No service's user joins the group agents connect through. Root prepares each service's socket
-   folder for the group `nobby-callers`, whose only member is the agents' user.
+   directory for the group `nobby-callers`, whose only member is the agents' user.
 8. An agent's unit grants a service with a new sandbox option, `--ro-try`, which adds nothing
    when the path is not there. `--ro` stays strict.
 
@@ -309,7 +309,7 @@ to copy.
 
 2026-11-23:
 
-10. A service's socket folder is made by `systemd-tmpfiles`, from a line `nobby-service setup`
+10. A service's socket directory is made by `systemd-tmpfiles`, from a line `nobby-service setup`
     writes, not by the service's unit. A service set up before this needs `setup` run once more.
 
 ## Build order
@@ -317,14 +317,14 @@ to copy.
 Each step stops for review.
 
 1. `nobby_harness.service`: the declaration and its check, `call`, and `serve`, and
-   `paths.service`. Tests with sockets in a temporary folder. Built.
+   `paths.service`. Tests with sockets in a temporary directory. Built.
 2. In two parts.
    - 2a. The launcher, the template unit, the group and the packaging. Built.
    - 2b. `nobby-service`: `list`, `setup` and `check`. Built. The check for a service that
      listens on a network port is left for a step of its own.
 3. An example service in `examples/`, and a page for someone writing their own, with the
    sandbox's `--ro-try`. Built, and the example was started under the template on a real
-   machine. That start found the template's socket folder wrong, and it was corrected.
+   machine. That start found the template's socket directory wrong, and it was corrected.
 4. The notifier. Not built.
 
 ## Proven
@@ -333,11 +333,11 @@ In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-15 and 2026-11
 
 - The tests of the library, the launcher, the sandbox and `nobby-service`, as root and as an
   unprivileged user.
-- Through the real sandbox with bwrap: an agent whose unit adds back its own socket folder
+- Through the real sandbox with bwrap: an agent whose unit adds back its own socket directory
   read-only reaches the service, and the service is given that agent's name. The same agent
   cannot reach another agent's socket. An agent granted nothing is answered `unavailable`. A
-  running agent reaches the service again after the service restarts, when the folder is kept.
-- With a socket folder prepared by root and a service user outside the group: the folders and
+  running agent reaches the service again after the service restarts, when the directory is kept.
+- With a socket directory prepared by root and a service user outside the group: the directories and
   sockets the service makes belong to the group, a member of the group connects, and a user
   outside it, another service's among them, is refused.
 
@@ -349,22 +349,22 @@ installed, 2026-11-16:
 - `nobby-service setup` makes the example service's user and writes its drop-in.
   `nobby-service check` reads the machine's real agent units and finds the setup in agreement.
 - Before the service has ever started, the example agent runs under systemd and is answered
-  `unavailable`. That is what `--ro-try` is for: the folder was not there.
-- The template starts the service as its own user under the confinement. Its socket folder and
+  `unavailable`. That is what `--ro-try` is for: the directory was not there.
+- The template starts the service as its own user under the confinement. Its socket directory and
   socket belong to `nobby-callers`, and the service's user is not a member.
 - The example agent, in its sandbox, is answered by both operations: with its own name, which
-  it did not state, and with the token from the private item seen and not returned.
+  it did not state, and with the token from the secret seen and not returned.
 - With the service stopped, the agent runs and is answered `unavailable`. With it started
-  again, the agent is answered, and the socket folder is the one from before.
+  again, the agent is answered, and the socket directory is the one from before.
 - The template as it is in this repository, installed from a package with no override: the
   service starts, and the example agent is answered by both operations.
 
-On the same machine, 2026-11-23, a test build with the socket folder made by `systemd-tmpfiles`:
+On the same machine, 2026-11-23, a test build with the socket directory made by `systemd-tmpfiles`:
 
 - The form before it failed here: on the first start after a restart of the machine, the unit
-  could not start, because the folder was gone and the unit could not make it. `--ro-try`
+  could not start, because the directory was gone and the unit could not make it. `--ro-try`
   worked as intended: the agent ran and was answered `unavailable`.
-- With this form, after a restart of the machine: the socket folder is there, with the
+- With this form, after a restart of the machine: the socket directory is there, with the
   service's user, the group `nobby-callers` and the bit that gives that group to what is made
   inside. The enabled unit starts on its own. The example agent is answered by both operations.
 

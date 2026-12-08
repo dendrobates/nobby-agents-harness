@@ -2,7 +2,7 @@
 """Tests of nobby_harness/unit_file.py: a sandbox grant added to an agent's unit and taken out
 again, and of nobby approvals on and off, which use it (docs/design/commands.md).
 
-The units are files in a folder made here, and systemd is not asked anything. Nothing leaves
+The units are files in a directory made here, and systemd is not asked anything. Nothing leaves
 this machine. Run: python3 tests/test_unit_file.py
 """
 import io, os, sys, tempfile, unittest

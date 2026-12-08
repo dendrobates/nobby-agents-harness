@@ -12,7 +12,7 @@ The key proxy holds the keys of model services so that an agent holds none. An a
 is pointed at the proxy and given a token in place of the key; the proxy puts the real key in.
 
 setup writes the proxy's settings, /etc/nobby-agents/key-proxy.conf, and the lines that hand it
-the keys of the services named, as private items of its unit. Each SERVICE is a model service
+the keys of the services named, as secrets of its unit. Each SERVICE is a model service
 there already is (nobby model list). --cap is the most requests each agent may make in a day. A request the service answers 404 or
 405, an address or a method it has not, is not one of them.
 It starts and enables nothing, and says the command that does. Two more lines may be written in
@@ -108,7 +108,7 @@ def setup(names, port, cap, out):
              + [f'{k} = {v}' for k, v in given.items()])
     _write(paths.etc(key_proxy.SETTINGS + '.conf'), '\n'.join(lines) + '\n', 0o644)
     items = sorted({s['key'] for s in services if s['key']})
-    _write(dropin(), '# Written by nobby keys add: the keys the proxy holds, as private items of its unit.\n[Service]\n'
+    _write(dropin(), '# Written by nobby keys add: the keys the proxy holds, as secrets of its unit.\n[Service]\n'
            + ''.join(f'LoadCredential={i}:{paths.etc("private", i)}\n' for i in items), 0o644)
     _systemctl('daemon-reload')
     print(f'The key proxy holds the keys of: {", ".join(names)}', file=out)
@@ -204,12 +204,12 @@ def give(agent, name, kind, program, provider, out, command=None):
         raise
     older = key_proxy.revoke(key_proxy.tokens_file(), agent, service=name, keep=made)   # it holds the new one now
     before = f' The {older} token{"" if older == 1 else "s"} it had for {name} before {"was" if older == 1 else "were"} taken away.' if older else ''
-    # It reads the address and the token when it starts. That it started again is systemd's to say, not this command's.
+    # It reads the address and the token when it starts. That it restarted is systemd's to say, not this command's.
     service = f'agent-{agent}.service'
     r = _systemctl('restart', service)
     state = _property(service, 'ActiveState') if r.returncode == 0 else None
     if state != 'active':
-        if r.returncode: why = 'systemd could not start it again: ' + ((getattr(r, 'stderr', '') or '').strip().splitlines() or [f'status {r.returncode}'])[-1][:200].rstrip('.')
+        if r.returncode: why = 'systemd could not restart it: ' + ((getattr(r, 'stderr', '') or '').strip().splitlines() or [f'status {r.returncode}'])[-1][:200].rstrip('.')
         else: why = f'systemd says it is "{state}"' if state else 'systemd did not say whether it runs'
         raise NotUp(f'the agent "{agent}" ({recipe.SUMMARY}) was given the address of the key proxy and a token of its own for {name}, and did not come up again to read them: {why}.'
                     f'{before} If it still runs, it has not read them{", and the proxy refuses the token it holds" if older else ""}.'
@@ -217,7 +217,7 @@ def give(agent, name, kind, program, provider, out, command=None):
     print(f'The agent "{agent}" ({recipe.SUMMARY}) now asks {name} through the key proxy, with a token of its own.', file=out)
     print(f'  address   {address}    given to it as the address of its provider "{provider}"', file=out)
     print('  token     given to the agent, not shown; only its SHA-256 is kept', file=out)
-    print('It was started again, to read them.' + before, file=out)
+    print('It was restarted, to read them.' + before, file=out)
     print('A key the agent held before is still in its files: change that key where it was made.', file=out)
     print(f'Take the token away:  sudo nobby keys revoke {agent}', file=out)
     return 0

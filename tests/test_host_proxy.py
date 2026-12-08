@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The egress proxy (nobby_harness/host_proxy.py). The hosts an agent asks for are stand-ins on this
-machine: names are looked up by a stand-in that gives them outside addresses, and connections go
-to a stand-in server here. Nothing leaves the machine. So these prove what the proxy lets through
+"""The egress proxy (nobby_harness/host_proxy.py). The hosts an agent asks for are mocks on this
+machine: names are looked up by a mock that gives them outside addresses, and connections go
+to a mock server here. Nothing leaves the machine. So these prove what the proxy lets through
 and refuses, not that a real host is reached."""
 import http.client, http.server, os, shutil, socket, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,7 +12,7 @@ sys.path.insert(0, REPO)
 from nobby_harness import config, host_proxy
 
 class There(http.server.BaseHTTPRequestHandler):
-    """The stand-in host: says what it was asked."""
+    """The mock host: says what it was asked."""
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
     def answer(self):
@@ -248,7 +248,7 @@ class StaysOpen(Base):
         self.assertTrue(any(l.startswith('agent=narrow host=anything.test:443 watched ') and l.endswith(' ended=no-longer-let-through') for l in self.said(1)))
 
     def test_the_body_of_a_plain_request_goes_on_only_while_its_host_is_let_through(self):
-        self.there.handle_error = lambda *a: None                   # the stand-in host is cut off half way, as it is meant to be
+        self.there.handle_error = lambda *a: None                   # the mock host is cut off half way, as it is meant to be
         s = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(s.close)
         s.sendall(b'POST http://site.test/put HTTP/1.1\r\nHost: site.test\r\nContent-Length: 1000000\r\n\r\n' + b'x' * 100)
         time.sleep(0.3)

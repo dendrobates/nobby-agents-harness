@@ -2,10 +2,10 @@
 """Tests of a shared service called from inside the sandbox: which agent the service takes a
 caller for (docs/design/services.md, "Who is asking").
 
-A service here is serve() in a thread of this process, on sockets in a temporary folder. The
+A service here is serve() in a thread of this process, on sockets in a temporary directory. The
 caller is a program run through the real libexec/sandbox, with bwrap, on this machine. So these
 prove that the sandbox's view is what tells one agent from another, and what happens when a
-unit adds back more than its own socket folder. They prove nothing about a service's unit, its
+unit adds back more than its own socket directory. They prove nothing about a service's unit, its
 user or the callers group; the service and the caller here are one user, as all agents are.
 Where bwrap cannot run, every test is skipped and nothing is proven. Nothing leaves this
 machine. Run: python3 tests/test_service_sandbox.py
@@ -27,7 +27,7 @@ print(r.result if r.ok else 'ERROR ' + r.error)
 
 @unittest.skipUnless(bwrap_runs(), 'bwrap cannot run here: who a service takes a sandboxed agent for is not proven')
 class InTheSandbox(Running):
-    """Two agents the owner lists, scheduler and gmail. The temporary folder is under a folder the
+    """Two agents the owner lists, scheduler and gmail. The temporary directory is under a directory the
     sandbox replaces with an empty one, so the caller sees a socket only when a grant adds it back."""
     def setUp(self):
         super().setUp()

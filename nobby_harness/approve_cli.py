@@ -7,7 +7,7 @@ The rules for what counts are in approval.py; this file reads arguments and prin
     nobby approvals show ID                                  one request in full, and how it stands
     nobby approvals approve ID                               approve it
     nobby approvals deny ID [REASON...]                      deny it
-    nobby approvals on AGENT                                 make the agent able to ask: its folders, and two grants in its unit (root)
+    nobby approvals on AGENT                                 make the agent able to ask: its directories, and two grants in its unit (root)
     nobby approvals off AGENT                                remove the two grants from its unit (root)
 
 ID is the id from list, or the start of it. Answering needs root or membership of the group
@@ -112,10 +112,10 @@ def answer(req, decision, reason, out):
 
 def setup(agent, out):
     """Make <root>/<agent>/requests (the agent writes, approvers read) and decisions (approvers
-    write, everyone reads). The folders above them stay root's, so neither can be replaced.
+    write, everyone reads). The directories above them stay root's, so neither can be replaced.
     Make the rules file too when there is none."""
     approval._names(agent, 'x', 'x')
-    if os.geteuid() != 0: raise approval.NotAllowed('setup makes folders that belong to root: run it with sudo')
+    if os.geteuid() != 0: raise approval.NotAllowed('setup makes directories that belong to root: run it with sudo')
     uid, group = _service_uid(), _group()
     if uid is None or group is None:
         raise approval.Refused(f'this machine has no {"user " + SERVICE_USER if uid is None else "group " + GROUP}; is nobby-agents-harness installed?')
@@ -154,7 +154,7 @@ def _reread(agent, out):
         running = subprocess.run(['systemctl', 'is-active', '--quiet', service], capture_output=True, timeout=60).returncode == 0
         if running:
             again = subprocess.run(['systemctl', 'restart', service], capture_output=True, timeout=120).returncode == 0
-            print('It was started again.' if again else f'It could not be started again. See: systemctl status {service}', file=out)
+            print('It was restarted.' if again else f'It could not be restarted. See: systemctl status {service}', file=out)
         else: print('It is not running: that holds from its next start.', file=out)
     except (OSError, subprocess.SubprocessError) as e:
         print(f'systemd could not be asked to read its units again ({type(e).__name__}): sudo systemctl daemon-reload', file=out)
@@ -170,7 +170,7 @@ def status(agent, units=None):
     return 'on' if all(have) else 'off' if not any(have) else 'partly'
 
 def off(agent, out):
-    """Take the two grants out of the agent's unit. Its folders and what is in them stay: they are
+    """Take the two grants out of the agent's unit. Its directories and what is in them stay: they are
     the record of what it asked and what was answered."""
     approval._names(agent, 'x', 'x')
     if os.geteuid() != 0: raise approval.NotAllowed('off changes the agent\'s unit, which belongs to root: run it with sudo')
@@ -226,7 +226,7 @@ def check(out):
                 bad(f'{agent}: its unit does not show it {paths.etc(RULES)}, so it sees no rules and a deny meant for it becomes ask')
         if agent in shut: bad(f'{agent}: {req} cannot be listed. Its agent owns it and has closed it, so none of its requests is shown or can be answered')
         if not_requests.get(agent): bad(f'{agent}: {not_requests[agent]} file(s) in {req} are not requests as an agent files them. They are shown to nobody and cannot be answered')
-        if len(wrong) == before: ok(f'{agent}: folders in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to look at'))
+        if len(wrong) == before: ok(f'{agent}: directories in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to look at'))
     there = [approval.folder(a, 'decisions') for a in agents if os.path.isdir(approval.folder(a, 'decisions'))]
     if there:
         if all(os.access(p, os.W_OK) for p in there): ok(f'{who()} can answer')

@@ -127,7 +127,7 @@ def tell(click, text):
 
 # ---- The surface as the approval service uses it. The service knows these names and no Slack.
 
-PRIVATE = {'bot_token': 'required secret', 'app_token': 'required secret'}    # the private item's [slack]
+PRIVATE = {'bot_token': 'required secret', 'app_token': 'required secret'}    # the secret's [slack]
 PLAIN = {'channel': 'required'}                                                # the plain file's [slack]
 
 class Surface:

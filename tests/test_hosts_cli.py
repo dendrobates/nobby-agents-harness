@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """nobby network (nobby_harness/hosts_cli.py). systemd, the journal, root and the clock are
-stand-ins, and every path is under a temporary folder. So these prove what the command writes
+mocks, and every path is under a temporary directory. So these prove what the command writes
 and says, not that systemd then limits the agent: that is proven on a machine."""
 import io, os, shutil, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -10,7 +10,7 @@ ETC = os.path.join(TOP, 'etc')
 os.environ['NOBBY_AGENTS_ETC'] = ETC
 sys.path.insert(0, REPO)
 from nobby_harness import host_proxy, hosts_cli, keys_cli
-ENFORCED = hosts_cli._enforced          # the real one; the tests of limit put a stand-in in its place
+ENFORCED = hosts_cli._enforced          # the real one; the tests of limit put a mock in its place
 
 NOW = 1_800_000_000
 
@@ -23,7 +23,7 @@ class Base(unittest.TestCase):
         self.calls, self.active, self.journal = [], {hosts_cli.UNIT}, ''
         class Done:
             def __init__(s, code, said=''): s.returncode, s.stdout = code, said
-        # systemd as a stand-in. It holds a unit's limit once it has read its units again while the
+        # systemd as a mock. It holds a unit's limit once it has read its units again while the
         # drop-in was there; a unit that runs has a time it began, which a restart moves on.
         self.held, self.began, self.under_way = set(), {}, set()
         self.says_nothing_of, self.also_allowed, self.down_after_restart = set(), '', None      # faults, each for one test
@@ -99,7 +99,7 @@ class Limit(Base):
         out = self.ok('limit', 'bot', 'API.Example.com', '*.example.org', 'example.net:8443')
         self.assertEqual(hosts_cli.state('bot')['names'], ['*.example.org', 'api.example.com', 'example.net:8443'])
         self.assertEqual(self.did('restart'), [('restart', 'agent-bot.service')])
-        self.assertIn('It was started again, to be limited.', out)
+        self.assertIn('It was restarted, to be limited.', out)
 
     def says_not_limited(self, *why):
         status, out, err = self.hosts('limit', 'bot')
@@ -111,7 +111,7 @@ class Limit(Base):
     def test_it_is_not_called_limited_when_systemd_could_not_read_its_units_again(self):
         self.active.add('agent-bot.service'); self.reload_works = False
         self.says_not_limited('systemd could not read its units again', 'sudo nobby network limit bot')
-        self.assertEqual(self.did('restart'), [], 'started again, it would run as before and be called limited')
+        self.assertEqual(self.did('restart'), [], 'restarted, it would run as before and be called limited')
 
     def test_it_is_not_called_limited_when_systemd_does_not_hold_the_limit_for_its_unit(self):
         self.reads_drop_ins = False          # as when another drop-in, read after this one, takes the limit away
@@ -119,7 +119,7 @@ class Limit(Base):
 
     def test_it_is_not_called_limited_when_it_runs_and_was_not_started_again(self):
         self.active.add('agent-bot.service'); self.restart_moves_on = False     # systemctl restart said yes, and the same process runs
-        self.says_not_limited('It could not be started again, and what runs now is not limited')
+        self.says_not_limited('It could not be restarted, and what runs now is not limited')
 
     def test_a_run_that_is_under_way_is_said_to_be_unlimited_and_is_not_ended(self):
         self.under_way.add('agent-bot.service')
@@ -139,7 +139,7 @@ class Limit(Base):
 
     def test_an_answer_systemd_did_not_give_is_never_read_as_one(self):
         self.active.add('agent-bot.service')
-        for which, said in (('ActiveState', 'systemd did not say whether it runs'), ('InvocationID', 'It could not be started again, and what runs now is not limited'),
+        for which, said in (('ActiveState', 'systemd did not say whether it runs'), ('InvocationID', 'It could not be restarted, and what runs now is not limited'),
                             ('IPAddressAllow', 'systemd did not say which addresses its unit may reach'), ('IPAddressDeny', 'systemd does not hold the limit')):
             self.says_nothing_of = {which}
             self.says_not_limited(said)
@@ -155,7 +155,7 @@ class Limit(Base):
             self.restarted.clear(); self.active.add('agent-bot.service'); self.state_after_restart = state
             status, out, err = self.hosts('limit', 'bot')
             self.assertEqual((status, err), (1, ''), out); self.assertIn('The agent "bot" is limited', out)
-            self.assertIn(f'It was started again, to be limited. systemd did not say that it is up ({said}). See: systemctl status agent-bot.service', out)
+            self.assertIn(f'It was restarted, to be limited. systemd did not say that it is up ({said}). See: systemctl status agent-bot.service', out)
             self.assertNotIn('did not start again', out); self.assertNotIn('It was stopped', out)
             self.assertEqual(len(self.did('restart')), 1); self.calls.clear()
 
@@ -272,15 +272,15 @@ class Change(Base):
         self.assertIn('not watched any more', self.ok('watch', 'bot', '--stop')); self.assertEqual(hosts_cli.state('bot')['watch'], 0)
         self.ok('watch', 'bot', '--hours', '1'); hosts_cli._now = lambda: NOW + 3601
         self.assertNotIn('watched until', self.ok('list'), 'a watch that has ended is not shown')
-        self.assertEqual([c for c in self.calls if c[0] != 'is-active'], [], 'nothing is started again')
+        self.assertEqual([c for c in self.calls if c[0] != 'is-active'], [], 'nothing is restarted')
 
     def test_open_takes_the_limit_away_and_stops_the_way_out_when_no_agent_is_left(self):
         self.ok('limit', 'other'); self.active.add('agent-bot.service'); self.calls.clear()
         out = self.ok('open', 'bot')
         self.assertFalse(os.path.exists(hosts_cli.dropin('bot'))); self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
-        self.assertFalse(os.path.exists(os.path.dirname(hosts_cli.dropin('bot'))), 'its empty drop-in folder goes too')
+        self.assertFalse(os.path.exists(os.path.dirname(hosts_cli.dropin('bot'))), 'its empty drop-in directory goes too')
         self.assertEqual(self.did('daemon-reload', 'restart', 'disable'), [('daemon-reload',), ('restart', 'agent-bot.service')], 'another agent is limited: the egress proxy stays')
-        self.assertIn('reaches any host', out); self.assertIn('It was started again.', out)
+        self.assertIn('reaches any host', out); self.assertIn('It was restarted.', out)
         self.ok('open', 'other')
         self.assertEqual(self.did('disable'), [('disable', '--now', hosts_cli.UNIT)])
         self.assertIn('is not limited', self.no('open', 'bot'))
@@ -323,7 +323,7 @@ class List(Base):
         self.assertIn('Its unit has no limit, so it reaches any host', self.ok('list', 'bot'))
         self.assertIn('Today: it asked for no host.', self.ok('list', 'bot'))
         self.write(host_proxy.file_of('other'), '[hosts]\nnames = *\n')
-        self.assertIn('its list does not read, so it reaches no other machine', self.ok('list'))
+        self.assertIn('its list cannot be parsed, so it reaches no other machine', self.ok('list'))
 
 class AKind(Base):
     """An agent the harness knows: its own part is told of the egress proxy with its own commands."""

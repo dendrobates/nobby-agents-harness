@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # The egress proxy: the one path from a limited agent to the hosts on that agent's list
-# (nobby_harness/host_proxy.py). It runs as its own user, holds no key and no private item, and
+# (nobby_harness/host_proxy.py). It runs as its own user, holds no key and no secret, and
 # writes no file: it reads each agent's list in /etc/nobby-agents/hosts and writes one line for
 # each connection to the journal. It is not started while no agent has a list. nobby network limit
 # starts and enables it (man nobby-network).
@@ -22,8 +22,8 @@ RestartSec=30
 RestartPreventExitStatus=2
 ProtectSystem=strict
 ProtectHome=yes
-# Nowhere it may write: ProtectSystem=strict leaves /run, the temporary folders and the shared
-# memory folders writable, so each is made read-only or an empty read-only folder here.
+# Nowhere it may write: ProtectSystem=strict leaves /run, the temporary directories and the shared
+# memory directories writable, so each is made read-only or an empty read-only directory here.
 ReadOnlyPaths=/run
 TemporaryFileSystem=/tmp:ro /var/tmp:ro /dev/shm:ro /dev/mqueue:ro
 PrivateDevices=yes

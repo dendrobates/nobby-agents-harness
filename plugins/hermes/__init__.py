@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """The nobby-agents-harness plugin for Hermes Agent (docs/design/hermes-plugin.md).
 
-Hermes Agent loads this folder from its own plugins folder and calls register(). The plugin
+Hermes Agent loads this directory from its own plugins directory and calls register(). The plugin
 uses Hermes Agent's hooks and changes nothing in Hermes Agent. It sends spans through the
 harness's library (nobby_harness.otel) to the collector the harness's own spans go to:
 
@@ -16,7 +16,7 @@ every turn of the conversation is in it. Every span carries the conversation's i
 session's and the turn's, and nobby.run_id, the id systemd gave this start of the agent.
 
 What is sent: ids, names of models and tools, a provider's name, durations, token counts, and
-how a call or a turn ended as a fixed word. What is not: a message, a prompt, a tool's
+how a call or a turn ended as an error code. What is not: a message, a prompt, a tool's
 arguments or its result, an error's text. The hooks are given those and they are not read.
 
 A hook here never raises and never waits: a span is handed to a thread that sends it, so a
@@ -29,7 +29,7 @@ import atexit, importlib, importlib.util, os, queue, sys, threading, time
 
 # Where the harness's library is when Hermes Agent's own Python does not have it on its path:
 # the distribution's place for Python packages. Only the one package is loaded from there, so
-# nothing else in that folder becomes importable inside Hermes Agent.
+# nothing else in that directory becomes importable inside Hermes Agent.
 LIBRARY = ('/usr/lib/python3/dist-packages',)
 KEPT = 2048                        # the most turns, and the most sessions, remembered at once
 
@@ -104,7 +104,7 @@ def _keep(table, key, value):
 
 
 def _code(value, otherwise=None):
-    """value when it reads as a fixed word, such as an exception's class or a reason: at most 64
+    """value when it reads as an error code, such as an exception's class or a reason: at most 64
     letters, digits and _ . : -. Otherwise `otherwise`: an error's text is never sent."""
     if isinstance(value, str) and 0 < len(value) <= 64 and all(c.isascii() and (c.isalnum() or c in '_.:-') for c in value):
         return value

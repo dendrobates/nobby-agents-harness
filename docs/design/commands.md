@@ -121,7 +121,7 @@ Options of `adopt` that change:
 | `nobby approvals show ID` | One request in full | `nobby-approve show` |
 | `nobby approvals approve ID` | Approves it | `nobby-approve yes` |
 | `nobby approvals deny ID [REASON]` | Denies it | `nobby-approve no` |
-| `nobby approvals on AGENT` | Makes the agent able to ask: its folders, and the two grants in its unit | `nobby-approve setup AGENT`, and two lines added by hand |
+| `nobby approvals on AGENT` | Makes the agent able to ask: its directories, and the two grants in its unit | `nobby-approve setup AGENT`, and two lines added by hand |
 | `nobby approvals off AGENT` | Removes the two grants | none |
 
 ### Shared services and notifications
@@ -129,7 +129,7 @@ Options of `adopt` that change:
 | Command | What it does | Was |
 |---|---|---|
 | `nobby services list` | The declared shared services, whether each runs, and for whom | `nobby-service list` |
-| `nobby services add NAME` | Makes a service's user, socket folder and drop-in | `nobby-service setup NAME` |
+| `nobby services add NAME` | Makes a service's user, socket directory and drop-in | `nobby-service setup NAME` |
 | `nobby notify test [PRIORITY]` | Sends a labeled test to every channel | `notify.sh --test` |
 
 ### The whole machine

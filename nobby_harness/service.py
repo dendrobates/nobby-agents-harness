@@ -8,7 +8,7 @@ An agent:
 
     r = service.call('mail-send', 'send', {'to': address, 'body': text})
     if r.ok: use(r.result)
-    else:    give_up(r.error)        # a fixed word: unavailable, denied, timeout, busy, failed, ...
+    else:    give_up(r.error)        # an error code: unavailable, denied, timeout, busy, failed, ...
 
 call() never waits longer than its timeout and never raises because a service is stopped, absent
 or not granted: that is `unavailable`, and the agent treats it as no.
@@ -26,10 +26,10 @@ A service:
     service.run({'send': send}, settings=SETTINGS)
 
 run() is serve() for a program: settings that are wrong end it with one line and exit status 2,
-which tells systemd that starting it again would not help.
+which tells systemd that restarting it would not help.
 
 serve() makes one socket per agent the owner listed for this service, and the agent's name a
-function receives is the name of the folder the request's socket is in. It is never a name the
+function receives is the name of the directory the request's socket is in. It is never a name the
 agent stated. To refuse, a function raises service.Error('denied') with a word of its own; any
 other exception reaches the agent as `failed` and nothing else. No message of an exception is
 ever sent to an agent or written to the log: it could hold a secret.
@@ -49,9 +49,9 @@ Three files say what exists and who may use it:
                         [mail-send]
                         agents = scheduler gmail
                     No file, or no section for a service, serves nobody.
-  the settings      the service's own, in a section named after it: its private item (`private`)
-                    and its plain file under the admin's folder (`settings`). A key declared
-                    `secret` is accepted only in the private item.
+  the settings      the service's own, in a section named after it: its secret (`private`)
+                    and its plain file under the admin's directory (`settings`). A key declared
+                    `secret` is accepted only in the secret.
 
 On the wire: one connection, one request, one reply, each a single line of JSON.
 
@@ -62,12 +62,12 @@ Requests are answered one at a time. A function that runs longer than the limit 
 `timeout`; it is not stopped, it is left to finish on its own. Until it has finished, every
 other call is answered `busy` and nothing is run, so two calls never run together.
 
-Who can connect: a socket is made with mode 0660 in a folder with mode 0750, both owned by the
+Who can connect: a socket is made with mode 0660 in a directory with mode 0750, both owned by the
 service's user. The service never gives them to a group itself. For its unit
-(nobby-service@.service) systemd-tmpfiles makes the service's socket folder, with the
-group nobby-callers and the set-group-id bit, so every folder and socket made inside belongs to
+(nobby-service@.service) systemd-tmpfiles makes the service's socket directory, with the
+group nobby-callers and the set-group-id bit, so every directory and socket made inside belongs to
 that group, and its members, the agents' user, can connect. The service's own user is not a
-member, so a service cannot connect to another service's sockets. Each folder is made in one
+member, so a service cannot connect to another service's sockets. Each directory is made in one
 step with its mode: a later chmod by a user outside the group would drop the bit. Run any other
 way, only the service's own user can connect.
 """
@@ -85,7 +85,7 @@ class Error(Exception):
     gets as `error`: lower case letters, digits and `_`. Anything else is sent as `failed`."""
 
 class Reply:
-    """What a call came to. ok and result, or not ok and error, a fixed word."""
+    """What a call came to. ok and result, or not ok and error, an error code."""
     def __init__(self, ok, result=None, error=None):
         self.ok, self.result, self.error = ok, result, error
     def __repr__(self): return '<reply ok>' if self.ok else f'<reply {self.error}>'
@@ -154,7 +154,7 @@ def call(name, op, args=None, timeout=30, agent=None):
     """Ask the service `name` to do `op` -> Reply. Never raises for a service that is absent,
     stopped or not granted to this agent: that is Reply(False, error='unavailable').
 
-    agent   only for a run outside a sandbox. Inside one, the agent sees exactly one socket folder
+    agent   only for a run outside a sandbox. Inside one, the agent sees exactly one socket directory
             for a service, its own, and that is the one used."""
     _name(name, 'a service'); _name(op, 'an operation')
     args = {} if args is None else args
@@ -198,10 +198,10 @@ def _line(s):
 # ---- a service answers
 
 def _settings(decl, accepts):
-    """The service's own settings, from its private item and its plain file, checked."""
+    """The service's own settings, from its secret and its plain file, checked."""
     out, name = {}, decl['name']
     d = os.environ.get('CREDENTIALS_DIRECTORY')
-    places = ((decl['private'] and d and os.path.join(d, decl['private']), f'private item "{decl["private"]}"', True),
+    places = ((decl['private'] and d and os.path.join(d, decl['private']), f'secret "{decl["private"]}"', True),
               (decl['settings'] and paths.etc(decl['settings'] + '.conf'), decl['settings'] and paths.etc(decl['settings'] + '.conf'), False))
     for path, source, private in places:
         if not path: continue
@@ -214,8 +214,8 @@ def _settings(decl, accepts):
         for key, value in sections.get(name, {}).items():
             words = (accepts.get(key, accepts.get('*')) or '').split()
             if 'secret' in words and not private:
-                raise config.ConfigError(f'{source} [{name}]: "{key}" is a secret and is accepted only in the private item')
-            if key in out: raise config.ConfigError(f'{source} [{name}]: "{key}" is already set in the private item')
+                raise config.ConfigError(f'{source} [{name}]: "{key}" is a secret and is accepted only in the secret')
+            if key in out: raise config.ConfigError(f'{source} [{name}]: "{key}" is already set in the secret')
             out[key] = value
     return config.check(out, accepts, f'the settings of {name}', name)
 
@@ -286,8 +286,8 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
             except OSError: pass
 
 def _listen(root, agent):
-    """Make one agent's folder and socket under `root` -> (the listening socket, its path).
-    The folder is made in one step with its mode and the socket is bound under a umask, with no
+    """Make one agent's directory and socket under `root` -> (the listening socket, its path).
+    The directory is made in one step with its mode and the socket is bound under a umask, with no
     chmod and no chown after: see "Who can connect" at the top."""
     folder = os.path.join(root, agent); path = os.path.join(folder, SOCKET)
     if len(path.encode()) > 100: raise config.ConfigError(f'{path} is too long for a socket: shorten the name of the service or the agent')
@@ -346,6 +346,6 @@ def _one(conn, name, agent, functions, settings, limit, late):
             else:
                 reply, kind, running = _run(functions[op], agent, req.get('args', {}), settings, limit)
                 late[:] = [running] if running else []
-    if not reply['ok']:   # one line for the journal: who, what and a fixed word. Never an argument, never a message.
+    if not reply['ok']:   # one line for the journal: who, what and an error code. Never an argument, never a message.
         print(f'service {name}: {agent} {op}: {reply["error"]}' + (f' ({kind})' if kind else ''), file=sys.stderr, flush=True)
     _answer(conn, reply)

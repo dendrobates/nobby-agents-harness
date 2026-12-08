@@ -2,7 +2,7 @@
 """Tests of nobby services and its command line (nobby_harness/service_cli.py).
 
 What the command asks the machine (is there such a user, is a unit running, what do the agents'
-units say) and what it does to it (adduser, systemctl daemon-reload) are stand-ins here. So no
+units say) and what it does to it (adduser, systemctl daemon-reload) are mocks here. So no
 user is made and no unit is touched, and these prove what the command decides and prints. They
 do not prove that setup makes a real user or that a unit starts. Nothing leaves this machine.
 Run: python3 tests/test_service_cli.py
@@ -15,7 +15,7 @@ from test_service import Base, DECLARATION, SECRET
 from nobby_harness import service_cli
 
 WITH_ITEM = DECLARATION.replace('[ops]', 'private = echo-secret\n[ops]')
-LOADERS = service_cli._loaders      # the real one; every test below runs with a stand-in
+LOADERS = service_cli._loaders      # the real one; every test below runs with a mock
 
 class Cli(Base):
     """A machine in order: root at the keyboard, the callers group with the agents' user in it,
@@ -87,7 +87,7 @@ class Setup(Cli):
         self.assertIn(['systemd-tmpfiles', '--create', self.tmpfile()], self.did)
         self.assertLess(self.did.index([d for d in self.did if d[0] == 'adduser'][0]), self.did.index(['systemd-tmpfiles', '--create', self.tmpfile()]),
                         'the user is made first: the line names it')
-        self.assertIn(f'wrote {self.tmpfile()}: its socket folder {folder} is made now and at every boot', self.out.getvalue())
+        self.assertIn(f'wrote {self.tmpfile()}: its socket directory {folder} is made now and at every boot', self.out.getvalue())
 
     def test_a_user_that_is_there_already_is_left_alone(self):
         self.declare(); self.users.add('nobby-svc-echo')
@@ -101,17 +101,17 @@ class Setup(Cli):
         with open(self.dropin()) as f: text = f.read()
         self.assertIn(f'[Service]\nLoadCredential=echo-secret:{item}\n', text)
         self.assertEqual(stat.S_IMODE(os.stat(self.dropin()).st_mode), 0o644)
-        self.assertIn(f'make the private item {item} (root only, mode 600), with a section [echo]', self.out.getvalue())
+        self.assertIn(f'make the secret {item} (root only, mode 600), with a section [echo]', self.out.getvalue())
 
     def test_a_private_item_that_exists_is_not_asked_for_again_and_never_read(self):
         self.declare(WITH_ITEM); self.put(os.path.join('etc', 'private'), 'echo-secret', f'[echo]\npassword = {SECRET}\n')
         self.assertEqual(self.run_cli('setup', 'echo'), 0)
-        self.assertNotIn('make the private item', self.out.getvalue()); self.assertNotIn(SECRET, self.out.getvalue() + self.err.getvalue())
+        self.assertNotIn('make the secret', self.out.getvalue()); self.assertNotIn(SECRET, self.out.getvalue() + self.err.getvalue())
 
     def test_a_drop_in_for_a_private_item_the_declaration_no_longer_names_is_removed(self):
         self.declare(WITH_ITEM); self.run_cli('setup', 'echo'); self.assertTrue(os.path.exists(self.dropin()))
         self.declare(); self.assertEqual(self.run_cli('setup', 'echo'), 0)
-        self.assertFalse(os.path.exists(self.dropin())); self.assertIn('names no private item now', self.out.getvalue())
+        self.assertFalse(os.path.exists(self.dropin())); self.assertIn('names no secret now', self.out.getvalue())
 
     def test_it_prints_the_line_each_listed_agents_unit_needs(self):
         self.declare(); self.owner('[echo]\nagents = scheduler gmail\n')
@@ -121,7 +121,7 @@ class Setup(Cli):
     def test_a_private_item_another_unit_also_holds_is_said_and_setup_goes_on(self):
         self.declare(WITH_ITEM); self.loaders = ['/etc/systemd/system/agent-mail.service']
         self.assertEqual(self.run_cli('setup', 'echo'), 0)
-        self.assertIn('NOTE: the private item "echo-secret" is also held by /etc/systemd/system/agent-mail.service', self.out.getvalue())
+        self.assertIn('NOTE: the secret "echo-secret" is also held by /etc/systemd/system/agent-mail.service', self.out.getvalue())
         self.loaders = [self.dropin()]; self.assertEqual(self.run_cli('setup', 'echo'), 0)
         self.assertNotIn('NOTE', self.out.getvalue(), "the service's own drop-in is not another holder")
 
@@ -190,14 +190,14 @@ class Check(Cli):
 
     def test_a_service_whose_socket_folder_nothing_makes_at_boot(self):
         self.in_order(); os.unlink(self.tmpfile())
-        self.wrong(f'echo: {self.tmpfile()} does not make its socket folder, so the service cannot start after a boot (sudo nobby services add echo)')
+        self.wrong(f'echo: {self.tmpfile()} does not make its socket directory, so the service cannot start after a boot (sudo nobby services add echo)')
         with open(self.tmpfile(), 'w') as f: f.write('d /run/somewhere-else 0755 root root -\n')
-        self.wrong(f'echo: {self.tmpfile()} does not make its socket folder')
+        self.wrong(f'echo: {self.tmpfile()} does not make its socket directory')
         self.run_cli('setup', 'echo'); self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
 
     def test_a_private_item_that_is_not_granted_or_does_not_exist(self):
         self.in_order(); os.unlink(self.dropin()); os.unlink(os.path.join(self.tmp.name, 'etc', 'private', 'echo-secret'))
-        self.wrong(f'echo: {self.dropin()} does not grant the private item "echo-secret"', 'echo: the private item', count=2)
+        self.wrong(f'echo: {self.dropin()} does not grant the secret "echo-secret"', 'echo: the secret', count=2)
 
     def test_a_private_item_the_person_may_not_look_for_is_not_called_missing(self):
         self.in_order(); os.unlink(os.path.join(self.tmp.name, 'etc', 'private', 'echo-secret'))
@@ -206,7 +206,7 @@ class Check(Cli):
 
     def test_a_drop_in_left_from_a_private_item_the_declaration_no_longer_names(self):
         self.in_order(); self.declare()
-        self.wrong(f'echo: {self.dropin()} grants a private item the declaration no longer names')
+        self.wrong(f'echo: {self.dropin()} grants a secret the declaration no longer names')
 
     def test_an_agent_listed_with_no_unit_or_no_line_in_its_unit(self):
         self.in_order(); self.owner('[echo]\nagents = scheduler gmail watcher\n'); self.units['gmail'] = self.unit('/etc/nobby-agents/gmail')
@@ -215,7 +215,7 @@ class Check(Cli):
 
     def test_a_unit_that_adds_the_socket_folder_back_with_ro_is_wrong_and_the_reason_is_said(self):
         self.in_order(); self.units['scheduler'] = self.unit(self.sockets('scheduler'), how='--ro')
-        self.wrong('echo: the unit of scheduler adds its socket folder back with --ro; while the service is not running the agent cannot start at all. '
+        self.wrong('echo: the unit of scheduler adds its socket directory back with --ro; while the service is not running the agent cannot start at all. '
                    f'Use --ro-try {self.sockets("scheduler")}')
 
     def test_a_unit_with_the_line_for_an_agent_the_owner_does_not_list(self):
@@ -226,8 +226,8 @@ class Check(Cli):
         self.in_order(); self.owner('[echo]\nagents = scheduler gmail\n')
         self.units['gmail'] = self.unit(self.sockets('gmail'), self.sockets('scheduler'))
         self.units['watcher'] = self.unit(os.path.join(self.tmp.name, 'run', 'echo'))
-        self.wrong('echo: the unit of gmail adds back the socket folder of scheduler; a service would take it for scheduler',
-                   f"echo: the unit of watcher adds back the whole folder {os.path.join(self.tmp.name, 'run', 'echo')}, every agent's socket")
+        self.wrong('echo: the unit of gmail adds back the socket directory of scheduler; a service would take it for scheduler',
+                   f"echo: the unit of watcher adds back the whole directory {os.path.join(self.tmp.name, 'run', 'echo')}, every agent's socket")
 
     def test_a_unit_that_adds_back_a_folder_above_the_services_own(self):
         self.in_order()
@@ -246,11 +246,11 @@ class Check(Cli):
 
     def test_a_private_item_that_another_unit_or_another_service_also_holds(self):
         self.in_order(); self.loaders = ['/usr/lib/systemd/system/nobby-approval-service.service', self.dropin()]
-        self.wrong('echo: the private item "echo-secret" is also held by /usr/lib/systemd/system/nobby-approval-service.service; a service is meant to hold an item of its own')
+        self.wrong('echo: the secret "echo-secret" is also held by /usr/lib/systemd/system/nobby-approval-service.service; a service is meant to hold an item of its own')
         self.loaders = []; self.declare(WITH_ITEM, name='other', where='added'); self.users.add('nobby-svc-other'); self.run_cli('setup', 'other')
         self.assertEqual(self.run_cli('check'), 1)
-        self.assertIn('WRONG  echo: the private item "echo-secret" is also held by the service other', self.out.getvalue())
-        self.assertIn('WRONG  other: the private item "echo-secret" is also held by the service echo', self.out.getvalue())
+        self.assertIn('WRONG  echo: the secret "echo-secret" is also held by the service other', self.out.getvalue())
+        self.assertIn('WRONG  other: the secret "echo-secret" is also held by the service echo', self.out.getvalue())
 
     def test_the_units_and_drop_ins_that_grant_a_private_item_are_found(self):
         top = self.make('units'); self.make('units', 'agent-mail.service.d')

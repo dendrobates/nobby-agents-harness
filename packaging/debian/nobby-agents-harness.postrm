@@ -1,7 +1,7 @@
 #!/bin/sh
 # Purge removes what this package created or owns, and nothing an agent package owns:
 # the usage logs, the service user's own files in its home (its model sign-in, caches), the
-# private items store, the record of approval requests and decisions, the state of every shared
+# secrets store, the record of approval requests and decisions, the state of every shared
 # service, and the two roots if nothing else is left in them. The owner's rules,
 # /etc/nobby-agents/approvals.conf, and the owner's list of which agents each service serves,
 # /etc/nobby-agents/services.conf, and the model services in /etc/nobby-agents/models are files
@@ -19,12 +19,12 @@ if [ "$1" = "purge" ]; then
     fi
     rm -rf /var/lib/nobby-agents-harness
     rm -rf /etc/nobby-agents/private
-    # The model services are files the owner made: the folder goes only when it is empty.
+    # The model services are files the owner made: the directory goes only when it is empty.
     if [ -d /etc/nobby-agents/models ]; then
         rmdir --ignore-fail-on-non-empty /etc/nobby-agents/models
     fi
     # Where telemetry is sent on to: the settings and the unit's drop-in are written by nobby
-    # telemetry export and go. The backends are files the owner made: the folder goes only when
+    # telemetry export and go. The backends are files the owner made: the directory goes only when
     # it is empty.
     rm -f /etc/nobby-agents/telemetry.conf /etc/systemd/system/nobby-telemetry-proxy.service.d/20-export.conf
     rmdir --ignore-fail-on-non-empty /etc/systemd/system/nobby-telemetry-proxy.service.d 2>/dev/null || true

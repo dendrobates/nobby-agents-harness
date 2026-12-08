@@ -24,7 +24,7 @@ def bwrap_runs():
         return False
 
 def writable_under_run():
-    """A folder under /run this user may make things in, or None."""
+    """A directory under /run this user may make things in, or None."""
     for d in ('/run', f'/run/user/{os.getuid()}'):
         if os.path.isdir(d) and os.access(d, os.W_OK):
             return d
@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
 
 def kept():
     """What is under /run inside with nothing asked for, to the probe's depth: /run itself and
-    the folders that lead to the name server file."""
+    the directories that lead to the resolver configuration file."""
     paths, p = {'/run'}, os.path.dirname(NS) if NS_IN_RUN else '/run'
     while p != '/run':
         if p.count('/') <= 3:
@@ -77,7 +77,7 @@ class Run(Base):
         there = sorted(d for d in os.listdir('/run') if os.path.isdir(f'/run/{d}') and os.access(f'/run/{d}', os.R_OK | os.X_OK))
         there = [d for d in there if f'/run/{d}' not in kept()]
         if not there:
-            self.skipTest('no readable folder under /run on this machine: adding one back is not proven')
+            self.skipTest('no readable directory under /run on this machine: adding one back is not proven')
         one = f'/run/{there[0]}'
         got = self.under_run('--ro', one)
         self.assertIn(one, got)
@@ -96,7 +96,7 @@ class Run(Base):
         there = sorted(d for d in os.listdir('/run') if os.path.isdir(f'/run/{d}') and os.access(f'/run/{d}', os.R_OK | os.X_OK))
         there = [d for d in there if f'/run/{d}' not in kept()]
         if not there:
-            self.skipTest('no readable folder under /run on this machine: --ro-try on a path that exists is not proven')
+            self.skipTest('no readable directory under /run on this machine: --ro-try on a path that exists is not proven')
         one = f'/run/{there[0]}'
         self.assertIn(one, self.under_run('--ro-try', one))
         r = self.sandbox('--ro-try', one, '--', '/bin/sh', '-c', f'touch {one}/made-by-the-agent')
@@ -105,7 +105,7 @@ class Run(Base):
     def test_private_items_kept_under_run_stay_visible(self):
         top = writable_under_run()
         if not top:
-            self.skipTest('this user can make nothing under /run: private items under /run are not proven')
+            self.skipTest('this user can make nothing under /run: secrets under /run are not proven')
         d = tempfile.mkdtemp(prefix='nobby-test-', dir=top); self.addCleanup(shutil.rmtree, d)
         with open(os.path.join(d, 'item'), 'w') as f:
             f.write('made-up\n')
@@ -118,7 +118,7 @@ class NameServer(Base):
     def setUp(self):
         super().setUp()
         if not NS_IN_RUN:
-            self.skipTest('/etc/resolv.conf is not a link to a file under /run on this machine: the name server file is not proven')
+            self.skipTest('/etc/resolv.conf is not a link to a file under /run on this machine: the resolver configuration file is not proven')
 
     def test_the_file_reads_the_same_inside(self):
         r = self.sandbox('--', '/bin/cat', '/etc/resolv.conf')
@@ -152,7 +152,7 @@ class Namespaces(Base):
             return f.read().strip()
 
     def user_systemd(self):
-        """Stand-ins for the user systemd sockets, so --systemd has something to add back."""
+        """Mocks for the user systemd sockets, so --systemd has something to add back."""
         r = self.env['XDG_RUNTIME_DIR']; os.mkdir(os.path.join(r, 'systemd'))
         for name in ('bus', 'systemd/private'):
             open(os.path.join(r, name), 'w').close()
@@ -255,13 +255,13 @@ HERE_PACKAGED = [d for d in PACKAGED if os.path.isdir(d)]
 NO_PACKAGED = 'neither packaged root is on this machine: that it is hidden is not proven here'
 
 def seen_from_outside(root):
-    """Whether this user can see something in the folder, so that its absence inside means something."""
+    """Whether this user can see something in the directory, so that its absence inside means something."""
     try: return bool(os.listdir(root))
     except OSError: return False
 
 class HandedToBwrap(unittest.TestCase):
     """What the sandbox asks bwrap for. The script that runs is a copy in which only bwrap's path
-    is replaced, by a stand-in that prints what it was given: the two packaged paths are fixed,
+    is replaced, by a mock that prints what it was given: the two packaged paths are fixed,
     and no test may write to the real ones. So these prove what the sandbox asks for, not that
     bwrap does it."""
     def setUp(self):
@@ -323,10 +323,10 @@ class MoreHandedToBwrap(HandedToBwrap):
             self.assertEqual(own, []); self.assertIn('--unshare-cgroup-try', w)
 
 class RootsHandedToBwrap(HandedToBwrap):
-    """Which folders the sandbox asks bwrap to hide. RootsInside proves that bwrap hides them,
+    """Which directories the sandbox asks bwrap to hide. RootsInside proves that bwrap hides them,
     where bwrap runs."""
     def asked(self, **env):
-        """-> (the folders bwrap is asked to hide, the ones it is asked to make read-only after)."""
+        """-> (the directories bwrap is asked to hide, the ones it is asked to make read-only after)."""
         words = self.given(**env)
         return [words[i + 1] for i, w in enumerate(words) if w == '--tmpfs'], [words[i + 1] for i, w in enumerate(words) if w == '--remount-ro']
 

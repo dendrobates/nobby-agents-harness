@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 """The example agent that calls the example service: one call to each operation, printed.
 
-It names no socket and does not say who it is. Inside its sandbox it sees one socket folder for
+It names no socket and does not say who it is. Inside its sandbox it sees one socket directory for
 the service, its own, because that is the one its unit adds back. A service that is stopped,
 absent or not granted to it answers `unavailable`, and nothing is raised.
 Exit status: 0 when both calls were answered, 1 otherwise.

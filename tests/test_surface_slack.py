@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the Slack surface (nobby_harness/surfaces/slack.py): how a request is shown, and how
-a click is read. Slack is a stand-in that records the calls. Nothing leaves the machine.
+a click is read. Slack is a mock that records the calls. Nothing leaves the machine.
 Run: python3 tests/test_surface_slack.py
 """
 import json, os, sys, unittest

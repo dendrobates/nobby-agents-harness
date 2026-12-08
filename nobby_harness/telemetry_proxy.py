@@ -59,7 +59,7 @@ A backend is one small file, [backend] with `address` and, when it takes a key, 
 `check`, when the backend has a path that answers whether it takes the key, is for the command
 that sets a backend, and is not used here. The
 owner's are in /etc/nobby-agents/telemetry-backends/NAME.conf and win over the ones the package
-ships. The key is a private item of the unit and is read once at the start; it is in no file
+ships. The key is a secret of the unit and is read once at the start; it is in no file
 this service can open afterwards, in no line it writes, and it is sent to the backend's address
 only: a backend that answers with a redirect is not followed.
 
@@ -76,7 +76,7 @@ requests wait because the backend does not answer, at most once a minute. Keepin
 Wrong settings do not stop it: it says what is wrong, keeps spans here, and sends nothing on.
 
 run() is the service, nobby-telemetry-proxy.service. When the port is taken it ends with status
-3 and the unit does not start it again: a collector the owner already runs there keeps receiving.
+3 and the unit does not restart it: a collector the owner already runs there keeps receiving.
 """
 import collections, errno, http.server, json, os, re, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from . import config, paths
@@ -94,7 +94,7 @@ WHOLE = 65536                  # the bytes of a span as JSON, above which it is 
 TELL = 60                      # seconds between lines that count what was not kept
 TAKEN = 3                      # run()'s status when the port is in use
 SETTINGS = 'telemetry'         # /etc/nobby-agents/telemetry.conf
-CREDENTIAL = 'telemetry-key'   # the private item of the unit that holds the backend's key
+CREDENTIAL = 'telemetry-key'   # the secret of the unit that holds the backend's key
 QUEUE = 1024                   # the requests that wait to be sent on
 QUEUE_BYTES = 32 * 1024 * 1024 # and the bytes they may hold together
 SEND = 10                      # seconds one send may take
@@ -263,7 +263,7 @@ def backend_files(name): return [paths.etc('telemetry-backends', f'{name}.conf')
 
 def backend(name):
     """A backend by name -> {name, address, header, host, port, source}. The owner's file wins
-    over the package's. config.ConfigError when there is none or it does not read."""
+    over the package's. config.ConfigError when there is none or it cannot be parsed."""
     if not BACKEND.match(name or ''): raise config.ConfigError(f'"{name}" is not a backend\'s name: small letters, digits and "-"')
     for source in backend_files(name):
         try:
@@ -286,7 +286,7 @@ def backend(name):
 
 def export(credentials=None):
     """What telemetry is sent on to, from [export] in telemetry.conf: a backend with `through`
-    and `key` added, or None when none is set. config.ConfigError when it does not read, or
+    and `key` added, or None when none is set. config.ConfigError when it cannot be parsed, or
     when the backend takes a key and this service was given none."""
     source = paths.etc(SETTINGS + '.conf')
     try:
@@ -449,7 +449,7 @@ def _handler(proxy, harness=False):
                 doc = json.loads(body)
                 if not isinstance(doc, dict): raise ValueError
             except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes when it is unpacked')
-            except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body does not read as OTLP in JSON')
+            except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body cannot be parsed as OTLP in JSON')
             if harness and not from_harness(doc): return self.refuse(400, f'a span sent here carries {SOURCE} = {HARNESS}')
             # systemd starts the OnFailure= unit a second time for one invocation when a unit is stopped
             # while it waits in auto-restart. A request whose spans were all received here before is
@@ -564,7 +564,7 @@ class Proxy:
             except OSError: pass
 
 def run(address=(HOST, PORT), journal=None, path=SOCKET):
-    """The service. Status TAKEN when the port is in use, and the unit does not start it again."""
+    """The service. Status TAKEN when the port is in use, and the unit does not restart it."""
     journal = journal or Journal()
     to = problem = None
     try: to = export()
@@ -584,7 +584,7 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
     if not journal.write({'MESSAGE': line, 'PRIORITY': '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'started', 'NOBBY_BACKEND': to['name'] if to else ''}):
         print(f'telemetry-proxy: the journal does not take entries at {journal.path}; spans are answered and not kept', file=sys.stderr)
     if problem:
-        journal.write({'MESSAGE': f'nothing is sent on, because the settings for it do not read: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
+        journal.write({'MESSAGE': f'nothing is sent on, because the settings for it cannot be parsed: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
         print(f'telemetry-proxy: {problem}', file=sys.stderr)
     threading.Thread(target=proxy.serve, daemon=True).start()
     while True:

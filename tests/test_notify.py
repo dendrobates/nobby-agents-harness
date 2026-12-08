@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of alert routing (nobby_harness/notify.py), the POST helper (post.py) and the ntfy channel.
 
-Nothing leaves this machine: channels under test are small files written to a temporary folder,
+Nothing leaves this machine: channels under test are small files written to a temporary directory,
 and the ntfy channel talks to a server started here on 127.0.0.1.
 Run: python3 tests/test_notify.py
 """
@@ -161,7 +161,7 @@ class Failing(Base):
     def test_a_file_that_cannot_be_parsed_sends_nothing_and_says_so(self):
         self.settings('[routes]\ndefault = one\nthis line is wrong\n[one]\nto = a\n')
         self.assertFalse(self.send(title='Disk full'))
-        self.assertEqual(self.log.getvalue(), 'notify: "Disk full" was not sent: private item "notify", line 3: not a "key = value" line\n')
+        self.assertEqual(self.log.getvalue(), 'notify: "Disk full" was not sent: secret "notify", line 3: not a "key = value" line\n')
 
     def test_no_routes_section(self):
         self.settings('[one]\nto = a\n')

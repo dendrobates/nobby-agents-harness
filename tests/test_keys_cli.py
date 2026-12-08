@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """nobby keys (nobby_harness/keys_cli.py) and the key proxy's own settings. systemd, the journal,
-root and the proxy's user are stand-ins, and every path is under a temporary folder. So these
+root and the proxy's user are mocks, and every path is under a temporary directory. So these
 prove what the command writes and says, not that systemd then does it."""
 import io, os, shutil, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -199,7 +199,7 @@ class Settings(Base):
         self.assertEqual(err.getvalue().count('key-proxy: '), 3); self.assertNotIn(REAL, err.getvalue())
 
 class Give(Base):
-    """nobby keys grant: the agent's own commands are a stand-in that records what it was run with."""
+    """nobby keys grant: the agent's own commands are a mock that records what it was run with."""
     def setUp(self):
         super().setUp(); self.keys('setup', 'anthropic', '--port', '9555')
         self.ran, self.failing = [], {}
@@ -219,7 +219,7 @@ class Give(Base):
         self.assertEqual(self.ran, [])
         self.assertEqual(self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')[0], 0)
         with open(unit) as f: self.assertIn('Environment=NOBBY_AGENT=bot\nEnvironment=NOBBY_AGENT_KIND=openclaw\n', f.read())
-        self.assertIn(('daemon-reload',), self.calls, 'systemd reads the line before the agent is started again')
+        self.assertIn(('daemon-reload',), self.calls, 'systemd reads the line before the agent is restarted')
         ran = len(self.ran)
         self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 0)                     # now the unit says it
         self.assertGreater(len(self.ran), ran)
@@ -238,13 +238,13 @@ class Give(Base):
 
     def test_an_agent_that_does_not_come_up_again_is_said_so_with_status_1_and_what_was_done_stands(self):
         self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); first = self.ran[-1][2].strip()
-        for restart, state, word in (((1, 'Job for agent-bot.service failed.\nSee the journal.'), 'active', 'systemd could not start it again: See the journal. The 1 token'),
+        for restart, state, word in (((1, 'Job for agent-bot.service failed.\nSee the journal.'), 'active', 'systemd could not restart it: See the journal. The 1 token'),
                                      ((0, ''), 'failed', 'systemd says it is "failed"'), ((0, ''), 'activating', 'systemd says it is "activating"'),
                                      ((0, ''), None, 'systemd did not say whether it runs')):
             self.restart, self.state = restart, state
             status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); made = self.ran[-1][2].strip()
             self.assertEqual(status, 1, word); self.assertIn(word, err)
-            self.assertNotIn('started again, to read them', out + err); self.assertNotIn('now asks', out)
+            self.assertNotIn('restarted, to read them', out + err); self.assertNotIn('now asks', out)
             self.assertIn('did not come up again to read them', err); self.assertIn('The 1 token it had for anthropic before was taken away.', err)
             self.assertIn('If it still runs, it has not read them, and the proxy refuses the token it holds.', err)
             self.assertIn('Start it again:  sudo systemctl restart agent-bot.service', err)
@@ -252,12 +252,12 @@ class Give(Base):
             self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'}, 'the new token stands and the one before is gone')
         self.restart, self.state = (0, ''), 'active'
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
-        self.assertEqual((status, err), (0, '')); self.assertIn('It was started again, to read them. The 1 token it had for anthropic before was taken away.', out)
+        self.assertEqual((status, err), (0, '')); self.assertIn('It was restarted, to read them. The 1 token it had for anthropic before was taken away.', out)
 
     def test_the_first_token_of_an_agent_that_does_not_come_up_again_says_nothing_of_a_token_it_holds(self):
         self.restart = (1, '')
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
-        self.assertEqual(status, 1); self.assertIn('systemd could not start it again: status 1.', err)
+        self.assertEqual(status, 1); self.assertIn('systemd could not restart it: status 1.', err)
         self.assertIn('If it still runs, it has not read them. Start it again', err); self.assertNotIn('taken away', err)
 
     def test_given_a_second_time_the_tokens_it_had_for_that_service_are_taken_away_and_those_for_another_are_not(self):

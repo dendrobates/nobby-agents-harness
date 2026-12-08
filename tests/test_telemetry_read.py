@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """nobby telemetry list and show (nobby_harness/telemetry_read.py). journalctl, systemd and ss are
-stand-ins that answer what a test gives them, in the form journalctl -o json prints. Nothing is
+mocks that answer what a test gives them, in the form journalctl -o json prints. Nothing is
 read from this machine's journal and nothing leaves the machine. So these prove what the two
 commands count and print from entries of that form, not that journalctl gives that form."""
 import io, json, os, sys, unittest

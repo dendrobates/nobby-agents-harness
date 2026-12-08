@@ -2,8 +2,8 @@
 """Tests of model access (docs/model-access.md): the service files, the two request forms,
 model.ask, the commands nobby model and nobby-agent ask, and what `sandbox --model` gives an agent's command.
 
-The model services are stand-ins started here on 127.0.0.1, and the configuration root is a
-folder made here. Nothing leaves this machine, and nothing here shows that a real service takes
+The model services are mocks started here on 127.0.0.1, and the configuration root is a
+directory made here. Nothing leaves this machine, and nothing here shows that a real service takes
 these requests. The last group runs the real sandbox, with bwrap; where bwrap cannot run it is
 skipped and nothing about the sandbox is proven. Run: python3 tests/test_model.py
 """
@@ -205,7 +205,7 @@ class TheKey(Base):
 class Failures(Base):
     def test_a_refused_key_names_the_private_item_and_never_shows_the_key(self):
         self.openai(reply={'error': {'message': f'Incorrect API key provided: {KEY}'}}, status=401)
-        self.assertIn('Check the private item "model-hosted"', self.fails('refused', 'hello'))
+        self.assertIn('Check the secret "model-hosted"', self.fails('refused', 'hello'))
 
     def test_a_refusal_from_a_service_with_no_key_says_the_file_names_none(self):
         self.openai(key=None, reply={}, status=401)
@@ -251,7 +251,7 @@ class Settings(Base):
         self.wrong(ok + 'models = a b\n', '"models" is not a setting here')
         self.wrong('[service]\nform = openai-chat\n', '"url" is required')
         self.wrong('[service]\nform = openai-chat\nurl = file:///etc/passwd\n', 'must begin with http:// or https://')
-        self.wrong(ok + f'key = {KEY}/x\n', 'the name of a private item, not the key itself')
+        self.wrong(ok + f'key = {KEY}/x\n', 'the name of a secret, not the key itself')
 
     def test_a_form_there_is_no_file_for_is_answered_with_the_forms_there_are(self):
         self.wrong('[service]\nform = other-form\nurl = http://127.0.0.1:9\n', 'no form "other-form"', 'anthropic-messages, openai-chat')
@@ -368,7 +368,7 @@ class TheCommand(Base):
         self.assertEqual(s.seen[0]['body']['messages'][1], {'role': 'user', 'content': '2 and 2'})
 
 class Setup(Base):
-    """nobby model add, with the answers a person would type and a stand-in for the service."""
+    """nobby model add, with the answers a person would type and a mock for the service."""
     def setUp(self):
         super().setUp()
         self.ports, model_cli.LOCAL_PORTS = model_cli.LOCAL_PORTS, ()       # no test looks at this machine's own ports
@@ -540,7 +540,7 @@ class WhatTheSandboxGives(Base):
 @unittest.skipUnless(bwrap_runs() and os.path.exists('/usr/bin/python3'), 'bwrap cannot run here: nothing about sandbox --model is proven')
 class InTheSandbox(Base):
     """The real sandbox, as a unit would run it: the configuration root named and so hidden, the
-    key granted as a private item of the run, and --model naming the service."""
+    key granted as a secret of the run, and --model naming the service."""
     INSIDE = ("import json, os, sys\n"
               "from nobby_harness import model\n"
               "etc = os.environ['NOBBY_AGENTS_ETC']\n"

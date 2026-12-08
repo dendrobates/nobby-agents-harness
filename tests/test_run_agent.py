@@ -2,9 +2,9 @@
 """Tests of libexec/run-agent, which nobby run starts: which settings and sandbox options it takes from a unit and its
 drop-ins (docs/design/measured-baseline.md, change 1).
 
-systemctl and systemd-run are stand-ins here, first on the path. The stand-in for systemctl
+systemctl and systemd-run are mocks here, first on the path. The mock for systemctl
 prints a text the test wrote, in the form `systemctl cat` prints a unit and its drop-ins. The
-stand-in for systemd-run writes down the arguments it was given and runs nothing. So these prove
+mock for systemd-run writes down the arguments it was given and runs nothing. So these prove
 what the command would ask systemd to run. They do not prove that systemd prints a unit's files
 in the order it applies them, or that a transient unit accepts every setting: no systemd runs
 here. Nothing leaves this machine.

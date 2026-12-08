@@ -18,14 +18,14 @@ What setting a backend writes, and `off` takes away again:
 
   settings  /etc/nobby-agents/telemetry.conf                 [export]: the backend, and the way out
   key       /etc/nobby-agents/private/telemetry-key          asked for, never shown, readable by root
-  unit      a drop-in of nobby-telemetry-proxy.service       gives the unit the key as a private item
+  unit      a drop-in of nobby-telemetry-proxy.service       gives the unit the key as a secret
   way out   /etc/nobby-agents/hosts/nobby-telemetry.conf     the egress proxy lets the telemetry proxy
                                                              reach the backend's host and no other
 
 A backend on this machine, such as the owner's collector, needs no way out and often no key.
 The telemetry proxy's unit reaches no address but this machine's own, whatever is set here.
 
-Before the telemetry proxy is started again, the backend is asked once, with the key, the way
+Before the telemetry proxy is restarted, the backend is asked once, with the key, the way
 the telemetry proxy will send: at the path its file names as `check`, when it names one, and
 otherwise with a request that holds no span. So a key the backend does not know, or a backend
 that is not reached, is said at once. A backend with no `check` may refuse a request with no
@@ -91,7 +91,7 @@ def known():
 def show(out):
     try: name, through = named()
     except (config.ConfigError, OSError) as e:
-        print(f'The settings do not read, so nothing is sent on: {e}', file=out); return 1
+        print(f'The settings cannot be parsed, so nothing is sent on: {e}', file=out); return 1
     runs = hosts_cli._active(UNIT)
     print(f'The telemetry proxy is {"running" if runs else "not running"}: it keeps each span agents send in the journal of this machine.', file=out)
     if name:
@@ -102,7 +102,7 @@ def show(out):
     else: print('Nothing is sent on.', file=out)
     print('Backends:', file=out)
     for n, b in known().items():
-        if isinstance(b, Exception): print(f'  {n:<20} its file does not read: {b}', file=out)
+        if isinstance(b, Exception): print(f'  {n:<20} its file cannot be parsed: {b}', file=out)
         else: print(f'  {n:<20} {b["address"]:<34} {"key in " + b["header"] if b["header"] else "no key"}    {b["source"]}', file=out)
     print('  Send on to one:      sudo nobby telemetry export BACKEND', file=out)
     print('  Define your own:     sudo nobby telemetry export BACKEND --address URL [--header HEADER]', file=out)
@@ -169,7 +169,7 @@ def set_(name, address, header, out, stdin):
         through = f'{s["address"]}:{host_proxy.settings()}'
         hosts_cli._systemctl('enable', '--now', hosts_cli.UNIT)
     _write(settings(), '# Written by nobby telemetry export. Where the telemetry proxy sends on what agents send it.\n[export]\n' + f'backend = {name}\n' + (f'through = {through}\n' if through else ''))
-    if key: _write(dropin(), '# Written by nobby telemetry export: the backend\'s key, as a private item of the unit.\n[Service]\n' + f'LoadCredential={tp.CREDENTIAL}:{key_file()}\n')
+    if key: _write(dropin(), '# Written by nobby telemetry export: the backend\'s key, as a secret of the unit.\n[Service]\n' + f'LoadCredential={tp.CREDENTIAL}:{key_file()}\n')
     else: _remove(dropin())
     way = through is None or hosts_cli._active(hosts_cli.UNIT)
     how, status = _try({**to, 'through': through, 'key': key}) if way else ('later', None)
@@ -177,7 +177,7 @@ def set_(name, address, header, out, stdin):
     runs = hosts_cli._property(UNIT, 'ActiveState') == 'active'
     print(f'Telemetry is set to be sent on to "{name}", at {to["host"]}.', file=out)
     print(f'  backend   {to["source"]}    {to["address"]}' + (f', its key in the header {to["header"]}' if to['header'] else ', no key'), file=out)
-    if key: print(f'  key       {key_file()}    a private item of the telemetry proxy\'s unit', file=out)
+    if key: print(f'  key       {key_file()}    a secret of the telemetry proxy\'s unit', file=out)
     if through: print(f'  way out   {host_proxy.file_of(NAME)}    through the egress proxy at {through}, to {to["host"]} and no other host', file=out)
     print(f'  settings  {settings()}', file=out)
     ok = True

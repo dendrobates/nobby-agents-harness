@@ -4,7 +4,7 @@
 
 A form is the shape of a request a model service takes and of the reply it gives. A service's
 file names its form (`form = openai-chat`); the file here is that name with `_` for `-`. A new
-form is a new file in this folder and no other change. Each file has:
+form is a new file in this directory and no other change. Each file has:
 
     ENV       {'url': NAME, 'key': NAME}: the variables the form's official clients read
     REQUIRED  the request settings the form itself cannot do without, as a tuple of names

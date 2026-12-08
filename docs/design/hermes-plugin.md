@@ -2,7 +2,7 @@
 
 A plugin that gives an adopted Hermes Agent telemetry through Hermes Agent's own plugin
 interface (issue #12). Decided by the maintainer 2026-12-04 and 2026-12-06. It is a feature of
-0.8.2. The plugin is built and sends telemetry from a read-only folder. The package installs
+0.8.2. The plugin is built and sends telemetry from a read-only directory. The package installs
 it, and `nobby telemetry on AGENT` puts it into an agent. `nobby adopt --kind hermes` offers
 it, and `nobby remove` takes it out. The dated runs are in
 `trials/hermes-plugin.md`.
@@ -21,9 +21,9 @@ An adopted Hermes Agent gets the sandbox, the unit, the key proxy and the limite
 no change to it. It does not get telemetry, approvals or notifications, because those are
 reached through the harness's library and Hermes Agent does not call it.
 
-Hermes Agent loads plugins from a folder of its own: a folder with `plugin.yaml` and
+Hermes Agent loads plugins from a directory of its own: a directory with `plugin.yaml` and
 `__init__.py`, with hooks at the start and end of a session, before and after each tool call,
-and before and after each model call. The harness's plugin is one such folder. Nothing in
+and before and after each model call. The harness's plugin is one such directory. Nothing in
 Hermes Agent's code is changed.
 
 - Telemetry: a span for each turn, tool call and model call, with the ids, status, duration
@@ -42,7 +42,7 @@ Hermes Agent's code is changed.
 | What one trace is | One trace for each Hermes Agent conversation. Every span carries the systemd invocation id as an attribute | A long-running agent serves many conversations; one trace for its whole run has no end. The invocation id finds the journal and the harness's own records for that start of the agent |
 | Whether `adopt` puts the plugin in | `nobby adopt --kind hermes` asks. Enter and `--yes` take yes. `--no-telemetry` declines | The plugin changes the agent's own files, so the owner is told when it happens. With no tool named it cannot stop the agent |
 | The command | `nobby telemetry on AGENT` puts the plugin in, mounts it read-only and enables it. `nobby telemetry off AGENT` takes it out. First decided as `nobby-agent plugin NAME` with `--ask` and `--remove` | The command is named for what the owner gets, and the harness knows the agent's kind (`commands.md`) |
-| The plugin's folder | Read-only to the agent: the harness copies the plugin in and the agent's unit mounts that folder read-only | An agent that can write the folder can change the plugin to approve everything while it still shows as enabled and still sends telemetry |
+| The plugin's directory | Read-only to the agent: the harness copies the plugin in and the agent's unit mounts that directory read-only | An agent that can write the directory can change the plugin to approve everything while it still shows as enabled and still sends telemetry |
 
 ## What it does not prevent
 
@@ -83,12 +83,12 @@ was taken as a refusal; Hermes Agent loaded the plugin without a restart.
 - Which of Hermes Agent's hooks fires when a turn is cut off by a stop. Today such a turn's
   span is never sent, and its model calls and tool calls name a parent that no span has (#33).
 
-Step 1 answered two that were here: Hermes Agent works with a plugin folder it cannot write,
+Step 1 answered two that were here: Hermes Agent works with a plugin directory it cannot write,
 and the harness's library loads inside Hermes Agent's own Python (`trials/hermes-plugin.md`).
 
 ## Order of work
 
-1. The plugin with telemetry only, in a read-only folder, shown in the trial machine. Built.
+1. The plugin with telemetry only, in a read-only directory, shown in the trial machine. Built.
 2. The command, `adopt`, `remove` and `show`, and the package installing the plugin. This is
    step 3 of the command line's own order of work (`commands.md`).
 

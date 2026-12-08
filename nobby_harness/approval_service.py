@@ -17,7 +17,7 @@ A click counts only when all of these hold:
 A surface is one file in nobby_harness/surfaces: it shows a request to the people who may answer,
 replaces it with its settled form, reminds, reads clicks. This file knows no surface by name.
 
-Settings: the private item "approval-<surface>" holds the surface's secrets; the plain file
+Settings: the secret "approval-<surface>" holds the surface's secrets; the plain file
 /etc/nobby-agents/approval-service.conf holds the rest:
 
     [service]
@@ -182,13 +182,13 @@ def settings():
     if len(set(approvers.values())) != len(approvers): raise config.ConfigError(f'{source} [approvers]: one id is listed for two logins')
     word = service.get('remind') or REMIND
     remind = None if word == 'off' else approval.seconds(word, 'remind')
-    # The surface's secrets must come as a private item granted to this unit, never from a plain file.
+    # The surface's secrets must come as a secret granted to this unit, never from a plain file.
     d, item = os.environ.get('CREDENTIALS_DIRECTORY'), f'approval-{name}'
     if not d or not os.path.isfile(os.path.join(d, item)):
-        raise config.ConfigError(f'the private item "{item}" is not granted to this run')
+        raise config.ConfigError(f'the secret "{item}" is not granted to this run')
     private = config.load(item)
-    if name not in private: raise config.ConfigError(f'private item "{item}": no [{name}] section')
-    config.check(private[name], module.PRIVATE, f'private item "{item}"', name)
+    if name not in private: raise config.ConfigError(f'secret "{item}": no [{name}] section')
+    config.check(private[name], module.PRIVATE, f'secret "{item}"', name)
     return module, private[name], plain[name], approvers, remind
 
 def main(argv=None):
