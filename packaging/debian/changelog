@@ -82,6 +82,18 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     forwarded to a backend unchanged. A span received on the socket a
     second time, by trace id and span id, is not written or forwarded
     again. (#27)
+  * The run span has what the harness and systemd know about the run
+    (docs/design/run-span.md, decision 5): nobby.version, nobby.unit,
+    nobby.agent.kind, nobby.agent.mode (scheduled or long-running),
+    nobby.model.service, nobby.network.limited, nobby.network.allowed_hosts,
+    nobby.memory.max and nobby.memory.peak in bytes, nobby.cpu.time in
+    seconds, nobby.restarts, and process.owner. run-span reads them from
+    systemctl show of the agent's unit and from the agent's egress
+    allowlist, /etc/nobby-agents/hosts/AGENT.conf. The settings are the
+    unit's when run-span reads them, after the run. nobby.memory.peak,
+    nobby.cpu.time and nobby.restarts are sent only when the unit still
+    has the run's invocation ID. An attribute systemd reports no value for
+    is omitted. (#27 step 2, #43)
   * Fix: the telemetry proxy wrote no journal entry for a span when the
     client closed the connection before the HTTP response was written. The
     write raised EPIPE and the handler exited before the entry was written,

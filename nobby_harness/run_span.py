@@ -25,9 +25,12 @@ Inputs, and no others:
                                            the agent's unit or the transient unit of `nobby run AGENT`
     $MONITOR_INVOCATION_ID                 set by systemd: that unit's invocation ID, the trace id
     $MONITOR_SERVICE_RESULT, $MONITOR_EXIT_CODE, $MONITOR_EXIT_STATUS   set by systemd
-    /usr/bin/systemctl show                of the agent's unit: Environment=, for NOBBY_AGENT, NOBBY_OTEL
-                                           and NOBBY_OTEL_SERVICE; of $MONITOR_UNIT: InvocationID and
-                                           the ExecMain timestamps
+    /usr/bin/systemctl show                of the agent's unit: Environment=, for NOBBY_AGENT, NOBBY_OTEL,
+                                           NOBBY_OTEL_SERVICE and NOBBY_AGENT_KIND; ExecStart, User,
+                                           MemoryMax and IPAddressDeny. Of $MONITOR_UNIT: InvocationID,
+                                           the ExecMain timestamps, MemoryPeak, CPUUsageNSec and NRestarts
+    /etc/nobby-agents/hosts/AGENT.conf     the agent's egress allowlist, when the unit has IPAddressDeny=:
+                                           the number of entries in `names`. Only root can write it
     /usr/bin/journalctl                    PID 1's entries with INVOCATION_ID=$MONITOR_INVOCATION_ID,
                                            when $MONITOR_UNIT no longer holds that invocation
 
@@ -52,6 +55,27 @@ Output: one OTLP/JSON request with one span, `invoke_agent NAME`.
     process.exit.code       $MONITOR_EXIT_STATUS when $MONITOR_EXIT_CODE is `exited`
     nobby.source            `harness`
 
+And what the harness and systemd know about the run (decision 5 of the design note):
+
+    nobby.version                 the harness's version
+    nobby.unit                    the agent's unit name
+    nobby.agent.kind              NOBBY_AGENT_KIND from Environment=, when set
+    nobby.agent.mode              `long-running` when the unit's ExecStart= gives libexec/sandbox the option
+                                  --long-running, else `scheduled`. Omitted when ExecStart= does not run libexec/sandbox
+    nobby.model.service           the NAME of each --model NAME given to libexec/sandbox, joined with commas
+    nobby.network.limited         true when the unit's IPAddressDeny property is not empty
+    nobby.network.allowed_hosts   the number of entries in the agent's egress allowlist, when limited. Omitted
+                                  when the file cannot be parsed, and while its `watch` allows every host
+    nobby.memory.max              the unit's MemoryMax in bytes, when it has one
+    nobby.memory.peak             MemoryPeak in bytes        } of $MONITOR_UNIT, and only when its InvocationID
+    nobby.cpu.time                CPUUsageNSec in seconds    } is still $MONITOR_INVOCATION_ID: a unit that has
+    nobby.restarts                NRestarts                  } restarted or is unloaded reports another run's values
+    process.owner                 the unit's User=, or `root` when it has none
+
+The unit's settings are read after the run. They are the settings at that time, not at the
+run's start. An attribute whose value systemd does not report is omitted. A failure to read
+any of these leaves the run span with the attributes above them.
+
 Transport: HTTP/1.1 over the Unix domain socket telemetry_proxy.SOCKET, not TCP port 4318.
 The telemetry proxy accepts only UID 0 there (SO_PEERCRED), writes NOBBY_SOURCE=harness to the
 journal entry, and rejects nobby.source on the TCP port. When the socket does not exist
@@ -64,13 +88,20 @@ It always exits 0. connect(), send() and recv() share a timeout of SEND seconds,
 the two programs has the same timeout.
 """
 import json, os, re, shlex, socket, subprocess, sys, time
-from . import telemetry_proxy as tp
+from . import __version__, telemetry_proxy as tp
 
 SYSTEMCTL, JOURNALCTL = '/usr/bin/systemctl', '/usr/bin/journalctl'
 UNIT = re.compile(r'agent-([A-Za-z0-9][A-Za-z0-9_.@:-]{0,200})\.service\Z')
 SERVICE = re.compile(r'[A-Za-z0-9_.@:\\-]{1,250}\.service\Z')     # any .service unit name: $MONITOR_UNIT
 MONITOR = ('MONITOR_UNIT', 'MONITOR_INVOCATION_ID', 'MONITOR_SERVICE_RESULT', 'MONITOR_EXIT_CODE', 'MONITOR_EXIT_STATUS')
-SETTINGS = ('NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_SERVICE')    # read from the unit's Environment= property, never from the process environment
+SETTINGS = ('NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_SERVICE', 'NOBBY_AGENT_KIND')    # read from the unit's Environment= property, never from the process environment
+DESCRIBED = ('ExecStart', 'User', 'MemoryMax', 'IPAddressDeny')   # properties of the agent's unit: its settings when run-span reads them
+USED = ('MemoryPeak', 'CPUUsageNSec', 'NRestarts')                # properties of $MONITOR_UNIT, valid for the invocation it holds
+UNSET = 2 ** 64 - 1                # the value systemd reports for a counter it has no value for
+HOSTS = '/etc/nobby-agents/hosts'  # the egress allowlists, one file for each limited agent (nobby_harness/host_proxy.py)
+KIND = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}\Z')
+MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
+ARGV = re.compile(r'argv\[\]=(.*?) ; ignore_errors=')            # one command of the ExecStart property, as `systemctl show` prints it
 SEND = 2                           # the socket timeout, and the timeout of each program, in seconds
 TEXT = 200                         # the characters kept of a name or of a value systemd reports
 STATUS_ERROR, KIND_INTERNAL = 2, 1
@@ -104,11 +135,52 @@ def settings(unit):
     return out
 
 def shown(unit, invocation):
-    """The ExecMain timestamps of a unit, in microseconds of CLOCK_MONOTONIC, when the unit still
-    holds this invocation ID. {} when it does not: it has restarted, or it is unloaded."""
-    got = _show(unit, 'InvocationID', 'ExecMainStartTimestampMonotonic', 'ExecMainExitTimestampMonotonic', 'InactiveExitTimestampMonotonic')
+    """The ExecMain timestamps of a unit, in microseconds of CLOCK_MONOTONIC, and its MemoryPeak,
+    CPUUsageNSec and NRestarts, when the unit still holds this invocation ID. {} when it does
+    not: it has restarted, or it is unloaded. A property with no value is left out."""
+    got = _show(unit, 'InvocationID', 'ExecMainStartTimestampMonotonic', 'ExecMainExitTimestampMonotonic', 'InactiveExitTimestampMonotonic', *USED)
     if _hex(got.get('InvocationID'), 32) != invocation: return {}
-    return {k: int(v) for k, v in got.items() if k != 'InvocationID' and v.isdigit() and int(v)}
+    return {k: int(v) for k, v in got.items() if k != 'InvocationID' and v.isdigit() and int(v) != UNSET and (int(v) or k == 'NRestarts')}
+
+def sandbox_options(execstart):
+    """The options the ExecStart property gives libexec/sandbox, the words before `--` -> list.
+    None when no command of ExecStart= runs a program named sandbox."""
+    for argv in ARGV.findall(execstart or ''):
+        words = argv.split(' ')
+        if os.path.basename(words[0]) == 'sandbox': return words[1:words.index('--')] if '--' in words else words[1:]
+    return None
+
+def allowed_hosts(agent, now=None):
+    """The number of entries in the agent's egress allowlist -> int. None when it has no file,
+    when the file cannot be parsed, and while its `watch` allows every host."""
+    try:
+        from . import host_proxy
+        got = host_proxy.read(agent, os.path.join(HOSTS, f'{agent}.conf'))
+        return None if got['watch'] > (time.time() if now is None else now) else len(got['rules'].lines)
+    except Exception: return None
+
+def about(unit, given, described, held):
+    """The attributes of decision 5 -> [(key, value)]. given: settings(unit). described: the
+    DESCRIBED properties of the agent's unit. held: shown($MONITOR_UNIT, invocation)."""
+    out = [('nobby.version', __version__), ('nobby.unit', unit)]
+    if KIND.match(given.get('NOBBY_AGENT_KIND') or ''): out.append(('nobby.agent.kind', given['NOBBY_AGENT_KIND']))
+    options = sandbox_options(described.get('ExecStart'))
+    if options is not None:
+        out.append(('nobby.agent.mode', 'long-running' if '--long-running' in options or '--stays-up' in options else 'scheduled'))
+        models = [options[i + 1] for i, word in enumerate(options[:-1]) if word == '--model' and MODEL.match(options[i + 1])]
+        if models: out.append(('nobby.model.service', ','.join(models)[:TEXT]))
+    if 'IPAddressDeny' in described:
+        limited = bool(described['IPAddressDeny'].strip())
+        out.append(('nobby.network.limited', limited))
+        hosts = allowed_hosts(UNIT.match(unit).group(1)) if limited else None
+        if hosts is not None: out.append(('nobby.network.allowed_hosts', hosts))
+    most = described.get('MemoryMax', '')
+    if most.isdigit() and int(most) != UNSET: out.append(('nobby.memory.max', int(most)))
+    if 'MemoryPeak' in held: out.append(('nobby.memory.peak', held['MemoryPeak']))
+    if 'CPUUsageNSec' in held: out.append(('nobby.cpu.time', held['CPUUsageNSec'] / 1e9))
+    if 'NRestarts' in held: out.append(('nobby.restarts', held['NRestarts']))
+    if 'User' in described: out.append(('process.owner', (described['User'] or 'root')[:TEXT]))
+    return out
 
 def logged(invocation):
     """(start, end) of an invocation in nanoseconds since the epoch, from the journal: the first and
@@ -131,9 +203,10 @@ def times(shown, now_ns=None, mono_ns=None):
     end = min(at(end), now) if end and at(end) >= start else now
     return start, end
 
-def span(unit, monitor, given, start, end):
+def span(unit, monitor, given, start, end, more=()):
     """The OTLP/JSON request for one run -> dict, or None when no run span is sent. monitor: the
-    MONITOR_ variables. given: settings(unit). start, end: nanoseconds since the epoch."""
+    MONITOR_ variables. given: settings(unit). start, end: nanoseconds since the epoch. more:
+    about(...), further attributes as (key, value) with a str, bool, int or float value."""
     m = UNIT.match(unit or '')
     trace = _hex(monitor.get('MONITOR_INVOCATION_ID'), 32)
     if not m or not trace or given.get('NOBBY_OTEL') == 'off': return None
@@ -145,7 +218,8 @@ def span(unit, monitor, given, start, end):
     if code == 'exited' and status.isdigit(): attrs.append(('process.exit.code', int(status)))
     if not ok: attrs.append(('error.type', result))
     said = '' if ok else result + (f': exit status {status}' if code == 'exited' and status else f': signal {status}' if code in ('killed', 'dumped') and status else '')
-    def attr(k, v): return {'key': k, 'value': {'intValue': str(v)} if isinstance(v, int) else {'stringValue': v}}
+    attrs += list(more)
+    def attr(k, v): return {'key': k, 'value': {'boolValue': v} if isinstance(v, bool) else {'intValue': str(v)} if isinstance(v, int) else {'doubleValue': v} if isinstance(v, float) else {'stringValue': v}}
     return {'resourceSpans': [{
         'resource': {'attributes': [attr('service.name', (given.get('NOBBY_OTEL_SERVICE') or 'agents')[:TEXT])]},
         'scopeSpans': [{'scope': {'name': 'nobby-agents'}, 'spans': [{
@@ -186,8 +260,11 @@ def main(argv, environ=None, err=None):
         given = settings(unit)
         if given.get('NOBBY_OTEL') == 'off': return 0
         held = shown(ran_as, invocation)
-        start, end = times(held) if held else (logged(invocation) or times({}))
-        doc = span(unit, monitor, given, start, end)
+        stamps = {k: v for k, v in held.items() if k.endswith('Monotonic')}
+        start, end = times(stamps) if stamps else (logged(invocation) or times({}))
+        try: more = about(unit, given, _show(unit, *DESCRIBED), held)
+        except Exception: more = []                             # the run span is sent without them
+        doc = span(unit, monitor, given, start, end, more)
         if doc is not None:
             status = send(doc)
             if status is not None and status != 200:

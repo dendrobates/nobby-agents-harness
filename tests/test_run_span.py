@@ -303,6 +303,146 @@ class TheProgram(Programs):
         self.assertEqual(status, 0); self.assertIn('ZeroDivisionError', said)
         self.nothing_written()
 
+def execstart(*words, program='/usr/libexec/nobby-agents-harness/sandbox'):
+    """The ExecStart property as `systemctl show` prints it."""
+    argv = ' '.join((program,) + words)
+    return f'{{ path={program} ; argv[]={argv} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}'
+
+class Decision5(Programs):
+    """Decision 5 of docs/design/run-span.md: what the harness and systemd know about the run."""
+    def setUp(self):
+        super().setUp()
+        self.hosts = tempfile.mkdtemp(dir=TOP)
+        was = rs.HOSTS; self.addCleanup(setattr, rs, 'HOSTS', was); rs.HOSTS = self.hosts
+    def allowlist(self, agent, text):
+        with open(os.path.join(self.hosts, f'{agent}.conf'), 'w') as f: f.write(text)
+    def about(self, given=None, held=None, unit='agent-mail.service', **described): return dict(rs.about(unit, given or {}, described, held or {}))
+
+    def test_the_harness_version_and_the_unit_name_are_always_sent(self):
+        from nobby_harness import __version__
+        self.assertEqual(self.about(), {'nobby.version': __version__, 'nobby.unit': 'agent-mail.service'})
+
+    def test_the_kind_is_nobby_agent_kind_and_is_omitted_when_not_set_or_not_a_kind_name(self):
+        self.assertEqual(self.about({'NOBBY_AGENT_KIND': 'hermes'})['nobby.agent.kind'], 'hermes')
+        for value in ('', 'Has Spaces', 'x' * 65, '../etc'):
+            self.assertNotIn('nobby.agent.kind', self.about({'NOBBY_AGENT_KIND': value}), value)
+
+    def test_the_mode_is_long_running_for_the_sandbox_option_and_scheduled_without_it(self):
+        self.assertEqual(self.about(ExecStart=execstart('--long-running', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'long-running')
+        self.assertEqual(self.about(ExecStart=execstart('--stays-up', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'long-running')      # the option's name before 0.8.3
+        self.assertEqual(self.about(ExecStart=execstart('--ro', '/srv/code', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'scheduled')
+
+    def test_the_mode_and_the_model_service_are_omitted_when_execstart_does_not_run_the_sandbox(self):
+        got = self.about(ExecStart=execstart('--long-running', '--model', 'local', program='/usr/bin/agent'))
+        self.assertNotIn('nobby.agent.mode', got); self.assertNotIn('nobby.model.service', got)
+        self.assertNotIn('nobby.agent.mode', self.about())                                   # systemctl reported no ExecStart
+
+    def test_an_option_after_the_double_dash_is_the_agents_own_and_is_not_read(self):
+        got = self.about(ExecStart=execstart('--', '/usr/bin/agent', '--long-running', '--model', 'theirs'))
+        self.assertEqual(got['nobby.agent.mode'], 'scheduled'); self.assertNotIn('nobby.model.service', got)
+
+    def test_the_model_service_is_each_name_given_with_model_joined_with_commas(self):
+        self.assertEqual(self.about(ExecStart=execstart('--model', 'local', '--', 'a'))['nobby.model.service'], 'local')
+        self.assertEqual(self.about(ExecStart=execstart('--model', 'local', '--ro', '/x', '--model', 'hosted', '--', 'a'))['nobby.model.service'], 'local,hosted')
+        self.assertNotIn('nobby.model.service', self.about(ExecStart=execstart('--ro', '/x', '--', 'a')))
+
+    def test_limited_is_whether_the_units_ipaddressdeny_property_is_not_empty(self):
+        self.assertIs(self.about(IPAddressDeny='::/0 0.0.0.0/0')['nobby.network.limited'], True)
+        self.assertIs(self.about(IPAddressDeny='')['nobby.network.limited'], False)
+        self.assertNotIn('nobby.network.limited', self.about())                              # systemctl did not report the property
+
+    def test_allowed_hosts_is_the_number_of_entries_in_the_agents_egress_allowlist(self):
+        self.allowlist('mail', '[hosts]\naddress = 127.0.0.9\nnames = api.example.com *.mail.example.com:993\n')
+        self.assertEqual(self.about(IPAddressDeny='::/0 0.0.0.0/0')['nobby.network.allowed_hosts'], 2)
+        self.allowlist('mail', '[hosts]\naddress = 127.0.0.9\nnames =\n')
+        self.assertEqual(self.about(IPAddressDeny='::/0 0.0.0.0/0')['nobby.network.allowed_hosts'], 0)
+
+    def test_allowed_hosts_is_omitted_when_not_limited_with_no_file_an_unparsable_file_or_a_watch_in_effect(self):
+        self.assertNotIn('nobby.network.allowed_hosts', self.about(IPAddressDeny='::/0 0.0.0.0/0'))          # no file
+        self.allowlist('mail', '[hosts]\naddress = 127.0.0.9\nnames = api.example.com\n')
+        self.assertNotIn('nobby.network.allowed_hosts', self.about(IPAddressDeny=''))                        # a file, and the unit is not limited
+        self.allowlist('mail', '[hosts]\naddress = 127.0.0.9\nnames = api.example.com\nwatch = %d\n' % (time.time() + 3600))
+        self.assertNotIn('nobby.network.allowed_hosts', self.about(IPAddressDeny='::/0 0.0.0.0/0'))          # every host is allowed until then
+        self.allowlist('mail', '[hosts]\naddress = 127.0.0.9\nnames = api.example.com\nwatch = %d\n' % (time.time() - 3600))
+        self.assertEqual(self.about(IPAddressDeny='::/0 0.0.0.0/0')['nobby.network.allowed_hosts'], 1)       # the watch has ended
+        self.allowlist('mail', 'not a settings file')
+        self.assertNotIn('nobby.network.allowed_hosts', self.about(IPAddressDeny='::/0 0.0.0.0/0'))
+
+    def test_the_allowlist_is_read_from_etc_nobby_agents_hosts_and_not_from_a_directory_the_environment_names(self):
+        import importlib
+        elsewhere = tempfile.mkdtemp(dir=TOP); os.makedirs(os.path.join(elsewhere, 'hosts'))
+        with open(os.path.join(elsewhere, 'hosts', 'mail.conf'), 'w') as f: f.write('[hosts]\naddress = 127.0.0.9\nnames = a.example.com b.example.com c.example.com\n')
+        was = os.environ.get('NOBBY_AGENTS_ETC'); self.addCleanup(os.environ.__setitem__, 'NOBBY_AGENTS_ETC', was); os.environ['NOBBY_AGENTS_ETC'] = elsewhere
+        self.assertNotIn('nobby.network.allowed_hosts', self.about(IPAddressDeny='::/0 0.0.0.0/0'))
+        fresh = importlib.reload(rs)
+        try: self.assertEqual(fresh.HOSTS, '/etc/nobby-agents/hosts')
+        finally: fresh.SYSTEMCTL, fresh.JOURNALCTL = os.path.join(self.dir, 'systemctl'), os.path.join(self.dir, 'journalctl')
+
+    def test_memory_max_is_the_limit_in_bytes_and_is_omitted_for_infinity(self):
+        self.assertEqual(self.about(MemoryMax='2147483648')['nobby.memory.max'], 2147483648)
+        for value in ('infinity', '', str(2 ** 64 - 1)): self.assertNotIn('nobby.memory.max', self.about(MemoryMax=value), value)
+
+    def test_process_owner_is_the_units_user_and_root_when_it_has_none(self):
+        self.assertEqual(self.about(User='nobby-agents')['process.owner'], 'nobby-agents')
+        self.assertEqual(self.about(User='')['process.owner'], 'root')
+        self.assertNotIn('process.owner', self.about())                                      # systemctl did not report the property
+
+    def test_memory_peak_cpu_time_and_restarts_are_sent_when_the_unit_still_has_the_invocation_id(self):
+        self.unit('agent-mail.service', InvocationID=RUN, MemoryPeak='62914560', CPUUsageNSec='1500000000', NRestarts='0', User='nobby-agents')
+        self.assertEqual(self.run_it(), (0, ''))
+        e = self.entry()
+        self.assertEqual((e['SPAN_NOBBY_MEMORY_PEAK'], e['SPAN_NOBBY_CPU_TIME'], e['SPAN_NOBBY_RESTARTS']), ('62914560', '1.5', '0'))
+
+    def test_they_are_omitted_when_the_unit_has_another_invocation_id_and_its_settings_are_still_sent(self):
+        self.unit('agent-mail.service', InvocationID='e' * 32, MemoryPeak='62914560', CPUUsageNSec='1500000000', NRestarts='3', MemoryMax='209715200', User='nobby-agents')
+        self.assertEqual(self.run_it(), (0, ''))
+        e = self.entry()
+        for field in ('SPAN_NOBBY_MEMORY_PEAK', 'SPAN_NOBBY_CPU_TIME', 'SPAN_NOBBY_RESTARTS'): self.assertNotIn(field, e)
+        self.assertEqual((e['SPAN_NOBBY_MEMORY_MAX'], e['SPAN_PROCESS_OWNER']), ('209715200', 'nobby-agents'))
+
+    def test_a_counter_systemd_has_no_value_for_is_omitted(self):
+        self.unit('agent-mail.service', InvocationID=RUN, MemoryPeak='[not set]', CPUUsageNSec=str(2 ** 64 - 1), NRestarts='2')
+        self.assertEqual(self.run_it(), (0, ''))
+        e = self.entry()
+        self.assertNotIn('SPAN_NOBBY_MEMORY_PEAK', e); self.assertNotIn('SPAN_NOBBY_CPU_TIME', e); self.assertEqual(e['SPAN_NOBBY_RESTARTS'], '2')
+
+    def test_a_unit_with_the_invocation_id_and_no_execmain_timestamps_takes_its_times_from_the_journal(self):
+        self.unit('agent-mail.service', InvocationID=RUN, NRestarts='0', MemoryPeak='4096')
+        self.journal_has(NOW // 1000, NOW // 1000 + 2_000_000)
+        self.assertEqual(self.run_it(), (0, ''))
+        self.assertAlmostEqual(float(self.entry()['NOBBY_DURATION_MS']), 2000, delta=1)
+
+    def test_the_run_span_in_the_journal_has_the_units_settings_with_their_types(self):
+        self.allowlist('mail', '[hosts]\naddress = 127.0.0.9\nnames = api.example.com\n')
+        self.unit('agent-mail.service', InvocationID=RUN, Environment='NOBBY_AGENT=mail NOBBY_AGENT_KIND=hermes', User='nobby-agents', MemoryMax='2147483648',
+                  IPAddressDeny='::/0 0.0.0.0/0', ExecStart=execstart('--long-running', '--model', 'local', '--', '/usr/bin/agent'))
+        self.assertEqual(self.run_it(), (0, ''))
+        e = self.entry()
+        self.assertEqual({k: e[k] for k in e if k.startswith('SPAN_NOBBY_') and k != 'SPAN_NOBBY_SOURCE' or k == 'SPAN_PROCESS_OWNER'},
+                         {'SPAN_NOBBY_VERSION': rs.__version__, 'SPAN_NOBBY_UNIT': 'agent-mail.service', 'SPAN_NOBBY_AGENT_KIND': 'hermes', 'SPAN_NOBBY_AGENT_MODE': 'long-running',
+                          'SPAN_NOBBY_MODEL_SERVICE': 'local', 'SPAN_NOBBY_NETWORK_LIMITED': 'true', 'SPAN_NOBBY_NETWORK_ALLOWED_HOSTS': '1', 'SPAN_NOBBY_MEMORY_MAX': '2147483648',
+                          'SPAN_PROCESS_OWNER': 'nobby-agents'})
+        self.assertEqual(e['NOBBY_SOURCE'], 'harness')
+
+    def test_the_values_are_otlp_bool_int_double_and_string(self):
+        d = rs.span('agent-mail.service', monitor(), {}, NOW, NOW + 1, [('a.bool', True), ('a.int', 7), ('a.double', 1.5), ('a.string', 'x')])
+        got = {a['key']: a['value'] for a in the(d)['attributes']}
+        self.assertEqual((got['a.bool'], got['a.int'], got['a.double'], got['a.string']), ({'boolValue': True}, {'intValue': '7'}, {'doubleValue': 1.5}, {'stringValue': 'x'}))
+
+    def test_a_transient_unit_of_nobby_run_gives_the_counters_and_the_agents_unit_gives_the_settings(self):
+        self.unit('agent-mail.service', InvocationID='e' * 32, MemoryPeak='1', NRestarts='9', MemoryMax='209715200', User='nobby-agents')
+        self.unit('run-p77-i78.service', InvocationID=RUN, MemoryPeak='8192', NRestarts='0', MemoryMax='1', User='other')
+        self.assertEqual(self.run_it(environ=monitor(unit='run-p77-i78.service')), (0, ''))
+        e = self.entry()
+        self.assertEqual((e['SPAN_NOBBY_MEMORY_PEAK'], e['SPAN_NOBBY_RESTARTS'], e['SPAN_NOBBY_MEMORY_MAX'], e['SPAN_PROCESS_OWNER'], e['SPAN_NOBBY_UNIT']),
+                         ('8192', '0', '209715200', 'nobby-agents', 'agent-mail.service'))
+
+    def test_a_failure_to_read_them_still_sends_the_run_span_and_exits_0(self):
+        was = rs.about; self.addCleanup(setattr, rs, 'about', was); rs.about = lambda *a: 1 / 0
+        self.assertEqual(self.run_it(), (0, ''))
+        e = self.entry()
+        self.assertEqual(e['NOBBY_AGENT'], 'mail'); self.assertNotIn('SPAN_NOBBY_VERSION', e)
+
 class Issue47(Programs):
     """Issue #47: run-span must not take a program or a setting from the environment it is started with."""
     def test_every_program_is_run_by_absolute_path_with_an_empty_environment(self):

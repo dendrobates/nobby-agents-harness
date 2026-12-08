@@ -203,6 +203,86 @@ Not run on the fixed build:
 - A unit with `RestartMode=direct`, and a unit stopped by system shutdown.
 - systemd 255 on Ubuntu 24.04. The `MONITOR_` variables need 251.
 
+## Run: the attributes of decision 5
+
+2026-12-08, the same virtual machine, Ubuntu 26.04.1, systemd 259. A test build of 0.8.3 from
+`main` with step 2 of the build order (the attributes), installed with `dpkg -i`. Every
+command was run as root. `systemd-analyze security` of a template unit instance: 3.7.
+
+### Before it was built: what systemd reports for a finished invocation
+
+| Property, from `systemctl show` of a stopped unit | Result |
+|---|---|
+| `MemoryPeak`, `CPUUsageNSec` | Reported for a unit that is `inactive` or `failed`, and for a unit in `auto-restart` |
+| `NRestarts`, with `Restart=always` and `RestartSec=2` | 0 in `auto-restart` after the first run, with the first run's `InvocationID`. 1 after the second run |
+| `TasksCurrent` | `[not set]` |
+| `TasksPeak` | No such property |
+| `ActivationDetails` | `[unprintable]` |
+| `ActivationDetails`, from `busctl get-property` | Empty after a start by `systemctl start`. `trigger_unit` and two timestamps after a start by the unit's timer. The same three values after a later start by `systemctl start` |
+
+`nobby.run.trigger` and `nobby.tasks.peak` were not built.
+
+### The run span of each run
+
+Two agents created by `sudo nobby new`, the adopted Hermes Agent, and unit files written by
+hand with `User=nobby-agents`. Every run span had `nobby.version` = `0.8.3` and `nobby.unit`.
+
+| The unit | The run span in the journal |
+|---|---|
+| A Python agent from `sudo nobby new`, started by `systemctl start` | `nobby.agent.mode` `scheduled`, `nobby.model.service` `anthropic`, `nobby.memory.max` 536870912, `nobby.memory.peak` 12451840, `nobby.cpu.time` 0.08633, `nobby.restarts` 0, `nobby.network.limited` `false`, `process.owner` `nobby-agents` |
+| `ExecStart=/bin/sleep 0.4`, `MemoryMax=64M` | `nobby.memory.max` 67108864, `nobby.memory.peak` 2093056. No `nobby.agent.mode` and no `nobby.model.service` |
+| `ExecStart=/bin/sleep 0.2`, no `User=` | `process.owner` `root`. No `nobby.memory.max` |
+| `sleep 0.2; exit 3` | Status `ERROR`, `exit-code: exit status 3`, with the same attributes |
+| A 400 MB allocation with `MemoryMax=30M`, `MemorySwapMax=0` | Status `ERROR`, `oom-kill: signal KILL`, `nobby.memory.max` 31457280, `nobby.memory.peak` 31457280 |
+| A Python loop that uses 1.0 s of CPU time | `nobby.cpu.time` 1.010838, duration 1.01 s |
+| `Environment=NOBBY_OTEL=off` | No span |
+| `libexec/sandbox --long-running`, `sleep 1; exit 1`, `Restart=always`, `RestartSec=3`, stopped after 10.5 s | 3 run spans, `nobby.agent.mode` `long-running`, `nobby.restarts` 0, 1 and 2, each with `nobby.memory.peak` and `nobby.cpu.time` |
+| The same with the default `RestartSec` (100 ms), stopped after 3.6 s | 3 run spans, `nobby.restarts` 0, 1 and 2, each with `nobby.memory.peak` and `nobby.cpu.time` |
+| The adopted Hermes Agent, started and stopped after 6 s | `nobby.agent.kind` `hermes`, `nobby.agent.mode` `long-running`, `nobby.network.limited` `true`, `nobby.network.allowed_hosts` 1, `nobby.memory.max` 2147483648, `nobby.memory.peak` 435449856, `nobby.cpu.time` 3.599401, `process.owner` the adopting user. No `nobby.model.service` |
+
+### The egress allowlist
+
+One Python agent, run once after each command:
+
+| After | `nobby.network.limited` | `nobby.network.allowed_hosts` |
+|---|---|---|
+| `sudo nobby new` | `false` | Not sent |
+| `sudo nobby network limit AGENT api.example.com mail.example.com` | `true` | 2 |
+| `sudo nobby network watch AGENT --hours 1` | `true` | Not sent |
+| `sudo nobby network watch AGENT --stop`, then `sudo nobby network open AGENT` | `false` | Not sent |
+
+`/etc/nobby-agents/hosts/AGENT.conf` was mode 0644, owner `root`. The template unit read it
+with `ProtectSystem=strict`. No template unit's journal had a line from `run-span`.
+
+### In a backend
+
+`sudo nobby telemetry export honeycomb`, then one run of the unit that is OOM killed and one
+of the Python agent with one host on its allowlist. Honeycomb had both run spans with their
+attributes. `nobby.memory.max`, `nobby.memory.peak`, `nobby.restarts` and
+`nobby.network.allowed_hosts` were integers, `nobby.cpu.time` a float and
+`nobby.network.limited` a boolean: a query with `error.type = oom-kill`,
+`nobby.memory.max < 67108864` and `nobby.network.limited = false` returned the one run.
+
+### `sudo nobby run AGENT`
+
+| State of the agent's unit | Result |
+|---|---|
+| Not loaded: `sudo nobby new AGENT --no-run`, timer not started | One run span, with `nobby.memory.peak`, `nobby.cpu.time` and `nobby.restarts` 0 from the transient unit, and the settings of the agent's unit |
+| Loaded: its timer active | No run span. PID 1 logged `multiple trigger source candidates for exit status propagation` for the template unit instance ([#58](https://github.com/dendrobates/nobby-agents-harness/issues/58)) |
+
+### Regressions checked
+
+`nobby.source` on TCP port 4318 was rejected with HTTP 400. Afterwards the agents and unit
+files were removed and `sudo nobby telemetry export off` was run.
+
+Not run on this build:
+
+- A unit that names more than one model service, and a unit whose `watch` has ended.
+- A unit whose `/etc/nobby-agents/hosts/AGENT.conf` cannot be parsed.
+- A unit that restarts before `run-span` reads it. Every run above still held its invocation
+  ID when it was read. The offline tests cover a unit that holds another one.
+- systemd 255 on Ubuntu 24.04.
+
 ## Seen, and part of step 2
 
 A Python agent's trace has two `invoke_agent` spans, one from `nobby_harness.otel` and the

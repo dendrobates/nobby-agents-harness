@@ -113,9 +113,10 @@ class Rules:
         """Whether a numeric address is itself on the list."""
         return any(line == host for line, _ in self.lines)
 
-def read(agent):
-    """An agent's file -> {address, rules, watch}. config.ConfigError when it cannot be parsed."""
-    source = file_of(agent)
+def read(agent, source=None):
+    """An agent's file -> {address, rules, watch}. config.ConfigError when it cannot be parsed.
+    source: the file's path, for a caller that does not take the directory from paths.etc()."""
+    source = source or file_of(agent)
     try:
         with open(source) as f: sections = config.parse(f.read(), source)
     except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
