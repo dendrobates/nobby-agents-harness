@@ -2,6 +2,7 @@
 # Copyright 2026 Rick Clark
 # Started by systemd through OnSuccess= of an agent unit, when that unit becomes inactive (the drop-in
 # agent-.service.d/10-nobby-run-span.conf). The instance name, %i, is the agent unit's name.
+# For a run by `nobby run AGENT` it is that name followed by .run-ID (libexec/run-agent).
 # run-span sends the run span for that run to the telemetry proxy (nobby_harness/run_span.py,
 # docs/design/run-span.md). nobby-run-span-success@.service and nobby-run-span-failure@.service
 # differ only in which dependency starts them.

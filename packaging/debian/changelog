@@ -67,8 +67,11 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     gen_ai.agent.name is NOBBY_AGENT from the unit's Environment= lines, or
     the unit name without agent- and .service. A unit with
     Environment=NOBBY_OTEL=off gets no run span. nobby run AGENT, as root,
-    passes the same OnSuccess= and OnFailure= to its transient unit. No
-    unit file is edited. Needs systemd 251 or later. (#27 step 1, #47)
+    passes OnSuccess= and OnFailure= to its transient unit, with a
+    template unit instance name of its own for each run,
+    agent-NAME.service.run-ID: systemd sets the MONITOR_ variables only
+    when one unit names an instance as its handler. No unit file is
+    edited. Needs systemd 251 or later. (#27 step 1, #47, #58)
   * The nobby.source attribute. run-span connects to a Unix domain socket,
     /run/nobby-telemetry/harness.sock, in the telemetry proxy's
     RuntimeDirectory= (mode 0700). The telemetry proxy reads the peer's UID

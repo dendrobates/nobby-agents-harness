@@ -16,11 +16,15 @@ in a unit of the harness, with that unit's environment and sandboxing. No proces
 with the agent unit's Environment= or EnvironmentFile= (issue #47). There are two template
 units because systemd sets the MONITOR_ variables only when one dependency type leads to the
 triggered unit. `nobby run AGENT`, as root, runs the unit's ExecStart= command in a transient
-unit and passes it the same two properties, with the agent's unit name (libexec/run-agent).
+unit and passes it the two properties with an instance name of its own: the agent's unit name
+followed by `.run-ID` (libexec/run-agent). systemd sets the MONITOR_ variables only when one
+unit names a template unit instance as its handler, and the agent's unit names the instance
+that is its own unit name (issue #58).
 
 Inputs, and no others:
 
-    argv[1]                                the agent's unit name, the template's %i
+    argv[1]                                the template's %i: the agent's unit name, or that name followed
+                                           by `.run-ID` for a run by `nobby run AGENT`
     $MONITOR_UNIT                          set by systemd: the unit that triggered this one, which is
                                            the agent's unit or the transient unit of `nobby run AGENT`
     $MONITOR_INVOCATION_ID                 set by systemd: that unit's invocation ID, the trace id
@@ -92,6 +96,7 @@ from . import __version__, telemetry_proxy as tp
 
 SYSTEMCTL, JOURNALCTL = '/usr/bin/systemctl', '/usr/bin/journalctl'
 UNIT = re.compile(r'agent-([A-Za-z0-9][A-Za-z0-9_.@:-]{0,200})\.service\Z')
+INSTANCE = re.compile(r'(agent-.+\.service)\.run-[0-9a-f]{16}\Z')  # the instance name libexec/run-agent gives a run by `nobby run AGENT`
 SERVICE = re.compile(r'[A-Za-z0-9_.@:\\-]{1,250}\.service\Z')     # any .service unit name: $MONITOR_UNIT
 MONITOR = ('MONITOR_UNIT', 'MONITOR_INVOCATION_ID', 'MONITOR_SERVICE_RESULT', 'MONITOR_EXIT_CODE', 'MONITOR_EXIT_STATUS')
 SETTINGS = ('NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_SERVICE', 'NOBBY_AGENT_KIND')    # read from the unit's Environment= property, never from the process environment
@@ -254,6 +259,8 @@ def main(argv, environ=None, err=None):
     environ, err = os.environ if environ is None else environ, err or sys.stderr
     try:
         unit = argv[0] if len(argv) == 1 else ''
+        named = INSTANCE.match(unit)
+        if named: unit = named.group(1)                         # a run by `nobby run AGENT`
         monitor = {k: environ.get(k) or '' for k in MONITOR}    # the only variables read from the process environment
         ran_as, invocation = monitor['MONITOR_UNIT'], _hex(monitor['MONITOR_INVOCATION_ID'], 32)
         if not UNIT.match(unit) or not SERVICE.match(ran_as) or not invocation: return 0

@@ -176,10 +176,18 @@ class TheUnitsOwnCommand(Base):
             with open(self.ran) as f: return [l for l in f.read().splitlines() if l.startswith(('OnSuccess=', 'OnFailure=', 'ExecStopPost='))]
         self.run_agent('mail', unit=UNIT); own = passed()
         self.run_agent('mail', '--', '/bin/true', unit=UNIT); other = passed()
-        want = ['OnSuccess=nobby-run-span-success@agent-mail.service.service', 'OnFailure=nobby-run-span-failure@agent-mail.service.service']
-        self.assertEqual((own, other), (want if ROOT else [], []))
+        self.run_agent('mail', unit=UNIT); again = passed()
+        self.assertEqual(other, [])
+        if ROOT:                                                  # an instance name for this run, never the one the agent's unit names (issue #58)
+            import re
+            ids = [re.fullmatch(r'On(Success|Failure)=nobby-run-span-(success|failure)@agent-mail\.service\.run-([0-9a-f]{16})\.service', p) for p in own + again]
+            self.assertTrue(all(ids), own + again)
+            self.assertEqual([(m.group(1).lower(), m.group(2)) for m in ids], [('success', 'success'), ('failure', 'failure')] * 2)
+            self.assertEqual(ids[0].group(3), ids[1].group(3)); self.assertNotEqual(ids[0].group(3), ids[2].group(3))
+        else: self.assertEqual(own, [])
         with open(RUN) as f: text = f.read()
-        self.assertIn('props+=(-p "OnSuccess=nobby-run-span-success@$name.service" -p "OnFailure=nobby-run-span-failure@$name.service")', text)
+        self.assertIn('props+=(-p "OnSuccess=nobby-run-span-success@$name.run-$run.service" -p "OnFailure=nobby-run-span-failure@$name.run-$run.service")', text)
+        self.assertNotIn('@$name.service"', text)
         self.assertNotIn('ExecStopPost', text)                    # no command is started in the transient unit's environment as root (issue #47)
 
     def test_a_unit_with_no_command_is_exit_2_and_nothing_is_run(self):

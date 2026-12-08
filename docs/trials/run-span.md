@@ -283,6 +283,62 @@ Not run on this build:
   ID when it was read. The offline tests cover a unit that holds another one.
 - systemd 255 on Ubuntu 24.04.
 
+## Run: `nobby run AGENT` with a template unit instance of its own
+
+2026-12-08, the same virtual machine, Ubuntu 26.04.1, systemd 259. Every command was run as
+root. [#58](https://github.com/dendrobates/nobby-agents-harness/issues/58).
+
+### The defect, on the build of the run above
+
+`libexec/run-agent` passed the transient unit
+`OnSuccess=nobby-run-span-success@agent-AGENT.service.service`, the instance the agent's own
+unit names through the drop-in. With `ExecStartPre=/usr/bin/env` in a trial drop-in of the
+template units, and the agent's timer active so that its unit was loaded:
+
+| Run | The template unit's environment | PID 1's journal |
+|---|---|---|
+| A transient unit with that `OnSuccess=` | No `MONITOR_` variable | `multiple trigger source candidates for exit status propagation (agent-i58.service, run-p5266-i5576.service), skipp` |
+| `systemctl start agent-i58.service`, six seconds after the transient unit had exited | No `MONITOR_` variable | The same line, naming the transient unit that had exited |
+| A transient unit with `OnSuccess=nobby-run-span-success@agent-i58.service.run-5130.service` | All five `MONITOR_` variables, `MONITOR_UNIT` the transient unit | No such line |
+| Two transient units at the same time, instances `...run-a1` and `...run-a2` | Each its own `MONITOR_UNIT` and `MONITOR_INVOCATION_ID` | No such line |
+| `systemctl start agent-i58.service` after a transient unit with an instance of its own | All five, `MONITOR_UNIT=agent-i58.service` | No such line |
+
+`systemd.exec(5)`: "when multiple services specify the same unit as their OnFailure= or
+OnSuccess= handler, those variables will not be passed."
+
+### The fixed build
+
+A test build of 0.8.3 in which `libexec/run-agent` passes the instance name
+`agent-AGENT.service.run-ID`, installed with `dpkg -i`. One agent from `sudo nobby new`, with
+its timer active and its unit loaded.
+
+| Runs | Run spans in the journal | `multiple trigger source candidates` lines |
+|---|---|---|
+| `sudo nobby run AGENT`, one second after a run the timer started | 2 | 0 |
+| `systemctl start` of the agent's unit afterwards | 1 | 0 |
+| Three `sudo nobby run AGENT`, then `systemctl start` of the agent's unit | 4 | 0 |
+| Two `sudo nobby run AGENT` at the same time | 2, with distinct trace ids | 0 |
+| `sudo nobby run AGENT -- /bin/true` | 0 | 0 |
+| A unit written by hand that exits with status 3, loaded in the `failed` state: `sudo nobby run`, then `systemctl start` | 2, both status `ERROR` | 0 |
+
+Every run span had `nobby.unit` = the agent's unit name, and `nobby.memory.peak` and
+`nobby.restarts`. PID 1 started seven instances named
+`nobby-run-span-success@agent-AGENT.service.run-ID.service` and three named
+`nobby-run-span-success@agent-AGENT.service.service`. Afterwards no instance with `.run-` in
+its name was loaded, and no template unit's journal had a line from `run-span`.
+
+`tests/test_run_agent.py` passed as root, which runs the test of the instance name that an
+unprivileged run skips. `nobby show AGENT`, which starts `libexec/run-agent` with another
+command, printed the agent's state.
+
+Not run on this build:
+
+- A machine on which a template unit instance already has a transient unit as a second
+  trigger source, from the earlier build. Not checked: what removes it. A later run got its
+  run span after `sudo nobby network limit AGENT`, which runs `systemctl daemon-reload`.
+- `libexec/run-agent` with `/proc/sys/kernel/random/uuid` unreadable.
+- systemd 255 on Ubuntu 24.04.
+
 ## Seen, and part of step 2
 
 A Python agent's trace has two `invoke_agent` spans, one from `nobby_harness.otel` and the

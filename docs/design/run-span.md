@@ -35,12 +35,14 @@ process is started with the agent unit's environment.
 
 - **Two template units**, `nobby-run-span-success@.service` and
   `nobby-run-span-failure@.service`, identical but for the name. Their `ExecStart=` is
-  `/usr/libexec/nobby-agents-harness/run-span %i`, and `%i` is the agent unit's name.
+  `/usr/libexec/nobby-agents-harness/run-span %i`, and `%i` is the agent unit's name, or that name followed by `.run-ID` for a run by
+  `nobby run AGENT`.
 - **systemd sets `$MONITOR_UNIT`, `$MONITOR_INVOCATION_ID`, `$MONITOR_SERVICE_RESULT`,
   `$MONITOR_EXIT_CODE` and `$MONITOR_EXIT_STATUS`** in the environment of a unit started
   through `OnSuccess=` or `OnFailure=` (systemd 251 and later). It sets them only when one
-  dependency type leads to the triggered unit, which is why there are two template units and
-  not one. `$MONITOR_SERVICE_RESULT` is `success`, `exit-code`, `signal`, `oom-kill`,
+  unit names the triggered unit as its handler, through one dependency type
+  (`systemd.exec(5)`). That is why there are two template units and not one, and why only
+  the agent's own unit names the instance `agent-NAME.service`. `$MONITOR_SERVICE_RESULT` is `success`, `exit-code`, `signal`, `oom-kill`,
   `timeout`, and so on.
 - **The template unit has its own environment and sandboxing.** It runs as UID 0 with
   `CapabilityBoundingSet=CAP_DAC_OVERRIDE`, `NoNewPrivileges=yes`, `ProtectSystem=strict`,
@@ -56,7 +58,12 @@ process is started with the agent unit's environment.
   written by hand, get the run span at their next run.
 - **`nobby run AGENT`, as root, gets one too.** It runs the unit's `ExecStart=` command in a
   transient unit (`systemd-run`), which the drop-in does not apply to, so `libexec/run-agent`
-  passes the same `OnSuccess=` and `OnFailure=` properties to that transient unit. `nobby run
+  passes `OnSuccess=` and `OnFailure=` to that transient unit, with the template unit
+  instance name `agent-NAME.service.run-ID` and a random ID for each run. `run-span` takes
+  the agent's unit name from the instance name. A transient unit that named the instance
+  `agent-NAME.service` was a second unit with that handler: systemd then set no `MONITOR_`
+  variable, for that run and for the agent's later runs while the instance stayed loaded
+  ([#58](https://github.com/dendrobates/nobby-agents-harness/issues/58)). `nobby run
   AGENT -- COMMAND` runs another command, is not a run of the agent, and gets no run span.
 
 ## Start and end times
@@ -91,7 +98,8 @@ they are no longer on the root span. A backend counts the spans of the trace.
 
 ## What `run-span` reads
 
-- Its one argument, the agent unit's name.
+- Its one argument: the agent unit's name, or that name followed by `.run-ID`, where the ID
+  is 16 hexadecimal digits. With any other argument it sends nothing.
 - The five `MONITOR_` variables, set by systemd. It reads no other variable from its
   environment.
 - `/usr/bin/systemctl show` of the agent unit, for the `Environment` property: `NOBBY_AGENT`,
@@ -242,9 +250,6 @@ a finished invocation (`trials/run-span.md`):
   socket and can have them. Whether the telemetry proxy adds them to every span of an agent,
   once it can identify the client of a request by UID, is part of the design for
   [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46).
-- `sudo nobby run AGENT` gets no run span when the agent's unit is loaded, which it is while
-  its timer is active. The agent's unit and the transient unit then name the same template
-  unit instance, and systemd does not set the `MONITOR_` variables ([#58](https://github.com/dendrobates/nobby-agents-harness/issues/58)).
 - A unit with `RestartMode=direct` does not pass through `failed` or `inactive` on restart,
   and systemd skips `OnSuccess=` and `OnFailure=`. Such a unit gets a run span only when it
   finally stops.

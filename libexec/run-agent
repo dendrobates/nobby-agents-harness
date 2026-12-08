@@ -69,11 +69,20 @@ if [ "$own" = 1 ]; then
 fi
 props=(); for p in "${kept[@]}"; do props+=(-p "$p"); done
 # The unit's ExecStart= command, run as root in this transient unit, is a run of the agent. The
-# agent-.service.d drop-in does not apply to a transient unit, so its OnSuccess= and OnFailure=
-# are passed here: the template unit sends the run span (docs/design/run-span.md).
+# agent-.service.d drop-in does not apply to a transient unit, so OnSuccess= and OnFailure= are
+# passed here: the template unit sends the run span (docs/design/run-span.md).
+# The template unit instance is "$name.run-ID", with a random ID for this run, and never "$name".
+# systemd sets the MONITOR_ variables only when one unit names an instance as its handler, and
+# the agent's unit names the instance "$name": a second unit naming it leaves this run and the
+# agent's later runs without a run span (issue #58). run-span takes the agent's unit name from
+# the instance name. With no ID, none is passed and this run has no run span.
 # `nobby run AGENT -- COMMAND` runs another command and gets none.
 if [ "$own" = 1 ] && [ "$(id -u)" = 0 ]; then
-  props+=(-p "OnSuccess=nobby-run-span-success@$name.service" -p "OnFailure=nobby-run-span-failure@$name.service")
+  read -r run < /proc/sys/kernel/random/uuid || run=
+  run=${run//-/}; run=${run:0:16}
+  if [[ "$run" =~ ^[0-9a-f]{16}$ ]]; then
+    props+=(-p "OnSuccess=nobby-run-span-success@$name.run-$run.service" -p "OnFailure=nobby-run-span-failure@$name.run-$run.service")
+  fi
 fi
 # sh -c lets relative commands resolve inside the unit's working directory.
 exec systemd-run "${scope[@]}" --wait --pipe --collect --quiet "${props[@]}" -- /bin/sh -c 'exec "$@"' sh "${sandbox[@]}" "$@"
