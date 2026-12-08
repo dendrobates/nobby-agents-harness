@@ -291,6 +291,13 @@ def _handler(out, agent):
             if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
                 return self.refuse('framing', f'{url.hostname.lower()}:{url.port or 80}', 400,
                                    'nobby: the egress proxy takes a plain request whose length is given once, with Content-Length\n')
+            # RFC 9112 section 5.2: a proxy that receives a header line folded over more than one line
+            # (obs-fold) rejects the request or replaces the fold. The continuation line would reach
+            # the upstream server as received, and a server that reads it as a header line of its own
+            # would be given a header the agent chose, a second Host among them (#57).
+            if any('\r' in v or '\n' in v for v in self.headers.values()):
+                return self.refuse('framing', f'{url.hostname.lower()}:{url.port or 80}', 400,
+                                   'nobby: the egress proxy refuses a plain request with a header line folded over more than one line (obs-fold)\n')
             host, port = url.hostname, url.port or 80
             got = self.reach(host, port)
             if not got: return

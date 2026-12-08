@@ -140,6 +140,21 @@ class HostHeader(Base):
     def test_a_request_target_that_is_not_allowed_is_refused_whatever_its_host_header(self):
         self.assertTrue(self.ask('narrow', 'http://site.test/x', ['Host: only.test']).startswith('HTTP/1.1 403'))
 
+class FoldedHeader(Base):
+    """Issue #57: a plain request with a header line folded over more than one line (obs-fold) is
+    refused, and no upstream connection is made."""
+    def test_a_folded_header_line_is_refused_with_400_and_no_host_is_resolved(self):
+        for fold in ('X-B: b\r\n\tHost: only.test', 'X-B: b\r\n Host: only.test'):
+            s = socket.create_connection(self.at('bot'), timeout=5)
+            s.sendall(f'GET http://site.test/x HTTP/1.1\r\nHost: site.test\r\n{fold}\r\n\r\n'.encode())
+            self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), fold); s.close()
+        self.assertEqual(self.looked_up, [])
+        self.assertEqual(self.said(2), ['agent=bot host=site.test:80 refused=framing'] * 2)
+
+    def test_a_request_with_no_folded_line_is_forwarded(self):
+        status, text = self.get('bot', 'http://site.test/x')
+        self.assertEqual(status, 200); self.assertIn('GET /x host=site.test', text)
+
 class Refuses(Base):
     def no(self, agent, where, why):
         before = len(self.lines)
