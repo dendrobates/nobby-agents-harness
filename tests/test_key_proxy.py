@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The key proxy (nobby_harness/key_proxy.py). The model service is a mock on this machine
-that records what it was sent; nothing here leaves the machine. So these prove what the proxy
+that records what it was sent; nothing here leaves the machine. So these test what the proxy
 forwards and what it refuses, not that a real service accepts it."""
 import hashlib, http.client, http.server, json, os, shutil, socket, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,7 +61,7 @@ class Base(unittest.TestCase):
         return r.status, text
 
 class Forwards(Base):
-    def test_the_agents_token_is_replaced_by_the_real_key_and_the_reply_comes_back_whole(self):
+    def test_the_agents_token_is_replaced_by_the_real_key_and_the_response_is_returned_whole(self):
         status, text = self.ask('/anthropic/v1/messages')
         self.assertEqual((status, text), (200, b'one two three'))
         sent = Upstream.seen[0]
@@ -70,7 +70,7 @@ class Forwards(Base):
         self.assertNotIn(self.token, json.dumps(sent['headers']))
         self.assertNotIn('x-api-key', sent['headers'])
 
-    def test_a_token_sent_as_a_bearer_is_taken_too_and_is_not_sent_on(self):
+    def test_a_token_sent_as_a_bearer_is_taken_too_and_is_not_forwarded(self):
         status, _ = self.ask('/openai/v1/chat/completions', {'Authorization': f'Bearer {self.token}'})
         self.assertEqual(status, 200)
         self.assertEqual(Upstream.seen[0]['headers']['authorization'], f'Bearer {REAL}')
@@ -81,14 +81,14 @@ class Forwards(Base):
         h = Upstream.seen[0]['headers']
         self.assertEqual(h['x-api-key'], REAL); self.assertNotIn('authorization', h)
 
-    def test_the_agents_own_headers_go_on_and_the_forms_version_is_added_only_when_the_agent_gave_none(self):
+    def test_the_agents_own_headers_are_forwarded_and_the_forms_version_is_added_only_when_the_agent_gave_none(self):
         self.ask('/anthropic/v1/messages', {'x-api-key': self.token, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'x'})
         self.ask('/anthropic/v1/messages')
         self.assertEqual(Upstream.seen[0]['headers']['anthropic-version'], '2023-06-01')
         self.assertEqual(Upstream.seen[0]['headers']['anthropic-beta'], 'x')
         self.assertTrue(Upstream.seen[1]['headers']['anthropic-version'])
 
-    def test_a_query_goes_on_with_the_path(self):
+    def test_a_query_is_forwarded_with_the_path(self):
         self.ask('/anthropic/v1/models?limit=5', method='GET', body=None)
         self.assertEqual(Upstream.seen[0]['path'], '/v1/models?limit=5')
 
@@ -98,23 +98,23 @@ class Refuses(Base):
         self.assertEqual(got, status); self.assertEqual(Upstream.seen, [], 'nothing was forwarded')
         self.assertIn('nobby key proxy', json.loads(text)['error']['message'])
 
-    def test_a_request_with_no_key_and_one_with_a_key_the_proxy_did_not_give(self):
+    def test_a_request_with_no_key_and_one_with_a_key_the_proxy_did_not_issue(self):
         self.refused('/anthropic/v1/messages', {})
         self.refused('/anthropic/v1/messages', {'x-api-key': 'sk-test-not-given'})
         self.refused('/anthropic/v1/messages', {'x-api-key': REAL})
 
-    def test_a_token_that_was_taken_away(self):
+    def test_a_token_that_was_revoked(self):
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200); Upstream.seen.clear()
         self.assertEqual(key_proxy.revoke(self.tokens, 'bot'), 1)
         self.refused('/anthropic/v1/messages')
 
-    def test_a_service_that_is_not_served_and_a_path_outside_the_services_own_address(self):
+    def test_a_service_that_is_not_served_and_a_path_outside_the_services_own_url(self):
         self.refused('/other/v1/messages', status=404)
         self.refused('/openai/admin/keys', status=404)
         self.refused('/openai/v1/../admin', status=404)
         self.refused('/', status=404)
 
-    def test_a_dot_piece_is_refused_however_it_is_written_and_an_encoded_slash_without_one_is_sent_on_as_it_came(self):
+    def test_a_dot_piece_is_refused_however_it_is_written_and_an_encoded_slash_without_one_is_forwarded_as_received(self):
         for path in ('/openai/v1/%2e%2e/admin', '/openai/v1/%2E%2E/admin', '/openai/v1/.%2e/admin', '/openai/v1/%2e./admin',
                      '/openai/v1/%2e%2e%2fadmin', '/openai/v1/models%2f..%2f..%2fadmin', '/openai/v1/%252e%252e/admin',
                      '/openai/v1/%25252e%25252e/admin', '/openai/v1/..%5cadmin', '/openai/v1/..\\admin', '/openai/v1/%2e/admin',
@@ -123,14 +123,14 @@ class Refuses(Base):
         self.assertEqual(self.ask('/openai/v1/models/meta-llama%2FLlama-3?a=%2e%2e')[0], 200)
         self.assertEqual(Upstream.seen[-1]['path'], '/v1/models/meta-llama%2FLlama-3?a=%2e%2e', 'forwarded as it came')
 
-    def test_a_token_made_for_one_model_service_is_refused_for_another_and_one_made_for_none_is_good_for_each(self):
+    def test_a_token_issued_for_one_model_service_is_refused_for_another_and_one_issued_for_none_is_valid_for_each(self):
         one = key_proxy.issue(self.tokens, 'narrow', 'sk-', service='openai')
         self.assertEqual(self.ask('/openai/v1/chat/completions', {'Authorization': f'Bearer {one}'})[0], 200); Upstream.seen.clear()
         got, text = self.ask('/anthropic/v1/messages', {'x-api-key': one})
         self.assertEqual(got, 403); self.assertEqual(Upstream.seen, []); self.assertIn('another model service', json.loads(text)['error']['message'])
         self.assertEqual([self.ask(p)[0] for p in ('/anthropic/v1/messages', '/openai/v1/chat/completions')], [200, 200], 'the token of setUp names no service')
 
-    def test_tokens_of_one_service_are_taken_away_and_the_one_to_keep_and_those_of_another_are_not(self):
+    def test_tokens_of_one_service_are_revoked_and_the_one_to_keep_and_those_of_another_are_not(self):
         a1 = key_proxy.issue(self.tokens, 'two', service='anthropic'); a2 = key_proxy.issue(self.tokens, 'two', service='anthropic')
         o1 = key_proxy.issue(self.tokens, 'two', service='openai')
         self.assertEqual(key_proxy.revoke(self.tokens, 'two', service='anthropic', keep=a2), 1)
@@ -138,31 +138,31 @@ class Refuses(Base):
         self.assertNotIn(key_proxy._hash(a1), left); self.assertEqual(left[key_proxy._hash(a2)], 'anthropic'); self.assertEqual(left[key_proxy._hash(o1)], 'openai')
         self.assertEqual(key_proxy.known(self.tokens)[key_proxy._hash(self.token)], 'bot', 'another agent is not touched')
 
-    def test_a_service_with_no_file_is_refused_when_the_proxy_is_made(self):
+    def test_a_service_with_no_file_is_refused_when_the_proxy_is_created(self):
         with self.assertRaises(key_proxy.model.Error): key_proxy.Proxy(['absent'], self.tokens)
 
 class Limits(Base):
     cap = 2
-    def test_past_its_most_requests_for_the_day_an_agent_is_refused_and_another_agent_is_not(self):
+    def test_past_its_daily_request_limit_an_agent_is_refused_and_another_agent_is_not(self):
         other = key_proxy.issue(self.tokens, 'other')
         self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(3)], [200, 200, 429])
         self.assertEqual(len(Upstream.seen), 2)
         self.assertEqual(self.ask('/anthropic/v1/messages', {'x-api-key': other})[0], 200)
 
-    def test_a_request_the_service_has_no_address_or_method_for_does_not_count_and_any_other_does(self):
+    def test_a_request_the_service_has_no_path_or_method_for_does_not_count_and_any_other_does(self):
         self.assertEqual([self.ask('/anthropic/v1/nowhere')[0] for _ in range(4)] + [self.ask('/anthropic/v1/nomethod')[0]], [404] * 4 + [405])
         self.assertEqual(self.proxy._counts.get('bot'), 0, 'each was counted, forwarded, and subtracted')
         self.assertEqual([self.ask('/anthropic/v1/bad')[0], self.ask('/anthropic/v1/messages')[0], self.ask('/anthropic/v1/messages')[0]], [400, 200, 429], 'a request the service refused counts')
         self.assertEqual(self.ask('/anthropic/v1/nowhere')[0], 429, 'past the limit nothing is forwarded, whatever it asks for')
         self.assertEqual(len(Upstream.seen), 7)
 
-    def test_a_request_taken_off_the_count_is_taken_off_the_day_it_was_counted_in(self):
+    def test_a_request_subtracted_from_the_count_is_subtracted_from_the_day_it_was_counted_in(self):
         self.proxy.count('bot'); day = self.proxy.count('bot')
         self.proxy.uncount('bot', '2000-01-01'); self.assertEqual(self.proxy._counts['bot'], 2, 'another day: nothing is taken off')
         self.proxy.uncount('bot', day); self.proxy.uncount('bot', day); self.proxy.uncount('bot', day)
         self.assertEqual(self.proxy._counts['bot'], 0, 'never below none')
 
-    def test_a_new_day_begins_the_count_again(self):
+    def test_a_new_day_resets_the_count(self):
         now = [1_800_000_000.0]; self.proxy.clock = lambda: now[0]
         self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(3)], [200, 200, 429])
         now[0] += 86400
@@ -178,7 +178,7 @@ class OneAgentAndTheOthers(Base):
         self.addCleanup(s.server_close); threading.Thread(target=s.serve_forever, daemon=True).start(); self.addCleanup(s.shutdown)
         return s.server_address[1]
 
-    def test_whose_a_token_is_and_what_it_is_good_for_come_from_one_reading_of_the_file(self):
+    def test_a_tokens_agent_and_its_service_come_from_one_reading_of_the_file(self):
         # The file as it is when a token made for one service is revoked between two readings:
         # the first reading has the token, any later one has not.
         h, readings = key_proxy._hash(self.token), []
@@ -189,7 +189,7 @@ class OneAgentAndTheOthers(Base):
         self.assertEqual(status, 403, 'read twice, the token was its agent\'s by the first reading and good for every service by the second')
         self.assertEqual(Upstream.seen, []); self.assertEqual(len(readings), 1)
 
-    def test_an_agent_has_no_more_requests_under_way_than_it_may_and_another_agent_is_not_held_up(self):
+    def test_an_agent_has_no_more_requests_in_progress_than_it_may_and_another_agent_is_not_delayed(self):
         self.proxy.requests = 1; Upstream.go.clear(); self.addCleanup(Upstream.go.set)
         other = key_proxy.issue(self.tokens, 'other')
         first = []
@@ -198,7 +198,7 @@ class OneAgentAndTheOthers(Base):
             if Upstream.seen: break
             time.sleep(0.05)
         status, text = self.ask('/anthropic/v1/messages')
-        self.assertEqual(status, 429); self.assertIn(b'under way', text)
+        self.assertEqual(status, 429); self.assertIn(b'requests in progress', text)
         self.assertEqual(self.ask('/anthropic/v1/messages', {'x-api-key': other})[0], 200)
         self.assertEqual(self.proxy._counts.get('bot'), 1, 'the one refused is not counted against its day')
         Upstream.go.set(); t.join(10)
@@ -231,7 +231,7 @@ class OneAgentAndTheOthers(Base):
         s.sendall(b'POST /anthropic/v1/messages HTT')                 # and no more of it
         self.assertEqual(s.recv(4096), b'')
 
-    def test_the_head_of_a_request_has_its_time_to_arrive_however_slowly_it_is_sent(self):
+    def test_the_headers_of_a_request_have_their_time_to_arrive_however_slowly_it_is_sent(self):
         port = self.another(WAIT=0.6)
         s = socket.create_connection(('127.0.0.1', port), timeout=5); self.addCleanup(s.close)
         began, sent = time.monotonic(), 0
@@ -242,7 +242,7 @@ class OneAgentAndTheOthers(Base):
         self.assertLess(time.monotonic() - began, 4, 'it was ended while it was still sending'); self.assertLess(sent, 400)
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
 
-    def test_a_connection_carries_one_request_and_is_closed_after_its_answer(self):
+    def test_a_connection_carries_one_request_and_is_closed_after_its_response(self):
         c = http.client.HTTPConnection('127.0.0.1', self.server.server_address[1], timeout=10)
         c.request('POST', '/anthropic/v1/messages', b'{}', {'x-api-key': self.token}); r = c.getresponse()
         self.assertEqual((r.status, r.getheader('Connection'), r.read()), (200, 'close', b'one two three'))
@@ -260,7 +260,7 @@ class OneAgentAndTheOthers(Base):
         time.sleep(0.3)
         self.assertLessEqual(got.count(b'HTTP/1.1 200'), 1); self.assertEqual(len(Upstream.seen), 2, 'the first of the two was forwarded, and the one before them')
 
-    def test_an_answer_that_has_begun_is_broken_off_and_not_begun_a_second_time(self):
+    def test_a_response_that_has_started_is_aborted_and_not_started_a_second_time(self):
         s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=10); self.addCleanup(s.close)
         s.sendall(b'POST /anthropic/v1/breaks HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 2\r\n\r\n{}')
         got = b''
@@ -274,7 +274,7 @@ class OneAgentAndTheOthers(Base):
             time.sleep(0.05)
         self.assertTrue(any(' failed:' in l for l in self.lines), self.lines)
 
-    def test_a_request_sent_in_pieces_or_with_two_lengths_is_refused_and_nothing_is_sent_on(self):
+    def test_a_request_with_transfer_encoding_or_two_content_lengths_is_refused_and_nothing_is_forwarded(self):
         for head in ('Transfer-Encoding: chunked', 'Content-Length: 2\r\nContent-Length: 20', 'Content-Length: two', 'Content-Length: -2'):
             s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=5)
             s.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + f'\r\n{head}\r\n\r\n{{}}'.encode())
@@ -299,7 +299,7 @@ class OneAgentAndTheOthers(Base):
         self.assertTrue(all(l.startswith('agent=bot refused=framing ') for l in self.lines) and len(self.lines) == 2, self.lines)
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200, 'a request with no folded line is forwarded')
 
-    def test_a_connection_no_thread_could_be_started_for_gives_its_place_back(self):
+    def test_a_connection_no_thread_could_be_started_for_releases_its_slot(self):
         import socketserver
         port = self.another(connections=1)
         real, failed = socketserver.ThreadingMixIn.process_request, []
@@ -311,7 +311,7 @@ class OneAgentAndTheOthers(Base):
         c = http.client.HTTPConnection('127.0.0.1', port, timeout=5); c.request('POST', '/anthropic/v1/messages', b'{}', {'x-api-key': self.token})
         self.assertEqual((failed, c.getresponse().status), ([1], 200)); c.close()
 
-    def test_a_large_body_arrives_whole_and_is_never_held_whole(self):
+    def test_a_large_body_arrives_whole_and_is_never_buffered_whole(self):
         body = os.urandom(5 << 20)
         reads = []
         real = key_proxy._Body.read
@@ -342,7 +342,7 @@ class KeepsNoSecret(Base):
         self.assertRegex(lines[1], r'^agent=bot service=anthropic POST /v1/messages 200 in=21 out=13 ms=\d+$')
         for word in (REAL, self.token, 'secret', 'not-given'): self.assertNotIn(word, '\n'.join(self.lines))
 
-    def test_an_agent_that_goes_away_before_the_reply_leaves_one_line_and_no_traceback(self):
+    def test_an_agent_that_disconnects_before_the_response_leaves_one_line_and_no_traceback(self):
         import socket, time
         c = socket.create_connection(('127.0.0.1', self.server.server_address[1]))
         c.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 50\r\n\r\nhalf')
@@ -353,7 +353,7 @@ class KeepsNoSecret(Base):
         self.assertEqual(len(self.lines), 1); self.assertRegex(self.lines[0], r'^agent=bot ended=\w+$')
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200, 'the request that broke off is not left under way')
 
-    def test_it_listens_on_this_machines_own_address_only(self):
+    def test_it_listens_on_127_0_0_1_only(self):
         self.assertEqual(self.server.server_address[0], '127.0.0.1')
 
     def test_an_agents_name_that_is_not_a_name_is_given_no_token(self):
@@ -370,7 +370,7 @@ class CountsOutlastARestart(Base):
         self.counts = os.path.join(TOP, f'counts-{id(self)}')
         self.proxy.counts_file = self.counts
 
-    def test_a_proxy_started_again_goes_on_from_the_count_that_was_kept(self):
+    def test_a_proxy_restarted_goes_on_from_the_stored_count(self):
         self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(2)], [200, 200])
         with open(self.counts) as f: kept = json.load(f)
         self.assertEqual(kept['counts'], {'bot': 2}); self.assertEqual(os.stat(self.counts).st_mode & 0o777, 0o600)
@@ -378,7 +378,7 @@ class CountsOutlastARestart(Base):
         self.assertEqual(c.exception.status, 429)
         self.again().count('other')                                # another agent is not held by it
 
-    def test_a_file_left_in_the_form_before_is_read_and_goes_on(self):
+    def test_a_file_left_in_the_form_before_is_read_and_used(self):
         import time as t
         with open(self.counts, 'w') as f: json.dump({'day': t.strftime('%Y-%m-%d', t.gmtime()), 'bot': 2, 'other': 1}, f)
         p = self.again()
@@ -394,13 +394,13 @@ class CountsOutlastARestart(Base):
         self.assertEqual(kept['counts'], {'day': 2, 'bot': 1}); self.assertRegex(kept['day'], r'^\d{4}-\d\d-\d\d$')
         with self.assertRaises(key_proxy.Refused): self.again().count('day')
 
-    def test_a_count_kept_on_another_day_does_not_hold(self):
+    def test_a_count_stored_on_another_day_does_not_apply(self):
         now = [1_800_000_000.0]; self.proxy.clock = lambda: now[0]
         self.assertEqual([self.ask('/anthropic/v1/messages')[0] for _ in range(3)], [200, 200, 429])
         now[0] += 86400
         self.again().count('bot')
 
-    def test_a_file_that_does_not_read_counts_as_none_and_one_that_cannot_be_written_still_counts_in_memory(self):
+    def test_a_file_that_cannot_be_parsed_counts_as_none_and_one_that_cannot_be_written_still_counts_in_memory(self):
         with open(self.counts, 'w') as f: f.write('not json')
         self.again().count('bot')
         for bad in ('{"day": 5}', '{"day": "x", "bot": -3}', '{"day": "x", "bot": "many"}', '[1]'):
