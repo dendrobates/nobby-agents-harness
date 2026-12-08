@@ -28,13 +28,13 @@ nobby-telemetry \- nobby telemetry: what agents sent, telemetry from inside an a
 .br
 .B nobby telemetry export off
 .SH DESCRIPTION
-An agent made with
+An agent created with
 .B nobby new
 records its own steps. An adopted agent does not: its code does not call the
 harness. For a kind of agent that takes plugins, the harness ships a plugin
 that records the agent's turns, model calls and tool calls, and
 .B nobby telemetry
-puts it into an agent and takes it out. The harness has a plugin for one kind,
+installs it in an agent and removes it. The harness has a plugin for one kind,
 Hermes Agent
 .RB ( hermes ).
 .TP
@@ -46,28 +46,28 @@ command, adds a read-only grant for the plugin's directory to the agent's unit,
 and restarts the agent once. The agent then loads the plugin and cannot
 change its files.
 .IP
-For an agent that is stopped, the agent's own command is run in a unit of its
-own with the agent's sandbox, as
+For an agent that is stopped, the agent's own command is run in a transient unit
+with the agent's sandbox, as
 .B nobby run
 .I AGENT
 .B \-\-
 .I COMMAND
 does. The agent is not started, and loads the plugin when it is next started.
 .IP
-Given again for an agent that has it on, it changes nothing and does not start
-the agent again. After an upgrade of the package, giving it again copies the
+Run again for an agent that has it on, it changes nothing and does not restart
+the agent. After an upgrade of the package, running it again copies the
 new files in.
 .IP
 The kind is read from the agent's unit, where
 .B nobby adopt \-\-kind
-wrote it. For an agent adopted before the kind was kept there,
+wrote it. For an agent adopted before the kind was stored there,
 .BI \-\-kind " KIND"
-says it once, and it is written into the unit.
+gives it once, and it is written into the unit.
 .TP
 .BI off " AGENT"
 Turns it off and removes what
 .B on
-put in: the grant in the unit, the plugin's name in the agent's own settings,
+installed: the grant in the unit, the plugin's name in the agent's own settings,
 with the agent's own command for removing a plugin, and the plugin's directory.
 An agent that is running is restarted once.
 .PP
@@ -83,7 +83,7 @@ does before it removes the agent.
 and
 .B nobby show
 .I AGENT
-say how it stands:
+show its state:
 .BR on ,
 .BR off ,
 .B partly
@@ -92,11 +92,11 @@ when one of the three parts is missing, or
 for an agent the harness has no plugin for.
 .PP
 Run both as root: they change the agent's unit.
-.SH WHAT WAS KEPT
+.SH WHAT IS STORED
 .B nobby telemetry list
 prints one line for each agent that sent a span today: its runs, how many of them failed, the
 tokens its model calls used, and when the last run ended. A run is one trace. A run whose
-spans carry no agent's name is listed under
+spans have no agent name is listed under
 .BR \- .
 .PP
 .B nobby telemetry show
@@ -114,35 +114,35 @@ takes:
 .BR "\(dq2 days ago\(dq" ,
 a date.
 .PP
-Both read the journal of this machine, and only the entries the telemetry proxy wrote. The
-journal of the system is read by root and by members of the groups
+Both read the system journal, and only the entries the telemetry proxy wrote. The
+system journal is readable by root and by members of the groups
 .B adm
 and
 .BR systemd\-journal ;
-anyone else is told so, with status 1. They count nothing else. Every span is in the journal
-whole, with each attribute as a field of its own, so any other question is asked of the
-journal, or of a backend:
+anyone else gets an error, with status 1. They aggregate nothing else. Every span is in the journal
+in full, with each attribute as a field of its own, so any other question is answered with
+journalctl, or a backend:
 .PP
 .B journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout
 .PP
 What they print is what agents sent. Any program on this machine can send a span under any
 agent's name.
-.SH SENDING TELEMETRY ON
+.SH EXPORTING TELEMETRY
 The package starts the telemetry proxy,
 .BR nobby\-telemetry\-proxy.service .
-It listens where every agent sends its spans, 127.0.0.1:4318, and keeps each span as one entry
-in the journal of this machine. With nothing set, nothing leaves the machine.
+It listens where every agent sends its spans, 127.0.0.1:4318, and stores each span as one entry
+in the journal. With nothing set, nothing leaves the machine.
 .PP
 .B nobby telemetry export
 .I BACKEND
-has the proxy also send on everything it is sent, unchanged, to that backend. A backend is a
+has the proxy also forward every request it accepts, unchanged, to that backend. A backend is a
 name the package ships a file for, such as
 .BR honeycomb ,
 or one the owner defines with
 .B \-\-address
 and, when it takes a key,
 .BR \-\-header .
-The key is asked for and not shown. It is stored as a secret that the proxy's unit loads as a systemd credential. A backend
+The command prompts for the key and does not echo it. It is stored as a secret that the proxy's unit loads as a systemd credential. A backend
 on another machine is reached through the egress proxy, which lets the telemetry proxy reach
 that backend's host and no other.
 .PP
@@ -159,18 +159,18 @@ One run:
 One OpenTelemetry span for each turn, each model call and each tool call, with
 the ids, the status, the duration, the model and the token counts the agent
 reports. One conversation is one trace. No content is sent: no prompt, no
-answer, no argument of a tool and no result. The spans go to the collector on
+reply, no tool argument and no tool result. The spans go to the OTLP endpoint on
 this machine,
 .IR http://127.0.0.1:4318/v1/traces ,
 unless the agent's unit names another.
 .SH WHAT IT DOES NOT PREVENT
-The plugin runs inside the agent, so what it records is the agent's word. The
+The plugin runs inside the agent, so what it records is unverified telemetry that the agent supplies. The
 agent cannot change the plugin's files, and it can turn the plugin off in its
 own settings;
 .B nobby list
 then says
 .BR partly .
-A turn that is cut off by a stop sends no span.
+A turn that is interrupted by a stop sends no span.
 .SH THE OLD COMMAND OF THIS NAME
 Until 0.8.2
 .B nobby-telemetry step

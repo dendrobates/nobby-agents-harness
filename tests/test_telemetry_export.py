@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""nobby telemetry export (nobby_harness/telemetry_export.py). systemd is a mock that writes
-down what it was asked, the backend is a mock server on this machine, and the directories are
-temporary. Nothing leaves the machine. So these prove what the command writes, asks and says,
-not that a unit is restarted or that a real backend takes a key."""
+"""nobby telemetry export (nobby_harness/telemetry_export.py). systemd is a mock that records
+each request, the backend is a mock server on this machine, and the directories are
+temporary. Nothing leaves the machine. So these test what the command writes, requests and prints,
+not that a unit is restarted or that a real backend accepts a key."""
 import http.server, io, os, shutil, stat, sys, tempfile, threading, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-telemetry-export-test-')
@@ -57,12 +57,12 @@ class Base(unittest.TestCase):
     def written(self): return sorted(os.path.relpath(os.path.join(d, f), TOP) for d, _, fs in os.walk(TOP) for f in fs if not d.startswith(os.path.join(TOP, 'shipped')))
 
 class Export(Base):
-    def test_with_nothing_set_it_says_so_and_lists_the_backends_there_are(self):
+    def test_with_nothing_set_it_says_so_and_lists_the_available_backends(self):
         status, out, err = self.run_it()
         self.assertEqual((status, err), (0, '')); self.assertIn('Nothing is exported.', out)
         self.assertIn('mock', out); self.assertIn('key in x-mock-key', out); self.assertEqual(self.written(), [])
 
-    def test_a_backend_by_name_gets_its_key_asked_for_stored_for_root_given_to_the_unit_and_tried(self):
+    def test_a_backend_by_name_gets_its_key_asked_for_stored_for_root_given_to_the_unit_and_tested(self):
         status, out, err = self.run_it('mock')
         self.assertEqual((status, err), (0, ''), out)
         self.assertEqual(self.written(), ['etc/private/telemetry-key', 'etc/telemetry.conf', f'units/{te.UNIT}.d/20-export.conf'])
@@ -71,11 +71,11 @@ class Export(Base):
         self.assertIn(f'LoadCredential=telemetry-key:{te.key_file()}\n', self.read(te.dropin()))
         self.assertEqual([(p, h['x-mock-key'], sent) for p, h, sent in self.b.got], [('/v1/traces', self.KEY, te.EMPTY)])
         self.assertEqual(self.asked[-2:], [('daemon-reload',), ('restart', te.UNIT)])
-        self.assertIn('The backend took a request with no span in it (status 200).', out); self.assertNotIn(self.KEY, out)
+        self.assertIn('The backend accepted a request with no span (status 200).', out); self.assertNotIn(self.KEY, out)
         self.assertEqual(tp.export(os.path.dirname(te.key_file()))['key'], self.KEY)            # the telemetry proxy reads what the command wrote
         self.assertIn('Telemetry is exported to "mock", at 127.0.0.1.', self.run_it()[1])
 
-    def test_a_backend_on_another_machine_is_given_a_way_out_through_the_egress_proxy_to_its_host_alone(self):
+    def test_a_backend_on_another_machine_is_allowed_through_the_egress_proxy_to_its_host_alone(self):
         tried = []
         was = te._try; te._try = lambda to: (tried.append(to), ('sent', 200))[1]; self.addCleanup(lambda: setattr(te, '_try', was))
         status, out, err = self.run_it('mine', '--address', 'https://telemetry.example.com:8443', '--header', 'x-mine')
@@ -90,46 +90,46 @@ class Export(Base):
         status, out, err = self.run_it('other', '--address', 'https://other.example.com')                # the usual port, and no key
         self.assertEqual((status, host_proxy.read(te.NAME)['rules'].lines, os.path.exists(te.key_file()), os.path.exists(te.dropin())), (0, [('other.example.com', None)], False, False))
 
-    def test_a_key_the_backend_refuses_is_said_and_the_settings_are_written_all_the_same(self):
+    def test_a_key_the_backend_refuses_is_reported_and_the_settings_are_written_regardless(self):
         self.b.status = 401
         status, out, err = self.run_it('mock')
         self.assertEqual(status, 1); self.assertIn('The backend refused the key, with status 401.', out)
         self.assertIn('sudo nobby telemetry export mock', out); self.assertTrue(os.path.exists(te.settings()))
 
-    def test_a_backend_that_names_a_path_for_it_is_asked_there_whether_it_takes_the_key(self):
+    def test_a_backend_that_names_a_path_for_it_is_tested_there_for_the_key(self):
         self.ship('asks', f'[backend]\naddress = http://127.0.0.1:{self.b.port}\nheader = x-mock-key\ncheck = /auth\n')
         status, out, err = self.run_it('asks')
-        self.assertEqual((status, [(p, h['x-mock-key'], sent) for p, h, sent in self.b.got]), (0, [('/auth', self.KEY, b'GET')])); self.assertIn('The backend took the key (status 200).', out)
+        self.assertEqual((status, [(p, h['x-mock-key'], sent) for p, h, sent in self.b.got]), (0, [('/auth', self.KEY, b'GET')])); self.assertIn('The backend accepted the key (status 200).', out)
         self.b.status = 400; status, out, err = self.run_it('asks')
         self.assertEqual(status, 1); self.assertIn('The backend refused the key, with status 400.', out)
 
-    def test_a_backend_with_no_such_path_that_refuses_a_request_with_no_span_is_reached_and_not_said_to_refuse_the_key(self):
+    def test_a_backend_with_no_such_path_that_refuses_a_request_with_no_span_is_reachable_and_not_reported_as_refusing_the_key(self):
         self.b.status = 400
         status, out, err = self.run_it('mock')
-        self.assertEqual(status, 0, out); self.assertIn('answered a request with no span in it with status 400. It is reached.', out); self.assertNotIn('refused the key', out)
+        self.assertEqual(status, 0, out); self.assertIn('answered a request with no span with status 400. It is reachable.', out); self.assertNotIn('refused the key', out)
 
-    def test_when_the_egress_proxy_or_the_telemetry_proxy_does_not_run_it_says_so(self):
+    def test_when_the_egress_proxy_or_the_telemetry_proxy_is_not_running_it_says_so(self):
         self.up = False
         was = te._try; te._try = lambda to: self.fail('nothing is tried without an egress proxy'); self.addCleanup(lambda: setattr(te, '_try', was))
         status, out, err = self.run_it('mine', '--address', 'https://telemetry.example.com')
-        self.assertEqual(status, 1); self.assertIn('The egress proxy does not run', out); self.assertIn('The telemetry proxy does not run', out)
+        self.assertEqual(status, 1); self.assertIn('The egress proxy is not running', out); self.assertIn('The telemetry proxy is not running', out)
 
-    def test_off_takes_away_what_was_written_and_keeps_the_backends_own_file(self):
+    def test_off_removes_what_was_written_and_keeps_the_backends_own_file(self):
         was = te._try; te._try = lambda to: ('sent', 200); self.addCleanup(lambda: setattr(te, '_try', was))
         self.run_it('mine', '--address', 'https://telemetry.example.com', '--header', 'x-mine'); self.asked.clear()
         status, out, err = self.run_it('off')
-        self.assertEqual((status, err), (0, '')); self.assertIn('"mine" is no longer sent to', out)
+        self.assertEqual((status, err), (0, '')); self.assertIn('the export to "mine" is stopped', out)
         self.assertEqual(self.written(), ['etc/telemetry-backends/mine.conf']); self.assertFalse(os.path.exists(os.path.dirname(te.dropin())))
         self.assertEqual(self.asked, [('daemon-reload',), ('restart', te.UNIT)]); self.assertIsNone(tp.export())
         self.assertEqual((self.run_it('off')[0], 'Nothing is exported, and nothing was.' in self.run_it('off')[1]), (0, True))
 
     def test_what_cannot_be_done_changes_nothing_and_says_why(self):
-        for argv, typed, why in ((('nowhere',), None, 'there is no backend named "nowhere"'), (('mock',), '', 'no key was given'), (('mock',), 'kéy', 'one line of plain characters'),
-                                 (('odd', '--address', 'not-an-address'), None, '"address" is where the backend takes OTLP'), (('Odd',), None, 'is not a backend\'s name'),
+        for argv, typed, why in ((('nowhere',), None, 'there is no backend named "nowhere"'), (('mock',), '', 'no key was given'), (('mock',), 'kéy', 'one line of printable ASCII characters'),
+                                 (('odd', '--address', 'not-an-address'), None, '"address" is the URL where the backend accepts OTLP'), (('Odd',), None, 'is not a backend\'s name'),
                                  (('odd', '--address', 'https://example.com', '--header', 'two:words'), None, '"header" is the name of one header')):
             status, out, err = self.run_it(*argv, typed=typed)
             self.assertEqual(status, 1, argv); self.assertIn(why, err, argv); self.assertEqual(self.written(), [], argv); self.assertEqual(self.b.got, [], argv)
-        self.assertIn('The backends there are: mock', self.run_it('nowhere')[2])
+        self.assertIn('Available backends: mock', self.run_it('nowhere')[2])
         self.root = False
         for argv in (('mock',), ('off',)):
             status, out, err = self.run_it(*argv); self.assertEqual(status, 1); self.assertIn('run it with sudo', err); self.assertEqual(self.written(), [])
@@ -139,11 +139,11 @@ class Export(Base):
         self.run_it('mine', '--address', 'https://telemetry.example.com'); before = self.read(te.own_file('mine'))
         self.assertEqual(self.run_it('mine', '--address', 'ftp://telemetry.example.com')[0], 1); self.assertEqual(self.read(te.own_file('mine')), before)
 
-    def test_a_command_line_it_does_not_take_is_refused_with_the_usage(self):
+    def test_a_command_line_it_does_not_accept_is_refused_with_the_usage(self):
         for argv in (('a', 'b'), ('--address', 'https://example.com'), ('x', '--header', 'h'), ('off', '--address', 'https://example.com'), ('x', '--address'), ('x', '--other')):
             status, out, err = self.run_it(*argv); self.assertEqual((status, out), (2, ''), argv); self.assertIn('nobby telemetry export BACKEND', err)
 
-    def test_nobby_telemetry_hands_the_verb_here_and_the_package_ships_a_backend_that_reads(self):
+    def test_nobby_telemetry_dispatches_the_subcommand_here_and_the_package_ships_a_backend_that_parses(self):
         out, err = io.StringIO(), io.StringIO()
         self.assertEqual(telemetry_feature.main(['export'], out, err), 0); self.assertIn('Nothing is exported.', out.getvalue())
         self.assertIn('nobby telemetry export', telemetry_feature.USAGE)

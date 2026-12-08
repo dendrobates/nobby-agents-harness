@@ -1,22 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The telemetry proxy: what listens where every agent sends its spans, 127.0.0.1:4318, and keeps
-each span on this machine as one entry in the journal (docs/design/telemetry-delivery.md).
+"""The telemetry proxy: the OTLP/HTTP receiver at 127.0.0.1:4318, where every agent sends its
+spans. It stores each span as one journal entry (docs/design/telemetry-delivery.md).
 
-Every sender in the harness posts OTLP over HTTP to that address: the library (otel.py), the
+Every OTLP client in the harness posts OTLP over HTTP to that address: the library (otel.py), the
 command nobby-agent, a plugin inside an adopted agent, and a `claude -p` child. Without a listener
-every span is dropped. This is the listener the package starts, so that telemetry is kept with
+every span is dropped. This is the listener the package starts, so that telemetry is stored with
 nothing to set up.
 
 What it does with a request:
 
-- A request to /v1/traces whose body is JSON is read. Each span in it becomes one journal entry
-  that holds the whole span: the trace, the span's own ids, its name, its start, end and
-  duration, how it ended, and every attribute as a field of its own, the values an agent's
-  author chose among them. The span as it was sent is in the entry too, as JSON.
-- Any other request it knows is answered and counted, and not kept: a body that is protobuf, and
-  logs and metrics. A line in the journal says how many, at most once a minute.
-- The sender is answered before anything is written, so an agent never waits on the journal.
+- A request to /v1/traces whose body is JSON is parsed. Each span in it becomes one journal entry
+  that holds the whole span: the trace ID, the span ID and parent span ID, its name, its start,
+  end and duration, its status, and every attribute as a field of its own, including the values
+  an agent's author chose. The span as received is in the entry too, as JSON.
+- Any other request it recognizes is answered and counted, and not stored: a protobuf body, and
+  logs and metrics. A journal line reports how many, at most once a minute.
+- The client is answered before anything is written, so an agent never waits on the journal.
 
 An entry's fields:
 
@@ -29,53 +29,55 @@ An entry's fields:
     SPAN_<ATTRIBUTE>                     each attribute of the span: gen_ai.usage.input_tokens is
                                          SPAN_GEN_AI_USAGE_INPUT_TOKENS
     RESOURCE_<ATTRIBUTE>                 each attribute of the resource
-    NOBBY_SPAN_JSON                      the resource, the scope and the span as they were sent
+    NOBBY_SPAN_JSON                      the resource, the scope and the span as received
 
 So `journalctl NOBBY_TELEMETRY=span NOBBY_AGENT=NAME -o json` is one agent's spans, and
-`journalctl NOBBY_TRACE_ID=ID` is one run. The journal adds fields of its own that no sender can
-set, _SYSTEMD_UNIT among them: an entry that has NOBBY_TELEMETRY and was not written by
-nobby-telemetry-proxy.service was not written by this.
+`journalctl NOBBY_TRACE_ID=ID` is one run. journald adds trusted fields that no client can set,
+_SYSTEMD_UNIT among them: an entry that has NOBBY_TELEMETRY and whose _SYSTEMD_UNIT is not
+nobby-telemetry-proxy.service was not written by this service.
 
-A journal field's name is capital letters, digits and `_`, at most 64 characters. An attribute's
-name is written that way, so two attributes can come to one name; the first is kept as a field,
-and both are in NOBBY_SPAN_JSON. A value longer than VALUE bytes is cut, an entry holds at most
-FIELDS attributes, and a span longer than WHOLE bytes as JSON is not copied whole. NOBBY_CUT
-says when any of that happened.
+A journal field's name is upper-case letters, digits and `_`, at most 64 characters. An
+attribute's name is converted to that form, so two attributes can map to one name; the first is
+stored as a field, and both are in NOBBY_SPAN_JSON. A value longer than VALUE bytes is
+truncated, an entry holds at most FIELDS attributes, and a span longer than WHOLE bytes as JSON
+is not copied in full. NOBBY_CUT is set when any of that happened.
 
-What one sender can take from the others is kept small: a request is at most MOST bytes, also
-after it is unpacked, has WAIT seconds to arrive, and no more than CONNECTIONS are held at once.
+What one client can take from the others is bounded: a request is at most MOST bytes, also
+after decompression, has WAIT seconds to arrive, and no more than CONNECTIONS are held at once.
 
 What it does not prevent: any program on this machine sending spans under any agent's name, since
-every local port is open to every agent and the request states the name; and an agent filling
-the journal, which the journal's own limits bound for this service as a whole.
+every local port is reachable by every agent and the request states the name; and an agent
+filling the journal, which journald's own limits bound for this service as a whole.
 
 Export. With nothing set, nothing leaves the machine. When the owner has set a backend
 ([export] in /etc/nobby-agents/telemetry.conf, written by nobby telemetry export), every request
-it takes is also forwarded to that backend unchanged: the same path, the same body, byte for
+it accepts is also forwarded to that backend unchanged: the same path, the same body, byte for
 byte, and the same content type, with the backend's key added in the header the backend names.
-That holds for what it cannot read too: protobuf, logs and metrics.
+That applies to what it cannot parse too: protobuf, logs and metrics.
 
 A backend is one small file, [backend] with `address` and, when it takes a key, `header`;
-`check`, when the backend has a path that answers whether it takes the key, is for the command
-that sets a backend, and is not used here. The
-owner's are in /etc/nobby-agents/telemetry-backends/NAME.conf and win over the ones the package
-ships. The key is a secret of the unit and is read once at the start; it is in no file
-this service can open afterwards, in no line it writes, and it is sent to the backend's address
-only: a backend that answers with a redirect is not followed.
+`check`, when the backend has a path that reports whether it accepts the key, is for the command
+that sets a backend, and is not used here. The owner's are in
+/etc/nobby-agents/telemetry-backends/NAME.conf and take precedence over the ones the package
+ships. The key is a systemd credential of the unit and is read once at startup; it is in no
+file this service can open afterwards, in no line it logs, and it is sent to the backend's
+address only: a redirect from the backend is not followed.
 
 `through` in [export] is the address of the egress proxy's listener for this service. The unit
-lets the service reach this machine and no other, so the egress proxy, with a list that holds
-the backend's host alone, is the one path out. A backend on this machine needs none.
+lets the service reach loopback addresses and no other, so the egress proxy, with a list that
+holds the backend's host alone, is the only route out. A backend on this machine needs none.
 
 Requests wait in a queue of at most QUEUE requests and QUEUE_BYTES bytes. When the backend does
-not answer, or answers that it is busy, the request is retried, after a longer wait each
-time. When the queue is full the oldest request is dropped. A request the backend refuses is
-not retried. A line in the journal says how many were dropped or refused, and when
-requests wait because the backend does not answer, at most once a minute. Keeping spans on this machine never waits on any of it.
+not answer, or answers 408, 429 or a status of 500 or above, the request is retried, after a
+longer wait each time. When the queue is full the oldest request is dropped. A request the
+backend refuses with any other status is not retried. A journal line reports how many were
+dropped or refused, and when requests wait because the backend does not answer, at most once a
+minute. Storing spans in the journal never waits on any of it.
 
-Wrong settings do not stop it: it says what is wrong, keeps spans here, and sends nothing on.
+Invalid settings do not stop it: it logs what is wrong, stores spans in the journal, and exports
+nothing.
 
-run() is the service, nobby-telemetry-proxy.service. When the port is taken it ends with status
+run() is the service, nobby-telemetry-proxy.service. When the port is in use it exits with status
 3 and the unit does not restart it: a collector the owner already runs there keeps receiving.
 """
 import collections, errno, http.server, json, os, re, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
@@ -84,17 +86,17 @@ from . import config, paths
 HOST, PORT = '127.0.0.1', 4318
 SIGNALS = {'/v1/traces': 'traces', '/v1/logs': 'logs', '/v1/metrics': 'metrics'}
 JOURNAL = '/run/systemd/journal/socket'
-MOST = 4 * 1024 * 1024         # the bytes of one request, as sent and as unpacked
+MOST = 4 * 1024 * 1024         # the bytes of one request, compressed and decompressed
 WAIT = 10                      # seconds a request may take to arrive, and a connection may be silent
 CONNECTIONS = 256              # the connections held at once
 NAME = 64                      # the characters of a journal field's name
-VALUE = 16384                  # the bytes kept of one field's value
-FIELDS = 256                   # the attributes kept as fields in one entry
-WHOLE = 65536                  # the bytes of a span as JSON, above which it is not copied whole
-TELL = 60                      # seconds between lines that count what was not kept
+VALUE = 16384                  # the bytes stored of one field's value
+FIELDS = 256                   # the attributes stored as fields in one entry
+WHOLE = 65536                  # the bytes of a span as JSON, above which it is not copied in full
+TELL = 60                      # seconds between lines that count what was not stored
 TAKEN = 3                      # run()'s status when the port is in use
 SETTINGS = 'telemetry'         # /etc/nobby-agents/telemetry.conf
-CREDENTIAL = 'telemetry-key'   # the secret of the unit that holds the backend's key
+CREDENTIAL = 'telemetry-key'   # the systemd credential of the unit that holds the backend's key
 QUEUE = 1024                   # the requests that wait to be exported
 QUEUE_BYTES = 32 * 1024 * 1024 # and the bytes they may hold together
 SEND = 10                      # seconds one send may take
@@ -168,7 +170,7 @@ def _whole(n):
     try: return int(n)
     except (TypeError, ValueError): return None
 
-BUDGET = 49152                 # the bytes of one entry's fields together, the span as JSON apart
+BUDGET = 49152                 # the bytes of one entry's fields together, excluding the span as JSON
 KINDS = {1: 'internal', 2: 'server', 3: 'client', 4: 'producer', 5: 'consumer'}
 
 def _entry(resource, shared, service, scope, span, source=''):
@@ -196,7 +198,7 @@ def _entry(resource, shared, service, scope, span, source=''):
          'NOBBY_STATUS': how, 'NOBBY_STATUS_MESSAGE': said, 'NOBBY_SOURCE': source}
     used = 0
     def fit(k, v, always):
-        # The value as it is kept: cut at VALUE bytes, and None when the entry has no room left.
+        # The value as it is stored: truncated at VALUE bytes, and None when the entry has no room left.
         nonlocal used
         b = v.encode('utf-8', 'replace')
         if len(b) > VALUE: v = b[:VALUE].decode('utf-8', 'ignore'); b = v.encode('utf-8'); cut.add('value')
@@ -230,19 +232,19 @@ def entries(doc, source=''):
     return out
 
 def _framed(key, value):
-    """One field as the journal's own socket takes it. A value with a line break is sent with its length."""
+    """One field in journald's native protocol. A value with a newline is sent length-prefixed."""
     value = value.encode('utf-8', 'replace')
     if b'\n' in value: return key.encode() + b'\n' + struct.pack('<Q', len(value)) + value + b'\n'
     return key.encode() + b'=' + value + b'\n'
 
 class Journal:
-    """Entries written to the journal by its own socket, so that a field holds any text."""
+    """Entries written through journald's native socket, so that a field can hold any text."""
     def __init__(self, path=JOURNAL):
         self.path, self.lock = path, threading.Lock()
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); self.sock.settimeout(2)
 
     def write(self, fields):
-        """True when the journal took the entry. Never raises. A field with no value is left out."""
+        """True when journald accepted the entry. Never raises. A field with no value is left out."""
         data = b''.join(_framed(k, v) for k, v in fields.items() if v != '')
         try:
             with self.lock: self.sock.sendto(data, self.path)
@@ -252,7 +254,7 @@ class Journal:
     def close(self): self.sock.close()
 
 def _unpack(body, most):
-    """A gzip body unpacked, and no further than `most` bytes. OverflowError when it holds more."""
+    """A gzip body decompressed, to no more than `most` bytes. OverflowError when it holds more."""
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
     out = d.decompress(body, most + 1)
     if len(out) > most or d.unconsumed_tail: raise OverflowError
@@ -262,9 +264,9 @@ def shipped(): return os.environ.get('NOBBY_HARNESS_TELEMETRY_BACKENDS') or '/us
 def backend_files(name): return [paths.etc('telemetry-backends', f'{name}.conf'), os.path.join(shipped(), f'{name}.conf')]
 
 def backend(name):
-    """A backend by name -> {name, address, header, host, port, source}. The owner's file wins
+    """A backend by name -> {name, address, header, host, port, source}. The owner's file takes precedence
     over the package's. config.ConfigError when there is none or it cannot be parsed."""
-    if not BACKEND.match(name or ''): raise config.ConfigError(f'"{name}" is not a backend\'s name: small letters, digits and "-"')
+    if not BACKEND.match(name or ''): raise config.ConfigError(f'"{name}" is not a backend\'s name: lower-case letters, digits and "-"')
     for source in backend_files(name):
         try:
             with open(source) as f: sections = config.parse(f.read(), source)
@@ -276,11 +278,11 @@ def backend(name):
         try: u = urllib.parse.urlsplit(got['address']); port = u.port
         except ValueError: u = port = None
         if u is None or u.scheme not in ('http', 'https') or not u.hostname or u.username or u.password or u.query or u.fragment:
-            raise config.ConfigError(f'{source} [backend]: "address" is where the backend takes OTLP over HTTP, such as https://api.example.com')
+            raise config.ConfigError(f'{source} [backend]: "address" is the URL where the backend accepts OTLP over HTTP, such as https://api.example.com')
         header = got.get('header') or None
         if header and not HEADER.match(header): raise config.ConfigError(f'{source} [backend]: "header" is the name of one header, such as x-example-key')
         check = got.get('check') or None
-        if check and (not check.startswith('/') or any(c.isspace() for c in check)): raise config.ConfigError(f'{source} [backend]: "check" is a path at the backend that answers whether it takes the key, such as /auth')
+        if check and (not check.startswith('/') or any(c.isspace() for c in check)): raise config.ConfigError(f'{source} [backend]: "check" is a path at the backend that reports whether it accepts the key, such as /auth')
         return {'name': name, 'address': got['address'].rstrip('/'), 'header': header, 'check': check, 'host': u.hostname, 'port': port or (443 if u.scheme == 'https' else 80), 'source': source}
     raise config.ConfigError(f'there is no backend named "{name}": no file {backend_files(name)[0]}')
 
@@ -318,7 +320,7 @@ class Sender:
     def __init__(self, to, most=QUEUE, most_bytes=QUEUE_BYTES, wait=SEND, again=AGAIN):
         self.to, self.most, self.most_bytes, self.wait, self.again = to, most, most_bytes, wait, again
         via = {'http': f'http://{to["through"]}', 'https': f'http://{to["through"]}'} if to.get('through') else {}
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(via), _NoRedirect)   # {}: no proxy the environment names is used
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(via), _NoRedirect)   # {}: proxy variables in the environment are ignored
         self.items, self.size, self.cv, self.pause = collections.deque(), 0, threading.Condition(), threading.Event()
         self.sent, self.dropped, self.refused, self.failing, self.ended, self.began = 0, 0, {}, None, False, None
         threading.Thread(target=self._work, daemon=True).start()
@@ -368,10 +370,10 @@ class Sender:
             else: tries = 0
 
     def said(self):
-        """What was not sent on since the last call -> {dropped, refused, failing, waiting}."""
+        """What was not exported since the last call -> {dropped, refused, failing, waiting}."""
         with self.cv:
-            # One send is tried at each address the backend's name has, so it can be minutes before it
-            # comes back. A request that has waited twice as long as one send may take is said to wait.
+            # One send tries each address the backend's name resolves to, so it can take minutes to
+            # return. A request that has waited twice the timeout of one send is reported as waiting.
             slow = self.items and self.began is not None and time.monotonic() - self.began > 2 * self.wait
             got = {'dropped': max(0, self.dropped), 'refused': self.refused, 'failing': self.failing or ('no answer yet' if slow else None), 'waiting': len(self.items)}
             self.dropped, self.refused = 0, {}
@@ -399,7 +401,7 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
         finally:
             with self.proxy.lock: self.proxy.held -= 1
 
-    def handle_error(self, request, client_address): pass       # a sender that goes away is not this service's error
+    def handle_error(self, request, client_address): pass       # a client that disconnects is not this service's error
 
 class _Local(_Server):
     """The server on the Unix domain socket SOCKET. A connection is accepted only when the peer's UID,
@@ -428,18 +430,18 @@ def _handler(proxy, harness=False):
 
         def do_POST(self):
             signal = SIGNALS.get(self.path.split('?', 1)[0])
-            if not signal: return self.refuse(404, 'this takes /v1/traces, /v1/logs and /v1/metrics')
+            if not signal: return self.refuse(404, 'this endpoint accepts /v1/traces, /v1/logs and /v1/metrics')
             length = self.headers.get('Content-Length') or ''
-            if self.headers.get('Transfer-Encoding') or not length.isdigit(): return self.refuse(411, 'a request says its length once, with Content-Length')
+            if self.headers.get('Transfer-Encoding') or not length.isdigit(): return self.refuse(411, 'a request needs one Content-Length and no Transfer-Encoding')
             if int(length) > proxy.most: return self.refuse(413, f'a request is at most {proxy.most} bytes')
             kind = (self.headers.get('Content-Type') or '').split(';')[0].strip().lower()
             packed = (self.headers.get('Content-Encoding') or '').strip().lower()
             if kind not in ('application/json', 'application/x-protobuf') or packed not in ('', 'identity', 'gzip'):
-                return self.refuse(415, 'OTLP as JSON or as protobuf, as it is or as gzip')
+                return self.refuse(415, 'OTLP as JSON or protobuf, uncompressed or gzip')
             body = self.rfile.read(int(length))
             if len(body) != int(length): self.close_connection = True; return
-            sent = body                                         # what is sent on is what came, as it came
-            if harness and (kind != 'application/json' or signal != 'traces'): return self.refuse(415, 'this socket takes traces as JSON')
+            sent = body                                         # what is forwarded is the body as received
+            if harness and (kind != 'application/json' or signal != 'traces'): return self.refuse(415, 'this socket accepts traces as JSON')
             if kind != 'application/json' or signal != 'traces':
                 proxy.count(signal, 'protobuf' if kind != 'application/json' else 'json')
                 self.answer(200, kind, b'{}' if kind == 'application/json' else b'')
@@ -448,9 +450,9 @@ def _handler(proxy, harness=False):
                 if packed == 'gzip': body = _unpack(body, proxy.most)
                 doc = json.loads(body)
                 if not isinstance(doc, dict): raise ValueError
-            except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes when it is unpacked')
+            except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes after decompression')
             except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body cannot be parsed as OTLP in JSON')
-            if harness and not from_harness(doc): return self.refuse(400, f'a span sent here carries {SOURCE} = {HARNESS}')
+            if harness and not from_harness(doc): return self.refuse(400, f'a span sent here must have {SOURCE} = {HARNESS}')
             # systemd starts the OnFailure= unit a second time for one invocation when a unit is stopped
             # while it waits in auto-restart. A request whose spans were all received here before is
             # answered 200, and is neither written to the journal nor forwarded.
@@ -468,16 +470,16 @@ def _handler(proxy, harness=False):
             proxy.keep(found)
             proxy.send(self.path.split('?', 1)[0], kind, packed, sent)
 
-        def do_GET(self): self.refuse(405, 'this takes POST')
+        def do_GET(self): self.refuse(405, 'this endpoint accepts POST')
         do_PUT = do_DELETE = do_HEAD = do_PATCH = do_GET
     return Handler
 
 class Proxy:
-    """The listener. `write` takes one entry's fields and says whether it was kept."""
+    """The listener. `write` takes one entry's fields and returns whether it was stored."""
     def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED):
         self.write, self.most, self.connections, self.wait, self.sender, self.trusted = write, most, connections, wait, sender, tuple(trusted)
         self.lock, self.held = threading.Lock(), 0
-        self.kept, self.lost, self.unread = 0, 0, {}            # kept since it started; the other two since the last line
+        self.kept, self.lost, self.unread = 0, 0, {}            # stored since it started; the other two since the last line
         self.refused, self.local = 0, None                      # requests refused for carrying SOURCE; the listener on SOCKET
         self.seen = collections.OrderedDict()                   # the last REMEMBERED (trace id, span id) pairs received on SOCKET
         self.server = _Server(address, _handler(self), bind_and_activate=False)
@@ -487,7 +489,7 @@ class Proxy:
         self.address = self.server.server_address
 
     def keep(self, found):
-        """Writes each entry. One the journal does not take whole is written again without the span as JSON."""
+        """Writes each entry. One journald rejects is written again without the span as JSON."""
         for e in found:
             ok = self.write(e)
             if not ok and 'NOBBY_SPAN_JSON' in e:
@@ -523,12 +525,12 @@ class Proxy:
         with self.lock: self.refused += 1
 
     def tell(self):
-        """One entry for what was not kept since the last one. None when everything was."""
+        """One entry for what was not stored since the last one. None when everything was."""
         with self.lock: unread, lost, refused = self.unread, self.lost, self.refused; self.unread, self.lost, self.refused = {}, 0, 0
         if not unread and not lost and not refused: return None
         parts = [f'{n} of {signal} as {form}' for (signal, form), n in sorted(unread.items())]
-        parts += ([f'{lost} spans the journal did not take'] if lost else []) + ([f'{refused} requests refused on the port for carrying {SOURCE}'] if refused else [])
-        e = {'MESSAGE': 'not kept on this machine: ' + ', '.join(parts),
+        parts += ([f'{lost} spans journald rejected'] if lost else []) + ([f'{refused} requests refused on the port for carrying {SOURCE}'] if refused else [])
+        e = {'MESSAGE': 'not stored: ' + ', '.join(parts),
              'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-kept', 'NOBBY_NOT_KEPT_SPANS': str(lost) if lost else '',
              'NOBBY_NOT_KEPT_REFUSED': str(refused) if refused else ''}
         for (signal, form), n in unread.items(): e[f'NOBBY_NOT_KEPT_{signal}_{form}'.upper()] = str(n)
@@ -539,12 +541,12 @@ class Proxy:
         if self.sender: self.sender.put(path, kind, packed, body)
 
     def tell_sent(self):
-        """One entry for what was not sent on since the last one. None when there is nothing to say."""
+        """One entry for what was not exported since the last one. None when there is nothing to say."""
         if not self.sender: return None
         s = self.sender.said(); name = self.sender.to['name']
         parts = ([f'{s["dropped"]} requests were dropped, the oldest first: the queue was full'] if s['dropped'] else []) \
               + [f'{n} requests were refused with status {status}' for status, n in sorted(s['refused'].items())] \
-              + ([f'it does not take requests now ({s["failing"]}), and {s["waiting"]} wait'] if s['failing'] else [])
+              + ([f'the backend is not accepting requests ({s["failing"]}); queued: {s["waiting"]}'] if s['failing'] else [])
         if not parts: return None
         e = {'MESSAGE': f'not exported to {name}: ' + '; '.join(parts), 'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-sent',
              'NOBBY_BACKEND': name, 'NOBBY_NOT_SENT_DROPPED': str(s['dropped']) if s['dropped'] else '', 'NOBBY_NOT_SENT_REFUSED': str(sum(s['refused'].values())) if s['refused'] else '',
@@ -572,17 +574,17 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
     try: proxy = Proxy(journal.write, address, sender=Sender(to) if to else None)
     except OSError as e:
         if e.errno == errno.EADDRINUSE:
-            print(f'telemetry-proxy: {address[0]}:{address[1]} is in use by another program. That program goes on receiving what agents send, and this does not start.', file=sys.stderr)
+            print(f'telemetry-proxy: {address[0]}:{address[1]} is in use by another program. That program keeps receiving what agents send, and this service does not start.', file=sys.stderr)
             return TAKEN
         print(f'telemetry-proxy: cannot listen on {address[0]}:{address[1]} ({e.strerror})', file=sys.stderr); return 1
-    try: proxy.listen(path); own = f'the harness\'s own spans are taken at {path}'
+    try: proxy.listen(path); own = f'the harness\'s own spans are accepted at {path}'
     except OSError as e:
-        own = f'the harness\'s own spans are not taken: no socket at {path} ({e.strerror})'
+        own = f'the harness\'s own spans are not accepted: no socket at {path} ({e.strerror})'
         print(f'telemetry-proxy: {own}', file=sys.stderr)
     on = (f'every request is exported to {to["name"]}, at {to["host"]}' + (f', through the egress proxy at {to["through"]}' if to['through'] else '')) if to else 'nothing is exported'
-    line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is kept in the journal, {own}, and {on}'
+    line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is stored in the journal, {own}, and {on}'
     if not journal.write({'MESSAGE': line, 'PRIORITY': '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'started', 'NOBBY_BACKEND': to['name'] if to else ''}):
-        print(f'telemetry-proxy: the journal does not take entries at {journal.path}; spans are answered and not kept', file=sys.stderr)
+        print(f'telemetry-proxy: journald does not accept entries at {journal.path}; spans are acknowledged and not stored', file=sys.stderr)
     if problem:
         journal.write({'MESSAGE': f'nothing is exported, because the settings for it cannot be parsed: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
         print(f'telemetry-proxy: {problem}', file=sys.stderr)

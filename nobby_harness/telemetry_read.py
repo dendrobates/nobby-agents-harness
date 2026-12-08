@@ -1,34 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""nobby telemetry list and show: what the telemetry proxy kept on this machine
-(docs/design/telemetry-delivery.md). telemetry_feature.py hands the two verbs here.
+"""nobby telemetry list and show: what the telemetry proxy stored in the journal
+(docs/design/telemetry-delivery.md). telemetry_feature.py dispatches the two subcommands here.
 
     nobby telemetry list [--since WHEN]                      each agent: its runs, how many failed, tokens, the last run
     nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each
 
-list is the first look: that telemetry arrives, which agents ran and which failed. show is one
-agent's runs as they were sent. Neither counts anything else. Every span is in the journal
-whole, with each attribute as a field, so any other question is the journal's or a backend's:
+list is the first check: that telemetry arrives, which agents ran and which failed. show is one
+agent's runs as they were sent. Neither aggregates anything else. Every span is in the journal
+in full, with each attribute as a field, so any other question is answered with journalctl or a backend:
 
     journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout
     journalctl NOBBY_TRACE_ID=ID -o json
 
 A run is one trace. Its agent is the name on its spans; a run whose spans carry none is listed
-under "-". A run failed when a span at its top ended as an error: a step that failed inside a
-run that went on is shown as failed in show, and does not make the run one. Tokens are added
-up from the spans that are not the run's own, so a total on the run is not counted twice.
+under "-". A run failed when a root span of it ended with an error status: a step that failed inside a
+run that continued is shown as failed in show, and does not mark the run as failed. Tokens are summed
+from the spans that are not the run span, so a total on the run span is not counted twice.
 
-Only entries the journal itself says were written by nobby-telemetry-proxy.service are read.
+Only entries that journald attributes to nobby-telemetry-proxy.service are read.
 A program that writes an entry with the same fields is not counted. What the telemetry proxy
-was sent is read as it came: any program on this machine can send a span under any agent's
+received is read as received: any program on this machine can send a span under any agent's
 name (docs/threat-model.md). A name or a message is printed without its control characters.
-The one span that an agent cannot have sent is the run's own, which a process of the harness
+The one span that an agent cannot have sent is the run span, which a process of the harness
 sends as root after the run (docs/design/run-span.md): show says "sent by the harness" on it.
 
 --since takes what journalctl takes: today (the default), yesterday, "2 days ago", a date.
 
 The journal of the system is read by root and by members of the groups adm and
-systemd-journal. Anyone else is told so: an empty answer is never printed as "nothing ran".
+systemd-journal. Anyone else gets an error: an empty result is never printed as "nothing ran".
 
 Exit status: 0 done, 1 the journal was not read, 2 the command line is wrong.
 """
@@ -40,14 +40,14 @@ UNIT = 'nobby-telemetry-proxy.service'
 FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', 'NOBBY_PARENT_SPAN_ID', 'NOBBY_SPAN_NAME',
           'NOBBY_START_NS', 'NOBBY_END_NS', 'NOBBY_STATUS', 'NOBBY_STATUS_MESSAGE', 'NOBBY_SOURCE', 'SPAN_GEN_AI_OPERATION_NAME',
           'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE')
-JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald keeps the journal of the system, one directory a machine
-NONE = '-'                         # how an agent with no name is written, and asked for
+JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald stores the system journal, one directory per machine ID
+NONE = '-'                         # how an agent with no name is printed, and selected
 SHOWN = 120                        # the characters printed of a name or a message
-DEEP = 20                          # how far a span is moved in under the spans it is inside
+DEEP = 20                          # the deepest indentation of a span under its ancestors
 _CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
 
-CANNOT = ('this user cannot read the journal of the system, where the spans are kept. Run it with sudo, '
+CANNOT = ('this user cannot read the journal of the system, where the spans are stored. Run it with sudo, '
           'or as a member of the group adm or systemd-journal.')
 
 
@@ -60,8 +60,8 @@ def _journalctl(since):
                            f'_SYSTEMD_UNIT={UNIT}', 'SYSLOG_IDENTIFIER=nobby-telemetry'], capture_output=True, text=True, errors='replace')
 
 def _may():
-    """Whether this user reads the journal of the system. journalctl does not always say when it
-    does not: a user with a journal of their own is given that one alone, and no error."""
+    """Whether this user can read the system journal. journalctl does not always report when it
+    cannot: a user with a user journal gets only that one, with no error."""
     if os.geteuid() == 0: return True
     for top in JOURNALS:
         try: machines = os.listdir(top)
@@ -70,7 +70,7 @@ def _may():
     return False
 
 def _text(value):
-    """A field as text. The journal gives a field that is not text as a list of numbers, or as nothing."""
+    """A field as text. journalctl -o json gives a field that is not valid UTF-8 as an array of byte values, or as null."""
     if isinstance(value, str): return value
     if isinstance(value, list):
         try: return bytes(value).decode('utf-8', 'replace')
@@ -87,7 +87,7 @@ def plain(text, most=SHOWN):
     return text if len(text) <= most else text[:most - 3] + '...'
 
 def entries(since='today'):
-    """What the telemetry proxy wrote since then -> (spans, how many lines said something was not kept).
+    """What the telemetry proxy wrote since then -> (spans, how many entries reported a request that was not stored).
     A span is a dict of text; times are whole nanoseconds or None."""
     if not _may(): raise Refused(CANNOT)
     try: r = _journalctl(since)
@@ -114,7 +114,7 @@ def entries(since='today'):
 
 def runs(spans):
     """The spans as runs, the latest first. A run: its trace, agent, spans in the order they began,
-    the spans at its top, start, end, whether it failed, and its tokens in and out."""
+    its root spans, start, end, whether it failed, and its tokens in and out."""
     traces = {}
     for s in spans:
         t = traces.setdefault(s['trace'], {})
@@ -123,7 +123,7 @@ def runs(spans):
     for trace, by_id in traces.items():
         mine = sorted(by_id.values(), key=lambda s: (s['start'] is None, s['start'] or 0))
         top = [s for s in mine if not s['parent'] or s['parent'] not in by_id]
-        # Spans that only name each other as parent are under no span at the top: the first of them is put there.
+        # Spans whose parents form a cycle have no root span: the first of them is used as the root.
         under, reached = {}, set()
         for s in mine: under.setdefault(s['parent'], []).append(s['id'])
         def reach(first):
@@ -158,9 +158,9 @@ def _since(since): return 'Today.' if since == 'today' else f'Since {plain(since
 
 def _rest(out, since, not_kept=0):
     if not_kept:
-        print(f'Some requests were not kept on this machine (protobuf, logs or metrics): journalctl NOBBY_TELEMETRY=not-kept --since "{plain(since, 40)}"', file=out)
+        print(f'Some requests were not stored (protobuf, logs or metrics): journalctl NOBBY_TELEMETRY=not-kept --since "{plain(since, 40)}"', file=out)
     if not hosts_cli._active(UNIT):
-        print(f'The telemetry proxy is not running, so nothing is kept now. See: systemctl status {UNIT}', file=out)
+        print(f'The telemetry proxy is not running, so nothing is stored now. See: systemctl status {UNIT}', file=out)
 
 def listing(out, since='today'):
     spans, not_kept = entries(since)
@@ -193,9 +193,9 @@ def show(agent, out, since='today'):
         for s in r['spans']:
             if s['parent'] and s['parent'] in ids: under.setdefault(s['parent'], []).append(s)
         printed, todo = set(), [(s, 0) for s in reversed(r['top'])]
-        while todo:                                                 # no call inside a call: spans can be nested without end
+        while todo:                                                 # iterative, not recursive: spans can be nested to any depth
             s, depth = todo.pop()
-            if s['id'] in printed: continue                         # a span that names itself, or a ring of them
+            if s['id'] in printed: continue                         # a span that is its own parent, or a cycle
             printed.add(s['id'])
             parts = [_long(s['start'], s['end'])]
             if s['in'] is not None or s['out'] is not None: parts.append(f'{s["in"] or 0:,} in, {s["out"] or 0:,} out')
@@ -212,14 +212,14 @@ def _holder():
     except OSError: return ''
     if r.returncode != 0 or not r.stdout.strip(): return ''
     m = re.search(r'users:\(\("([^"]+)"', r.stdout)
-    return plain(m.group(1), 40) if m else 'a program this user cannot see the name of'
+    return plain(m.group(1), 40) if m else 'a program whose name this user cannot see'
 
 def check(out):
     """The line of nobby check -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not."""
     from . import telemetry_export
     if hosts_cli._active(UNIT):
-        try: spans, _ = entries('today'); kept = f'{len(spans)} span{"" if len(spans) == 1 else "s"} kept today'
-        except Refused: kept = 'the journal is not read by this user, so its spans are not counted'
+        try: spans, _ = entries('today'); kept = f'{len(spans)} span{"" if len(spans) == 1 else "s"} stored today'
+        except Refused: kept = 'this user cannot read the journal, so its spans are not counted'
         try: name, _ = telemetry_export.named()
         except Exception as e:
             print(f'the telemetry proxy is running, {kept}; its settings cannot be parsed, so nothing is exported: {e}', file=out); return 1
@@ -228,7 +228,7 @@ def check(out):
     holder = _holder()
     if holder:
         print(f'the telemetry proxy is not running: port {tp.PORT} is held by {holder}, which receives what agents send. '
-              f'Nothing is kept by the harness, and nobby telemetry list shows nothing.', file=out)
+              f'The harness stores nothing, and nobby telemetry list shows nothing.', file=out)
         return 0
     if hosts_cli._property(UNIT, 'UnitFileState') in ('disabled', 'masked'):
         print(f'the telemetry proxy is turned off, and nothing listens on port {tp.PORT}: every span agents send is dropped', file=out)

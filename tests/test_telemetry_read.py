@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """nobby telemetry list and show (nobby_harness/telemetry_read.py). journalctl, systemd and ss are
 mocks that answer what a test gives them, in the form journalctl -o json prints. Nothing is
-read from this machine's journal and nothing leaves the machine. So these prove what the two
+read from this machine's journal and nothing leaves the machine. So these test what the two
 commands count and print from entries of that form, not that journalctl gives that form."""
 import io, json, os, sys, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,13 +64,13 @@ class List(Base):
         self.assertEqual(self.nobby('list'), 0)
         self.assertEqual([l.split()[0] for l in self.lines()[1:3]], ['mail', '-'])
 
-    def test_a_failed_step_inside_a_run_that_went_on_does_not_make_the_run_failed(self):
+    def test_a_failed_step_inside_a_run_that_continued_does_not_mark_the_run_failed(self):
         self.entries = [span('hermes', 'e' * 32, 'r1', 'invoke_agent hermes', operation='invoke_agent'),
                         span('hermes', 'e' * 32, 't1', 'execute_tool search', 'r1', failed=True, said='tool_error', operation='execute_tool')]
         self.nobby('list')
         self.assertEqual(self.lines()[1].split()[:3], ['hermes', '1', '0'])
 
-    def test_a_total_on_the_runs_own_span_is_not_counted_a_second_time(self):
+    def test_a_total_on_the_run_span_is_not_counted_a_second_time(self):
         self.entries = [span('hermes', 'e' * 32, 'r1', 'invoke_agent hermes', operation='invoke_agent', tin=500, tout=50),
                         span('hermes', 'e' * 32, 'c1', 'chat m', 'r1', operation='chat', tin=500, tout=50)]
         self.nobby('list')
@@ -86,29 +86,29 @@ class List(Base):
         self.nobby('list')
         self.assertEqual(self.lines()[1].split()[:3], ['shell', '1', '1'])
 
-    def test_since_is_handed_to_the_journal_as_it_was_typed(self):
+    def test_since_is_passed_to_journalctl_unchanged(self):
         self.entries = run_of('mail', 'c' * 32)
         self.assertEqual(self.nobby('list', '--since', '2 days ago'), 0)
         self.assertEqual(self.asked, ['2 days ago']); self.assertIn('Since 2 days ago.', self.out.getvalue())
 
-    def test_nothing_kept_is_said_and_is_not_an_empty_table(self):
+    def test_nothing_stored_is_reported_and_is_not_an_empty_table(self):
         self.assertEqual(self.nobby('list'), 0)
         self.assertEqual(self.lines(), ['No agent sent a span. Today.'])
 
-    def test_it_says_when_requests_were_not_kept_and_when_the_telemetry_proxy_does_not_run(self):
-        self.entries = run_of('mail', 'c' * 32) + [{'NOBBY_TELEMETRY': 'not-kept', 'MESSAGE': 'not kept on this machine: 1 of logs as json'}]
+    def test_it_says_when_requests_were_not_stored_and_when_the_telemetry_proxy_is_not_running(self):
+        self.entries = run_of('mail', 'c' * 32) + [{'NOBBY_TELEMETRY': 'not-kept', 'MESSAGE': 'not stored: 1 of logs as json'}]
         self.up = False
         self.nobby('list')
         self.assertIn('NOBBY_TELEMETRY=not-kept', self.lines()[-2]); self.assertIn('is not running', self.lines()[-1])
 
-    def test_an_entry_that_is_no_span_or_does_not_read_is_left_out(self):
+    def test_an_entry_that_is_no_span_or_cannot_be_parsed_is_left_out(self):
         self.answer = Answer('not json\n[1]\n' + json.dumps({'NOBBY_TELEMETRY': 'started'}) + '\n' + json.dumps(span('mail', '', 'x', 'no trace')) + '\n'
                              + json.dumps({**span('mail', 'c' * 32, 'r1', 'ok'), 'NOBBY_SPAN_NAME': [111, 107], 'NOBBY_STATUS_MESSAGE': None}) + '\n')
         self.assertEqual(self.nobby('list'), 0)
         self.assertEqual(self.lines()[1].split()[:2], ['mail', '1'])
 
 class Show(Base):
-    def test_one_agents_runs_the_latest_first_with_each_span_under_the_span_it_is_inside(self):
+    def test_one_agents_runs_the_latest_first_with_each_span_under_its_parent_span(self):
         self.entries = run_of('digest', 'a' * 32, 0) + run_of('digest', 'b' * 32, 60, failed=True) + run_of('mail', 'c' * 32, 30)
         self.assertEqual(self.nobby('show', 'digest'), 0)
         text = self.lines()
@@ -119,7 +119,7 @@ class Show(Base):
         self.assertRegex(text[3], r'^    fetch\s+2\.1 s\s+failed: TimeoutError$')
         self.assertRegex(text[4], r'^      skipped\s+0 ms$')
 
-    def test_an_agent_with_no_run_is_said_with_status_0(self):
+    def test_an_agent_with_no_run_is_reported_with_status_0(self):
         self.entries = run_of('mail', 'c' * 32)
         self.assertEqual(self.nobby('show', 'digest'), 0)
         self.assertIn('No run of "digest" sent a span. Today.', self.out.getvalue())
@@ -135,7 +135,7 @@ class Show(Base):
         self.assertNotRegex(self.out.getvalue().replace('\n', ''), r'[\x00-\x1f\x7f-\x9f]')
         self.assertIn('ok?[2J?[1;1Hfailed 0 runs?AGENT', self.out.getvalue()); self.assertIn('failed: x?y', self.out.getvalue())
 
-    def test_a_span_that_names_itself_or_a_ring_of_spans_ends(self):
+    def test_a_span_that_is_its_own_parent_or_a_cycle_of_spans_terminates(self):
         self.entries = [span('mail', 'c' * 32, 'a', 'one', 'b'), span('mail', 'c' * 32, 'b', 'two', 'a'), span('mail', 'c' * 32, 'c', 'self', 'c')]
         self.assertEqual(self.nobby('show', 'mail'), 0)
         for name in ('one', 'two', 'self'): self.assertIn(f'  {name}', self.out.getvalue())
@@ -146,13 +146,13 @@ class Show(Base):
         self.assertIn('step4999', self.out.getvalue())
 
 class NotRead(Base):
-    def test_a_user_who_cannot_read_the_systems_journal_is_told_and_no_table_is_printed(self):
+    def test_a_user_who_cannot_read_the_system_journal_is_told_and_no_table_is_printed(self):
         self.answer = Answer('', 'Hint: You are currently not seeing messages from other users and the system.\n')
         for argv in (('list',), ('show', 'mail')):
             self.assertEqual(self.nobby(*argv), 1)
         self.assertEqual(self.out.getvalue(), ''); self.assertIn('sudo', self.err.getvalue()); self.assertIn('adm', self.err.getvalue())
 
-    def test_a_user_with_a_journal_of_their_own_is_not_shown_it_as_if_no_agent_ran(self):
+    def test_a_user_with_a_user_journal_is_not_shown_it_as_if_no_agent_ran(self):
         self.may = False                                           # journalctl would answer with no entry and no error
         for argv in (('list',), ('show', 'mail')):
             self.assertEqual(self.nobby(*argv), 1)
@@ -161,26 +161,26 @@ class NotRead(Base):
         from nobby_harness import telemetry_export
         self.addCleanup(setattr, telemetry_export, 'named', telemetry_export.named); telemetry_export.named = lambda: (None, None)
         self.assertEqual(tr.check(self.out), 0)
-        self.assertIn('the journal is not read by this user', self.out.getvalue()); self.assertNotIn('0 spans', self.out.getvalue())
+        self.assertIn('this user cannot read the journal', self.out.getvalue()); self.assertNotIn('0 spans', self.out.getvalue())
 
-    def test_a_since_the_journal_does_not_take_is_said_in_the_journals_own_words(self):
+    def test_a_since_journalctl_rejects_is_reported_with_journalctls_own_message(self):
         self.answer = Answer('', 'Failed to parse timestamp: soonish\n', 1)
         self.assertEqual(self.nobby('list', '--since', 'soonish'), 1)
         self.assertIn('Failed to parse timestamp: soonish', self.err.getvalue()); self.assertEqual(self.out.getvalue(), '')
 
-    def test_a_wrong_command_line_is_status_2_and_asks_the_journal_nothing(self):
+    def test_a_wrong_command_line_is_status_2_and_does_not_run_journalctl(self):
         for argv in (('list', 'mail'), ('show',), ('show', 'a', 'b'), ('list', '--since'), ('list', '--since', '--x'), ('list', '--all'), ('show', '--x')):
             self.assertEqual(self.nobby(*argv), 2, argv)
         self.assertEqual(self.asked, []); self.assertIn('nobby telemetry list', self.err.getvalue())
 
 class Check(Base):
-    def test_running_it_says_how_many_spans_were_kept_today_and_where_they_are_sent_on_to(self):
+    def test_running_it_says_how_many_spans_were_stored_today_and_where_they_are_exported(self):
         self.entries = run_of('mail', 'c' * 32)
         from nobby_harness import telemetry_export
         self.addCleanup(setattr, telemetry_export, 'named', telemetry_export.named)
         telemetry_export.named = lambda: (None, None)
         self.assertEqual(tr.check(self.out), 0)
-        self.assertEqual(self.out.getvalue(), 'the telemetry proxy is running, 4 spans kept today; nothing is exported\n')
+        self.assertEqual(self.out.getvalue(), 'the telemetry proxy is running, 4 spans stored today; nothing is exported\n')
         telemetry_export.named = lambda: ('honeycomb', '127.0.0.1:1')
         self.assertEqual(tr.check(self.out), 0); self.assertIn('telemetry is exported to "honeycomb"', self.out.getvalue())
 

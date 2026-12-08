@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The telemetry proxy (nobby_harness/telemetry_proxy.py). The journal is a mock: a socket in
-a temporary directory that takes entries as the journal's own socket does. The senders are this
-file and the harness's own library. A backend is a mock server here. Nothing leaves the machine.
-So these prove what the proxy reads, answers, writes and forwards, not that the real journal
-keeps it or that a real backend takes it."""
+"""The telemetry proxy (nobby_harness/telemetry_proxy.py). journald is a mock: a socket in
+a temporary directory that accepts entries in journald's native protocol. The OTLP clients are
+this file and the harness's own library. A backend is a mock server here. Nothing leaves the
+machine. So these test what the proxy parses, answers, writes and forwards, not that the real
+journald stores it or that a real backend accepts it."""
 import gzip, http.client, json, os, shutil, socket, struct, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-telemetry-proxy-test-')
@@ -59,7 +59,7 @@ class Base(unittest.TestCase):
         with self.assertRaises(socket.timeout): self.there.recv(1 << 20)
 
 class Spans(Base):
-    def test_a_span_is_answered_and_kept_whole_as_one_entry_with_each_attribute_a_field(self):
+    def test_a_span_is_answered_and_stored_in_full_as_one_entry_with_each_attribute_a_field(self):
         s = span('chat deepseek-flash', parent='00f067aa0ba902b7', gen_ai__agent__name='hermes', gen_ai__usage__input_tokens=11123, ok=True, cost=0.5, tools=['a', 'b'], mine='what the author chose')
         self.assertEqual(self.post(body(s)), (200, 'application/json', b'{}'))
         e = self.entry()
@@ -83,26 +83,26 @@ class Spans(Base):
             self.assertEqual((e['NOBBY_STATUS'], e['NOBBY_STATUS_MESSAGE'], e['PRIORITY'], e['MESSAGE']), ('error', 'RuntimeError', '4', 'bot: publish, 250 ms, failed: RuntimeError'))
         self.post(body(span('fine', status={'code': 1}))); self.assertEqual(self.entry()['NOBBY_STATUS'], 'ok')
 
-    def test_a_value_with_line_breaks_and_one_that_reads_like_a_field_arrive_as_they_were_sent(self):
+    def test_a_value_with_newlines_and_one_that_looks_like_a_field_arrive_unchanged(self):
         text = 'first line\nNOBBY_AGENT=another\n_SYSTEMD_UNIT=agent-x.service\nlast'
         self.post(body(span(note=text, gen_ai__agent__name='bot')))
         e = self.entry()
         self.assertEqual((e['SPAN_NOTE'], e['NOBBY_AGENT']), (text, 'bot')); self.assertNotIn('_SYSTEMD_UNIT', e)
 
-    def test_an_attributes_name_is_written_in_capitals_digits_and_underscores_and_cut_at_64(self):
+    def test_an_attributes_name_is_converted_to_upper_case_digits_and_underscores_and_truncated_at_64(self):
         s = span(**{'a-b c/d': 1, 'x' * 80: 2, 'ünï': 3})
         self.post(body(s)); e = self.entry()
         self.assertEqual((e['SPAN_A_B_C_D'], e['SPAN_' + 'X' * 59], e['SPAN__N_']), ('1', '2', '3'))
         self.assertEqual(tp.field('SPAN_', 'gen_ai.agent.name'), 'SPAN_GEN_AI_AGENT_NAME')
         for name in e: self.assertRegex(name, r'\A[A-Z][A-Z0-9_]{0,63}\Z')
 
-    def test_two_attributes_that_come_to_one_name_keep_the_first_as_a_field_and_both_in_the_span_as_json(self):
+    def test_two_attributes_that_map_to_one_name_store_the_first_as_a_field_and_both_in_the_span_as_json(self):
         s = span(); s['attributes'] = [{'key': 'a.b', 'value': {'stringValue': 'first'}}, {'key': 'a_b', 'value': {'stringValue': 'second'}}]
         self.post(body(s)); e = self.entry()
         self.assertEqual(e['SPAN_A_B'], 'first')
         self.assertEqual([a['value']['stringValue'] for a in json.loads(e['NOBBY_SPAN_JSON'])['span']['attributes']], ['first', 'second'])
 
-    def test_a_long_value_many_attributes_and_a_long_span_are_cut_and_the_entry_says_so(self):
+    def test_a_long_value_many_attributes_and_a_long_span_are_truncated_and_the_entry_says_so(self):
         self.post(body(span(big='v' * (tp.VALUE + 500)))); e = self.entry()
         self.assertEqual((len(e['SPAN_BIG']), e['NOBBY_CUT']), (tp.VALUE, 'value'))
         self.post(body(span(**{f'k{i}': i for i in range(tp.FIELDS + 20)}))); e = self.entry()
@@ -111,16 +111,16 @@ class Spans(Base):
         self.assertEqual(e['NOBBY_CUT'], 'json size'); self.assertNotIn('NOBBY_SPAN_JSON', e)
         self.assertLess(sum(len(k) + len(v) for k, v in e.items()), tp.BUDGET + 4000)
 
-    def test_an_entry_the_journal_does_not_take_whole_is_written_again_without_the_span_as_json(self):
+    def test_an_entry_journald_rejects_is_written_again_without_the_span_as_json(self):
         seen = []
         def write(e): seen.append(e); return 'NOBBY_SPAN_JSON' not in e
         p = tp.Proxy(write, ('127.0.0.1', 0)); self.addCleanup(p.server.server_close)
         p.keep(tp.entries(body(span('s'))))
         self.assertEqual((len(seen), 'NOBBY_SPAN_JSON' in seen[0], 'NOBBY_SPAN_JSON' in seen[1], seen[1]['NOBBY_CUT'], p.kept, p.lost), (2, True, False, 'json', 1, 0))
         p.write = lambda e: False; p.keep(tp.entries(body(span('s'))))
-        self.assertEqual(p.lost, 1); self.assertIn('1 spans the journal did not take', p.tell()['MESSAGE'])
+        self.assertEqual(p.lost, 1); self.assertIn('1 spans journald rejected', p.tell()['MESSAGE'])
 
-    def test_what_the_harness_own_library_sends_is_read(self):
+    def test_what_the_harness_own_library_sends_is_parsed(self):
         code = "from nobby_harness import otel\nwith otel.step('fetch', items=3): pass\notel.note('done', count=3)\n"
         env = {**os.environ, 'PYTHONPATH': REPO, 'NOBBY_AGENT': 'bot', 'NOBBY_OTEL_ENDPOINT': f'http://127.0.0.1:{self.proxy.address[1]}/v1/traces'}
         env.pop('INVOCATION_ID', None)
@@ -138,12 +138,12 @@ class NotKept(Base):
         self.assertEqual(self.post({'resourceLogs': []}, path='/v1/logs')[0], 200)
         self.nothing_written()
         e = self.proxy.tell()
-        self.assertEqual(e['MESSAGE'], 'not kept on this machine: 2 of logs as json, 1 of metrics as protobuf, 1 of traces as protobuf')
+        self.assertEqual(e['MESSAGE'], 'not stored: 2 of logs as json, 1 of metrics as protobuf, 1 of traces as protobuf')
         self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_NOT_KEPT_LOGS_JSON'], e['NOBBY_NOT_KEPT_TRACES_PROTOBUF']), ('not-kept', '2', '1'))
         self.there.settimeout(3); self.assertEqual(self.entry()['NOBBY_NOT_KEPT_METRICS_PROTOBUF'], '1')
         self.assertIsNone(self.proxy.tell())
 
-    def test_a_body_that_is_gzip_is_read_and_one_that_unpacks_to_more_than_a_request_may_hold_is_refused(self):
+    def test_a_body_that_is_gzip_is_parsed_and_one_that_decompresses_to_more_than_the_request_limit_is_refused(self):
         self.assertEqual(self.post(gzip.compress(json.dumps(body(span('packed'))).encode()), **{'Content-Encoding': 'gzip'})[0], 200)
         self.assertEqual(self.entry()['NOBBY_SPAN_NAME'], 'packed')
         self.assertEqual(self.post(gzip.compress(b'{"a":"' + b'x' * 400000 + b'"}'), **{'Content-Encoding': 'gzip'})[0], 413)
@@ -151,7 +151,7 @@ class NotKept(Base):
         self.assertEqual(self.post(b'{}', **{'Content-Encoding': 'br'})[0], 415)
         self.nothing_written()
 
-    def test_what_is_not_a_request_it_takes_is_refused_and_nothing_is_written(self):
+    def test_what_is_not_a_request_it_accepts_is_refused_and_nothing_is_written(self):
         c = http.client.HTTPConnection(*self.proxy.address, timeout=5)                 # the length alone is enough: it is refused before a body is read
         c.putrequest('POST', '/v1/traces'); c.putheader('Content-Type', 'application/json'); c.putheader('Content-Length', '200001'); c.endheaders()
         self.assertEqual(c.getresponse().status, 413); c.close()
@@ -165,7 +165,7 @@ class NotKept(Base):
         self.assertEqual(c.getresponse().status, 411); c.close()
         self.nothing_written()
 
-    def test_a_body_in_no_shape_it_knows_is_answered_and_never_raises(self):
+    def test_a_body_in_no_form_it_recognizes_is_answered_and_never_raises(self):
         for odd in ({}, {'resourceSpans': 'no'}, {'resourceSpans': [1, None, {'scopeSpans': {}}, {'resource': 7, 'scopeSpans': [{'spans': [3, 'x']}]}]},
                     {'resourceSpans': [{'scopeSpans': [{'spans': [{'attributes': 'no', 'status': 4, 'kind': [], 'startTimeUnixNano': 'soon', 'name': {'a': 1}}]}]}]}):
             self.assertEqual(self.post(odd)[0], 200, odd)
@@ -222,7 +222,7 @@ class SendingOn(Base):
     def backend(self, **how):
         b = Backend(**how); self.addCleanup(b.close); return b
 
-    def test_every_request_it_takes_is_sent_on_as_it_came_with_the_key_added_and_spans_are_still_kept(self):
+    def test_every_request_it_accepts_is_forwarded_unchanged_with_the_key_added_and_spans_are_still_stored(self):
         b = self.backend(); self.sender(b.port)
         traces = json.dumps(body(span('one'))).encode(); packed = gzip.compress(json.dumps(body(span('two'))).encode())
         self.post(traces); self.post(b'\x0a\x00', kind='application/x-protobuf'); self.post(b'{"resourceLogs":[]}', path='/v1/logs'); self.post(packed, **{'Content-Encoding': 'gzip'})
@@ -234,12 +234,12 @@ class SendingOn(Base):
         self.assertEqual([self.entry()['NOBBY_SPAN_NAME'] for _ in range(2)], ['one', 'two'])
         self.assertIsNone(self.proxy.tell_sent())
 
-    def test_a_backend_that_does_not_answer_gets_each_request_once_it_does_in_the_order_they_came(self):
+    def test_a_backend_that_does_not_answer_gets_each_request_once_it_does_in_the_order_received(self):
         port = a_free_port(); s = self.sender(port)
         for n in ('a', 'b', 'c'): self.post(body(span(n)))
         self.assertTrue(until(lambda: s.failing == 'no answer' and len(s.items) == 3))      # a sender is answered before its request is put in the queue
         e = self.proxy.tell_sent()
-        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not exported to mock: it does not take requests now (no answer), and 3 wait', 'not-sent', '3'))
+        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not exported to mock: the backend is not accepting requests (no answer); queued: 3', 'not-sent', '3'))
         b = self.backend(port=port)
         self.assertTrue(until(lambda: len(b.got) == 3))
         self.assertEqual([json.loads(sent)['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['name'] for _, _, sent in b.got], ['a', 'b', 'c'])
@@ -257,7 +257,7 @@ class SendingOn(Base):
         for n in (b'x' * 8, b'y' * 8, b'z' * 30): s2.put('/v1/traces', 'application/json', '', n)
         self.assertEqual((len(s2.items), s2.items[0][3][:1]), (1, b'z'))                     # one request larger than the queue still waits its turn
 
-    def test_a_request_the_backend_refuses_is_not_tried_again_and_no_line_holds_the_key(self):
+    def test_a_request_the_backend_refuses_is_not_retried_and_no_line_holds_the_key(self):
         b = self.backend(status=401); s = self.sender(b.port)
         self.post(body(span('a'))); self.post(body(span('b')))
         self.assertTrue(until(lambda: sum(s.refused.values()) == 2)); time.sleep(0.4)
@@ -266,24 +266,24 @@ class SendingOn(Base):
         self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_SENT_REFUSED']), ('not exported to mock: 2 requests were refused with status 401', '2'))
         self.assertNotIn(self.KEY, json.dumps(e) + json.dumps([self.entry(), self.entry()]))
 
-    def test_a_backend_that_is_busy_is_asked_again_until_it_takes_the_request(self):
+    def test_a_backend_that_is_busy_is_retried_until_it_accepts_the_request(self):
         b = self.backend(status=503); s = self.sender(b.port)
         self.post(body(span('a')))
         self.assertTrue(until(lambda: len(b.got) >= 3)); self.assertEqual(s.failing, 'status 503')
         b.status = 200
         self.assertTrue(until(lambda: s.sent == 1)); n = len(b.got); time.sleep(0.4); self.assertEqual(len(b.got), n)
 
-    def test_a_send_that_has_not_come_back_is_said_to_wait(self):
+    def test_a_send_that_has_not_returned_is_reported_as_waiting(self):
         held = threading.Event(); self.addCleanup(held.set)
         class Slow(tp.Sender):
             def _post(self, item): held.wait(10); return 'sent', 200
         s = Slow(self.to(a_free_port()), wait=0.1); self.addCleanup(s.close); self.proxy.sender = s
         s.put('/v1/traces', 'application/json', '', b'{}')
         self.assertIsNone(self.proxy.tell_sent()); time.sleep(0.4)
-        self.assertEqual(self.proxy.tell_sent()['MESSAGE'], 'not exported to mock: it does not take requests now (no answer yet), and 1 wait')
+        self.assertEqual(self.proxy.tell_sent()['MESSAGE'], 'not exported to mock: the backend is not accepting requests (no answer yet); queued: 1')
         held.set(); self.assertTrue(until(lambda: s.sent == 1)); self.assertIsNone(self.proxy.tell_sent())
 
-    def test_a_backend_that_points_elsewhere_is_not_followed_so_the_key_goes_to_its_address_only(self):
+    def test_a_backend_that_redirects_is_not_followed_so_the_key_goes_to_its_address_only(self):
         other = self.backend(); b = self.backend(status=307, to=f'http://127.0.0.1:{other.port}/v1/traces'); s = self.sender(b.port)
         self.post(body(span('a')))
         self.assertTrue(until(lambda: s.refused == {307: 1})); time.sleep(0.3)
@@ -296,7 +296,7 @@ class SendingOn(Base):
         self.assertTrue(until(lambda: len(way.got) == 1))
         self.assertEqual((way.got[0][0], way.got[0][1]['x-mock-key'], way.got[0][2]), ('http://backend.example:8080/v1/traces', self.KEY, b'{}'))
 
-    def test_a_proxy_the_environment_names_is_not_used(self):
+    def test_proxy_variables_in_the_environment_are_ignored(self):
         b = self.backend(); old = {k: os.environ.get(k) for k in ('http_proxy', 'HTTP_PROXY')}
         os.environ['http_proxy'] = os.environ['HTTP_PROXY'] = f'http://127.0.0.1:{a_free_port()}'
         try:
@@ -320,31 +320,31 @@ class Settings(unittest.TestCase):
     def packaged(self, name, text): self.write(os.path.join(self.shipped, f'{name}.conf'), text)
     def key(self, text): self.write(os.path.join(self.held, tp.CREDENTIAL), text)
 
-    def test_with_no_settings_or_no_backend_named_nothing_is_sent_on(self):
+    def test_with_no_settings_or_no_backend_named_nothing_is_forwarded(self):
         self.assertIsNone(tp.export()); self.settings('[export]\n'); self.assertIsNone(tp.export())
 
-    def test_a_backend_the_package_ships_is_found_by_name_and_its_key_is_the_units_private_item(self):
+    def test_a_backend_the_package_ships_is_found_by_name_and_its_key_is_the_units_credential(self):
         self.packaged('example', '[backend]\naddress = https://api.example.com/\nheader = x-example-key\n'); self.key('  abc123\n')
         self.settings('[export]\nbackend = example\nthrough = 127.0.1.2:9401\n')
         to = tp.export(self.held)
         self.assertEqual({k: to[k] for k in ('name', 'address', 'header', 'host', 'port', 'through', 'key')},
                          {'name': 'example', 'address': 'https://api.example.com', 'header': 'x-example-key', 'host': 'api.example.com', 'port': 443, 'through': '127.0.1.2:9401', 'key': 'abc123'})
 
-    def test_the_owners_file_wins_over_the_packages_and_a_backend_with_no_header_has_no_key(self):
+    def test_the_owners_file_takes_precedence_over_the_packages_and_a_backend_with_no_header_has_no_key(self):
         self.packaged('example', '[backend]\naddress = https://api.example.com\nheader = x-example-key\n')
         self.owners('example', '[backend]\naddress = http://127.0.0.1:4320\n')
         self.settings('[export]\nbackend = example\n')
         to = tp.export(self.held)
         self.assertEqual((to['address'], to['header'], to['key'], to['through'], to['port']), ('http://127.0.0.1:4320', None, None, None, 4320))
 
-    def test_a_backend_that_takes_a_key_and_a_service_that_holds_none_does_not_read_and_says_how_to_set_it(self):
+    def test_a_backend_that_requires_a_key_and_a_service_that_holds_none_cannot_be_parsed_and_says_how_to_set_it(self):
         self.packaged('example', '[backend]\naddress = https://api.example.com\nheader = x-example-key\n'); self.settings('[export]\nbackend = example\n')
         for held in (None, '', '\n', 'two\nlines', 'kéy'):
             if held is not None: self.key(held)
             with self.assertRaises(tp.config.ConfigError, msg=repr(held)) as c: tp.export(self.held)
             self.assertIn('sudo nobby telemetry export example', str(c.exception))
 
-    def test_what_does_not_read_as_a_backend_or_as_settings_is_refused(self):
+    def test_what_cannot_be_parsed_as_a_backend_or_as_settings_is_refused(self):
         self.settings('[export]\nbackend = nowhere\n')
         with self.assertRaises(tp.config.ConfigError) as c: tp.export(self.held)
         self.assertIn('there is no backend named "nowhere"', str(c.exception))
@@ -358,7 +358,7 @@ class Settings(unittest.TestCase):
             with self.assertRaises(tp.config.ConfigError, msg=bad): tp.export(self.held)
 
 class Service(unittest.TestCase):
-    def test_when_the_port_is_taken_it_does_not_start_and_says_so_with_its_own_status(self):
+    def test_when_the_port_is_in_use_it_does_not_start_and_says_so_with_its_own_status(self):
         other = socket.socket(); other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); other.bind(('127.0.0.1', 0)); other.listen(1)
         import contextlib, io
         said = io.StringIO()
@@ -367,12 +367,12 @@ class Service(unittest.TestCase):
         other.close(); journal.close()
         self.assertEqual(status, tp.TAKEN); self.assertIn('is in use by another program', said.getvalue())
 
-    def test_the_unit_does_not_start_it_again_when_the_port_is_taken_and_names_the_account_the_package_makes(self):
+    def test_the_unit_does_not_restart_it_when_the_port_is_in_use_and_names_the_account_the_package_creates(self):
         with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: unit = f.read()
         self.assertIn(f'RestartPreventExitStatus={tp.TAKEN}', unit); self.assertIn('User=nobby-telemetry\n', unit)
         with open(os.path.join(REPO, 'packaging', 'debian', 'nobby-agents-harness.postinst')) as f: self.assertIn('nobby-telemetry', f.read())
 
-    def test_a_journal_that_is_not_there_takes_nothing_and_does_not_raise(self):
+    def test_a_journald_socket_that_does_not_exist_accepts_nothing_and_does_not_raise(self):
         journal = tp.Journal(os.path.join(TOP, 'nowhere')); self.addCleanup(journal.close)
         self.assertFalse(journal.write({'MESSAGE': 'x'}))
 

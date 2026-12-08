@@ -1,41 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""nobby telemetry export: where the telemetry proxy sends on what agents send it
-(docs/design/telemetry-delivery.md). telemetry_feature.py hands the verb here.
+"""nobby telemetry export: where the telemetry proxy exports the telemetry agents send it
+(docs/design/telemetry-delivery.md). telemetry_feature.py dispatches the subcommand here.
 
     nobby telemetry export                    where telemetry is exported, and the available backends
     nobby telemetry export BACKEND            export it to that backend; asks for its key (root)
     nobby telemetry export BACKEND --address URL [--header HEADER]
                                               define a backend of your own, and export to it (root)
-    nobby telemetry export off                stop sending on (root)
+    nobby telemetry export off                stop the export (root)
 
-With nothing set, the telemetry proxy keeps each span on this machine and sends nothing on.
+With nothing set, the telemetry proxy stores each span in the journal and exports nothing.
 A backend is a name: one small file, [backend] with `address` and, when it takes a key,
 `header`. The package ships a file for each backend the harness has been run against. The
-owner's own are in /etc/nobby-agents/telemetry-backends and win.
+owner's own are in /etc/nobby-agents/telemetry-backends and take precedence.
 
 What setting a backend writes, and `off` removes:
 
   settings  /etc/nobby-agents/telemetry.conf                 [export]: the backend, and the egress proxy address
   key       /etc/nobby-agents/private/telemetry-key          asked for, never shown, readable by root
-  unit      a drop-in of nobby-telemetry-proxy.service       gives the unit the key as a secret
-  way out   /etc/nobby-agents/hosts/nobby-telemetry.conf     the egress proxy lets the telemetry proxy
+  unit      a drop-in of nobby-telemetry-proxy.service       loads the key into the unit as a systemd credential
+  egress    /etc/nobby-agents/hosts/nobby-telemetry.conf     the egress proxy lets the telemetry proxy
                                                              reach the backend's host and no other
 
-A backend on this machine, such as the owner's collector, needs no way out and often no key.
-The telemetry proxy's unit reaches no address but this machine's own, whatever is set here.
+A backend on this machine, such as the owner's collector, needs no entry at the egress proxy and often no key.
+The telemetry proxy's unit reaches only loopback addresses, whatever is set here.
 
-Before the telemetry proxy is restarted, the backend is asked once, with the key, the way
+Before the telemetry proxy is restarted, the backend is sent one test request, with the key, the way
 the telemetry proxy will send: at the path its file names as `check`, when it names one, and
-otherwise with a request that holds no span. So a key the backend does not know, or a backend
-that is not reached, is said at once. A backend with no `check` may refuse a request with no
-span in it though it takes the key; that is said as what it is. The settings are written all
-the same.
+otherwise an OTLP request with no span. So a key the backend rejects, or a backend
+that cannot be reached, is reported immediately. A backend with no `check` may reject a request with no
+span though it accepts the key; that is reported as such. The settings are written
+regardless.
 
-What is kept on this machine goes on whatever is set. A backend's own file is not removed by
-`off`: only that telemetry is sent to it.
+Spans are stored in the journal whatever is set. A backend's own file is not removed by
+`off`: only the export to it stops.
 
-Exit status: 0 done, 1 not done or the backend did not take the request, 2 the command line is wrong.
+Exit status: 0 done, 1 not done or the backend did not accept the request, 2 the command line is wrong.
 """
 import getpass, ipaddress, os, sys, time, urllib.error, urllib.request
 from . import config, host_proxy, hosts_cli, paths, telemetry_proxy as tp
@@ -44,7 +44,7 @@ USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-telemetry-proxy.service'
 NAME = 'nobby-telemetry'               # the telemetry proxy's name at the egress proxy; no agent can have it
 DROPIN = '20-export.conf'
-EMPTY = b'{"resourceSpans":[]}'        # the request that tries a backend: OTLP with no span in it
+EMPTY = b'{"resourceSpans":[]}'        # the test request for a backend: OTLP with no span in it
 
 class Refused(Exception): pass
 
@@ -64,7 +64,7 @@ def _remove(path):
     except FileNotFoundError: return False
 
 def _here(host):
-    """Whether a backend's host is this machine: it then needs no way out."""
+    """Whether a backend's host is this machine: it then needs no entry at the egress proxy."""
     if host == 'localhost': return True
     try: return ipaddress.ip_address(host).is_loopback
     except ValueError: return False
@@ -77,7 +77,7 @@ def named():
     return got.get('backend') or None, got.get('through') or None
 
 def known():
-    """Every backend there is a file for -> {name: backend, or the ConfigError its file gives}."""
+    """Every backend that has a file -> {name: backend, or the ConfigError its file gives}."""
     names = set()
     for folder in (os.path.dirname(own_file('x')), tp.shipped()):
         try: names |= {n[:-5] for n in os.listdir(folder) if n.endswith('.conf') and tp.BACKEND.match(n[:-5])}
@@ -93,10 +93,10 @@ def show(out):
     except (config.ConfigError, OSError) as e:
         print(f'The settings cannot be parsed, so nothing is exported: {e}', file=out); return 1
     runs = hosts_cli._active(UNIT)
-    print(f'The telemetry proxy is {"running" if runs else "not running"}: it keeps each span agents send in the journal of this machine.', file=out)
+    print(f'The telemetry proxy is {"running" if runs else "not running"}: it stores each span agents send in the journal.', file=out)
     if name:
         try: to = tp.backend(name); where = f'at {to["host"]}'
-        except config.ConfigError as e: where = f'whose file does not read ({e})'
+        except config.ConfigError as e: where = f'whose file cannot be parsed ({e})'
         print(f'Telemetry is exported to "{name}", {where}' + (f', through the egress proxy at {through}' if through else '') + '.', file=out)
         print('  Stop the export:  sudo nobby telemetry export off', file=out)
     else: print('Nothing is exported.', file=out)
@@ -114,11 +114,11 @@ def _ask(name, out, stdin):
     else: print(text, end='', file=out, flush=True); key = stdin.readline(); print(file=out)
     key = key.strip()
     if not key: raise Refused('no key was given. Nothing was changed')
-    if not key.isascii() or not key.isprintable(): raise Refused('a key is one line of plain characters. Nothing was changed')
+    if not key.isascii() or not key.isprintable(): raise Refused('a key is one line of printable ASCII characters. Nothing was changed')
     return key
 
 def _try(to):
-    """The backend asked once, the way the telemetry proxy sends -> ('sent' | 'refused' | 'later', status).
+    """One test request to the backend, the way the telemetry proxy sends -> ('sent' | 'refused' | 'later', status).
     At its `check` path when it has one, and otherwise with a request that holds no span."""
     s = tp.Sender(to, wait=10)
     def ask():
@@ -131,7 +131,7 @@ def _try(to):
             return ('later' if status in (408, 429) or status >= 500 else 'refused'), status
         except Exception: return 'later', None
     try:
-        for attempt in range(6):                                # the egress proxy reads its lists every few seconds
+        for attempt in range(6):                                # the egress proxy re-reads its lists every few seconds
             how, status = ask()
             if how != 'later' or status: return how, status
             time.sleep(1.5)
@@ -140,7 +140,7 @@ def _try(to):
 
 def set_(name, address, header, out, stdin):
     if not hosts_cli._root(): raise Refused('setting a backend writes the telemetry proxy\'s settings, its key and its unit: run it with sudo')
-    if not tp.BACKEND.match(name) or name == 'off': raise Refused(f'"{name}" is not a backend\'s name: small letters, digits and "-"')
+    if not tp.BACKEND.match(name) or name == 'off': raise Refused(f'"{name}" is not a backend\'s name: lower-case letters, digits and "-"')
     if address:
         had = None
         try:
@@ -156,7 +156,7 @@ def set_(name, address, header, out, stdin):
         try: to = tp.backend(name)
         except config.ConfigError as e:
             names = ', '.join(n for n, b in known().items() if not isinstance(b, Exception)) or 'none'
-            raise Refused(f'{e}. The backends there are: {names}. Define one:  sudo nobby telemetry export {name} --address URL [--header HEADER]')
+            raise Refused(f'{e}. Available backends: {names}. Define one:  sudo nobby telemetry export {name} --address URL [--header HEADER]')
     key = _ask(name, out, stdin) if to['header'] else None
     if key: _write(key_file(), key + '\n', 0o600)
     else: _remove(key_file())
@@ -168,7 +168,7 @@ def set_(name, address, header, out, stdin):
         hosts_cli.save(NAME, s)
         through = f'{s["address"]}:{host_proxy.settings()}'
         hosts_cli._systemctl('enable', '--now', hosts_cli.UNIT)
-    _write(settings(), '# Written by nobby telemetry export. Where the telemetry proxy sends on what agents send it.\n[export]\n' + f'backend = {name}\n' + (f'through = {through}\n' if through else ''))
+    _write(settings(), '# Written by nobby telemetry export. Where the telemetry proxy exports telemetry.\n[export]\n' + f'backend = {name}\n' + (f'through = {through}\n' if through else ''))
     if key: _write(dropin(), '# Written by nobby telemetry export: the backend\'s key, as a secret of the unit.\n[Service]\n' + f'LoadCredential={tp.CREDENTIAL}:{key_file()}\n')
     else: _remove(dropin())
     way = through is None or hosts_cli._active(hosts_cli.UNIT)
@@ -178,18 +178,18 @@ def set_(name, address, header, out, stdin):
     print(f'Telemetry is set to be exported to "{name}", at {to["host"]}.', file=out)
     print(f'  backend   {to["source"]}    {to["address"]}' + (f', its key in the header {to["header"]}' if to['header'] else ', no key'), file=out)
     if key: print(f'  key       {key_file()}    a secret of the telemetry proxy\'s unit', file=out)
-    if through: print(f'  way out   {host_proxy.file_of(NAME)}    through the egress proxy at {through}, to {to["host"]} and no other host', file=out)
+    if through: print(f'  egress    {host_proxy.file_of(NAME)}    through the egress proxy at {through}, to {to["host"]} and no other host', file=out)
     print(f'  settings  {settings()}', file=out)
     ok = True
-    if not way: ok = False; print(f'The egress proxy does not run, so nothing reaches the backend. See: systemctl status {hosts_cli.UNIT}', file=out)
-    elif how == 'sent': print((f'The backend took the key (status {status}).' if key else f'The backend answered (status {status}).') if to['check'] else f'The backend took a request with no span in it (status {status}).', file=out)
+    if not way: ok = False; print(f'The egress proxy is not running, so nothing reaches the backend. See: systemctl status {hosts_cli.UNIT}', file=out)
+    elif how == 'sent': print((f'The backend accepted the key (status {status}).' if key else f'The backend answered (status {status}).') if to['check'] else f'The backend accepted a request with no span (status {status}).', file=out)
     elif how == 'refused' and (to['check'] or status in (401, 403)):
         ok = False
         print(f'The backend refused the key, with status {status}.' if key else f'The backend refused, with status {status}.', file=out)
         print(f'  Set it again:  sudo nobby telemetry export {name}', file=out)
-    elif how == 'refused': print(f'The backend answered a request with no span in it with status {status}. It is reached. Whether it takes spans is seen when an agent sends one:  journalctl -u {UNIT} NOBBY_TELEMETRY=not-sent', file=out)
-    else: ok = False; print(f'The backend did not answer ({"status " + str(status) if status else "no answer"}). What agents send waits, and is sent when it does.', file=out)
-    if not runs: ok = False; print(f'The telemetry proxy does not run, so nothing is stored or exported. See: systemctl status {UNIT}', file=out)
+    elif how == 'refused': print(f'The backend answered a request with no span with status {status}. It is reachable. Whether it accepts spans is known when an agent sends one:  journalctl -u {UNIT} NOBBY_TELEMETRY=not-sent', file=out)
+    else: ok = False; print(f'The backend did not answer ({"status " + str(status) if status else "no answer"}). Requests are queued, and are sent when it answers.', file=out)
+    if not runs: ok = False; print(f'The telemetry proxy is not running, so nothing is stored or exported. See: systemctl status {UNIT}', file=out)
     print('Spans are still stored in the journal.  Stop the export:  sudo nobby telemetry export off', file=out)
     return 0 if ok else 1
 
@@ -202,9 +202,9 @@ def off(out):
     except OSError: pass                                     # other drop-ins are there, or none was
     hosts_cli._systemctl('daemon-reload'); hosts_cli._systemctl('restart', UNIT)
     runs = hosts_cli._property(UNIT, 'ActiveState') == 'active'
-    print('Nothing is exported' + (f': "{name}" is no longer sent to.' if name else ', and nothing was.'), file=out)
+    print('Nothing is exported' + (f': the export to "{name}" is stopped.' if name else ', and nothing was.'), file=out)
     for p in gone: print(f'  removed   {p}', file=out)
-    print('Spans are still stored in the journal.' if runs else f'The telemetry proxy does not run. See: systemctl status {UNIT}', file=out)
+    print('Spans are still stored in the journal.' if runs else f'The telemetry proxy is not running. See: systemctl status {UNIT}', file=out)
     return 0 if runs else 1
 
 def main(argv, out=None, err=None, stdin=None):
