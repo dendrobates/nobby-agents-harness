@@ -76,7 +76,7 @@ A request nobody answers ends as not approved.
                      detail=reply_text, expires='2d')
     if a.approved:
         if approval.take('scheduler', 'send-reply', thread_id): send(reply_text)
-    elif a.pending:  pass        # the next run asks again and gets the same request
+    elif a.pending:  pass        # the next run calls ask() with the same key and gets the same request
     else:            give_up()   # denied, expired, withdrawn or already used
 
 - Asking does not wait. The agent files the request and ends its run. A later run reads

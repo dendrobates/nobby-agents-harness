@@ -33,7 +33,7 @@ If the name is already in use, the command stops and changes nothing.
 
     from nobby_harness import model, otel, paths
 
-    STATE = paths.state('my-agent')       # the one folder the agent can write; it persists between runs
+    STATE = paths.state('my-agent')       # the one directory the agent can write; it persists between runs
     SETTINGS = paths.etc('my-agent')      # settings the owner edits; read-only to the agent
 
     def main():
@@ -62,9 +62,9 @@ The agent can read the system, read its settings directory and write its state d
 cannot see `/home` or anything else until you grant it. Grants are lines in the unit's
 `ExecStart`, and the unit has a commented example of each:
 
-    --ro PATH      a file or folder it can read
-    --rw PATH      a file or folder it can write
-    --tmp PATH     an empty writable folder, discarded when the run ends
+    --ro PATH      a file or directory it can read
+    --rw PATH      a file or directory it can write
+    --tmp PATH     an empty writable directory, discarded when the run ends
     --model NAME   a model service it can call (see `nobby model list`)
 
 A secret is a `LoadCredential=` line in the same unit. After an edit:

@@ -37,7 +37,7 @@ and each can be given as an option in place of the question:
     --code DIR      the directory its code is in
     --in-place      run it as the person who ran this, with its code left where it is
     --copy          run it as the service user, with its code copied under /usr/local
-    --ro PATH       a folder or file it reads, beside its code; may be given more than once
+    --ro PATH       a directory or file it reads, beside its code; may be given more than once
     --rw PATH       one it writes; may be given more than once
     --model SERVICE the model service it asks; --no-model for none
     --every WHEN    how often its timer runs it, as systemd writes it: hourly, daily, Mon..Fri 08:00
@@ -159,9 +159,9 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
         lines += ['# The unit gets its own runtime folder, which the sandbox hides from the agent. systemd makes it.',
                   f'RuntimeDirectory=nobby-agents/{name}', f'Environment=XDG_RUNTIME_DIR=/run/nobby-agents/{name}']
     lines += ['# What this agent may see beyond the read-only system, one line each. Add what it needs:',
-              '#   --ro PATH      a folder or a file it may read',
+              '#   --ro PATH      a directory or a file it may read',
               '#   --rw PATH      one it may write',
-              '#   --tmp PATH     an empty folder it may write, gone when it stops',
+              '#   --tmp PATH     an empty directory it may write, discarded when it stops',
               '#   --model NAME   a model service it may ask (nobby model list)',
               code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
               f'ExecStart={LIBEXEC}/sandbox \\']
@@ -385,7 +385,7 @@ def adopt(name, command, given, out, stdin):
         found = _paths(text, 'code')
         if len(found) != 1 or not os.path.isdir(found[0]): raise ValueError('that is not one folder')
         return found[0]
-    code = asked('code', 'The folder its code is in', os.path.dirname(files[-1]) if files else None, folder)
+    code = asked('code', 'The directory its code is in', os.path.dirname(files[-1]) if files else None, folder)
 
     # 2. Who it runs as, and whether its code stays where it is.
     person = _person()
@@ -407,8 +407,8 @@ def adopt(name, command, given, out, stdin):
     except ValueError as e: raise Refused(f'{e}. Nothing was written.') from None
 
     # 3. What else it reads and what it writes.
-    ro = asked('ro', 'Other folders or files it reads, with spaces between (empty for none)', None, lambda t: _paths(t, 'reads'))
-    rw = asked('rw', 'Folders or files it writes, with spaces between (empty for none)', None, lambda t: _paths(t, 'writes'))
+    ro = asked('ro', 'Other directories or files it reads, with spaces between (empty for none)', None, lambda t: _paths(t, 'reads'))
+    rw = asked('rw', 'Directories or files it writes, with spaces between (empty for none)', None, lambda t: _paths(t, 'writes'))
 
     # 4. The model service it asks.
     there = model.names()
@@ -431,7 +431,7 @@ def adopt(name, command, given, out, stdin):
         text = text.strip()
         if not re.fullmatch(r'[1-9][0-9]*[KMGT]|infinity', text): raise ValueError('say a size as systemd writes it, such as 512M or 2G')
         return text
-    stays = asked('stays', 'Does it run and finish, or stay up? "finishes" or "stays"', 'finishes', kind)
+    stays = asked('stays', 'Does it run and exit, or is it long-running? "finishes" or "stays"', 'finishes', kind)
     if stays and given.get('every') is not None: raise Refused('a long-running agent has no timer: --every does not go with --long-running. Nothing was written.')
     if not stays and given.get('memory') is not None: raise Refused('--memory is for a long-running agent. Nothing was written.')
     memory = asked('memory', 'The most memory it may use', '2G', size) if stays else None

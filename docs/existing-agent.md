@@ -13,12 +13,12 @@ For a gateway or other agent that keeps running, see `long-running-agents.md`.
 After `--` is the command that starts the agent today. It must begin with a full path.
 `adopt` does not inspect the agent. It asks:
 
-    The folder its code is in [/home/someone/mailbot]:
+    The directory its code is in [/home/someone/mailbot]:
     Run it as "you" or "copy" it [you]:
-    Other folders or files it reads, with spaces between (empty for none):
-    Folders or files it writes, with spaces between (empty for none): /home/someone/mailbot/state
+    Other directories or files it reads, with spaces between (empty for none):
+    Directories or files it writes, with spaces between (empty for none): /home/someone/mailbot/state
     The model service it asks: hosted, local, or none [hosted]:
-    Does it run and finish, or stay up? "finishes" or "stays" [finishes]:
+    Does it run and exit, or is it long-running? "finishes" or "stays" [finishes]:
     Its network, "limited" or "open" [limited]:
     How often its timer runs it, as systemd writes it [hourly]: Mon..Fri 08:00
 

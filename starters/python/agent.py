@@ -9,7 +9,7 @@ What it may see, which private items it holds and which model service it asks ar
 """
 from nobby_harness import model, otel, paths
 
-STATE = paths.state('@NAME@')       # the one folder this agent may write; it is still there next run
+STATE = paths.state('@NAME@')       # the one directory this agent may write; it persists between runs
 SETTINGS = paths.etc('@NAME@')      # what the owner edits; the agent reads it and cannot write it
 
 def main():

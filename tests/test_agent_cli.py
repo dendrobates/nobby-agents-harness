@@ -429,7 +429,7 @@ class Adopt(Base):
         answers = '\n'.join(['', 'you', self.other, os.path.join(self.proj, 'data'), '', 'daily', 'n']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
         self.assertEqual((status, self.made()), (1, ([], [])))
-        self.assertIn(f'The folder its code is in [{self.proj}]', out); self.assertIn('    User=someone', out)
+        self.assertIn(f'The directory its code is in [{self.proj}]', out); self.assertIn('    User=someone', out)
         self.assertIn(f'    --rw {self.proj}/data', out); self.assertIn('Nothing was written.', out)
 
     def test_on_a_yes_the_unit_and_a_timer_with_the_stated_time_are_written_and_the_agent_is_run_once(self):
