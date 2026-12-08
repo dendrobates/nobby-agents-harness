@@ -43,18 +43,18 @@ class InTheSandbox(Running):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
-    def folder(self, agent): return os.path.join(self.run_root, 'echo', agent)
+    def directory(self, agent): return os.path.join(self.run_root, 'echo', agent)
 
     def test_the_temporary_directory_is_hidden_inside_so_only_a_grant_shows_a_socket(self):
         self.assertEqual(self.call(), 'ERROR unavailable')
         self.assertEqual(self.call(claim='scheduler'), 'ERROR unavailable')
 
     def test_an_agent_granted_its_own_socket_directory_is_identified_as_itself_without_stating_its_name(self):
-        self.assertEqual(self.call('--ro-try', self.folder('scheduler')), 'scheduler')
-        self.assertEqual(self.call('--ro-try', self.folder('gmail')), 'gmail')
+        self.assertEqual(self.call('--ro-try', self.directory('scheduler')), 'scheduler')
+        self.assertEqual(self.call('--ro-try', self.directory('gmail')), 'gmail')
 
     def test_an_agent_granted_its_own_socket_directory_cannot_impersonate_another(self):
-        self.assertEqual(self.call('--ro-try', self.folder('scheduler'), claim='gmail'), 'ERROR unavailable')
+        self.assertEqual(self.call('--ro-try', self.directory('scheduler'), claim='gmail'), 'ERROR unavailable')
 
     def test_an_agent_granted_the_whole_directory_or_one_above_it_can_impersonate_any_agent_it_names(self):
         # This is what nobby check reports: such a grant gives up the separation.

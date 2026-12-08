@@ -85,7 +85,7 @@ class Approvals(Base):
         self.reread = []
         c._service_uid, c._group, c._reread = (lambda: os.getuid()), (lambda: (os.getgid(), ['owner'])), (lambda agent, out: self.reread.append(agent))
         os.geteuid, os.chown = (lambda: 0), (lambda *a: None)
-        self.two = [('--rw', approval.folder('mail', 'requests')), ('--ro', paths.etc('approvals.conf'))]
+        self.two = [('--rw', approval.directory('mail', 'requests')), ('--ro', paths.etc('approvals.conf'))]
 
     def cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -97,7 +97,7 @@ class Approvals(Base):
         self.assertEqual((status, err), (0, ''))
         self.assertEqual(unit_file.grants('mail')[-2:], self.two)
         self.assertIn('added to its unit', out); self.assertEqual(self.reread, ['mail'])
-        self.assertTrue(os.path.isdir(approval.folder('mail', 'requests')))
+        self.assertTrue(os.path.isdir(approval.directory('mail', 'requests')))
 
     def test_on_again_changes_nothing_and_does_not_start_the_agent_again(self):
         self.written(); self.cli('setup', 'mail'); once = self.read(); self.reread.clear()
@@ -108,7 +108,7 @@ class Approvals(Base):
         self.written(); before = self.read(); self.cli('setup', 'mail'); self.reread.clear()
         status, out, err = self.cli('off', 'mail')
         self.assertEqual((status, err, self.read(), self.reread), (0, '', before, ['mail']))
-        self.assertTrue(os.path.isdir(approval.folder('mail', 'requests'))); self.assertIn('are retained', out)
+        self.assertTrue(os.path.isdir(approval.directory('mail', 'requests'))); self.assertIn('are retained', out)
         status, out, err = self.cli('off', 'mail')
         self.assertEqual(status, 0); self.assertIn('has neither grant', out)
 

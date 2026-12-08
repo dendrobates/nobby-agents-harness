@@ -74,8 +74,8 @@ PIECE = 65536                  # the bytes of a request's body buffered at a tim
 class Refused(Exception):
     def __init__(self, why): super().__init__(why); self.why = why
 
-def folder(): return paths.etc('hosts')
-def file_of(agent): return os.path.join(folder(), f'{agent}.conf')
+def directory(): return paths.etc('hosts')
+def file_of(agent): return os.path.join(directory(), f'{agent}.conf')
 
 def _address(text):
     try: return ipaddress.ip_address(text)
@@ -132,7 +132,7 @@ def read(agent):
     return {'address': str(at), 'rules': rules, 'watch': int(watch), 'resolver': got.get('resolver') == 'open', 'kind': got.get('kind') or None}
 
 def agents():
-    try: found = os.listdir(folder())
+    try: found = os.listdir(directory())
     except OSError: return []
     return sorted(n[:-5] for n in found if n.endswith('.conf') and AGENT.match(n[:-5]))
 
@@ -179,14 +179,14 @@ class Out:
         listed = mine['rules'].allows(host, port)
         watching = mine['watch'] > self.clock()
         if numeric:                              # an address is reached only when it is listed literally, also while watching
-            if not mine['rules'].written_out(host): raise Refused('address-not-written-out')
-            if not listed: raise Refused('not-listed')
+            if not mine['rules'].written_out(host): raise Refused('ip-address-not-allowed')
+            if not listed: raise Refused('host-not-allowed')
             return 'allowed', host
-        if not listed and not watching: raise Refused('not-listed')
+        if not listed and not watching: raise Refused('host-not-allowed')
         try: found = self.resolve(host, port)
         except OSError: raise Refused('no-such-host') from None
         if not found: raise Refused('no-such-host')
-        if not all(self.outside(a) for a in found): raise Refused('leads-inside')
+        if not all(self.outside(a) for a in found): raise Refused('resolves-to-private-address')
         return ('allowed' if listed else 'watched'), found[0]
 
     def still(self, agent, host, port):
@@ -235,7 +235,7 @@ def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic):
             ready = waits.poll(again * 1000)
             if still is not None and now() - asked >= again:
                 asked = now()
-                if not still(): return counts[a], counts[b], 'no-longer-let-through'
+                if not still(): return counts[a], counts[b], 'no-longer-allowed'
             if not ready:
                 if now() - spoke >= silent: return counts[a], counts[b], 'silent'
                 continue
@@ -319,7 +319,7 @@ def _handler(out, agent):
                     # Re-checked every few seconds, as an open connection is: a body is forwarded only while its host is allowed.
                     if time.monotonic() - asked >= AGAIN:
                         asked = time.monotonic()
-                        if not out.still(agent, host, port): why = 'no-longer-let-through'; break
+                        if not out.still(agent, host, port): why = 'no-longer-allowed'; break
                     data = self.rfile.read1(min(size - sent, PIECE))       # what has arrived, without waiting for a whole chunk
                     if not data: why = 'broke-off'; break
                     up.sendall(data); sent += len(data)
@@ -350,7 +350,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         if self.slots is not None and not self.slots.acquire(blocking=False): return self.turn_away(request, 'too-many-connections')
         if self.room is not None and not self.room.acquire(blocking=False):
             if self.slots is not None: self.slots.release()
-            return self.turn_away(request, 'too-many-connections-in-all')
+            return self.turn_away(request, 'too-many-connections-total')
         try: super().process_request(request, client_address)
         except BaseException:                 # no thread could be started for it: its slot is released
             self.give_back(); raise

@@ -69,12 +69,12 @@ class Error(Exception):
         super().__init__(message)
         self.type = type
 
-def folder():
+def directory():
     return paths.etc('models')
 
 def names():
     """The names of the existing services, sorted."""
-    try: found = os.listdir(folder())
+    try: found = os.listdir(directory())
     except OSError: return []
     return sorted(n[:-5] for n in found if n.endswith('.conf') and config.NAME.match(n[:-5]))
 
@@ -122,11 +122,11 @@ def _value(text):
 def service(name):
     """One service's file, checked -> {name, source, form, module, url, key, model, request,
     headers, env}."""
-    source = os.path.join(folder(), f'{name}.conf')
+    source = os.path.join(directory(), f'{name}.conf')
     if not config.NAME.match(name or '') or not os.path.isfile(source):
         there = names()
         raise Error('no_service', f'No model service named "{name}". ' + (
-            f'There are: {", ".join(there)}.' if there else f'There are none. A service is a file {folder()}/<name>.conf.'))
+            f'There are: {", ".join(there)}.' if there else f'There are none. A service is a file {directory()}/<name>.conf.'))
     try:
         with open(source) as f: sections = config.parse(f.read(), source)
         for section in sections:
@@ -173,7 +173,7 @@ def chosen(name=None):
     if name: return service(name)
     there = names()
     if len(there) == 1: return service(there[0])
-    if not there: raise Error('no_service', f'There is no model service. A service is a file {folder()}/<name>.conf.')
+    if not there: raise Error('no_service', f'There is no model service. A service is a file {directory()}/<name>.conf.')
     raise Error('no_service', f'This call names no model service and there are {len(there)}: {", ".join(there)}. '
                               'Name one, or set NOBBY_MODEL in the unit.')
 

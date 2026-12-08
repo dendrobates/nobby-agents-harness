@@ -84,7 +84,7 @@ def content_hash(agent, action, key, effects, summary, detail):
     """The hash a decision has to carry. It covers everything the owner was shown."""
     return hashlib.sha256(json.dumps([agent, action, key, sorted(effects), summary, detail]).encode()).hexdigest()
 
-def folder(agent, kind): return paths.approvals(agent, kind)
+def directory(agent, kind): return paths.approvals(agent, kind)
 
 def _read(path):
     try:
@@ -98,7 +98,7 @@ def _write(path, record):
     except (FileNotFoundError, PermissionError):
         raise NotSetUp(f'no approvals directory this agent can write: {os.path.dirname(path)}') from None
 
-def _marker(req): return os.path.join(folder(req['agent'], 'requests'), f"{req['id']}.{req['hash'][:16]}.taken")
+def _marker(req): return os.path.join(directory(req['agent'], 'requests'), f"{req['id']}.{req['hash'][:16]}.taken")
 
 def policy():
     """The owner's rules, checked -> {'effects': {...}, 'standing': {...}, 'longest': seconds or None}.
@@ -156,7 +156,7 @@ def ask(agent, action, key, effects, summary, detail='', expires=None, priority=
     if rules['longest']: open_for = min(open_for, rules['longest'])
 
     id, digest, now = request_id(agent, action, key), content_hash(agent, action, key, effects, summary, detail), int(_now())
-    path = os.path.join(folder(agent, 'requests'), id + '.json')
+    path = os.path.join(directory(agent, 'requests'), id + '.json')
     req = _read(path)
     if not req or req.get('hash') != digest:    # new, or the agent now asks for something different
         req = {'id': id, 'agent': agent, 'action': action, 'key': key, 'effects': effects, 'summary': summary,
@@ -184,7 +184,7 @@ def _stands(req, rules, now):
     if os.path.exists(_marker(req)): return Result('used', id)
     word, rule = settle(rules, req['agent'], req['action'], req['effects'])
     if word == 'deny': return Result('denied', id, by='policy', at=now, rule=rule)
-    d = _read(os.path.join(folder(req['agent'], 'decisions'), id + '.json'))    # a person's answer to exactly this
+    d = _read(os.path.join(directory(req['agent'], 'decisions'), id + '.json'))    # a person's answer to exactly this
     if (d and d.get('hash') == req['hash'] and d.get('decision') in ('approved', 'denied')
             and isinstance(d.get('at'), int) and d['at'] <= req['expires_at']):
         return Result(d['decision'], id, by=d.get('by') or 'a person', at=d['at'], reason=d.get('reason'))
@@ -197,13 +197,13 @@ def take(agent, action, key):
     the request is approved by the rules and answers as they are at this moment. Call it just
     before acting. Every later call, and every later ask for the same thing, finds it used."""
     _names(agent, action, key)
-    req = _read(os.path.join(folder(agent, 'requests'), request_id(agent, action, key) + '.json'))
+    req = _read(os.path.join(directory(agent, 'requests'), request_id(agent, action, key) + '.json'))
     if not req or not _stands(req, policy(), int(_now())).approved: return False
     try:
         fd = os.open(_marker(req), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o640)
     except FileExistsError: return False
     except (FileNotFoundError, PermissionError):
-        raise NotSetUp(f'no approvals directory this agent can write: {folder(agent, "requests")}') from None
+        raise NotSetUp(f'no approvals directory this agent can write: {directory(agent, "requests")}') from None
     with os.fdopen(fd, 'w') as f: f.write(str(int(_now())))
     return True
 
@@ -212,7 +212,7 @@ def withdraw(agent, action, key):
     asking for the same thing under the same key answers `withdrawn`, never `approved`.
     Returns False when there was no such request."""
     _names(agent, action, key)
-    path = os.path.join(folder(agent, 'requests'), request_id(agent, action, key) + '.json')
+    path = os.path.join(directory(agent, 'requests'), request_id(agent, action, key) + '.json')
     req = _read(path)
     if not req: return False
     if not req.get('withdrawn_at'): req['withdrawn_at'] = int(_now()); _write(path, req)
@@ -274,11 +274,11 @@ def _files():
     try: agents = sorted(os.listdir(root)) if os.path.isdir(root) else []
     except PermissionError: raise NotAllowed('you may not read the requests') from None
     for agent in agents:
-        d = folder(agent, 'requests')
+        d = directory(agent, 'requests')
         if not os.path.isdir(d): continue
         try: names = sorted(os.listdir(d))
         except OSError:
-            if not os.access(folder(agent, 'decisions'), os.W_OK): raise NotAllowed('you may not read the requests') from None
+            if not os.access(directory(agent, 'decisions'), os.W_OK): raise NotAllowed('you may not read the requests') from None
             out.append((agent, None, None)); continue
         for name in names:
             if name.endswith('.json'): out.append((agent, name, _request(os.path.join(d, name), agent)))
@@ -314,7 +314,7 @@ def decide(req, decision, by, reason=None):
     now = int(_now()); state = _stands(req, policy(), now)
     if state.state in ('withdrawn', 'used', 'expired'): raise Refused(f'this request is {state.state}: there is nothing left to answer')
     if state.state == 'denied' and state.by == 'policy': raise Refused(f'the rules deny this ({state.rule}); an approval would have no effect until that rule is changed')
-    path = os.path.join(folder(req['agent'], 'decisions'), req['id'] + '.json')
+    path = os.path.join(directory(req['agent'], 'decisions'), req['id'] + '.json')
     try:
         with open(path + '.new', 'w') as f:
             json.dump({'id': req['id'], 'hash': req['hash'], 'decision': decision, 'by': by, 'at': now, 'reason': reason or None}, f, indent=1)

@@ -70,7 +70,7 @@ class Spans(Base):
                          {'SPAN_GEN_AI_AGENT_NAME': 'hermes', 'SPAN_GEN_AI_USAGE_INPUT_TOKENS': '11123', 'SPAN_OK': 'true', 'SPAN_COST': '0.5', 'SPAN_TOOLS': '["a","b"]', 'SPAN_MINE': 'what the author chose', 'RESOURCE_SERVICE_NAME': 'agents'})
         self.assertEqual(e['MESSAGE'], 'hermes: chat deepseek-flash, 250 ms')
         self.assertEqual(json.loads(e['NOBBY_SPAN_JSON']), {'resource': body()['resourceSpans'][0]['resource'], 'scope': {'name': 'nobby-agents'}, 'span': s})
-        self.assertNotIn('NOBBY_CUT', e); self.assertNotIn('NOBBY_STATUS_MESSAGE', e)
+        self.assertNotIn('NOBBY_TRUNCATED', e); self.assertNotIn('NOBBY_STATUS_MESSAGE', e)
 
     def test_each_span_of_a_request_is_an_entry_of_its_own(self):
         self.post(body(span('a', sid='1' * 16), span('b', sid='2' * 16), span('c', sid='3' * 16)))
@@ -104,11 +104,11 @@ class Spans(Base):
 
     def test_a_long_value_many_attributes_and_a_long_span_are_truncated_and_the_entry_says_so(self):
         self.post(body(span(big='v' * (tp.VALUE + 500)))); e = self.entry()
-        self.assertEqual((len(e['SPAN_BIG']), e['NOBBY_CUT']), (tp.VALUE, 'value'))
+        self.assertEqual((len(e['SPAN_BIG']), e['NOBBY_TRUNCATED']), (tp.VALUE, 'value'))
         self.post(body(span(**{f'k{i}': i for i in range(tp.FIELDS + 20)}))); e = self.entry()
-        self.assertEqual((sum(1 for k in e if k.startswith('SPAN_K')), e['NOBBY_CUT']), (tp.FIELDS, 'attributes'))
+        self.assertEqual((sum(1 for k in e if k.startswith('SPAN_K')), e['NOBBY_TRUNCATED']), (tp.FIELDS, 'attributes'))
         self.post(body(span(**{f'k{i}': 'v' * 12000 for i in range(8)}))); e = self.entry()
-        self.assertEqual(e['NOBBY_CUT'], 'json size'); self.assertNotIn('NOBBY_SPAN_JSON', e)
+        self.assertEqual(e['NOBBY_TRUNCATED'], 'json size'); self.assertNotIn('NOBBY_SPAN_JSON', e)
         self.assertLess(sum(len(k) + len(v) for k, v in e.items()), tp.BUDGET + 4000)
 
     def test_an_entry_journald_rejects_is_written_again_without_the_span_as_json(self):
@@ -116,7 +116,7 @@ class Spans(Base):
         def write(e): seen.append(e); return 'NOBBY_SPAN_JSON' not in e
         p = tp.Proxy(write, ('127.0.0.1', 0)); self.addCleanup(p.server.server_close)
         p.keep(tp.entries(body(span('s'))))
-        self.assertEqual((len(seen), 'NOBBY_SPAN_JSON' in seen[0], 'NOBBY_SPAN_JSON' in seen[1], seen[1]['NOBBY_CUT'], p.kept, p.lost), (2, True, False, 'json', 1, 0))
+        self.assertEqual((len(seen), 'NOBBY_SPAN_JSON' in seen[0], 'NOBBY_SPAN_JSON' in seen[1], seen[1]['NOBBY_TRUNCATED'], p.kept, p.lost), (2, True, False, 'json', 1, 0))
         p.write = lambda e: False; p.keep(tp.entries(body(span('s'))))
         self.assertEqual(p.lost, 1); self.assertIn('1 spans journald rejected', p.tell()['MESSAGE'])
 
@@ -139,8 +139,8 @@ class NotKept(Base):
         self.nothing_written()
         e = self.proxy.tell()
         self.assertEqual(e['MESSAGE'], 'not stored: 2 of logs as json, 1 of metrics as protobuf, 1 of traces as protobuf')
-        self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_NOT_KEPT_LOGS_JSON'], e['NOBBY_NOT_KEPT_TRACES_PROTOBUF']), ('not-kept', '2', '1'))
-        self.there.settimeout(3); self.assertEqual(self.entry()['NOBBY_NOT_KEPT_METRICS_PROTOBUF'], '1')
+        self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_NOT_STORED_LOGS_JSON'], e['NOBBY_NOT_STORED_TRACES_PROTOBUF']), ('not-stored', '2', '1'))
+        self.there.settimeout(3); self.assertEqual(self.entry()['NOBBY_NOT_STORED_METRICS_PROTOBUF'], '1')
         self.assertIsNone(self.proxy.tell())
 
     def test_a_body_that_is_gzip_is_parsed_and_one_that_decompresses_to_more_than_the_request_limit_is_refused(self):
@@ -239,7 +239,7 @@ class SendingOn(Base):
         for n in ('a', 'b', 'c'): self.post(body(span(n)))
         self.assertTrue(until(lambda: s.failing == 'no answer' and len(s.items) == 3))      # a client gets its response before its request is queued
         e = self.proxy.tell_sent()
-        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not exported to mock: the backend is not accepting requests (no answer); queued: 3', 'not-sent', '3'))
+        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_EXPORTED_WAITING']), ('not exported to mock: the backend is not accepting requests (no answer); queued: 3', 'not-exported', '3'))
         b = self.backend(port=port)
         self.assertTrue(until(lambda: len(b.got) == 3))
         self.assertEqual([json.loads(sent)['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['name'] for _, _, sent in b.got], ['a', 'b', 'c'])
@@ -250,7 +250,7 @@ class SendingOn(Base):
         for n in ('a', 'b', 'c', 'd'): s.put('/v1/traces', 'application/json', '', n.encode())
         self.assertTrue(until(lambda: s.failing))
         e = self.proxy.tell_sent()
-        self.assertIn('2 requests were dropped, the oldest first: the queue was full', e['MESSAGE']); self.assertEqual(e['NOBBY_NOT_SENT_DROPPED'], '2')
+        self.assertIn('2 requests were dropped, the oldest first: the queue was full', e['MESSAGE']); self.assertEqual(e['NOBBY_NOT_EXPORTED_DROPPED'], '2')
         b = self.backend(port=port)
         self.assertTrue(until(lambda: len(b.got) == 2)); self.assertEqual([sent for _, _, sent in b.got], [b'c', b'd'])
         s2 = self.sender(a_free_port(), most_bytes=10)
@@ -263,7 +263,7 @@ class SendingOn(Base):
         self.assertTrue(until(lambda: sum(s.refused.values()) == 2)); time.sleep(0.4)
         self.assertEqual(len(b.got), 2)
         e = self.proxy.tell_sent()
-        self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_SENT_REFUSED']), ('not exported to mock: 2 requests were refused with status 401', '2'))
+        self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_EXPORTED_REFUSED']), ('not exported to mock: 2 requests were refused with status 401', '2'))
         self.assertNotIn(self.KEY, json.dumps(e) + json.dumps([self.entry(), self.entry()]))
 
     def test_a_backend_that_is_busy_is_retried_until_it_accepts_the_request(self):

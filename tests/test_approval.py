@@ -20,7 +20,7 @@ class Base(unittest.TestCase):
         self.old_etc, paths.ETC = paths.ETC, os.path.join(t, 'etc'); os.mkdir(paths.ETC)
         self.old_root, paths.APPROVALS = paths.APPROVALS, os.path.join(t, 'approvals')
         for agent in ('scheduler', 'mailer'):          # what the owner sets up for each agent
-            os.makedirs(approval.folder(agent, 'requests')); os.makedirs(approval.folder(agent, 'decisions'))
+            os.makedirs(approval.directory(agent, 'requests')); os.makedirs(approval.directory(agent, 'decisions'))
         self.now = 1_800_000_000; self.old_now, approval._now = approval._now, lambda: self.now
         self.alerts = []; self.old_send = approval.notify.send
         approval.notify.send = lambda title, message, priority=3, log=None: self.alerts.append((title, message, priority)) or True
@@ -39,11 +39,11 @@ class Base(unittest.TestCase):
         return approval.ask(agent, action, key, **{**ASK, **change})
 
     def request(self, agent='scheduler', action='send-reply', key='thread-1'):
-        with open(os.path.join(approval.folder(agent, 'requests'), approval.request_id(agent, action, key) + '.json')) as f: return json.load(f)
+        with open(os.path.join(approval.directory(agent, 'requests'), approval.request_id(agent, action, key) + '.json')) as f: return json.load(f)
 
     def decide(self, decision, agent='scheduler', reason=None, at=None, hash=None, **which):
         req = self.request(agent, **which)
-        with open(os.path.join(approval.folder(agent, 'decisions'), req['id'] + '.json'), 'w') as f:
+        with open(os.path.join(approval.directory(agent, 'decisions'), req['id'] + '.json'), 'w') as f:
             json.dump({'id': req['id'], 'hash': hash or req['hash'], 'decision': decision, 'by': 'owner', 'at': at or self.now, 'reason': reason}, f)
 
 class Asking(Base):
@@ -68,7 +68,7 @@ class Asking(Base):
 
     def test_asking_never_writes_a_decision(self):
         self.ask(); self.ask(detail='other')
-        self.assertEqual(os.listdir(approval.folder('scheduler', 'decisions')), [])
+        self.assertEqual(os.listdir(approval.directory('scheduler', 'decisions')), [])
 
     def test_an_agent_with_no_directory_of_its_own_cannot_ask_and_none_is_created_for_it(self):
         with self.assertRaises(approval.NotSetUp) as e: self.ask(agent='newcomer')
@@ -76,7 +76,7 @@ class Asking(Base):
         self.assertFalse(os.path.exists(paths.approvals('newcomer'))); self.assertEqual(self.alerts, [])
 
     def test_the_directories_are_under_their_own_root_not_under_the_agents_state(self):
-        self.assertEqual(approval.folder('scheduler', 'requests'), os.path.join(paths.APPROVALS, 'scheduler', 'requests'))
+        self.assertEqual(approval.directory('scheduler', 'requests'), os.path.join(paths.APPROVALS, 'scheduler', 'requests'))
         self.assertFalse(paths.APPROVALS.startswith(paths.STATE))
         import importlib, nobby_harness.paths as fresh
         self.assertEqual(os.environ.get('NOBBY_HARNESS_APPROVALS') or '/var/lib/nobby-agents-harness/approvals',
@@ -92,7 +92,7 @@ class Asking(Base):
     def test_each_agent_has_its_own_directory_and_its_own_requests(self):
         a, b = self.ask(agent='scheduler'), self.ask(agent='mailer')
         self.assertNotEqual(a.id, b.id)
-        self.assertEqual(len(os.listdir(approval.folder('scheduler', 'requests'))), 1); self.assertEqual(len(os.listdir(approval.folder('mailer', 'requests'))), 1)
+        self.assertEqual(len(os.listdir(approval.directory('scheduler', 'requests'))), 1); self.assertEqual(len(os.listdir(approval.directory('mailer', 'requests'))), 1)
 
     def refused(self, says, **change):
         with self.assertRaises(approval.Refused) as e: self.ask(**change)
@@ -155,7 +155,7 @@ class Answers(Base):
 
     def test_a_decision_file_that_is_not_one_is_ignored(self):
         self.ask()
-        path = os.path.join(approval.folder('scheduler', 'decisions'), self.request()['id'] + '.json')
+        path = os.path.join(approval.directory('scheduler', 'decisions'), self.request()['id'] + '.json')
         for text in ('not json', '[]'.replace('[]', '{}'), json.dumps({'hash': self.request()['hash'], 'decision': 'maybe', 'at': self.now}),
                      json.dumps({'hash': self.request()['hash'], 'decision': 'approved', 'at': 'now'})):
             with open(path, 'w') as f: f.write(text)
@@ -178,7 +178,7 @@ class Taking(Base):
         self.ask(); self.assertFalse(approval.take(*self.T))
         self.decide('denied'); self.assertFalse(approval.take(*self.T))
         self.ask(key='t2'); self.now += 3 * 86400; self.assertFalse(approval.take('scheduler', 'send-reply', 't2'))
-        self.assertEqual([f for f in os.listdir(approval.folder('scheduler', 'requests')) if f.endswith('.taken')], [])
+        self.assertEqual([f for f in os.listdir(approval.directory('scheduler', 'requests')) if f.endswith('.taken')], [])
 
     def test_a_standing_approval_can_be_taken_once_per_request(self):
         self.rules('[standing]\nscheduler.send-reply = approve\n'); self.ask()

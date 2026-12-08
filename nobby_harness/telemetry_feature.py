@@ -187,7 +187,7 @@ def status(agent, units=None):
     return 'on' if all(have) else 'off' if not any(have) else 'partly'
 
 
-def folder(agent, units=None):
+def directory(agent, units=None):
     """The plugin's directory in an agent's own directory, when any part of the plugin is installed
     or enabled (status 'on' or 'partly') -> its path, else None. Never raises."""
     if status(agent, units) not in ('on', 'partly'): return None

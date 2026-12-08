@@ -96,10 +96,10 @@ class List(Base):
         self.assertEqual(self.lines(), ['No agent sent a span. Today.'])
 
     def test_it_says_when_requests_were_not_stored_and_when_the_telemetry_proxy_is_not_running(self):
-        self.entries = run_of('mail', 'c' * 32) + [{'NOBBY_TELEMETRY': 'not-kept', 'MESSAGE': 'not stored: 1 of logs as json'}]
+        self.entries = run_of('mail', 'c' * 32) + [{'NOBBY_TELEMETRY': 'not-stored', 'MESSAGE': 'not stored: 1 of logs as json'}]
         self.up = False
         self.nobby('list')
-        self.assertIn('NOBBY_TELEMETRY=not-kept', self.lines()[-2]); self.assertIn('is not running', self.lines()[-1])
+        self.assertIn('NOBBY_TELEMETRY=not-stored', self.lines()[-2]); self.assertIn('is not running', self.lines()[-1])
 
     def test_an_entry_that_is_no_span_or_cannot_be_parsed_is_left_out(self):
         self.answer = Answer('not json\n[1]\n' + json.dumps({'NOBBY_TELEMETRY': 'started'}) + '\n' + json.dumps(span('mail', '', 'x', 'no trace')) + '\n'

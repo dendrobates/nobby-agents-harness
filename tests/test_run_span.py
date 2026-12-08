@@ -139,7 +139,7 @@ class TheSocket(Base):
         self.assertEqual(self.proxy.refused, len(claims))
         line = self.proxy.tell()
         self.assertIn(f'{len(claims)} requests refused on the port for carrying nobby.source', line['MESSAGE'])
-        self.assertEqual(line['NOBBY_NOT_KEPT_REFUSED'], str(len(claims)))
+        self.assertEqual(line['NOBBY_NOT_STORED_REFUSED'], str(len(claims)))
 
     def test_nobby_source_as_an_attribute_value_and_not_a_key_is_accepted(self):
         d = doc(); the(d)['attributes'] = [{'key': 'note', 'value': {'stringValue': 'nobby.source'}}]

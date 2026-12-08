@@ -48,7 +48,7 @@ class Listing(Cli):
         self.ask(agent='mailer')
         r = self.request(agent='mailer'); r['agent'] = 'scheduler'
         import json
-        with open(os.path.join(approval.folder('mailer', 'requests'), r['id'] + '.json'), 'w') as f: json.dump(r, f)
+        with open(os.path.join(approval.directory('mailer', 'requests'), r['id'] + '.json'), 'w') as f: json.dump(r, f)
         self.assertEqual(approval.all_requests(), [])
 
 class WhatAnAgentWrote(Cli):
@@ -56,7 +56,7 @@ class WhatAnAgentWrote(Cli):
     ask() writes one is shown to nobody, cannot be answered, and blocks no other request."""
     def write(self, record, agent='scheduler', name=None):
         import json
-        path = os.path.join(approval.folder(agent, 'requests'), name or f'{record["id"]}.json')
+        path = os.path.join(approval.directory(agent, 'requests'), name or f'{record["id"]}.json')
         with open(path, 'w') as f: json.dump(record, f)
         return path
 
@@ -67,16 +67,16 @@ class WhatAnAgentWrote(Cli):
         self.assertEqual(approval.all_requests(), [])
         self.assertEqual(self.run_cli('yes', a.id), 1)
         with self.assertRaises(approval.Refused): approval.decide(r, 'approved', 'owner')
-        self.assertEqual(os.listdir(approval.folder('scheduler', 'decisions')), [])
+        self.assertEqual(os.listdir(approval.directory('scheduler', 'decisions')), [])
 
     def test_an_id_that_is_a_path_never_names_a_decision(self):
-        self.ask(); r = self.request(); os.unlink(os.path.join(approval.folder('scheduler', 'requests'), r['id'] + '.json'))
+        self.ask(); r = self.request(); os.unlink(os.path.join(approval.directory('scheduler', 'requests'), r['id'] + '.json'))
         other = self.ask(agent='mailer', key='m1'); theirs = self.request(agent='mailer', key='m1')
         r['id'], r['hash'] = f'../../mailer/decisions/{theirs["id"]}', theirs['hash']      # a yes to this would be written as the mailer's
         self.write(r, name='x.json')
         self.assertEqual([q['id'] for q in approval.all_requests()], [other.id])
         with self.assertRaises(approval.Refused): approval.decide(r, 'approved', 'owner')
-        self.assertEqual(os.listdir(approval.folder('mailer', 'decisions')), [])
+        self.assertEqual(os.listdir(approval.directory('mailer', 'decisions')), [])
         self.assertTrue(self.ask(agent='mailer', key='m1').pending)
 
     def test_a_request_is_read_only_from_the_file_its_id_names(self):
@@ -85,8 +85,8 @@ class WhatAnAgentWrote(Cli):
 
     def test_files_that_are_not_requests_do_not_hold_up_the_requests_of_any_agent(self):
         good = self.ask(agent='mailer', key='m1'); self.ask(); r = self.request()
-        os.unlink(os.path.join(approval.folder('scheduler', 'requests'), r['id'] + '.json'))
-        d = approval.folder('scheduler', 'requests')
+        os.unlink(os.path.join(approval.directory('scheduler', 'requests'), r['id'] + '.json'))
+        d = approval.directory('scheduler', 'requests')
         for n, change in enumerate(({'expires_at': 'soon'}, {'asked_at': True}, {'effects': 'cannot-undo'}, {'effects': [['cannot-undo']]}, {'effects': []},
                                     {'detail': 5}, {'summary': None}, {'action': 'a.b'}, {'key': ''}, {'withdrawn_at': 'yes'}, {'hash': 7}, {'id': 12})):
             self.write({**r, **change}, name=f'wrong-{n}.json')
@@ -94,7 +94,7 @@ class WhatAnAgentWrote(Cli):
         with open(os.path.join(d, 'no-json.json'), 'w') as f: f.write('{')
         with open(os.path.join(d, 'too-large.json'), 'w') as f: f.write(' ' * (approval.MOST + 1))
         os.mkfifo(os.path.join(d, 'a-pipe.json'))                       # reading it as a file would never return
-        os.symlink(os.path.join(approval.folder('mailer', 'requests'), good.id + '.json'), os.path.join(d, good.id + '.json'))
+        os.symlink(os.path.join(approval.directory('mailer', 'requests'), good.id + '.json'), os.path.join(d, good.id + '.json'))
         closed = self.write({**r, 'key': 'closed'}, name='closed.json'); os.chmod(closed, 0)
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id])
         self.assertEqual(approval.unread(), {'scheduler': 18})
@@ -103,11 +103,11 @@ class WhatAnAgentWrote(Cli):
 
     def test_brackets_nested_deeper_than_the_parsers_recursion_limit_are_one_more_file_that_is_not_a_request(self):
         good = self.ask(agent='mailer', key='m1')
-        with open(os.path.join(approval.folder('scheduler', 'requests'), 'deep.json'), 'w') as f: f.write('[' * 200_000)
+        with open(os.path.join(approval.directory('scheduler', 'requests'), 'deep.json'), 'w') as f: f.write('[' * 200_000)
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.unread(), {'scheduler': 1})
 
     def test_a_time_this_machine_cannot_show_is_not_a_request_and_any_it_can_show_is(self):
-        self.ask(); r = self.request(); path = os.path.join(approval.folder('scheduler', 'requests'), r['id'] + '.json')
+        self.ask(); r = self.request(); path = os.path.join(approval.directory('scheduler', 'requests'), r['id'] + '.json')
         for key, value in (('expires_at', 2 ** 63), ('asked_at', -10 ** 30), ('withdrawn_at', 10 ** 40)):
             self.write({**r, key: value}); self.assertEqual(approval.all_requests(), [], key)
         self.write({**r, 'expires_at': self.now + 50 * 365 * 86400})          # no value for how long a request may stay open
@@ -116,7 +116,7 @@ class WhatAnAgentWrote(Cli):
     def test_a_requests_directory_its_agent_made_unreadable_blocks_no_other_agent_and_check_says_so(self):
         if os.geteuid() == 0: self.skipTest('root lists a closed directory')
         good = self.ask(agent='mailer', key='m1'); self.ask()
-        d = approval.folder('scheduler', 'requests'); os.chmod(d, 0)          # the directory is removed with the temporary one it is in
+        d = approval.directory('scheduler', 'requests'); os.chmod(d, 0)          # the directory is removed with the temporary one it is in
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.closed(), ['scheduler'])
         self.assertEqual(self.run_cli('list'), 0); self.assertIn('mailer', self.out.getvalue())
         self.assertEqual(self.run_cli('yes', good.id), 0)
@@ -125,7 +125,7 @@ class WhatAnAgentWrote(Cli):
     def test_someone_who_may_not_answer_is_still_told_so_and_not_shown_a_part(self):
         if os.geteuid() == 0: self.skipTest('root lists a closed directory')
         self.ask(agent='mailer', key='m1')
-        d, dec = approval.folder('scheduler', 'requests'), approval.folder('scheduler', 'decisions')
+        d, dec = approval.directory('scheduler', 'requests'), approval.directory('scheduler', 'decisions')
         os.chmod(d, 0); os.chmod(dec, 0o555)
         self.assertEqual(self.run_cli('list'), 1); self.assertIn('you may not read the requests', self.err.getvalue())
 
@@ -146,7 +146,7 @@ class WhatAnAgentWrote(Cli):
     def test_a_request_no_person_could_be_shown_is_refused_when_it_is_asked(self):
         for detail in ('x' * approval.MOST, 5, None, ['text']):
             with self.assertRaises(approval.Refused): self.ask(detail=detail)
-        self.assertEqual(os.listdir(approval.folder('scheduler', 'requests')), [])
+        self.assertEqual(os.listdir(approval.directory('scheduler', 'requests')), [])
         self.assertTrue(self.ask(detail='x' * 100_000).pending)
 
 class Showing(Cli):
@@ -186,7 +186,7 @@ class Answering(Cli):
     def test_the_decision_file_is_bound_to_what_was_shown(self):
         import json
         a = self.ask(); self.run_cli('yes', a.id)
-        with open(os.path.join(approval.folder('scheduler', 'decisions'), a.id + '.json')) as f: d = json.load(f)
+        with open(os.path.join(approval.directory('scheduler', 'decisions'), a.id + '.json')) as f: d = json.load(f)
         self.assertEqual((d['hash'], d['decision'], d['by'], d['at']), (self.request()['hash'], 'approved', 'owner', self.now))
         self.assertTrue(self.ask(detail='something else').pending, 'a yes to one text is not a yes to another')
 
@@ -203,7 +203,7 @@ class Answering(Cli):
     def test_an_expired_request_cannot_be_answered(self):
         a = self.ask(); self.now += 3 * 86400
         self.assertEqual(self.run_cli('yes', a.id), 1); self.assertIn('this request is expired', self.err.getvalue())
-        self.assertEqual(os.listdir(approval.folder('scheduler', 'decisions')), [])
+        self.assertEqual(os.listdir(approval.directory('scheduler', 'decisions')), [])
 
     def test_a_yes_against_a_deny_in_the_rules_is_refused_and_says_which_rule(self):
         a = self.ask(); self.rules('[effects]\ncannot-undo = deny\n')
@@ -215,7 +215,7 @@ class Answering(Cli):
         self.assertEqual(self.ask().state, 'denied')
 
     def test_someone_who_may_not_write_decisions_is_told_so(self):
-        a = self.ask(); d = approval.folder('scheduler', 'decisions'); os.chmod(d, 0o555)
+        a = self.ask(); d = approval.directory('scheduler', 'decisions'); os.chmod(d, 0o555)
         try:
             if os.access(d, os.W_OK): self.skipTest('running as root: every directory is writable')
             self.assertEqual(self.run_cli('yes', a.id), 1); self.assertIn('you may not write a decision', self.err.getvalue())
@@ -257,12 +257,12 @@ class Checking(Cli):
         approve_cli._unit = lambda agent: 'ExecStart=/usr/libexec/sandbox --rw /somewhere/else -- run'
         self.assertEqual(self.run_cli('check'), 1)
         text = self.out.getvalue()
-        self.assertIn(f'scheduler: its unit does not grant --rw {approval.folder("scheduler", "requests")}', text)
+        self.assertIn(f'scheduler: its unit does not grant --rw {approval.directory("scheduler", "requests")}', text)
         self.assertIn('so it sees no rules and a deny meant for it becomes ask', text)
 
     def test_check_accepts_a_unit_with_both_grants(self):
         self.rules('[effects]\nspends = deny\n')
-        approve_cli._unit = lambda agent: f'--rw {approval.folder(agent, "requests")} \\\n --ro {paths.etc("approvals.conf")} \\\n'
+        approve_cli._unit = lambda agent: f'--rw {approval.directory(agent, "requests")} \\\n --ro {paths.etc("approvals.conf")} \\\n'
         self.run_cli('check'); self.assertIn('scheduler: directories in order and its unit grants them', self.out.getvalue())
         self.assertNotIn('its unit does not', self.out.getvalue())
 
@@ -271,7 +271,7 @@ class Checking(Cli):
         self.assertEqual(self.run_cli('check'), 1); self.assertIn('WRONG  approvals [effects]: "spends" must be ask, approve or deny', self.out.getvalue())
 
     def test_check_reports_a_decisions_directory_open_to_everyone(self):
-        d = approval.folder('scheduler', 'decisions'); os.chmod(d, 0o777)
+        d = approval.directory('scheduler', 'decisions'); os.chmod(d, 0o777)
         self.assertEqual(self.run_cli('check'), 1); self.assertIn(f'{d} can be written by an agent', self.out.getvalue())
 
     def test_check_reports_a_machine_without_the_group_or_the_user(self):
@@ -291,7 +291,7 @@ class Checking(Cli):
         approve_cli._owner = lambda path: 555
         self.assertEqual(self.run_cli('check'), 1)
         text = self.out.getvalue()
-        self.assertIn(f'{approval.folder("scheduler", "decisions")} can be written by an agent', text)
+        self.assertIn(f'{approval.directory("scheduler", "decisions")} can be written by an agent', text)
         self.assertEqual(text.count(f'{paths.APPROVALS} can be written'), 1, 'the root is reported once, not once per agent')
 
 class ServiceStatus(Cli):

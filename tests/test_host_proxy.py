@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.there = http.server.ThreadingHTTPServer(('127.0.0.1', 0), There)
         self.addCleanup(self.there.server_close); threading.Thread(target=self.there.serve_forever, daemon=True).start(); self.addCleanup(self.there.shutdown)
-        shutil.rmtree(host_proxy.folder(), ignore_errors=True); os.makedirs(host_proxy.folder())
+        shutil.rmtree(host_proxy.directory(), ignore_errors=True); os.makedirs(host_proxy.directory())
         self.lines, self.now, self.looked_up, self.inside = [], [1000.0], [], set()
         def resolve(host, port):
             self.looked_up.append(host)
@@ -166,14 +166,14 @@ class Refuses(Base):
         self.assertIn(want, self.lines[before:])
 
     def test_a_host_that_is_not_listed_a_port_that_is_not_written_and_the_name_above_a_wide_one(self):
-        self.no('bot', 'elsewhere.test:443', 'not-listed'); self.no('bot', 'site.test:22', 'not-listed')
-        self.no('bot', 'wide.test:443', 'not-listed'); self.no('bot', 'other.test:443', 'not-listed')
+        self.no('bot', 'elsewhere.test:443', 'host-not-allowed'); self.no('bot', 'site.test:22', 'host-not-allowed')
+        self.no('bot', 'wide.test:443', 'host-not-allowed'); self.no('bot', 'other.test:443', 'host-not-allowed')
 
     def test_an_address_that_is_not_listed_literally_also_when_its_name_is_listed(self):
-        self.no('bot', '203.0.113.5:443', 'address-not-written-out'); self.no('bot', '127.0.0.1:443', 'address-not-written-out')
+        self.no('bot', '203.0.113.5:443', 'ip-address-not-allowed'); self.no('bot', '127.0.0.1:443', 'ip-address-not-allowed')
 
     def test_a_listed_name_that_resolves_to_a_loopback_or_private_address(self):
-        self.inside.add('site.test'); self.no('bot', 'site.test:443', 'leads-inside')
+        self.inside.add('site.test'); self.no('bot', 'site.test:443', 'resolves-to-private-address')
 
     def test_a_name_that_does_not_resolve_and_what_is_not_a_host(self):
         self.agent('bot', '127.0.1.21', 'gone.test')
@@ -182,7 +182,7 @@ class Refuses(Base):
 
     def test_one_agent_does_not_get_anothers_list(self):
         self.assertEqual(self.tunnel('narrow', 'only.test:443')[0], 200)
-        self.no('narrow', 'site.test:443', 'not-listed'); self.no('bot', 'only.test:443', 'not-listed')
+        self.no('narrow', 'site.test:443', 'host-not-allowed'); self.no('bot', 'only.test:443', 'host-not-allowed')
         self.assertNotEqual(self.at('bot')[0], self.at('narrow')[0])
 
     def test_a_file_that_cannot_be_parsed_allows_nothing_and_is_reported_once(self):
@@ -237,7 +237,7 @@ class StaysOpen(Base):
         self.assertTrue(self.works(gone))
         self.agent('bot', '127.0.1.21', '*.wide.test')
         self.assertTrue(self.ended(gone)); self.assertTrue(self.works(stays))
-        self.assertTrue(any(l.startswith('agent=bot host=site.test:443 allowed ') and l.endswith(' ended=no-longer-let-through') for l in self.said(1)))
+        self.assertTrue(any(l.startswith('agent=bot host=site.test:443 allowed ') and l.endswith(' ended=no-longer-allowed') for l in self.said(1)))
 
     def test_a_watch_that_ends_closes_the_connections_made_under_it_and_leaves_those_to_listed_hosts(self):
         self.agent('narrow', '127.0.1.22', 'only.test', watch=2000)
@@ -245,7 +245,7 @@ class StaysOpen(Base):
         self.assertTrue(self.works(watched))
         self.now[0] = 2001.0
         self.assertTrue(self.ended(watched)); self.assertTrue(self.works(listed))
-        self.assertTrue(any(l.startswith('agent=narrow host=anything.test:443 watched ') and l.endswith(' ended=no-longer-let-through') for l in self.said(1)))
+        self.assertTrue(any(l.startswith('agent=narrow host=anything.test:443 watched ') and l.endswith(' ended=no-longer-allowed') for l in self.said(1)))
 
     def test_the_body_of_a_plain_request_is_forwarded_only_while_its_host_is_allowed(self):
         self.there.handle_error = lambda *a: None                   # the connection to the mock host is closed half way, as intended
@@ -261,7 +261,7 @@ class StaysOpen(Base):
         except OSError: pass                                        # closed while it was still sending
         self.assertLess(sent, 1100, 'it was cut off')
         lines = self.said(1)
-        self.assertTrue(any(l.startswith('agent=bot host=site.test:80 allowed in=') and l.endswith(' ended=no-longer-let-through') for l in lines), lines)
+        self.assertTrue(any(l.startswith('agent=bot host=site.test:80 allowed in=') and l.endswith(' ended=no-longer-allowed') for l in lines), lines)
 
     def test_a_list_that_is_missing_or_cannot_be_parsed_closes_every_connection_of_its_agent(self):
         one, two = self.held('bot', 'site.test:443'), self.held('narrow', 'only.test:443')
@@ -334,7 +334,7 @@ class OneAgentAndTheOthers(Base):
         held = [socket.create_connection(self.at(a), timeout=5) for a in ('bot', 'narrow')]
         time.sleep(0.2)
         self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 503)
-        self.assertIn('agent=bot host=- refused=too-many-connections-in-all', self.said(1))
+        self.assertIn('agent=bot host=- refused=too-many-connections-total', self.said(1))
         for s in held: s.close()
         for _ in range(40):
             if self.tunnel('narrow', 'only.test:443')[0] == 200: break

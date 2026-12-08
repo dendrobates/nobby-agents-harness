@@ -78,7 +78,7 @@ def setup(out, err, stdin):
             if answer: return answer
         raise Stopped('no answer')
 
-    store, folder = paths.etc('private'), model.folder()
+    store, folder = paths.etc('private'), model.directory()
     try:
         os.makedirs(folder, 0o755, exist_ok=True); os.makedirs(store, 0o700, exist_ok=True)
         if not (os.access(folder, os.W_OK) and os.access(store, os.W_OK)): raise PermissionError
@@ -202,7 +202,7 @@ def listing(check, out):
             rows.append((name, str(e)))
             good = False
     if not rows:
-        print(f'No model services. A service is a file {model.folder()}/<name>.conf.', file=out)
+        print(f'No model services. A service is a file {model.directory()}/<name>.conf.', file=out)
         return True
     full = [r for r in rows if len(r) > 2]
     widths = [max(len(r[i]) for r in full) for i in range(4)] if full else []

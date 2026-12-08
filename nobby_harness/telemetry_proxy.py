@@ -40,7 +40,7 @@ A journal field's name is upper-case letters, digits and `_`, at most 64 charact
 attribute's name is converted to that form, so two attributes can map to one name; the first is
 stored as a field, and both are in NOBBY_SPAN_JSON. A value longer than VALUE bytes is
 truncated, an entry holds at most FIELDS attributes, and a span longer than WHOLE bytes as JSON
-is not copied in full. NOBBY_CUT is set when any of that happened.
+is not copied in full. NOBBY_TRUNCATED is set when any of that happened.
 
 What one client can take from the others is bounded: a request is at most MOST bytes, also
 after decompression, has WAIT seconds to arrive, and no more than CONNECTIONS are held at once.
@@ -214,7 +214,7 @@ def _entry(resource, shared, service, scope, span, source=''):
     except (TypeError, ValueError): whole = ''
     if whole and len(whole.encode('utf-8', 'replace')) <= WHOLE: e['NOBBY_SPAN_JSON'] = whole
     else: cut.add('json')
-    if cut: e['NOBBY_CUT'] = ' '.join(sorted(cut))
+    if cut: e['NOBBY_TRUNCATED'] = ' '.join(sorted(cut))
     return e
 
 def entries(doc, source=''):
@@ -494,7 +494,7 @@ class Proxy:
             ok = self.write(e)
             if not ok and 'NOBBY_SPAN_JSON' in e:
                 e = {k: v for k, v in e.items() if k != 'NOBBY_SPAN_JSON'}
-                e['NOBBY_CUT'] = ' '.join(sorted(set(e.get('NOBBY_CUT', '').split()) | {'json'}))
+                e['NOBBY_TRUNCATED'] = ' '.join(sorted(set(e.get('NOBBY_TRUNCATED', '').split()) | {'json'}))
                 ok = self.write(e)
             with self.lock:
                 if ok: self.kept += 1
@@ -531,9 +531,9 @@ class Proxy:
         parts = [f'{n} of {signal} as {form}' for (signal, form), n in sorted(unread.items())]
         parts += ([f'{lost} spans journald rejected'] if lost else []) + ([f'{refused} requests refused on the port for carrying {SOURCE}'] if refused else [])
         e = {'MESSAGE': 'not stored: ' + ', '.join(parts),
-             'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-kept', 'NOBBY_NOT_KEPT_SPANS': str(lost) if lost else '',
-             'NOBBY_NOT_KEPT_REFUSED': str(refused) if refused else ''}
-        for (signal, form), n in unread.items(): e[f'NOBBY_NOT_KEPT_{signal}_{form}'.upper()] = str(n)
+             'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-stored', 'NOBBY_NOT_STORED_SPANS': str(lost) if lost else '',
+             'NOBBY_NOT_STORED_REFUSED': str(refused) if refused else ''}
+        for (signal, form), n in unread.items(): e[f'NOBBY_NOT_STORED_{signal}_{form}'.upper()] = str(n)
         self.write(e)
         return e
 
@@ -548,9 +548,9 @@ class Proxy:
               + [f'{n} requests were refused with status {status}' for status, n in sorted(s['refused'].items())] \
               + ([f'the backend is not accepting requests ({s["failing"]}); queued: {s["waiting"]}'] if s['failing'] else [])
         if not parts: return None
-        e = {'MESSAGE': f'not exported to {name}: ' + '; '.join(parts), 'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-sent',
-             'NOBBY_BACKEND': name, 'NOBBY_NOT_SENT_DROPPED': str(s['dropped']) if s['dropped'] else '', 'NOBBY_NOT_SENT_REFUSED': str(sum(s['refused'].values())) if s['refused'] else '',
-             'NOBBY_NOT_SENT_WAITING': str(s['waiting']) if s['failing'] else ''}
+        e = {'MESSAGE': f'not exported to {name}: ' + '; '.join(parts), 'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-exported',
+             'NOBBY_BACKEND': name, 'NOBBY_NOT_EXPORTED_DROPPED': str(s['dropped']) if s['dropped'] else '', 'NOBBY_NOT_EXPORTED_REFUSED': str(sum(s['refused'].values())) if s['refused'] else '',
+             'NOBBY_NOT_EXPORTED_WAITING': str(s['waiting']) if s['failing'] else ''}
         self.write(e)
         return e
 

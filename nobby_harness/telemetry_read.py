@@ -101,7 +101,7 @@ def entries(since='today'):
         except ValueError: continue
         if not isinstance(e, dict): continue
         what = _text(e.get('NOBBY_TELEMETRY'))
-        if what == 'not-kept': not_kept += 1
+        if what == 'not-stored': not_kept += 1
         if what != 'span' or not _text(e.get('NOBBY_TRACE_ID')): continue
         spans.append({'agent': _text(e.get('NOBBY_AGENT')), 'trace': _text(e.get('NOBBY_TRACE_ID')), 'id': _text(e.get('NOBBY_SPAN_ID')),
                       'parent': _text(e.get('NOBBY_PARENT_SPAN_ID')), 'name': _text(e.get('NOBBY_SPAN_NAME')),
@@ -158,7 +158,7 @@ def _since(since): return 'Today.' if since == 'today' else f'Since {plain(since
 
 def _rest(out, since, not_kept=0):
     if not_kept:
-        print(f'Some requests were not stored (protobuf, logs or metrics): journalctl NOBBY_TELEMETRY=not-kept --since "{plain(since, 40)}"', file=out)
+        print(f'Some requests were not stored (protobuf, logs or metrics): journalctl NOBBY_TELEMETRY=not-stored --since "{plain(since, 40)}"', file=out)
     if not hosts_cli._active(UNIT):
         print(f'The telemetry proxy is not running, so nothing is stored now. See: systemctl status {UNIT}', file=out)
 

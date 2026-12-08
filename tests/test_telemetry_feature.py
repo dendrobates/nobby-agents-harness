@@ -186,11 +186,11 @@ class Off(Base):
 
 class Folder(Base):
     def test_folder_is_the_plugins_directory_when_any_part_of_the_plugin_is_installed_and_none_otherwise(self):
-        self.assertIsNone(feature.folder('bot')); self.assertIsNone(feature.folder('nobody'))
-        self.cli('on', 'bot'); self.assertEqual(feature.folder('bot'), self.folder)
+        self.assertIsNone(feature.directory('bot')); self.assertIsNone(feature.directory('nobody'))
+        self.cli('on', 'bot'); self.assertEqual(feature.directory('bot'), self.folder)
         with open(self.config, 'w') as f: f.write(self.read(self.config).replace('  enabled:\n    - nobby\n', '  enabled: []\n'))
-        self.assertEqual(feature.folder('bot'), self.folder)          # partly: the files and the grant are still there
-        self.write_unit(kind='openclaw'); self.assertIsNone(feature.folder('bot'))
+        self.assertEqual(feature.directory('bot'), self.folder)          # partly: the files and the grant are still there
+        self.write_unit(kind='openclaw'); self.assertIsNone(feature.directory('bot'))
 
 class Status(Base):
     def test_status_is_a_dash_for_an_agent_with_no_plugin_to_have_and_never_raises(self):

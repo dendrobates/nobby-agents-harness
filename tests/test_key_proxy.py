@@ -203,7 +203,7 @@ class OneAgentAndTheOthers(Base):
         self.assertEqual(self.proxy._counts.get('bot'), 1, 'the one refused is not counted against its day')
         Upstream.go.set(); t.join(10)
         self.assertEqual(first[0][0], 200); self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
-        self.assertTrue(any(l.startswith('agent=bot refused=too-many-at-once ') for l in self.lines))
+        self.assertTrue(any(l.startswith('agent=bot refused=concurrency-limit-exceeded ') for l in self.lines))
 
     def test_the_proxy_holds_no_more_connections_than_it_may_and_says_so_in_a_line(self):
         port = self.another(connections=2)
@@ -338,7 +338,7 @@ class KeepsNoSecret(Base):
             time.sleep(0.1)
         lines = sorted(self.lines)
         self.assertEqual(len(lines), 2)
-        self.assertEqual(lines[0], 'agent=- refused=unknown-token POST /anthropic/v1/messages 401')
+        self.assertEqual(lines[0], 'agent=- refused=invalid-token POST /anthropic/v1/messages 401')
         self.assertRegex(lines[1], r'^agent=bot service=anthropic POST /v1/messages 200 in=21 out=13 ms=\d+$')
         for word in (REAL, self.token, 'secret', 'not-given'): self.assertNotIn(word, '\n'.join(self.lines))
 

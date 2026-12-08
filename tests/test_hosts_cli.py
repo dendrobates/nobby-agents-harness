@@ -292,14 +292,14 @@ class Change(Base):
 class List(Base):
     LINES = ('the egress proxy, on port 9401 at each agent\'s own address\n'
              'agent=bot host=example.com:443 allowed in=10 out=20\nagent=bot host=example.com:443 allowed in=1 out=2\n'
-             'agent=bot host=pypi.org:443 refused=not-listed\nagent=bot host=pypi.org:443 refused=not-listed\nagent=bot host=10.0.0.5:443 refused=address-not-written-out\n'
+             'agent=bot host=pypi.org:443 refused=host-not-allowed\nagent=bot host=pypi.org:443 refused=host-not-allowed\nagent=bot host=10.0.0.5:443 refused=ip-address-not-allowed\n'
              'agent=bot host=models.dev:443 watched in=5 out=6\nagent=bot host=example.com:80 watched in=5 out=6\n'
              'agent=other host=example.org:443 allowed in=1 out=1\nagent=bot unread=ConfigError\n')
 
     def test_the_lines_are_counted_by_agent_and_host(self):
         t = hosts_cli.tally(self.LINES)
         self.assertEqual(t['bot'], {'allowed': {'example.com:443': 2}, 'watched': {'models.dev:443': 1, 'example.com:80': 1},
-                                    'refused': {'pypi.org:443': {'not-listed': 2}, '10.0.0.5:443': {'address-not-written-out': 1}}})
+                                    'refused': {'pypi.org:443': {'host-not-allowed': 2}, '10.0.0.5:443': {'ip-address-not-allowed': 1}}})
         self.assertEqual(t['other']['allowed'], {'example.org:443': 1})
 
     def test_every_limited_agent_and_one_agents_hosts(self):
@@ -312,7 +312,7 @@ class List(Base):
         out = self.ok('list', 'bot')
         self.assertIn('through the egress proxy at 127.0.1.2:\n  example.com\n', out); self.assertIn('DNS is blocked for it.', out)
         self.assertRegex(out, r'allowed +example\.com:443 +2\n'); self.assertRegex(out, r'watched +models\.dev:443 +1 +not on its list\n')
-        self.assertRegex(out, r'watched +example\.com:80 +1\n'); self.assertRegex(out, r'refused +pypi\.org:443 +2 +not-listed\n')
+        self.assertRegex(out, r'watched +example\.com:80 +1\n'); self.assertRegex(out, r'refused +pypi\.org:443 +2 +host-not-allowed\n')
         self.assertIn('its list is empty', self.ok('list', 'other'))
 
     def test_what_is_wrong_is_reported(self):

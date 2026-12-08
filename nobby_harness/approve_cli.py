@@ -121,8 +121,8 @@ def setup(agent, out):
         raise approval.Refused(f'this machine has no {"user " + SERVICE_USER if uid is None else "group " + GROUP}; is nobby-agents-harness installed?')
     gid = group[0]
     for path, owner, group, mode in ((paths.approvals(), 0, 0, 0o755), (paths.approvals(agent), 0, 0, 0o755),
-                                     (approval.folder(agent, 'requests'), uid, gid, 0o2750),
-                                     (approval.folder(agent, 'decisions'), 0, gid, 0o2775)):
+                                     (approval.directory(agent, 'requests'), uid, gid, 0o2750),
+                                     (approval.directory(agent, 'decisions'), 0, gid, 0o2775)):
         os.makedirs(path, exist_ok=True); os.chown(path, owner, group); os.chmod(path, mode)
     print(f'made {paths.approvals(agent)}', file=out)
     rules = paths.etc(RULES)
@@ -131,7 +131,7 @@ def setup(agent, out):
             with open(rules, 'x') as f: f.write(HEADER)
             os.chmod(rules, 0o644); print(f'created {rules}, with no rules in it: every request is asked', file=out)
         except OSError as e: raise approval.Refused(f'{rules} could not be created ({e.strerror}); is nobby-agents-harness installed?') from None
-    wanted = [('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES))]
+    wanted = [('--rw', approval.directory(agent, 'requests')), ('--ro', paths.etc(RULES))]
     did = [unit_file.add(agent, option, path) for option, path in wanted]
     if None in did:
         # No unit of that name, or one the harness did not write: it is left alone.
@@ -165,7 +165,7 @@ def status(agent, units=None):
     try:
         grants = unit_file.grants(agent, units)
         if grants is None: return 'not known'
-        have = [g in grants for g in (('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES)))]
+        have = [g in grants for g in (('--rw', approval.directory(agent, 'requests')), ('--ro', paths.etc(RULES)))]
     except Exception: return 'not known'
     return 'on' if all(have) else 'off' if not any(have) else 'partly'
 
@@ -174,7 +174,7 @@ def off(agent, out):
     the record of what it asked and what was answered."""
     approval._names(agent, 'x', 'x')
     if os.geteuid() != 0: raise approval.NotAllowed('off changes the agent\'s unit, which root owns: run it with sudo')
-    wanted = [('--rw', approval.folder(agent, 'requests')), ('--ro', paths.etc(RULES))]
+    wanted = [('--rw', approval.directory(agent, 'requests')), ('--ro', paths.etc(RULES))]
     did = [unit_file.remove(agent, option, path) for option, path in wanted]
     if None in did:
         print('The agent\'s unit is not one this command changes. Remove these two lines from its sandbox grants:', file=out)
@@ -213,10 +213,10 @@ def check(out):
     except approval.NotAllowed: not_requests, shut = {}, []
     for agent in agents:
         before = len(wrong)
-        for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.folder(agent, 'decisions')):
+        for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.directory(agent, 'decisions')):
             if not os.path.isdir(path): bad(f'{path} does not exist'); continue
             if _owner(path) == service or os.stat(path).st_mode & 0o002: bad(f'{path} can be written by an agent: it must not be owned by {SERVICE_USER} or be world-writable')
-        req = approval.folder(agent, 'requests')
+        req = approval.directory(agent, 'requests')
         if not os.path.isdir(req): bad(f'{req} does not exist')
         elif service is not None and _owner(req) != service: bad(f'{req} is not owned by {SERVICE_USER}, so the agent cannot ask')
         unit = _unit(agent)
@@ -227,7 +227,7 @@ def check(out):
         if agent in shut: bad(f'{agent}: {req} cannot be listed. Its agent owns it and has made it unreadable, so none of its requests is shown or can be answered')
         if not_requests.get(agent): bad(f'{agent}: {not_requests[agent]} file(s) in {req} are not requests as an agent files them. They are shown to nobody and cannot be answered')
         if len(wrong) == before: ok(f'{agent}: directories in order' + (' and its unit grants them' if unit is not None else f'; there is no unit agent-{agent}.service to check'))
-    there = [approval.folder(a, 'decisions') for a in agents if os.path.isdir(approval.folder(a, 'decisions'))]
+    there = [approval.directory(a, 'decisions') for a in agents if os.path.isdir(approval.directory(a, 'decisions'))]
     if there:
         if all(os.access(p, os.W_OK) for p in there): ok(f'{who()} can answer')
         else: bad(f'{who()} cannot answer: not root and not in {GROUP} (sudo adduser {who()} {GROUP}, then log in again)')

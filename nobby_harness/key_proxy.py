@@ -205,7 +205,7 @@ class Proxy:
         token = headers.get('x-api-key') or headers.get('api-key') or ''
         auth = headers.get('authorization') or ''
         if not token and auth[:7].lower() == 'bearer ': token = auth[7:].strip()
-        if not token: raise Refused(401, 'no-token', 'this request carries no key')
+        if not token: raise Refused(401, 'missing-token', 'this request carries no key')
         # The file is re-read whenever its inode, size or modification time changes: a token
         # that was revoked is refused at the next request, also when it was revoked within one clock tick.
         # It is read once: a token's agent and its service come from the same lines. Read
@@ -215,14 +215,14 @@ class Proxy:
             except OSError: seen = None
             if seen != self._seen: self._tokens, self._seen = {h: (agent, service) for h, agent, service in _lines(self.tokens_file)}, seen
             agent, only = self._tokens.get(_hash(token), (None, None))
-        if not agent: raise Refused(401, 'unknown-token', 'this key is not a token the proxy issued')
+        if not agent: raise Refused(401, 'invalid-token', 'this key is not a token the proxy issued')
         return agent, only
 
     def enter(self, agent):
         """One more request of this agent is in progress. Refused when it is at its limit."""
         with self._lock:
             n = self._under_way.get(agent, 0)
-            if n >= self.requests: raise Refused(429, 'too-many-at-once', 'this agent has reached its limit of requests in progress')
+            if n >= self.requests: raise Refused(429, 'concurrency-limit-exceeded', 'this agent has reached its limit of requests in progress')
             self._under_way[agent] = n + 1
 
     def leave(self, agent):
@@ -247,10 +247,10 @@ class Proxy:
             once = urllib.parse.unquote(seen)
             if once == seen: break
             seen = once
-        else: raise Refused(404, 'outside', 'that path is not under the URL of this model service')
+        else: raise Refused(404, 'path-not-allowed', 'that path is not under the URL of this model service')
         dots = any(piece in ('.', '..') for piece in seen.replace('\\', '/').split('/'))
         if dots or (base and not (rest == base or rest.startswith(base + '/'))):
-            raise Refused(404, 'outside', 'that path is not under the URL of this model service')
+            raise Refused(404, 'path-not-allowed', 'that path is not under the URL of this model service')
         return svc, url, rest + ('?' + parts.query if parts.query else '')
 
     def count(self, agent):
@@ -259,7 +259,7 @@ class Proxy:
         with self._lock:
             if self._day != day: self._day, self._counts = day, {}
             n = self._counts.get(agent, 0)
-            if self.cap is not None and n >= self.cap: raise Refused(429, 'over-limit', 'this agent has reached its daily request limit')
+            if self.cap is not None and n >= self.cap: raise Refused(429, 'daily-limit-exceeded', 'this agent has reached its daily request limit')
             self._counts[agent] = n + 1
             self._keep()
         return day
@@ -333,7 +333,7 @@ def _handler(proxy):
                 sent = {k.lower(): v for k, v in self.headers.items()}
                 agent, only = proxy.agent(sent)
                 svc, url, rest = proxy.route(self.path)
-                if only is not None and only != svc['name']: raise Refused(403, 'other-service', 'this token was issued for another model service')
+                if only is not None and only != svc['name']: raise Refused(403, 'wrong-service', 'this token was issued for another model service')
                 # How long the request is has to be said once and plainly: that many bytes are forwarded.
                 lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
                 if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
@@ -344,7 +344,7 @@ def _handler(proxy):
                 if any('\r' in v or '\n' in v for v in self.headers.values()):
                     raise Refused(400, 'framing', 'the proxy refuses a request with a header line folded over more than one line (obs-fold)')
                 size = int(next(iter(lengths), 0))
-                if size > MAX_BODY: raise Refused(413, 'too-large', 'the request body is larger than the proxy accepts')
+                if size > MAX_BODY: raise Refused(413, 'body-too-large', 'the request body is larger than the proxy accepts')
                 proxy.enter(agent)
             except Refused as e: return self.refuse(e, agent)
             except ValueError: return self.refuse(Refused(400, 'bad-request', 'the request cannot be parsed'), agent)
@@ -374,7 +374,7 @@ def _handler(proxy):
             except (OSError, http.client.HTTPException) as e:
                 status = f'failed:{type(e).__name__}'; self.close_connection = True
                 if not begun:            # a response that has started is aborted, not started a second time
-                    try: self.refuse(Refused(502, 'no-answer', 'the model service did not answer'), agent)
+                    try: self.refuse(Refused(502, 'no-response', 'the model service did not respond'), agent)
                     except OSError: proxy.log(f'agent={agent} ended={type(e).__name__}')      # the agent has disconnected too: one line is still logged
                     return
             finally: up.close()

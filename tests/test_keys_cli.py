@@ -147,18 +147,18 @@ class List(Base):
                         'agent=bot service=anthropic POST /v1/messages 400 in=10 out=20 ms=5\n'
                         'agent=bot service=anthropic GET /api/tags 404 in=0 out=20 ms=5\n'
                         'agent=bot service=anthropic POST /v1/messages failed:TimeoutError in=10 out=0 ms=5\n'
-                        'agent=bot refused=over-limit POST /anthropic/v1/messages 429\n'
+                        'agent=bot refused=daily-limit-exceeded POST /anthropic/v1/messages 429\n'
                         'agent=gone service=anthropic POST /v1/messages 200 in=1 out=2 ms=3\n'
-                        'agent=- refused=unknown-token POST /anthropic/v1/messages 401\n'
-                        'agent=- refused=no-token POST /anthropic/v1/messages 401\n'
+                        'agent=- refused=invalid-token POST /anthropic/v1/messages 401\n'
+                        'agent=- refused=missing-token POST /anthropic/v1/messages 401\n'
                         'agent=- ended=ConnectionResetError\nsome other line\n')
         status, out, err = self.keys('list')
         self.assertEqual((status, err), (0, ''))
         self.assertIn('The key proxy is running: serves anthropic on 127.0.0.1:9400, 50 requests a day for each agent\n', out)
         self.assertRegex(out, r'  bot +1 token, for anthropic\n      anthropic +today: 2 answered\n +the model service refused or did not respond: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
-                              r' +the proxy refused, and forwarded nothing: 1 \(over-limit: 1\)\n')
+                              r' +the proxy refused, and forwarded nothing: 1 \(daily-limit-exceeded: 1\)\n')
         self.assertRegex(out, r'  gone +0 tokens, revoked\n      anthropic +today: 1 answered\n')
-        self.assertIn('requests today with no token the proxy issued, refused: 2 (no-token: 1, unknown-token: 1)\n', out)
+        self.assertIn('requests today with no token the proxy issued, refused: 2 (invalid-token: 1, missing-token: 1)\n', out)
 
     def test_a_request_the_service_refused_is_not_counted_as_answered(self):
         self.assertEqual(keys_cli.tally('agent=bot service=anthropic POST /v1/messages 400 in=1 out=2 ms=3\n'),
@@ -167,9 +167,9 @@ class List(Base):
     def test_an_agent_that_calls_two_model_services_has_a_line_for_each(self):
         self.keys('setup', 'anthropic', 'local'); self.keys('token', 'bot', 'anthropic'); self.keys('token', 'bot', 'local')
         self.journal = ('agent=bot service=anthropic POST /v1/messages 200 in=1 out=2 ms=3\n' * 3 + 'agent=bot service=local POST /v1/chat/completions 200 in=1 out=2 ms=3\n'
-                        'agent=bot refused=other-service POST /local/v1/chat/completions 403\n')
+                        'agent=bot refused=wrong-service POST /local/v1/chat/completions 403\n')
         out = self.keys('list')[1]
-        self.assertRegex(out, r'  bot +2 tokens, for anthropic, local\n      anthropic +today: 3 answered\n      local +today: 1 answered\n +the proxy refused, and forwarded nothing: 1 \(other-service: 1\)\n')
+        self.assertRegex(out, r'  bot +2 tokens, for anthropic, local\n      anthropic +today: 3 answered\n      local +today: 1 answered\n +the proxy refused, and forwarded nothing: 1 \(wrong-service: 1\)\n')
 
     def test_with_nothing_set_up_it_says_so_and_needs_no_root(self):
         keys_cli._root = lambda: False

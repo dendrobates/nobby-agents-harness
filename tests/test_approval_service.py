@@ -149,7 +149,7 @@ class Clicking(Svc):
         # A button with the right id and hash, on some other message: what an agent holding a webhook could make.
         for where in ({'ts': '77'}, {'channel': 'C-alerts'}):
             self.assertIsNone(self.click(**where))
-        self.assertEqual(self.state(), 'pending'); self.assertEqual(os.listdir(approval.folder('scheduler', 'decisions')), [])
+        self.assertEqual(self.state(), 'pending'); self.assertEqual(os.listdir(approval.directory('scheduler', 'decisions')), [])
         self.assertIn('not a request message this service posted', self.surface.told[0])
 
     def test_a_click_for_a_request_never_shown_changes_nothing(self):
@@ -177,7 +177,7 @@ class Clicking(Svc):
         self.assertIsNone(self.click()); self.assertIn('the rules deny this', self.surface.told[0])
 
     def test_a_decision_that_cannot_be_written_is_reported_and_nothing_is_marked(self):
-        d = approval.folder('scheduler', 'decisions'); os.chmod(d, 0o555)
+        d = approval.directory('scheduler', 'decisions'); os.chmod(d, 0o555)
         try:
             if os.access(d, os.W_OK): self.skipTest('running as root: every directory is writable')
             self.assertIsNone(self.click()); self.assertIn('could not be recorded', self.surface.told[0])

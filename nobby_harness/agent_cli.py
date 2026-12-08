@@ -386,11 +386,11 @@ def adopt(name, command, given, out, stdin):
 
     # 1. Where its code is: by default the directory of the last argument of the command that is a file.
     files = [w for w in command if os.path.isabs(w) and os.path.isfile(w)]
-    def folder(text):
+    def directory(text):
         found = _paths(text, 'code')
         if len(found) != 1 or not os.path.isdir(found[0]): raise ValueError('that is not one directory')
         return found[0]
-    code = asked('code', 'The directory its code is in', os.path.dirname(files[-1]) if files else None, folder)
+    code = asked('code', 'The directory its code is in', os.path.dirname(files[-1]) if files else None, directory)
 
     # 2. Who it runs as, and whether its code stays where it is.
     person = _person()
@@ -839,7 +839,7 @@ def remove(name, purge, sure, out, stdin):
 
     # The harness's telemetry plugin in the agent's own directory, when any part of it exists.
     from . import telemetry_feature
-    plugin = telemetry_feature.folder(name, UNITS)
+    plugin = telemetry_feature.directory(name, UNITS)
 
     say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
