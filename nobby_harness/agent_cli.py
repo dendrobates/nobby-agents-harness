@@ -490,7 +490,7 @@ def adopt(name, command, given, out, stdin):
             raise ValueError('answer "yes" or "no"')
         if given.get('telemetry') is None and not given.get('yes'):
             say(f'The harness has a plugin for {recipe.SUMMARY}. It sends a span for each turn, model call and tool call to')
-            say(f'the collector on this machine, and no content. It is copied into {plugin},')
+            say(f'the OTLP endpoint on this machine, and no content. It is copied into {plugin},')
             say('which the agent then sees read-only (nobby telemetry).')
         telemetry = asked('telemetry', 'Telemetry from inside it, "yes" or "no"', 'yes', yes)
     not_yet = lambda: say(f'Telemetry from inside it is not on yet:  sudo nobby telemetry on {name}') if telemetry else None

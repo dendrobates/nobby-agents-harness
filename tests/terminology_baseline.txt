@@ -128,11 +128,6 @@ private-item        3  nobby_harness/telemetry_export.py
 sent-on            11  nobby_harness/telemetry_export.py
 taken-away          1  nobby_harness/telemetry_export.py
 way-out             1  nobby_harness/telemetry_export.py
-again               9  nobby_harness/telemetry_feature.py
-folder             28  nobby_harness/telemetry_feature.py
-link-in-the-way     1  nobby_harness/telemetry_feature.py
-sent-on             3  nobby_harness/telemetry_feature.py
-taken-away          1  nobby_harness/telemetry_feature.py
 again               5  nobby_harness/telemetry_proxy.py
 does-not-read       4  nobby_harness/telemetry_proxy.py
 private-item        2  nobby_harness/telemetry_proxy.py
@@ -220,10 +215,6 @@ folder              1  tests/test_telemetry_export.py
 sent-on             4  tests/test_telemetry_export.py
 stand-in           19  tests/test_telemetry_export.py
 way-out             1  tests/test_telemetry_export.py
-again               2  tests/test_telemetry_feature.py
-folder              5  tests/test_telemetry_feature.py
-link-in-the-way     1  tests/test_telemetry_feature.py
-stand-in            1  tests/test_telemetry_feature.py
 folder              1  tests/test_telemetry_proxy.py
 sent-on             4  tests/test_telemetry_proxy.py
 stand-in           10  tests/test_telemetry_proxy.py

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Tests of nobby telemetry on and off (nobby_harness/telemetry_feature.py): the harness's
-plugin put into an adopted agent of a kind that takes one, and taken out again
+plugin installed in an adopted agent of a kind that takes one, and removed
 (docs/design/commands.md, docs/design/hermes-plugin.md).
 
-Hermes Agent is a stand-in: a folder made here plays its own folder, and its own commands are a
-function that changes that folder's settings the way Hermes Agent 0.23.5 did in the trial
-machine. systemd is a function that writes down what it was asked. Nothing leaves this
+Hermes Agent is a mock: a directory created here is its own directory, and its own commands are a
+function that changes that directory's settings the way Hermes Agent 0.23.5 did in the trial
+machine. systemd is a mock that records each request. Nothing leaves this
 machine. Run: python3 tests/test_telemetry_feature.py
 """
 import io, os, shutil, sys, tempfile, unittest
@@ -66,27 +66,27 @@ class Base(unittest.TestCase):
     def did(self, word): return [a for a in self.asked if a[0] == word]
 
 class On(Base):
-    def test_on_puts_the_plugin_in_grants_its_folder_read_only_starts_the_agent_again_and_enables_it(self):
+    def test_on_installs_the_plugin_grants_its_directory_read_only_restarts_the_agent_and_enables_it(self):
         before = self.read(self.unit)
         status, out, err = self.cli('on', 'bot')
         self.assertEqual((status, err), (0, ''))
         for name in ('plugin.yaml', '__init__.py'):
             self.assertEqual(self.read(os.path.join(self.folder, name)), self.read(os.path.join(REPO, 'plugins', 'hermes', name)))
-        # The grant is last, after the one that makes Hermes Agent's own folder writable.
+        # The grant is last, after the one that makes Hermes Agent's own directory writable.
         self.assertEqual(self.read(self.unit), before.replace('    -- ', f'    --ro {self.folder} \\\n    -- '))
         self.assertEqual(unit_file.grants('bot')[-2:], [('--rw', self.home), ('--ro', self.folder)])
-        self.assertEqual([a[0] for a in self.asked], ['is-active', 'daemon-reload', 'restart'], 'started again once, after it was enabled and granted')
+        self.assertEqual([a[0] for a in self.asked], ['is-active', 'daemon-reload', 'restart'], 'restarted once, after it was enabled and granted')
         self.assertEqual(self.ran, [('bot', [f'{self.home}/hermes-agent/.hermes/bin/hermes', 'plugins', 'enable', 'nobby'])])
         self.assertEqual(feature.status('bot'), 'on')
         self.assertIn('no content', out); self.assertIn('It can turn the plugin off in its own settings', out)
 
-    def test_on_again_changes_nothing_and_does_not_start_the_agent_again(self):
+    def test_on_again_changes_nothing_and_does_not_restart_the_agent(self):
         self.cli('on', 'bot'); once = self.read(self.unit); self.asked.clear()
         status, out, err = self.cli('on', 'bot')
         self.assertEqual((status, self.read(self.unit), self.did('restart')), (0, once, []))
         self.assertIn('It was on already', out); self.assertEqual(len(self.ran), 1, 'its own command is not run a second time')
 
-    def test_for_an_agent_that_is_stopped_the_plugin_is_enabled_in_a_unit_of_its_own_and_the_agent_is_not_started(self):
+    def test_for_an_agent_that_is_stopped_the_plugin_is_enabled_in_a_transient_unit_and_the_agent_is_not_started(self):
         self.running = False
         status, out, err = self.cli('on', 'bot')
         self.assertEqual((status, err, self.ran, self.apart), (0, '', [], [['plugins', 'enable', 'nobby']]))
@@ -97,17 +97,17 @@ class On(Base):
         status, out, err = self.cli('on', 'bot')
         self.assertEqual((status, len(self.apart)), (0, 1)); self.assertIn('It was on already', out)
 
-    def test_when_the_agents_own_command_fails_for_an_agent_that_is_stopped_it_says_so_and_ends_with_1(self):
+    def test_when_the_agents_own_command_fails_for_an_agent_that_is_stopped_it_says_so_and_exits_with_1(self):
         self.running = False; self.fails.add('enable')
         status, out, err = self.cli('on', 'bot')
         self.assertEqual(status, 1); self.assertIn('did not enable the plugin: and this is its last line', out)
         self.assertIn('To try again:  sudo nobby telemetry on bot', out); self.assertEqual(feature.status('bot'), 'partly')
 
-    def test_when_the_agents_own_command_fails_it_says_what_it_said_and_ends_with_1(self):
+    def test_when_the_agents_own_command_fails_it_prints_its_output_and_exits_with_1(self):
         self.fails.add('enable')
         status, out, err = self.cli('on', 'bot')
         self.assertEqual(status, 1); self.assertIn('did not enable the plugin: and this is its last line', out)
-        self.assertEqual((len(self.ran), self.did('restart')), (1, []), 'it is not started again for a plugin that was not enabled')
+        self.assertEqual((len(self.ran), self.did('restart')), (1, []), 'it is not restarted for a plugin that was not enabled')
 
     def test_the_kind_is_read_from_the_unit_and_said_once_for_an_agent_adopted_before(self):
         self.write_unit(kind=None)
@@ -117,9 +117,9 @@ class On(Base):
         self.assertIn('Environment=NOBBY_AGENT_KIND=hermes\n', self.read(self.unit))
         self.assertEqual(self.cli('on', 'bot')[0], 0)
 
-    def test_a_kind_with_no_plugin_a_unit_it_does_not_change_and_an_agent_with_no_such_folder_are_refused_and_nothing_is_written(self):
+    def test_a_kind_with_no_plugin_a_unit_it_does_not_change_and_an_agent_with_no_such_directory_are_refused_and_nothing_is_written(self):
         for change, said in ((lambda: self.write_unit(kind='openclaw'), 'has no telemetry plugin for OpenClaw'),
-                             (lambda: self.write_unit(grants=[('--rw', '/var/lib/x')]), 'own folder is not among the grants'),
+                             (lambda: self.write_unit(grants=[('--rw', '/var/lib/x')]), 'own directory is not among the grants'),
                              (lambda: self.write_text('[Service]\nEnvironment=NOBBY_AGENT=bot\nEnvironment=NOBBY_AGENT_KIND=hermes\nExecStart=/bin/true\n'), 'is not one this command changes')):
             change(); before = self.read(self.unit)
             status, out, err = self.cli('on', 'bot')
@@ -127,11 +127,11 @@ class On(Base):
             self.assertIn(said, err)
         self.assertEqual(self.cli('on', 'nobody')[0], 1)
 
-    def test_a_link_the_agent_made_in_the_way_is_not_followed(self):
+    def test_a_symbolic_link_the_agent_created_in_the_path_is_not_followed(self):
         elsewhere = os.path.join(self.tmp.name, 'elsewhere'); os.makedirs(elsewhere)
         os.symlink(elsewhere, os.path.join(self.home, 'plugins'))
         status, out, err = self.cli('on', 'bot')
-        self.assertEqual(status, 1); self.assertIn('a link in the way is not followed', err)
+        self.assertEqual(status, 1); self.assertIn('a symbolic link in the path is not followed', err)
         self.assertEqual(os.listdir(elsewhere), [])
         os.unlink(os.path.join(self.home, 'plugins')); os.makedirs(os.path.join(self.home, 'plugins')); os.symlink(elsewhere, self.folder)
         self.assertEqual(self.cli('on', 'bot')[0], 1); self.assertEqual(os.listdir(elsewhere), [])
@@ -143,7 +143,7 @@ class On(Base):
         status, out, err = self.cli('on', 'bot'); self.assertEqual(status, 1); self.assertIn('run it with sudo', err)
 
 class Off(Base):
-    def test_off_takes_the_grant_out_starts_the_agent_again_and_removes_the_plugin_with_the_agents_own_command(self):
+    def test_off_removes_the_grant_restarts_the_agent_and_removes_the_plugin_with_the_agents_own_command(self):
         before, settings = self.read(self.unit), self.read(self.config)
         self.cli('on', 'bot'); self.asked.clear(); self.ran.clear()
         status, out, err = self.cli('off', 'bot')
@@ -153,7 +153,7 @@ class Off(Base):
         self.assertEqual([argv[1:] for _, argv in self.ran], [['plugins', 'remove', 'nobby']])
         self.assertEqual(feature.status('bot'), 'off'); self.assertIn('removed the plugin from its own settings', out)
 
-    def test_off_for_an_agent_that_is_stopped_runs_the_agents_own_command_in_a_unit_of_its_own_and_leaves_nothing(self):
+    def test_off_for_an_agent_that_is_stopped_runs_the_agents_own_command_in_a_transient_unit_and_leaves_nothing(self):
         before, settings = self.read(self.unit), self.read(self.config)
         self.cli('on', 'bot'); self.running = False; self.ran.clear(); self.asked.clear()
         status, out, err = self.cli('off', 'bot')
@@ -161,7 +161,7 @@ class Off(Base):
         self.assertEqual((self.read(self.unit), self.read(self.config), os.path.exists(self.folder)), (before, settings, False))
         self.assertIn('removed the plugin from its own settings', out); self.assertEqual(feature.status('bot'), 'off')
 
-    def test_settings_that_name_a_plugin_whose_folder_is_gone_get_the_files_back_so_that_the_agents_own_command_can_clear_them(self):
+    def test_settings_that_name_a_plugin_whose_directory_is_missing_get_the_files_back_so_that_the_agents_own_command_can_remove_the_entry(self):
         settings = self.read(self.config)
         self.cli('on', 'bot'); self.running = False; shutil.rmtree(self.folder)
         seen = []
@@ -172,11 +172,11 @@ class Off(Base):
         self.assertEqual((status, seen), (0, [['__init__.py', 'plugin.yaml']]))          # there when its own command ran
         self.assertEqual((self.read(self.config), os.path.exists(self.folder), feature.status('bot')), (settings, False, 'off'))
 
-    def test_off_says_so_when_the_agents_own_command_fails_for_an_agent_that_is_stopped_and_still_removes_the_folder(self):
+    def test_off_says_so_when_the_agents_own_command_fails_for_an_agent_that_is_stopped_and_still_removes_the_directory(self):
         self.cli('on', 'bot'); self.running = False; self.fails.add('remove')
         status, out, err = self.cli('off', 'bot')
         self.assertEqual((status, os.path.exists(self.folder)), (0, False))
-        self.assertIn('own command did not remove the plugin from its settings. It may still name a plugin that is gone.', out)
+        self.assertIn('own command did not remove the plugin from its settings. It may still name a plugin that no longer exists.', out)
 
     def test_off_when_nothing_is_on_changes_nothing(self):
         before = self.read(self.unit)
@@ -185,7 +185,7 @@ class Off(Base):
         self.assertIn('it had no grant for the plugin', out)
 
 class Folder(Base):
-    def test_folder_is_the_plugins_folder_when_something_of_the_plugin_is_there_and_none_otherwise(self):
+    def test_folder_is_the_plugins_directory_when_any_part_of_the_plugin_is_installed_and_none_otherwise(self):
         self.assertIsNone(feature.folder('bot')); self.assertIsNone(feature.folder('nobody'))
         self.cli('on', 'bot'); self.assertEqual(feature.folder('bot'), self.folder)
         with open(self.config, 'w') as f: f.write(self.read(self.config).replace('  enabled:\n    - nobby\n', '  enabled: []\n'))

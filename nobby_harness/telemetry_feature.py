@@ -1,43 +1,43 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The command line of nobby telemetry: telemetry from inside an adopted agent of a kind the
-harness has a plugin for (docs/design/commands.md, docs/design/hermes-plugin.md), what was kept
-on this machine (list and show: telemetry_read.py), and where telemetry is sent on to (export:
+harness has a plugin for (docs/design/commands.md, docs/design/hermes-plugin.md), what is stored
+in the journal (list and show: telemetry_read.py), and where telemetry is exported (export:
 telemetry_export.py). The last two are docs/design/telemetry-delivery.md.
 
     nobby telemetry list [--since WHEN]                      each agent: its runs, how many failed, tokens, the last run
     nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each
     nobby telemetry on AGENT [--kind KIND]                   turn on telemetry from inside the agent (root)
-    nobby telemetry off AGENT                                turn it off, and remove what on put in (root)
-    nobby telemetry export                                   where telemetry is sent on to, and the backends there are
+    nobby telemetry off AGENT                                turn it off, and remove what on installed (root)
+    nobby telemetry export                                   where telemetry is exported, and the available backends
     nobby telemetry export BACKEND [--address URL [--header HEADER]]
-                                                             send it on to a backend, or to one you define (root)
-    nobby telemetry export off                               stop sending it on (root)
+                                                             export it to a backend, or to one you define (root)
+    nobby telemetry export off                               stop the export (root)
 
 An adopted agent records nothing of its own turns, model calls and tool calls: it does not call
 the harness's library. For a kind of agent that takes plugins, the harness ships one, and on
-puts it in:
+installs it:
 
-  1. the plugin's files are copied into the agent's own plugins folder;
-  2. the agent's unit is given that folder read-only, after the grant that makes the agent's
-     own folder writable, so the agent cannot change what the plugin does;
+  1. the plugin's files are copied into the agent's own plugins directory;
+  2. the agent's unit is given that directory read-only, after the grant that makes the agent's
+     own directory writable, so the agent cannot change what the plugin does;
   3. the plugin is enabled with the agent's own command, run inside it, and the agent is
-     started again: it then loads the plugin and sees the folder read-only.
+     restarted: it then loads the plugin and sees the directory read-only.
 
-off takes all three back, with the agent's own command for removing a plugin.
-For an agent that is stopped, on and off do the same but for starting it: the agent's own
-command is run in a unit of its own with the agent's sandbox, as nobby run AGENT -- COMMAND
+off reverses all three, with the agent's own command for removing a plugin.
+For an agent that is stopped, on and off do the same except for starting it: the agent's own
+command is run in a transient unit with the agent's sandbox, as nobby run AGENT -- COMMAND
 does, and the agent loads the plugin when it is next started.
 What a kind needs is in its file in nobby_harness/agents (PLUGIN and the plugin_ functions):
 this file knows no agent. The kind is read from the agent's unit; --kind says it once for an
-agent adopted before the kind was kept there.
+agent adopted before the kind was stored there.
 
-The plugin runs inside the agent, so what it records is the agent's word, and the agent can
+The plugin runs inside the agent, so what it records is unverified telemetry that the agent supplies, and the agent can
 turn it off in its own settings. nobby list says whether it is on.
 
-The agent's plugins folder belongs to the agent. The files are put there, and taken away, by
-way of folders opened one at a time without following a link, so that a link the agent made
-cannot send a write of root's anywhere else.
+The agent's plugins directory is owned by the agent. The files are written there, and removed,
+through directories opened one at a time with O_NOFOLLOW, so that a symbolic link the agent
+created cannot redirect a write made by root.
 
 Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
@@ -46,7 +46,7 @@ from . import agents, keys_cli, unit_file
 
 USAGE = __doc__.split('\n\n')[1]
 SOURCE = os.environ.get('NOBBY_HARNESS_PLUGINS') or '/usr/share/nobby-agents-harness/plugins'
-TRIES = (12, 5)                    # how often the agent's own command is tried once it was started again, and the seconds between
+TRIES = (12, 5)                    # how many times the agent's own command is tried after a restart, and the seconds between tries
 _sleep = time.sleep
 
 
@@ -61,11 +61,11 @@ def _systemctl(*argv):
 def _inside(agent, argv): return keys_cli._inside(agent, argv, None)
 
 def _apart(agent, argv):
-    """Run a command for an agent that is not running, in a unit of its own with the agent's
-    sandbox, as nobby run AGENT -- COMMAND does -> (exit status, what it said)."""
+    """Run a command for an agent that is not running, in a transient unit with the agent's
+    sandbox, as nobby run AGENT -- COMMAND does -> (exit status, its output)."""
     from . import agent_cli
     try: r = subprocess.run([agent_cli.RUN_AGENT, agent, '--', *argv], capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.SubprocessError) as e: return 1, f'{agent_cli.RUN_AGENT} could not be run ({getattr(e, "strerror", None) or "it did not end"})'
+    except (OSError, subprocess.SubprocessError) as e: return 1, f'{agent_cli.RUN_AGENT} could not be run ({getattr(e, "strerror", None) or "it timed out"})'
     return r.returncode, (r.stdout or '') + (r.stderr or '')
 
 def _owner(agent):
@@ -92,20 +92,20 @@ def _recipe(agent, kind):
 
 
 def _where(agent, recipe):
-    """The agent's own folder and the plugin's place under it -> (home, parts, the plugin's full path)."""
+    """The agent's own directory and the plugin's path components under it -> (home, parts, the plugin's full path)."""
     grants = unit_file.grants(agent)
     if grants is None:
-        raise Refused(f'the unit of "{agent}" is not one this command changes: there is none, or it is not as nobby adopt wrote it')
+        raise Refused(f'the unit of "{agent}" is not one this command changes: there is none, or it does not have the form nobby adopt writes')
     home = recipe.plugin_home(grants)
-    if not home: raise Refused(f'{recipe.SUMMARY}\'s own folder is not among the grants of the unit of "{agent}", so its plugins folder cannot be found')
+    if not home: raise Refused(f'{recipe.SUMMARY}\'s own directory is not among the grants of the unit of "{agent}", so its plugins directory cannot be found')
     parts = recipe.plugin_parts()
     return home, parts, os.path.join(home, *parts)
 
 
 def _down(home, parts, make=None):
-    """Open the folder home/parts[0]/.../parts[-1], one folder at a time and never through a
-    link -> its file descriptor. make: (uid, gid) to make a missing folder for; without it a
-    missing folder is FileNotFoundError."""
+    """Open the directory home/parts[0]/.../parts[-1], one directory at a time and never through a
+    symbolic link -> its file descriptor. make: (uid, gid) to create a missing directory for;
+    without it a missing directory is FileNotFoundError."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open(home, flags)
     try:
@@ -131,10 +131,10 @@ def _files(kind):
 
 
 def _place(kind, home, parts, owner):
-    """Copy the plugin's files into the agent's plugins folder, as the agent's user's."""
+    """Copy the plugin's files into the agent's plugins directory, owned by the agent's user."""
     folder, names = _files(kind)
     try: fd = _down(home, parts, make=owner)
-    except OSError as e: raise Refused(f'the plugin\'s folder could not be made under {home} ({e.strerror}); a link in the way is not followed') from None
+    except OSError as e: raise Refused(f'the plugin\'s directory could not be created under {home} ({e.strerror}); a symbolic link in the path is not followed') from None
     try:
         for name in names:
             with open(os.path.join(folder, name), 'rb') as f: data = f.read()
@@ -149,7 +149,7 @@ def _place(kind, home, parts, owner):
 
 
 def _take(home, parts):
-    """Remove the plugin's folder, if it is there -> whether it was."""
+    """Remove the plugin's directory, if it exists -> whether it existed."""
     try: fd = _down(home, parts[:-1])
     except OSError: return False
     try:
@@ -157,12 +157,12 @@ def _take(home, parts):
         except FileNotFoundError: return False
         shutil.rmtree(parts[-1], dir_fd=fd)
         return True
-    except OSError as e: raise Refused(f'the plugin\'s folder could not be removed ({e.strerror})') from None
+    except OSError as e: raise Refused(f'the plugin\'s directory could not be removed ({e.strerror})') from None
     finally: os.close(fd)
 
 
 def _same(kind, folder):
-    """Whether the files in the agent's plugin folder are the package's."""
+    """Whether the files in the agent's plugin directory are identical to the package's."""
     source, names = _files(kind)
     try:
         for name in names:
@@ -173,7 +173,7 @@ def _same(kind, folder):
 
 
 def status(agent, units=None):
-    """How telemetry stands for one agent -> 'on', 'off', 'partly' (some of the three is missing)
+    """The state of telemetry for one agent -> 'on', 'off', 'partly' (some of the three is missing)
     or '-' (the harness has no plugin for it, or knows no kind for it). Never raises."""
     try:
         kind = agents.kind_of(agent, units or unit_file.UNITS)
@@ -188,8 +188,8 @@ def status(agent, units=None):
 
 
 def folder(agent, units=None):
-    """The plugin's folder in an agent's own folder, when something of the plugin is there or
-    on (status 'on' or 'partly') -> its path, else None. Never raises."""
+    """The plugin's directory in an agent's own directory, when any part of the plugin is installed
+    or enabled (status 'on' or 'partly') -> its path, else None. Never raises."""
     if status(agent, units) not in ('on', 'partly'): return None
     try:
         recipe = agents.recipe(agents.kind_of(agent, units or unit_file.UNITS))
@@ -198,12 +198,12 @@ def folder(agent, units=None):
 
 
 def _own(agent, recipe, steps, wait, running=True):
-    """Run the agent's own commands inside it -> None when all were done, else what the one that
-    failed said. wait: the agent was just started again, so a command is tried until it is up.
-    running: False for an agent that is stopped; the command is then run in a unit of its own."""
+    """Run the agent's own commands inside it -> None when all were done, else the output of the one
+    that failed. wait: the agent was just restarted, so a command is retried until the agent is up.
+    running: False for an agent that is stopped; the command is then run in a transient unit."""
     try: cli = recipe.cli(keys_cli._unit_command(agent))
     except keys_cli.Refused as e: return str(e)
-    if not cli: return f'{recipe.SUMMARY}\'s own program cannot be worked out from the command that starts it'
+    if not cli: return f'{recipe.SUMMARY}\'s own program cannot be determined from the command that starts it'
     for words, may_fail in steps:
         said = ''
         for attempt in range(TRIES[0] if wait else 1):
@@ -211,13 +211,13 @@ def _own(agent, recipe, steps, wait, running=True):
             except keys_cli.Refused as e: code, said = 1, str(e)
             if code == 0: break
             if attempt + 1 < (TRIES[0] if wait else 1): _sleep(TRIES[1])
-        if code != 0 and not may_fail: return (said or '').strip().splitlines()[-1] if (said or '').strip() else f'it ended with status {code}'
+        if code != 0 and not may_fail: return (said or '').strip().splitlines()[-1] if (said or '').strip() else f'it exited with status {code}'
     return None
 
 
 def on(agent, kind, out):
     def say(text=''): print(text, file=out, flush=True)
-    if os.geteuid() != 0: raise Refused('on changes the agent\'s unit, which belongs to root: run it with sudo')
+    if os.geteuid() != 0: raise Refused('on changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, kind)
     home, parts, folder = _where(agent, recipe)
     owner = _owner(agent)
@@ -225,34 +225,34 @@ def on(agent, kind, out):
     names = _place(kind, home, parts, owner)
     service = f'agent-{agent}.service'
     running = _systemctl('is-active', '--quiet', service) == 0
-    # Enabled first, while its own folder is as it was: enabling writes its settings, not the plugin's folder.
+    # Enabled first, before the read-only grant is added: enabling writes the agent's settings, not the plugin's directory.
     enabled = bool(recipe.plugin_enabled(home))
     failed = _own(agent, recipe, recipe.plugin_on(), wait=False, running=running) if not enabled else None
     granted = unit_file.add(agent, '--ro', folder)
     _systemctl('daemon-reload')
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}):')
     say(f'  plugin    {folder}/    {", ".join(names)}')
-    say(f'  unit      {unit_file.path(agent)}    --ro {folder}' + ('' if granted == 'added' else '    it was there already'))
+    say(f'  unit      {unit_file.path(agent)}    --ro {folder}' + ('' if granted == 'added' else '    already present'))
     if failed:
         say(f'{recipe.SUMMARY} did not enable the plugin: {failed}')
         say(f'To try again:  sudo nobby telemetry on {agent}')
         return 1
     if granted != 'added' and enabled:
-        say('It was on already: nothing was changed, and the agent was not started again.')
+        say('It was on already: nothing was changed, and the agent was not restarted.')
         return 0
     if not running:
         say(f'The plugin was enabled with {recipe.SUMMARY}\'s own command. The agent is not running, and was not started:')
-        say('when it is next started it loads the plugin, and sees its folder read-only.')
-        say('It then sends a span for each turn, model call and tool call to the collector on this machine, and no content.')
+        say('when it is next started it loads the plugin, and sees its directory read-only.')
+        say('It then sends a span for each turn, model call and tool call to the OTLP endpoint on this machine, and no content.')
         say(f'Turn it off:  sudo nobby telemetry off {agent}')
         return 0
-    # Started again once: it then sees the folder read-only, and loads the plugin it was told to enable.
+    # Restarted once: it then sees the directory read-only, and loads the plugin that was enabled.
     if _systemctl('restart', service) != 0:
-        say(f'It could not be started again, so the plugin is not loaded. See: systemctl status {service}')
-        say(f'Once that is put right:  sudo systemctl restart {service}')
+        say(f'It could not be restarted, so the plugin is not loaded. See: systemctl status {service}')
+        say(f'Once that is fixed:  sudo systemctl restart {service}')
         return 1
-    say(f'The plugin was enabled with {recipe.SUMMARY}\'s own command, and the agent was started again: it loads the plugin, and sees its folder read-only.')
-    say('It sends a span for each turn, model call and tool call to the collector on this machine, and no content.')
+    say(f'The plugin was enabled with {recipe.SUMMARY}\'s own command, and the agent was restarted: it loads the plugin, and sees its directory read-only.')
+    say('It sends a span for each turn, model call and tool call to the OTLP endpoint on this machine, and no content.')
     say('The agent cannot change the plugin\'s files. It can turn the plugin off in its own settings: nobby list says whether it is on.')
     say(f'Turn it off:  sudo nobby telemetry off {agent}')
     return 0
@@ -260,7 +260,7 @@ def on(agent, kind, out):
 
 def off(agent, out):
     def say(text=''): print(text, file=out, flush=True)
-    if os.geteuid() != 0: raise Refused('off changes the agent\'s unit, which belongs to root: run it with sudo')
+    if os.geteuid() != 0: raise Refused('off changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, None)
     home, parts, folder = _where(agent, recipe)
     service = f'agent-{agent}.service'
@@ -270,21 +270,22 @@ def off(agent, out):
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}) is turned off:')
     say(f'  unit      {unit_file.path(agent)}    ' + (f'--ro {folder} is removed' if taken == 'removed' else 'it had no grant for the plugin'))
     told, named, there = None, bool(recipe.plugin_enabled(home)), os.path.isdir(folder) and not os.path.islink(folder)
-    # The agent's own command removes a plugin only when its folder is there. Settings that name
-    # a plugin whose folder is gone get the files back first, so that the command can clear them.
+    # The agent's own command removes a plugin only when its directory exists. When the settings name
+    # a plugin whose directory is missing, the files are copied back first, so that the command can
+    # remove the entry.
     if named and not there: _place(kind, home, parts, _owner(agent))
     if running:
-        # Started again first: its own command removes the plugin's folder, which it could not write.
+        # Restarted first: its own command removes the plugin's directory, which was read-only to it.
         if taken == 'removed' and _systemctl('restart', service) != 0:
-            say(f'It could not be started again. See: systemctl status {service}')
+            say(f'It could not be restarted. See: systemctl status {service}')
         told = _own(agent, recipe, recipe.plugin_off(), wait=taken == 'removed') is None
     elif named or there:
-        # It is stopped: its own command is run in a unit of its own, with the agent's sandbox.
+        # It is stopped: its own command is run in a transient unit, with the agent's sandbox.
         told = _own(agent, recipe, recipe.plugin_off(), wait=False, running=False) is None
     was = _take(home, parts)
-    say(f'  plugin    {folder}/    ' + ('removed' if was or told else 'it was not there'))
+    say(f'  plugin    {folder}/    ' + ('removed' if was or told else 'not present'))
     if told: say(f'  settings  {recipe.SUMMARY} removed the plugin from its own settings, with its own command')
-    elif told is not None: say(f'{recipe.SUMMARY}\'s own command did not remove the plugin from its settings. It may still name a plugin that is gone.')
+    elif told is not None: say(f'{recipe.SUMMARY}\'s own command did not remove the plugin from its settings. It may still name a plugin that no longer exists.')
     return 0
 
 
