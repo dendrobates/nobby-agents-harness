@@ -10,70 +10,7 @@
 
 # Text to correct: documentation, man pages, comments, docstrings and the strings programs print.
 # These lines are removed as each directory is corrected.
-again               2  docs/design/approvals.md
-sent-on             1  docs/design/approvals.md
-taken-away          1  docs/design/confinement-baseline.md
-sent-on             1  docs/design/key-proxy.md
-does-not-read       1  docs/design/measured-baseline.md
-again               2  docs/design/services.md
-private-item        1  docs/design/services.md
-sent-on             8  docs/design/telemetry-delivery.md
-private-item        1  examples/echo-service/serve
-sent-on             1  examples/telemetry-backends/honeycomb.conf
-again               1  libexec/run-service
-folder              1  libexec/sandbox
-folder              3  libexec/sandbox-probe
-private-item        1  nobby_harness/__init__.py
-again               2  nobby_harness/approval.py
-sent-on             1  nobby_harness/cli.py
-again               2  nobby_harness/host_proxy.py
-again               1  nobby_harness/hosts_cli.py
-sent-on             1  nobby_harness/hosts_cli.py
-taken-away          1  nobby_harness/hosts_cli.py
-way-out             1  nobby_harness/hosts_cli.py
-again               1  nobby_harness/key_proxy.py
-request-head        3  nobby_harness/key_proxy.py
-sent-on             7  nobby_harness/key_proxy.py
-taken-away          3  nobby_harness/key_proxy.py
-again               2  nobby_harness/keys_cli.py
-private-item        1  nobby_harness/keys_cli.py
-sent-on             1  nobby_harness/keys_cli.py
-taken-away          6  nobby_harness/keys_cli.py
-sent-on            11  nobby_harness/telemetry_export.py
-taken-away          1  nobby_harness/telemetry_export.py
-way-out             1  nobby_harness/telemetry_export.py
-again               3  nobby_harness/telemetry_proxy.py
-sent-on             8  nobby_harness/telemetry_proxy.py
-sent-on             2  nobby_harness/telemetry_read.py
-again               1  packaging/README.md
-folder              1  packaging/build-deb.sh
-private-item        2  packaging/debian/control
-way-out             1  packaging/debian/nobby-agents-harness.postinst
-sent-on             1  packaging/debian/nobby-agents-harness.postrm
-folder              1  packaging/release-ppa.sh
-again               3  packaging/release.sh
-folder              4  packaging/release.sh
-stays-up           14  packaging/release.sh
-folder              1  starters/shell/agent.sh
-folder              1  tests/test_agent_cli.py
-again               1  tests/test_approval.py
-again               1  tests/test_approve_cli.py
 way-out             2  tests/test_cli.py
-again               1  tests/test_host_proxy.py
-again               4  tests/test_hosts_cli.py
-folder              1  tests/test_key_proxy.py
-sent-on             4  tests/test_key_proxy.py
-taken-away          1  tests/test_key_proxy.py
-again               2  tests/test_keys_cli.py
-taken-away          6  tests/test_keys_cli.py
-folder              4  tests/test_sandbox.py
-folder              9  tests/test_sandbox_probe.py
-sent-on             4  tests/test_telemetry_export.py
-way-out             1  tests/test_telemetry_export.py
-sent-on             4  tests/test_telemetry_proxy.py
-sent-on             1  tests/test_telemetry_read.py
-again               1  units/nobby-approval-service.service
-again               1  units/nobby-service@.service
 
 # Records. A trial record states what was run and seen on a date. Release notes and the changelog
 # state what a released version shipped. A record of something past is not reworded, so these

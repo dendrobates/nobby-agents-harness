@@ -64,7 +64,7 @@ if [ "$1" = "configure" ]; then
             nobby-keys
     fi
     [ -d /var/lib/nobby-agents-harness/key-proxy ] || install -d -o nobby-keys -g nobby-keys -m 0700 /var/lib/nobby-agents-harness/key-proxy
-    # The way out's own user. It holds no key and has no directory of its own. Each limited agent's
+    # The egress proxy's own user. It holds no key and has no directory of its own. Each limited agent's
     # list of hosts is one file in the directory made here: names and an address, never a secret,
     # so the directory is world-readable and only root writes it.
     if ! getent passwd nobby-hosts >/dev/null; then

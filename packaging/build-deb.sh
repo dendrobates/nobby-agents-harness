@@ -5,7 +5,7 @@
 #
 #   bash packaging/build-deb.sh              a test build of HEAD
 #   RELEASE=1 bash packaging/build-deb.sh    the changelog's version unchanged, for a release
-#   OUT=/some/folder bash packaging/build-deb.sh
+#   OUT=/some/directory bash packaging/build-deb.sh
 #
 # Source: this checkout at HEAD, without packaging/ (it is left out of the source tarball).
 # Packaging: packaging/debian from the same checkout. The checkout must be clean, so that what is

@@ -59,7 +59,7 @@ class Base(unittest.TestCase):
 class Export(Base):
     def test_with_nothing_set_it_says_so_and_lists_the_backends_there_are(self):
         status, out, err = self.run_it()
-        self.assertEqual((status, err), (0, '')); self.assertIn('Nothing is sent on.', out)
+        self.assertEqual((status, err), (0, '')); self.assertIn('Nothing is exported.', out)
         self.assertIn('mock', out); self.assertIn('key in x-mock-key', out); self.assertEqual(self.written(), [])
 
     def test_a_backend_by_name_gets_its_key_asked_for_stored_for_root_given_to_the_unit_and_tried(self):
@@ -73,7 +73,7 @@ class Export(Base):
         self.assertEqual(self.asked[-2:], [('daemon-reload',), ('restart', te.UNIT)])
         self.assertIn('The backend took a request with no span in it (status 200).', out); self.assertNotIn(self.KEY, out)
         self.assertEqual(tp.export(os.path.dirname(te.key_file()))['key'], self.KEY)            # the telemetry proxy reads what the command wrote
-        self.assertIn('Telemetry is sent on to "mock", at 127.0.0.1.', self.run_it()[1])
+        self.assertIn('Telemetry is exported to "mock", at 127.0.0.1.', self.run_it()[1])
 
     def test_a_backend_on_another_machine_is_given_a_way_out_through_the_egress_proxy_to_its_host_alone(self):
         tried = []
@@ -110,7 +110,7 @@ class Export(Base):
 
     def test_when_the_egress_proxy_or_the_telemetry_proxy_does_not_run_it_says_so(self):
         self.up = False
-        was = te._try; te._try = lambda to: self.fail('nothing is tried without a way out'); self.addCleanup(lambda: setattr(te, '_try', was))
+        was = te._try; te._try = lambda to: self.fail('nothing is tried without an egress proxy'); self.addCleanup(lambda: setattr(te, '_try', was))
         status, out, err = self.run_it('mine', '--address', 'https://telemetry.example.com')
         self.assertEqual(status, 1); self.assertIn('The egress proxy does not run', out); self.assertIn('The telemetry proxy does not run', out)
 
@@ -121,7 +121,7 @@ class Export(Base):
         self.assertEqual((status, err), (0, '')); self.assertIn('"mine" is no longer sent to', out)
         self.assertEqual(self.written(), ['etc/telemetry-backends/mine.conf']); self.assertFalse(os.path.exists(os.path.dirname(te.dropin())))
         self.assertEqual(self.asked, [('daemon-reload',), ('restart', te.UNIT)]); self.assertIsNone(tp.export())
-        self.assertEqual((self.run_it('off')[0], 'Nothing is sent on, and nothing was.' in self.run_it('off')[1]), (0, True))
+        self.assertEqual((self.run_it('off')[0], 'Nothing is exported, and nothing was.' in self.run_it('off')[1]), (0, True))
 
     def test_what_cannot_be_done_changes_nothing_and_says_why(self):
         for argv, typed, why in ((('nowhere',), None, 'there is no backend named "nowhere"'), (('mock',), '', 'no key was given'), (('mock',), 'kéy', 'one line of plain characters'),
@@ -145,7 +145,7 @@ class Export(Base):
 
     def test_nobby_telemetry_hands_the_verb_here_and_the_package_ships_a_backend_that_reads(self):
         out, err = io.StringIO(), io.StringIO()
-        self.assertEqual(telemetry_feature.main(['export'], out, err), 0); self.assertIn('Nothing is sent on.', out.getvalue())
+        self.assertEqual(telemetry_feature.main(['export'], out, err), 0); self.assertIn('Nothing is exported.', out.getvalue())
         self.assertIn('nobby telemetry export', telemetry_feature.USAGE)
         os.environ['NOBBY_HARNESS_TELEMETRY_BACKENDS'] = os.path.join(REPO, 'examples', 'telemetry-backends')
         try: b = tp.backend('honeycomb')

@@ -204,7 +204,7 @@ class Watches(Base):
         self.assertEqual([self.tunnel('narrow', w)[0] for w in ('inner.test:443', '203.0.113.77:443')], [403, 403])
 
 class StaysOpen(Base):
-    """A connection is let through for as long as its host is. The proxy asks again every few
+    """A connection is relayed for as long as its host is allowed. The proxy re-checks every few
     seconds; here, every tenth of a second."""
     def setUp(self):
         super().setUp()

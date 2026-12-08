@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
-#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--tmp PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--groups] [--stays-up] -- COMMAND [ARGS...]
+#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--tmp PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--cgroup] [--long-running] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
 # empty read-only directories: /run, /home, /srv, the runtime directory ($XDG_RUNTIME_DIR), and the
@@ -32,10 +32,10 @@
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
 #   --host-pids  the agent sees every process on the machine, not only its own
-#   --groups     for an agent that keeps the processes it starts in control groups of its own,
-#                under a unit with Delegate=yes: it sees the unit's real group path and may
-#                write the unit's own group directory, and no other. Outside a unit it does nothing.
-#   --stays-up   for an agent that stays running under a systemd unit (docs/long-running-agents.md).
+#   --cgroup     for an agent that keeps the processes it starts in cgroups of its own,
+#                under a unit with Delegate=yes: it sees the unit's real cgroup path and may
+#                write the unit's own cgroup directory, and no other. Outside a unit it does nothing.
+#   --long-running  for a long-running agent under a systemd unit (docs/long-running-agents.md).
 #                Without it the agent is killed the moment the sandbox ends, so that a manual run
 #                leaves nothing behind; a stop then kills the agent before it can shut down. With
 #                it the agent is not tied to the sandbox: systemd signals every process of the
@@ -86,13 +86,13 @@ while [ $# -gt 0 ]; do
     --rw) a+=(--bind "$2" "$2"); shift 2;;
     --tmp) a+=(--tmpfs "$2"); shift 2;;
     --model) models+=("$2"); shift 2;;
-    --hide) # an empty, unreadable folder or file (mode 000) over the original
+    --hide) # an empty, unreadable directory or file (mode 000) over the original
       if [ -d "$2" ]; then a+=(--perms 0000 --tmpfs "$2" --remount-ro "$2")
       else exec {fd}</dev/null; a+=(--perms 0000 --ro-bind-data "$fd" "$2"); fi; shift 2;;
     --systemd) a+=(--ro-bind "$R/bus" "$R/bus" --ro-bind "$R/systemd/private" "$R/systemd/private"); pids=host; shift;;
     --host-pids) pids=host; shift;;
-    --groups) groups=1; shift;;
-    --stays-up) tied=0; shift;;
+    --cgroup|--groups) groups=1; shift;;                # --groups: the name before 0.8.3, in units written then
+    --long-running|--stays-up) tied=0; shift;;          # --stays-up: the name before 0.8.3, in units written then
     --) shift; break;;
     *) echo "sandbox: unknown option $1" >&2; exit 2;;
   esac
@@ -116,8 +116,8 @@ sys.exit(model.for_sandbox(sys.argv[1:]))' "${models[@]}" && s=0 || s=$?; printf
 fi
 for d in "${hide[@]}"; do a+=(--remount-ro "$d"); done
 a+=(--unshare-ipc --unshare-uts)
-# --groups: the unit's own group directory, found from this process's group path up to the unit's
-# name. Without the option, or outside a unit, the agent gets a group namespace of its own.
+# --cgroup: the unit's own cgroup directory, found from this process's cgroup path up to the unit's
+# name. Without the option, or outside a unit, the agent gets a cgroup namespace of its own.
 own=
 if [ "$groups" = 1 ] && [[ "$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)" =~ ^(/.*\.service)(/.*)?$ ]]; then
   own=/sys/fs/cgroup${BASH_REMATCH[1]}

@@ -7,7 +7,7 @@
 # What it may see, which secrets it holds and which model service it asks are in its unit,
 # /etc/systemd/system/agent-@NAME@.service, one line each.
 set -eu
-STATE="${NOBBY_AGENTS_STATE:-/var/lib/nobby-agents}/@NAME@"      # the one folder this agent may write
+STATE="${NOBBY_AGENTS_STATE:-/var/lib/nobby-agents}/@NAME@"      # the one directory this agent may write
 SETTINGS="${NOBBY_AGENTS_ETC:-/etc/nobby-agents}/@NAME@"         # what the owner edits; read-only here
 
 echo "hello from @NAME@"

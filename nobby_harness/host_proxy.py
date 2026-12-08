@@ -28,9 +28,9 @@ from; the watch ends by itself. A file that cannot be parsed lets nothing throug
 One line is written for each request: the agent, the host and port, and whether it was allowed,
 watched or refused and why. Never a path, a header or any content.
 
-A connection is let through for as long as its host is: every few seconds an open connection is
-asked about again, by the agent's list and its watch as they are then, and is ended when the
-host is no longer let through. So a host taken off the list, and a watch that has ended, end the
+A connection is relayed for as long as its host is allowed: every few seconds an open connection is
+re-checked, against the agent's list and its watch as they are then, and is ended when the
+host is no longer allowed. So a host removed from the list, and a watch that has ended, end the
 connections made under them; nothing is looked up for that. That holds while the body of a plain
 request is passed on, too. The connection is ended within a few seconds; where a write to a side
 that does not take it is held up, or the agent sends its body a little at a time, within about
@@ -314,7 +314,7 @@ def _handler(out, agent):
                 head += [f'{k}: {v}' for k, v in self.headers.items() if k.lower() not in ('host', 'proxy-connection', 'proxy-authorization', 'connection', 'keep-alive')]
                 up.sendall(('\r\n'.join(head + ['Connection: close', '', ''])).encode('latin-1'))
                 while sent < size:           # the body in pieces as it arrives, never whole
-                    # Asked again every few seconds, as an open connection is: a body goes on only while its host is let through.
+                    # Re-checked every few seconds, as an open connection is: a body is forwarded only while its host is allowed.
                     if time.monotonic() - asked >= AGAIN:
                         asked = time.monotonic()
                         if not out.still(agent, host, port): why = 'no-longer-let-through'; break

@@ -30,15 +30,15 @@ the token and gives the agent the address and the token itself, with the agent's
 run inside the agent while it runs; then it starts the agent again. The token is never shown.
 The agent's own program is worked out from its unit; --with "PROGRAM WORDS" names it. The agent
 is told the provider SERVICE unless --provider names the one it calls it by. Once the agent has
-its new token, the tokens it had for that model service are taken away. When one of the
-agent's commands fails, the token is taken away again and the agent is left as it was found,
+its new token, the tokens it had for that model service are revoked. When one of the
+agent's commands fails, the token is revoked and the agent is left as it was found,
 but for a setting an earlier command changed.
 
-revoke takes away every token of an agent. The proxy refuses the agent's next request.
+revoke invalidates every token of an agent. The proxy refuses the agent's next request.
 
 list reads the proxy's own lines for today. For each agent: how many requests the model service
 answered; how many the service refused or did not answer, by its status; and how many the proxy
-refused and did not send on, by the reason. Then the requests that carried no token the proxy
+refused and did not forward, by the reason. Then the requests that carried no token the proxy
 gave. A status of the service's is the service's word, which the agent also got: 401 or 403,
 the key; 400, the request or the account; 429, too many; 404, an address the service has not.
 
@@ -113,12 +113,12 @@ def setup(names, port, cap, out):
     _systemctl('daemon-reload')
     print(f'The key proxy holds the keys of: {", ".join(names)}', file=out)
     print(f'  settings  {paths.etc(key_proxy.SETTINGS + ".conf")}', file=out)
-    print(f'  keys      {dropin()}    {len(items)} private item{"" if len(items) == 1 else "s"}', file=out)
+    print(f'  keys      {dropin()}    {len(items)} secret{"" if len(items) == 1 else "s"}', file=out)
     for s in services:
         if not s['key']: print(f'  {s["name"]} has no key: the proxy sends its requests on without one', file=out)
     running = _systemctl('is-active', '--quiet', UNIT).returncode == 0
     print(file=out)
-    print(f'{"Start it again, to read this:" if running else "Start it, now and with the machine:"}  '
+    print(f'{"Restart it, to load this:" if running else "Start it now and at every boot:"}  '
           f'sudo systemctl {"restart" if running else "enable --now"} {UNIT}', file=out)
     print('Then, for each agent:                 sudo nobby keys grant AGENT SERVICE', file=out)
     return 0
@@ -203,7 +203,7 @@ def give(agent, name, kind, program, provider, out, command=None):
         key_proxy.revoke(key_proxy.tokens_file(), agent, only=made)
         raise
     older = key_proxy.revoke(key_proxy.tokens_file(), agent, service=name, keep=made)   # it holds the new one now
-    before = f' The {older} token{"" if older == 1 else "s"} it had for {name} before {"was" if older == 1 else "were"} taken away.' if older else ''
+    before = f' The {older} token{"" if older == 1 else "s"} it had for {name} before {"was" if older == 1 else "were"} revoked.' if older else ''
     # It reads the address and the token when it starts. That it restarted is systemd's to say, not this command's.
     service = f'agent-{agent}.service'
     r = _systemctl('restart', service)
@@ -213,7 +213,7 @@ def give(agent, name, kind, program, provider, out, command=None):
         else: why = f'systemd says it is "{state}"' if state else 'systemd did not say whether it runs'
         raise NotUp(f'the agent "{agent}" ({recipe.SUMMARY}) was given the address of the key proxy and a token of its own for {name}, and did not come up again to read them: {why}.'
                     f'{before} If it still runs, it has not read them{", and the proxy refuses the token it holds" if older else ""}.'
-                    f' Start it again:  sudo systemctl restart {service}')
+                    f' Restart it:  sudo systemctl restart {service}')
     print(f'The agent "{agent}" ({recipe.SUMMARY}) now asks {name} through the key proxy, with a token of its own.', file=out)
     print(f'  address   {address}    given to it as the address of its provider "{provider}"', file=out)
     print('  token     given to the agent, not shown; only its SHA-256 is kept', file=out)
@@ -225,7 +225,7 @@ def give(agent, name, kind, program, provider, out, command=None):
 def revoke(agent, out):
     n = key_proxy.revoke(key_proxy.tokens_file(), agent)
     if not n: raise Refused(f'the agent "{agent}" has no token')
-    print(f'Took away {n} token{"" if n == 1 else "s"} of the agent "{agent}". The proxy refuses its next request.', file=out)
+    print(f'Revoked {n} token{"" if n == 1 else "s"} of the agent "{agent}". The proxy refuses its next request.', file=out)
     return 0
 
 LINE = re.compile(r'agent=(\S+) (?:service=(\S+)|refused=(\S+)) \S+ (\S+) (\S+)')
@@ -266,7 +266,7 @@ def list_(out):
     if not names: print('No agent has a token.', file=out)
     for a in names:
         held = sorted(holders.get(a, []))
-        print(f'  {a:<24} ' + (f'{len(held)} token{"" if len(held) == 1 else "s"}, for {", ".join(held)}' if held else '0 tokens, taken away'), file=out)
+        print(f'  {a:<24} ' + (f'{len(held)} token{"" if len(held) == 1 else "s"}, for {", ".join(held)}' if held else '0 tokens, revoked'), file=out)
         for service, row in sorted(today.get(a, {}).items()):
             print(f'      {service:<20} today: {row["answered"]} answered', file=out)
             if row['service']: print(f'      {"":<20} the model service refused or did not answer: {_by(row["service"])}', file=out)

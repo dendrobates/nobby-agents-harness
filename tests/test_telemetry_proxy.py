@@ -3,7 +3,7 @@
 """The telemetry proxy (nobby_harness/telemetry_proxy.py). The journal is a mock: a socket in
 a temporary directory that takes entries as the journal's own socket does. The senders are this
 file and the harness's own library. A backend is a mock server here. Nothing leaves the machine.
-So these prove what the proxy reads, answers, writes and sends on, not that the real journal
+So these prove what the proxy reads, answers, writes and forwards, not that the real journal
 keeps it or that a real backend takes it."""
 import gzip, http.client, json, os, shutil, socket, struct, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -239,7 +239,7 @@ class SendingOn(Base):
         for n in ('a', 'b', 'c'): self.post(body(span(n)))
         self.assertTrue(until(lambda: s.failing == 'no answer' and len(s.items) == 3))      # a sender is answered before its request is put in the queue
         e = self.proxy.tell_sent()
-        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not sent on to mock: it does not take requests now (no answer), and 3 wait', 'not-sent', '3'))
+        self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not exported to mock: it does not take requests now (no answer), and 3 wait', 'not-sent', '3'))
         b = self.backend(port=port)
         self.assertTrue(until(lambda: len(b.got) == 3))
         self.assertEqual([json.loads(sent)['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['name'] for _, _, sent in b.got], ['a', 'b', 'c'])
@@ -263,7 +263,7 @@ class SendingOn(Base):
         self.assertTrue(until(lambda: sum(s.refused.values()) == 2)); time.sleep(0.4)
         self.assertEqual(len(b.got), 2)
         e = self.proxy.tell_sent()
-        self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_SENT_REFUSED']), ('not sent on to mock: 2 requests were refused with status 401', '2'))
+        self.assertEqual((e['MESSAGE'], e['NOBBY_NOT_SENT_REFUSED']), ('not exported to mock: 2 requests were refused with status 401', '2'))
         self.assertNotIn(self.KEY, json.dumps(e) + json.dumps([self.entry(), self.entry()]))
 
     def test_a_backend_that_is_busy_is_asked_again_until_it_takes_the_request(self):
@@ -280,7 +280,7 @@ class SendingOn(Base):
         s = Slow(self.to(a_free_port()), wait=0.1); self.addCleanup(s.close); self.proxy.sender = s
         s.put('/v1/traces', 'application/json', '', b'{}')
         self.assertIsNone(self.proxy.tell_sent()); time.sleep(0.4)
-        self.assertEqual(self.proxy.tell_sent()['MESSAGE'], 'not sent on to mock: it does not take requests now (no answer yet), and 1 wait')
+        self.assertEqual(self.proxy.tell_sent()['MESSAGE'], 'not exported to mock: it does not take requests now (no answer yet), and 1 wait')
         held.set(); self.assertTrue(until(lambda: s.sent == 1)); self.assertIsNone(self.proxy.tell_sent())
 
     def test_a_backend_that_points_elsewhere_is_not_followed_so_the_key_goes_to_its_address_only(self):

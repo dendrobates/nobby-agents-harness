@@ -170,8 +170,8 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
               '#   --model NAME   a model service it may ask (nobby model list)',
               code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
               f'ExecStart={LIBEXEC}/sandbox \\']
-    if stays: lines.append('    --stays-up \\')
-    if groups: lines.append('    --groups \\')
+    if stays: lines.append('    --long-running \\')
+    if groups: lines.append('    --cgroup \\')
     lines += [f'    {option} {path} \\' for option, path in grants]
     if service: lines.append(f'    --model {service["name"]} \\')
     lines.append(f'    -- {command}')
@@ -188,7 +188,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
                   'Restart=always', 'RestartSec=5', 'TimeoutStopSec=90',
                   '# It may keep the processes it starts in cgroups of its own (Delegate=). An agent that does not ignores this.',
                   'Delegate=yes']
-        if groups: lines += ['# It starts in this cgroup, and the sandbox lets it write the unit\'s own cgroup directory (--groups).',
+        if groups: lines += ['# It starts in this cgroup, and the sandbox lets it write the unit\'s own cgroup directory (--cgroup).',
                              f'DelegateSubgroup={groups}']
         lines += ['', '[Install]', 'WantedBy=multi-user.target', '']
     else:
@@ -747,7 +747,7 @@ def inside(name, command, input=None, capture=False):
 def _stays(unit):
     """Whether a unit file is that of a long-running agent: its ExecStart= line says so."""
     try:
-        with open(unit) as f: return any(line.strip().rstrip('\\').strip() == '--stays-up' for line in f)
+        with open(unit) as f: return any(line.strip().rstrip('\\').strip() in ('--long-running', '--stays-up') for line in f)
     except OSError: return False
 
 def follow(name, out):

@@ -10,14 +10,14 @@
                      detail=reply_text, expires='2d')
     if a.approved:
         if approval.take('scheduler', 'send-reply', thread_id): send(reply_text)
-    elif a.pending:  pass          # no answer yet; the next run asks again and gets this request
+    elif a.pending:  pass          # no answer yet; the next run calls ask() again and gets this request
     else:            give_up()     # denied, expired, withdrawn or already used
 
 take() hands an approval out exactly once, and the agent takes it before it acts. If the run dies
 between taking and acting, the action is lost and nothing is done twice, which is the right way
 to fail for something that cannot be undone.
 
-Asking does not wait. The agent files a request and ends its run; a later run asks again with the
+Asking does not wait. The agent files a request and ends its run; a later run calls ask() again with the
 same key and reads the answer. The agent always asks. Whether a person is asked is the owner's
 policy, the settings called `approvals` (read through config.py):
 

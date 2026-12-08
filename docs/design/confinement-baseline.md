@@ -107,8 +107,8 @@ The probe is the proof for every point above, so it changed first. New lines:
 - `code read-only PATH`, `CODE WRITABLE PATH` or `code absent PATH`, for the two code directories of
   section 4.
 
-Run before and after the change, the two outputs differ in exactly what this note says is taken
-away. The order of the lines does not depend on the language setting of whoever runs it.
+Run before and after the change, the two outputs differ in exactly what this note says is
+removed. The order of the lines does not depend on the language setting of whoever runs it.
 
 ## What this does not prevent
 

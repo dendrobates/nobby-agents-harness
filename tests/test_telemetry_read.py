@@ -180,9 +180,9 @@ class Check(Base):
         self.addCleanup(setattr, telemetry_export, 'named', telemetry_export.named)
         telemetry_export.named = lambda: (None, None)
         self.assertEqual(tr.check(self.out), 0)
-        self.assertEqual(self.out.getvalue(), 'the telemetry proxy is running, 4 spans kept today; nothing is sent on\n')
+        self.assertEqual(self.out.getvalue(), 'the telemetry proxy is running, 4 spans kept today; nothing is exported\n')
         telemetry_export.named = lambda: ('honeycomb', '127.0.0.1:1')
-        self.assertEqual(tr.check(self.out), 0); self.assertIn('telemetry is sent on to "honeycomb"', self.out.getvalue())
+        self.assertEqual(tr.check(self.out), 0); self.assertIn('telemetry is exported to "honeycomb"', self.out.getvalue())
 
     def test_not_running_with_the_port_free_is_wrong_and_says_spans_are_dropped(self):
         self.up = False

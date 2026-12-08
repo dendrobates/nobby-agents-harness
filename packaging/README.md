@@ -75,7 +75,7 @@ It does a whole release in order and stops at the first thing that fails:
    `docs/releases/<upstream version>.md`, no packages.
 
 Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is taken
-back, so that the same version can be tried again once the fault is put right; the build stays
+back, so that the same version can be released again once the fault is fixed; the build stays
 installed. An upload cannot be taken back: Launchpad never lets a version be used twice.
 
 `bash packaging/release.sh check` runs the tests and says what a release would do, and changes

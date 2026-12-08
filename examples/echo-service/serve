@@ -16,8 +16,8 @@ on, never from what the agent sent. It is as strong as the agents' sandbox.
 from nobby_harness import service
 
 # What this service's own settings accept. `greeting` may be in the plain file
-# /etc/nobby-agents/echo.conf. `token` is declared secret, so it is accepted only in the private
-# item, and it is never sent back to an agent.
+# /etc/nobby-agents/echo.conf. `token` is declared secret, so it is accepted only in the
+# secret, and it is never sent back to an agent.
 SETTINGS = {'greeting': 'optional', 'token': 'optional secret'}
 
 def echo(agent, args, settings):

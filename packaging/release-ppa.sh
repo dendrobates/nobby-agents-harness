@@ -4,7 +4,7 @@
 # Run it yourself, in your own terminal, without root. It asks before it uploads.
 #
 #   PPA=ppa:<owner>/<name> KEY=<gpg key fingerprint> bash packaging/release-ppa.sh [check]
-#   OUT=/some/folder ...       where build-deb.sh put the release build (same default as there)
+#   OUT=/some/directory ...       where build-deb.sh put the release build (same default as there)
 #
 # "check" runs the checks and stops: nothing is signed, nothing is uploaded.
 #

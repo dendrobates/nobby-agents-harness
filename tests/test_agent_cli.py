@@ -180,7 +180,7 @@ class RunAndSee(Base):
     PROBE = ['d r /etc/nobby-agents', 'd r /etc/nobby-agents/digest', 'd rw /var/lib/nobby-agents/digest', 'user nobby-agents groups nobby-agents',
              'credentials', 'system-bus not reachable', 'code read-only /usr/local/share/nobby-agents',
              'listen 127.0.0.1 22 reachable', 'listen 127.0.0.1 3389 no-answer', 'listen ::1 22 reachable', 'listen 127.0.0.1 8080 reachable',
-             'listen 127.0.0.1 81 refused', 'abstract @one', 'abstract @two', 'state-folders 1: digest', 'approval-requests 0']
+             'listen 127.0.0.1 81 refused', 'abstract @one', 'abstract @two', 'state-directories 1: digest', 'approval-requests 0']
 
     def probe(self, lines, status=0):
         body = ''.join(f'echo "{l}"\n' for l in lines)
@@ -500,9 +500,9 @@ class Adopt(Base):
         self.assertEqual((status, err), (0, ''))
         u = self.unit()
         for line in ('Type=exec', 'Restart=always', 'RestartSec=5', 'TimeoutStopSec=90', 'Delegate=yes', 'MemoryMax=2G',
-                     '[Install]\nWantedBy=multi-user.target', f'sandbox \\\n    --stays-up \\\n    --ro {ETC}/bot \\\n'):
+                     '[Install]\nWantedBy=multi-user.target', f'sandbox \\\n    --long-running \\\n    --ro {ETC}/bot \\\n'):
             self.assertIn(line, u)
-        for line in ('Type=oneshot', 'TimeoutStartSec', 'MemoryMax=512M', 'DelegateSubgroup', '    --groups \\', '    --tmp /'): self.assertNotIn(line, u)
+        for line in ('Type=oneshot', 'TimeoutStartSec', 'MemoryMax=512M', 'DelegateSubgroup', '    --cgroup \\', '    --tmp /'): self.assertNotIn(line, u)
         self.assertEqual(self.made(), (['agent-bot.service'], []))
 
     def test_one_that_keeps_groups_of_its_own_starts_in_the_group_named_and_its_sandbox_is_told(self):
@@ -510,7 +510,7 @@ class Adopt(Base):
         self.assertEqual((status, err), (0, ''))
         u = self.unit()
         self.assertIn('Delegate=yes\n', u); self.assertIn('\nDelegateSubgroup=gateway\n', u)
-        self.assertIn('sandbox \\\n    --stays-up \\\n    --groups \\\n', u)
+        self.assertIn('sandbox \\\n    --long-running \\\n    --cgroup \\\n', u)
 
     def test_keys_needs_its_kind_an_agent_that_stays_up_and_a_key_proxy_that_serves_it_and_writes_nothing_otherwise(self):
         base = ['adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run']
@@ -572,7 +572,7 @@ class Adopt(Base):
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
         u = self.unit()
         for line in ('Type=oneshot', 'TimeoutStartSec=600', 'MemoryMax=512M'): self.assertIn(line, u)
-        for line in ('stays-up', 'Restart', 'TimeoutStopSec', 'Delegate', '[Install]', 'Type=exec'): self.assertNotIn(line, u)
+        for line in ('long-running', 'Restart', 'TimeoutStopSec', 'Delegate', '[Install]', 'Type=exec'): self.assertNotIn(line, u)
 
     def test_asked_by_questions_one_that_stays_is_asked_its_memory_and_not_how_often(self):
         answers = '\n'.join(['', 'you', '', '', 'long-running', '4G', 'y']) + '\n'

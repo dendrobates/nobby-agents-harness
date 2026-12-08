@@ -22,7 +22,7 @@ ExecStart=/usr/libexec/nobby-agents-harness/approval-service
 LoadCredential=approval-slack:/etc/nobby-agents/private/approval-slack
 Restart=on-failure
 RestartSec=30
-# Exit status 2 is "the settings are wrong": starting again would not help.
+# Exit status 2 is "the settings are wrong": a restart would not help.
 RestartPreventExitStatus=2
 # What it may touch: the requests and decisions, and its own record of what it showed.
 ProtectSystem=strict

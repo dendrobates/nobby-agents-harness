@@ -2,7 +2,7 @@
 """Tests of nobby approvals (nobby_harness/approve_cli.py) and of the answering half of approval.py.
 
 A request is filed the way an agent files one, then answered the way a person does, and the agent
-asks again. Nothing leaves a temporary directory. Run: python3 tests/test_approve_cli.py
+repeats the request. Nothing leaves a temporary directory. Run: python3 tests/test_approve_cli.py
 """
 import io, os, stat, subprocess, sys, unittest
 

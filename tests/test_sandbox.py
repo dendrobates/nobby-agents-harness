@@ -84,13 +84,13 @@ class Run(Base):
         self.assertEqual([p for p in got if not (p == one or p.startswith(one + '/'))], kept())
 
     def test_a_grant_that_names_a_path_that_is_not_there_stops_the_agent_from_starting(self):
-        r = self.sandbox('--ro', '/run/no-such-folder-for-this-test', '--', '/bin/echo', 'started')
+        r = self.sandbox('--ro', '/run/no-such-directory-for-this-test', '--', '/bin/echo', 'started')
         self.assertNotEqual(r.returncode, 0); self.assertEqual(r.stdout, '')
 
     def test_ro_try_adds_nothing_when_the_path_is_not_there_and_the_agent_still_runs(self):
-        r = self.sandbox('--ro-try', '/run/no-such-folder-for-this-test', '--', '/bin/echo', 'started')
+        r = self.sandbox('--ro-try', '/run/no-such-directory-for-this-test', '--', '/bin/echo', 'started')
         self.assertEqual((r.returncode, r.stdout), (0, 'started\n'))
-        self.assertEqual(self.under_run('--ro-try', '/run/no-such-folder-for-this-test'), kept())
+        self.assertEqual(self.under_run('--ro-try', '/run/no-such-directory-for-this-test'), kept())
 
     def test_ro_try_adds_back_a_path_that_is_there_read_only(self):
         there = sorted(d for d in os.listdir('/run') if os.path.isdir(f'/run/{d}') and os.access(f'/run/{d}', os.R_OK | os.X_OK))
@@ -245,10 +245,13 @@ class Stop(Base):
     def test_without_the_option_a_stop_kills_the_agent_before_it_has_shut_down(self):
         self.assertFalse(self.finishes())
 
-    def test_with_stays_up_the_agent_shuts_down_and_nothing_is_left_running(self):
-        self.assertTrue(self.finishes('--stays-up'))
+    def test_with_long_running_the_agent_shuts_down_and_nothing_is_left_running(self):
+        self.assertTrue(self.finishes('--long-running'))
         time.sleep(0.3)
         self.assertEqual([l for l in subprocess.run(['pgrep', '-f', os.path.join(self.tmp.name, 'out')], capture_output=True, text=True).stdout.split()], [])
+
+    def test_stays_up_the_name_of_the_option_before_0_8_3_is_still_accepted(self):
+        self.assertTrue(self.finishes('--stays-up'))
 
 PACKAGED = ('/var/lib/nobby-agents', '/etc/nobby-agents')
 HERE_PACKAGED = [d for d in PACKAGED if os.path.isdir(d)]
@@ -291,7 +294,7 @@ class TiedHandedToBwrap(HandedToBwrap):
         self.assertEqual(self.given().count('--die-with-parent'), 1)
 
     def test_stays_up_leaves_out_that_one_option_and_changes_nothing_else(self):
-        tied, free = self.given(), self.given('--stays-up')
+        tied, free = self.given(), self.given('--long-running')
         self.assertNotIn('--die-with-parent', free)
         self.assertEqual([w for w in tied if w != '--die-with-parent'], free)
 
@@ -314,7 +317,7 @@ class MoreHandedToBwrap(HandedToBwrap):
         import re
         with open('/proc/self/cgroup') as f: path = ''.join(l[3:].strip() for l in f if l.startswith('0::'))
         m = re.match(r'(/.*\.service)(/.*)?$', path)
-        w = self.given('--groups')
+        w = self.given('--cgroup')
         own = [x for x in w if x.startswith('/sys/fs/cgroup')]
         if m and os.path.isdir('/sys/fs/cgroup' + m.group(1)):
             self.assertEqual(own, ['/sys/fs/cgroup' + m.group(1)] * 2)
@@ -391,7 +394,7 @@ class LocalListeners(Base):
         state = os.path.join(self.tmp.name, 'state'); os.makedirs(os.path.join(state, 'mine')); os.makedirs(os.path.join(state, 'theirs'))
         self.env['NOBBY_AGENTS_STATE'] = state
         out = self.probe('--ro', os.path.join(state, 'mine'))
-        self.assertIn('state-folders 1: mine', out)
+        self.assertIn('state-directories 1: mine', out)
 
 if __name__ == '__main__':
     unittest.main()

@@ -7,7 +7,7 @@
 # read, and runs the program it names with NOBBY_SERVICE=NAME. Started by
 # nobby-service@NAME.service, as the service's own user. Design: docs/design/services.md.
 #
-# Exit status 2 means the declaration is wrong or the program cannot be run: starting again would
+# Exit status 2 means the declaration is wrong or the program cannot be run: a restart would
 # not help, and the unit does not try.
 #
 # This file is only the entry point; the work is nobby_harness/service.py.

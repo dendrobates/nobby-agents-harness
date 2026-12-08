@@ -18,7 +18,7 @@ Without a shared way to ask, every agent invents one. The author's own agents di
 differently:
 
 - One never sends. It saves a draft in the owner's mail program and stops.
-- One has a file whose existence turns all sending on. It is all or nothing, and it lives in the
+- One has a file whose existence enables all sending. It is all or nothing, and it lives in the
   agent's own state directory.
 - One takes instructions from labels the owner puts on a mail thread.
 - All of them push an alert, and nothing checks that the owner saw it.
@@ -73,7 +73,7 @@ wait. The agent files a request and ends its run. A later run reads the answer.
                      detail=reply_text, expires='2d')
     if a.approved:
         if approval.take('scheduler', 'send-reply', thread_id): send(reply_text)
-    elif a.pending:  pass        # nothing yet; the next run asks again and gets the same request
+    elif a.pending:  pass        # nothing yet; the next run calls ask() again and gets the same request
     else:            give_up()   # denied, expired, withdrawn or already used
 
 - The first argument is the agent's own name, as with the model calls. An agent can file a
@@ -287,7 +287,7 @@ about.
 
 - Approval by more than one person, and delegation.
 - Changing a request while answering it ("yes, but with this edit"). The owner denies with a
-  reason and the agent asks again.
+  reason and the agent repeats the request.
 - Asking for information. This service asks yes or no, not open questions.
 
 ## Decided, 2026-11-14

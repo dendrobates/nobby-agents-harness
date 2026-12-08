@@ -19,7 +19,7 @@
 #   7. pushes the branch and the tag, and makes a release on the code host: the notes in
 #      docs/releases/<version>.md, no packages. Without that file nothing is started.
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
-# taken back, so that the same version can be tried again once the fault is put right. The build
+# taken back, so that the same version can be released again once the fault is fixed. The build
 # from step 4 stays installed. An upload cannot be taken back: Launchpad never lets a version be
 # used twice.
 #
@@ -87,7 +87,7 @@ finish(){
   rm -f "$log"
   if [ "$MADE_TAG" = 1 ] && [ "$UPLOADED" = 0 ]; then
     git -C "$SRC" tag -d "$TAG" >/dev/null 2>&1 || true
-    echo "Nothing was uploaded and nothing was pushed. The tag $TAG was taken back, so $U can be tried again." >&2
+    echo "Nothing was uploaded and nothing was pushed. The tag $TAG was deleted, so $U can be released again." >&2
   fi
 }
 trap finish EXIT
@@ -160,10 +160,10 @@ grep -q "ran as nobby-agents from /usr/local/share/nobby-agents/$c\$" "$log" || 
 [ "$(stat -c %U "/usr/local/share/nobby-agents/$c/say.sh")" = "$me" ] || { gone; fail "the copy does not belong to $me"; }
 echo "   ok adopted as a copy: it ran as the service user, and the copy belongs to $me"
 for x in "$b" "$c"; do sudo nobby remove "$x" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby remove $x"; }; done
-[ -f "$work/run.sh" ] && [ -f "$work/say.sh" ] || fail "removing the adopted agents touched the folder the first one was left in"
+[ -f "$work/run.sh" ] && [ -f "$work/say.sh" ] || fail "removing the adopted agents touched the directory the first one was left in"
 ! sudo test -e "/usr/local/share/nobby-agents/$c" || fail "nobby remove left the copy"
 rm -rf "$work"
-echo "   ok both removed; the folder the agent was in to begin with was not touched"
+echo "   ok both removed; the directory the agent was in to begin with was not touched"
 
 # A long-running agent (docs/long-running-agents.md), adopted in place. The mock takes a
 # second to shut down and leaves a file when it has, and writes a line each time it starts.
@@ -182,26 +182,26 @@ open(os.path.join(state, 'starts'), 'a').write(f'{os.getuid()}\n')
 while True: time.sleep(0.2)
 PY
 sudo nobby adopt "$d" --in-place --long-running --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --stays-up"; }
-grep -q 'It is still running' "$log" || { tail -20 "$log"; gone; fail "adopt did not say the agent that stays up was running"; }
-[ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "the agent that stays up is not running under systemd"; }
-[ "$(head -1 "$work/state/starts")" = "$(id -u)" ] || { gone; fail "the agent that stays up did not run as $me"; }
-[ ! -e "/etc/systemd/system/agent-$d.timer" ] || { gone; fail "an agent that stays up was given a timer"; }
-echo "   ok adopted to stay up: systemd started it, it runs as $me, and it has no timer"
-sudo systemctl stop "agent-$d.service" || { gone; fail "systemd could not stop the agent that stays up"; }
-[ -e "$work/state/finished" ] || { gone; fail "a stop killed the agent that stays up before it had shut down"; }
+grep -q 'It is still running' "$log" || { tail -20 "$log"; gone; fail "adopt did not say the long-running agent was running"; }
+[ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "the long-running agent is not running under systemd"; }
+[ "$(head -1 "$work/state/starts")" = "$(id -u)" ] || { gone; fail "the long-running agent did not run as $me"; }
+[ ! -e "/etc/systemd/system/agent-$d.timer" ] || { gone; fail "a long-running agent was given a timer"; }
+echo "   ok adopted as long-running: systemd started it, it runs as $me, and it has no timer"
+sudo systemctl stop "agent-$d.service" || { gone; fail "systemd could not stop the long-running agent"; }
+[ -e "$work/state/finished" ] || { gone; fail "a stop killed the long-running agent before it had shut down"; }
 echo "   ok a stop let it shut down"
-sudo systemctl start "agent-$d.service" || { gone; fail "systemd could not start the agent that stays up a second time"; }
+sudo systemctl start "agent-$d.service" || { gone; fail "systemd could not start the long-running agent a second time"; }
 sleep 1
-sudo pkill -KILL -f "^/usr/bin/python3 $work/stay.py" || { gone; fail "the agent that stays up was not there to be killed"; }
+sudo pkill -KILL -f "^/usr/bin/python3 $work/stay.py" || { gone; fail "the long-running agent was not there to be killed"; }
 again=0; for _ in $(seq 40); do sleep 0.5; if [ "$(wc -l < "$work/state/starts")" -ge 3 ]; then again=1; break; fi; done
-[ "$again" = 1 ] && [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "systemd did not start the agent that stays up again after it was killed"; }
-echo "   ok killed, it was started again by systemd"
-sudo nobby remove "$d" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby remove of the agent that stays up"; }
-[ "$(sudo systemctl is-active "agent-$d.service" 2>/dev/null || true)" != active ] || { gone; fail "nobby remove left the agent that stays up running"; }
-! sudo test -e "/etc/systemd/system/agent-$d.service" || fail "nobby remove left the unit of the agent that stays up"
-[ -f "$work/stay.py" ] || fail "removing the agent that stays up touched the folder it was left in"
+[ "$again" = 1 ] && [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "systemd did not restart the long-running agent after it was killed"; }
+echo "   ok killed, systemd restarted it"
+sudo nobby remove "$d" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby remove of the long-running agent"; }
+[ "$(sudo systemctl is-active "agent-$d.service" 2>/dev/null || true)" != active ] || { gone; fail "nobby remove left the long-running agent running"; }
+! sudo test -e "/etc/systemd/system/agent-$d.service" || fail "nobby remove left the unit of the long-running agent"
+[ -f "$work/stay.py" ] || fail "removing the long-running agent touched the directory it was left in"
 rm -rf "$work"
-echo "   ok removed; it is not running, and the folder it was in was not touched"
+echo "   ok removed; it is not running, and the directory it was in was not touched"
 
 step "6/7 sign and upload to $PPA"
 PPA=$PPA KEY=$KEY OUT=$OUT bash packaging/release-ppa.sh || fail "release-ppa.sh"

@@ -15,7 +15,7 @@ Depends: ${misc:Depends},
 Description: library for agents run under nobby-agents-harness
  The Python library an agent imports when it runs under nobby-agents-harness:
  model calls with a usage log and OpenTelemetry spans (claude_call,
- local_call, otel), private items granted by the agent's unit (settings),
+ local_call, otel), secrets granted by the agent's unit (settings),
  the locations of code, state and configuration (paths), and system prompts
  built from a shipped template and an owner's file (prompt).
  .
@@ -33,7 +33,7 @@ Depends: adduser,
          ${misc:Depends},
 Description: run AI agents as ordinary system services
  A harness for unattended AI agents. An agent is a service: systemd
- schedules it, hands it only the private items its unit grants, and limits
+ schedules it, hands it only the secrets its unit grants, and limits
  what it uses; bubblewrap limits what it can see; journald keeps its logs;
  apt installs and updates it. This package adds what is specific to agents.
  .

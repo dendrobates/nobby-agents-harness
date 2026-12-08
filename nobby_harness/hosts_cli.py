@@ -37,8 +37,8 @@ limit without --dns shuts it again.
 An agent of a kind the harness knows (nobby_harness/agents: openclaw, hermes) has its kind in
 its unit, where nobby adopt --kind wrote it; for one adopted before the kind was kept there,
 --kind KIND says it once and it is written into the unit. A part of
-such an agent that does not go by the proxy variables, as OpenClaw's browser, is told of the way
-out with the agent's own commands, run inside it while it runs, and the agent is restarted.
+such an agent that does not go by the proxy variables, as OpenClaw's browser, is configured for the egress
+proxy with the agent's own commands, run inside it while it runs, and the agent is restarted.
 The kind is kept with the list. open takes those settings back the same way, so an agent of such
 a kind has to be running to be opened.
 
@@ -317,7 +317,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     print(f'  list      {host_proxy.file_of(agent)}    {_shown(s["names"])}', file=out)
     print(f'  unit      {dropin(agent)}', file=out)
     print(f'  The name service is {"open for it: it can send a little out in the names it looks up" if resolver else "shut for it: the egress proxy looks names up"}.', file=out)
-    print('It was restarted, to be limited.' if again else f'It was stopped to be limited and did not start again. See: systemctl status {service}' if stopped
+    print('It was restarted, to be limited.' if again else f'It was stopped to be limited and did not restart. See: systemctl status {service}' if stopped
           else f'It was restarted, to be limited. systemd did not say that it is up ({"state: " + runs if runs else "systemd did not answer"}). See: systemctl status {service}' if unsure
           else 'It is not running: it is limited from its next start.', file=out)
     if not way: print(f'The egress proxy did not start, so the agent reaches no other machine. See: systemctl status {UNIT}', file=out)
@@ -343,7 +343,7 @@ def open_(agent, out):
     had = [p for p in (dropin(agent), host_proxy.file_of(agent)) if os.path.lexists(p)]
     if not had: raise Refused(f'the agent "{agent}" is not limited')
     try: kind = (state(agent) or {}).get('kind')
-    except config.ConfigError: kind = None                # a list that cannot be parsed is taken away as it is
+    except config.ConfigError: kind = None                # a list that cannot be parsed is removed as it is
     recipe = agents.recipe(kind) if kind in agents.names() else None
     if recipe is not None and hasattr(recipe, 'network'):
         if not _active(f'agent-{agent}.service'):
@@ -424,7 +424,7 @@ def list_(agent, out):
             row = today.get(a, none)
             print(f'  {a:<20} {s["address"]:<12} {len(s["names"])} name{"" if len(s["names"]) == 1 else "s"}    today: {_count(row, "allowed")} allowed, {_count(row, "watched")} watched, {_count(row, "refused")} refused', file=out)
             if s['watch'] > _now(): print(f'  {"":<20} watched until {_until(s["watch"])}: every host is let through', file=out)
-            if a == TELEMETRY: print(f'  {"":<20} the telemetry proxy, not an agent: the backend telemetry is sent on to (nobby telemetry export)', file=out)
+            if a == TELEMETRY: print(f'  {"":<20} the telemetry proxy, not an agent: the backend telemetry is exported to (nobby telemetry export)', file=out)
             elif not os.path.exists(dropin(a)): print(f'  {"":<20} its unit has no limit: sudo nobby network limit {a}', file=out)
         return 0
     s, row = _limited(agent), today.get(agent, none)

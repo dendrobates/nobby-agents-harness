@@ -85,7 +85,7 @@ class Asking(Base):
     def test_an_alert_that_failed_is_tried_again_until_one_is_accepted(self):
         accepted = []
         approval.notify.send = lambda *a, **k: (self.alerts.append(a), accepted[0] if accepted else False)[1]
-        self.ask(); self.ask(); self.assertEqual(len(self.alerts), 2, 'not accepted, so tried again')
+        self.ask(); self.ask(); self.assertEqual(len(self.alerts), 2, 'not accepted, so retried')
         accepted.append(True); self.ask(); self.assertEqual(len(self.alerts), 3)
         self.ask(); self.ask(); self.assertEqual(len(self.alerts), 3, 'accepted once, so no more')
 

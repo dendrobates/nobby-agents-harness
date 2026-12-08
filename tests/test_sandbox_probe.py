@@ -354,22 +354,22 @@ class Folders(Base):
         state = self.make('state')
         for name in ('mail', 'harness', 'watcher'): os.mkdir(os.path.join(state, name))
         self.put(state, 'a-file')
-        self.assertEqual(self.lines('state-folders'), ['state-folders 3: harness mail watcher'])
+        self.assertEqual(self.lines('state-directories'), ['state-directories 3: harness mail watcher'])
 
     def test_an_empty_state_root_and_one_that_is_not_there(self):
-        self.assertEqual(self.lines('state-folders'), ['state-folders 0'])
-        self.assertEqual(self.lines('state-folders', NOBBY_AGENTS_STATE=os.path.join(self.tmp.name, 'absent')), ['state-folders 0'])
+        self.assertEqual(self.lines('state-directories'), ['state-directories 0'])
+        self.assertEqual(self.lines('state-directories', NOBBY_AGENTS_STATE=os.path.join(self.tmp.name, 'absent')), ['state-directories 0'])
 
     @unittest.skipIf(ROOT, 'run as root: root can read every directory, so an unreadable one is not proven here')
     def test_a_folder_that_cannot_be_read_is_not_counted(self):
         state = self.make('state')
         for name in ('mine', 'theirs'): os.mkdir(os.path.join(state, name))
         os.chmod(os.path.join(state, 'theirs'), 0)
-        self.assertEqual(self.lines('state-folders'), ['state-folders 1: mine'])
+        self.assertEqual(self.lines('state-directories'), ['state-directories 1: mine'])
 
     def test_each_agents_requests_folder_that_can_be_read_is_counted(self):
         for agent in ('mail', 'watcher'): self.make('approvals', agent, 'requests'); self.make('approvals', agent, 'decisions')
-        self.make('approvals', 'no-requests-folder')
+        self.make('approvals', 'no-requests-directory')
         self.assertEqual(self.lines('approval-requests'), ['approval-requests 2'])
 
     def test_no_approvals_root_is_none(self):

@@ -49,9 +49,9 @@ What it does not prevent: any program on this machine sending spans under any ag
 every local port is open to every agent and the request states the name; and an agent filling
 the journal, which the journal's own limits bound for this service as a whole.
 
-Sending on. With nothing set, nothing leaves the machine. When the owner has set a backend
+Export. With nothing set, nothing leaves the machine. When the owner has set a backend
 ([export] in /etc/nobby-agents/telemetry.conf, written by nobby telemetry export), every request
-it takes is also sent on to that backend as it came: the same path, the same body, byte for
+it takes is also forwarded to that backend unchanged: the same path, the same body, byte for
 byte, and the same content type, with the backend's key added in the header the backend names.
 That holds for what it cannot read too: protobuf, logs and metrics.
 
@@ -68,9 +68,9 @@ lets the service reach this machine and no other, so the egress proxy, with a li
 the backend's host alone, is the one path out. A backend on this machine needs none.
 
 Requests wait in a queue of at most QUEUE requests and QUEUE_BYTES bytes. When the backend does
-not answer, or answers that it is busy, the request is tried again, after a longer wait each
+not answer, or answers that it is busy, the request is retried, after a longer wait each
 time. When the queue is full the oldest request is dropped. A request the backend refuses is
-not tried again. A line in the journal says how many were dropped or refused, and when
+not retried. A line in the journal says how many were dropped or refused, and when
 requests wait because the backend does not answer, at most once a minute. Keeping spans on this machine never waits on any of it.
 
 Wrong settings do not stop it: it says what is wrong, keeps spans here, and sends nothing on.
@@ -95,10 +95,10 @@ TELL = 60                      # seconds between lines that count what was not k
 TAKEN = 3                      # run()'s status when the port is in use
 SETTINGS = 'telemetry'         # /etc/nobby-agents/telemetry.conf
 CREDENTIAL = 'telemetry-key'   # the secret of the unit that holds the backend's key
-QUEUE = 1024                   # the requests that wait to be sent on
+QUEUE = 1024                   # the requests that wait to be exported
 QUEUE_BYTES = 32 * 1024 * 1024 # and the bytes they may hold together
 SEND = 10                      # seconds one send may take
-AGAIN = (1, 2, 5, 15, 30)      # seconds before a send is tried again, the last from then on
+AGAIN = (1, 2, 5, 15, 30)      # seconds before a send is retried, the last from then on
 BACKEND = re.compile(r'[a-z0-9][a-z0-9-]{0,62}\Z')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}\Z")
 THROUGH = re.compile(r'127\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5}\Z')
@@ -285,7 +285,7 @@ def backend(name):
     raise config.ConfigError(f'there is no backend named "{name}": no file {backend_files(name)[0]}')
 
 def export(credentials=None):
-    """What telemetry is sent on to, from [export] in telemetry.conf: a backend with `through`
+    """What telemetry is exported to, from [export] in telemetry.conf: a backend with `through`
     and `key` added, or None when none is set. config.ConfigError when it cannot be parsed, or
     when the backend takes a key and this service was given none."""
     source = paths.etc(SETTINGS + '.conf')
@@ -314,7 +314,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None          # the key goes to the backend's address and no other
 
 class Sender:
-    """Sends each request on to one backend, in the order it came, from a queue with a limit."""
+    """Forwards each request to one backend, in the order it came, from a queue with a limit."""
     def __init__(self, to, most=QUEUE, most_bytes=QUEUE_BYTES, wait=SEND, again=AGAIN):
         self.to, self.most, self.most_bytes, self.wait, self.again = to, most, most_bytes, wait, again
         via = {'http': f'http://{to["through"]}', 'https': f'http://{to["through"]}'} if to.get('through') else {}
@@ -546,7 +546,7 @@ class Proxy:
               + [f'{n} requests were refused with status {status}' for status, n in sorted(s['refused'].items())] \
               + ([f'it does not take requests now ({s["failing"]}), and {s["waiting"]} wait'] if s['failing'] else [])
         if not parts: return None
-        e = {'MESSAGE': f'not sent on to {name}: ' + '; '.join(parts), 'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-sent',
+        e = {'MESSAGE': f'not exported to {name}: ' + '; '.join(parts), 'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-sent',
              'NOBBY_BACKEND': name, 'NOBBY_NOT_SENT_DROPPED': str(s['dropped']) if s['dropped'] else '', 'NOBBY_NOT_SENT_REFUSED': str(sum(s['refused'].values())) if s['refused'] else '',
              'NOBBY_NOT_SENT_WAITING': str(s['waiting']) if s['failing'] else ''}
         self.write(e)
@@ -579,12 +579,12 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
     except OSError as e:
         own = f'the harness\'s own spans are not taken: no socket at {path} ({e.strerror})'
         print(f'telemetry-proxy: {own}', file=sys.stderr)
-    on = (f'every request is sent on to {to["name"]}, at {to["host"]}' + (f', through the egress proxy at {to["through"]}' if to['through'] else '')) if to else 'nothing is sent on'
+    on = (f'every request is exported to {to["name"]}, at {to["host"]}' + (f', through the egress proxy at {to["through"]}' if to['through'] else '')) if to else 'nothing is exported'
     line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is kept in the journal, {own}, and {on}'
     if not journal.write({'MESSAGE': line, 'PRIORITY': '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'started', 'NOBBY_BACKEND': to['name'] if to else ''}):
         print(f'telemetry-proxy: the journal does not take entries at {journal.path}; spans are answered and not kept', file=sys.stderr)
     if problem:
-        journal.write({'MESSAGE': f'nothing is sent on, because the settings for it cannot be parsed: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
+        journal.write({'MESSAGE': f'nothing is exported, because the settings for it cannot be parsed: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
         print(f'telemetry-proxy: {problem}', file=sys.stderr)
     threading.Thread(target=proxy.serve, daemon=True).start()
     while True:

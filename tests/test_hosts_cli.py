@@ -130,7 +130,7 @@ class Limit(Base):
         self.active.add('agent-bot.service'); self.restart_works = False
         status, out, err = self.hosts('limit', 'bot')
         self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out)
-        self.assertIn('It was stopped to be limited and did not start again', out)
+        self.assertIn('It was stopped to be limited and did not restart', out)
 
     def test_it_is_not_called_limited_when_its_unit_may_reach_more_than_the_limit_gives_it(self):
         self.also_allowed = ' 10.0.0.0/8'             # as another drop-in of the unit adds
@@ -148,7 +148,7 @@ class Limit(Base):
     def test_one_that_was_started_again_and_is_not_up_is_limited_and_said_to_be_down(self):
         self.active.add('agent-bot.service'); self.down_after_restart = 0
         status, out, err = self.hosts('limit', 'bot')
-        self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out); self.assertIn('did not start again', out)
+        self.assertEqual(status, 1); self.assertIn('The agent "bot" is limited', out); self.assertIn('did not restart', out)
 
     def test_one_started_again_whose_state_systemd_does_not_give_as_up_or_down_is_not_said_to_be_stopped(self):
         for state, said in (('', 'systemd did not answer'), ('activating', 'state: activating'), ('deactivating', 'state: deactivating')):
@@ -156,7 +156,7 @@ class Limit(Base):
             status, out, err = self.hosts('limit', 'bot')
             self.assertEqual((status, err), (1, ''), out); self.assertIn('The agent "bot" is limited', out)
             self.assertIn(f'It was restarted, to be limited. systemd did not say that it is up ({said}). See: systemctl status agent-bot.service', out)
-            self.assertNotIn('did not start again', out); self.assertNotIn('It was stopped', out)
+            self.assertNotIn('did not restart', out); self.assertNotIn('It was stopped', out)
             self.assertEqual(len(self.did('restart')), 1); self.calls.clear()
 
     def test_the_try_of_the_machine_takes_only_no_answer_or_not_permitted_at_every_address_as_kept_from_it(self):
@@ -376,7 +376,7 @@ class AKind(Base):
         self.fails.add('set')
         status, out, err = self.hosts('limit', 'bot', '--kind', 'openclaw')
         self.assertEqual(status, 1); self.assertIn('were not told of the egress proxy, and reach no other machine', out); self.assertIn('It said: no such setting', out)
-        self.assertEqual(len(self.inside), hosts_cli.RETRY[0], 'tried as often as an agent that is starting again needs')
+        self.assertEqual(len(self.inside), hosts_cli.RETRY[0], 'tried as often as an agent that is restarting needs')
         self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))
 
     def test_an_agent_that_is_not_up_yet_after_its_start_is_waited_for(self):

@@ -222,8 +222,8 @@ def check(out):
         except Refused: kept = 'the journal is not read by this user, so its spans are not counted'
         try: name, _ = telemetry_export.named()
         except Exception as e:
-            print(f'the telemetry proxy is running, {kept}; its settings cannot be parsed, so nothing is sent on: {e}', file=out); return 1
-        print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is sent on to "{name}"' if name else 'nothing is sent on'), file=out)
+            print(f'the telemetry proxy is running, {kept}; its settings cannot be parsed, so nothing is exported: {e}', file=out); return 1
+        print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is exported to "{name}"' if name else 'nothing is exported'), file=out)
         return 0
     holder = _holder()
     if holder:

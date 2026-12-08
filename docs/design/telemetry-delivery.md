@@ -62,7 +62,7 @@ the egress proxy.
   logs and metrics. The harness's own senders speak JSON, so their spans are read. For a
   `claude -p` child the harness sets the protocol, and sets it to `http/json` where it set
   `http/protobuf`, so the child's traces are read too. An agent's own OpenTelemetry library
-  that sends protobuf is counted and sent on, and its spans are not shown on this machine.
+  that sends protobuf is counted and forwarded, and its spans are not displayed on this machine.
 - **It goes out through the egress proxy** (decision 8), so the unit's own limit, this machine
   and no other address, is the same with a backend set as without.
 - **With a destination set, it sends each request on unchanged**, with the owner's header
@@ -80,10 +80,10 @@ Turning it off is systemd's: `sudo systemctl disable --now nobby-telemetry-proxy
 |---|---|
 | `nobby telemetry list [--since WHEN]` | Each agent: its runs today, how many failed, its tokens, and the last run |
 | `nobby telemetry show AGENT [--since WHEN]` | One agent's runs today, and the spans of each |
-| `sudo nobby telemetry export BACKEND` | Sends on to a backend the harness or the owner has defined, such as `honeycomb`. It asks for the key, when the backend has one, and stores it as a secret |
-| `sudo nobby telemetry export BACKEND --address URL [--header HEADER]` | Defines a backend of the owner's own and sends on to it. With `--header` it asks for a key; without, there is none |
-| `nobby telemetry export` | Says where telemetry is sent on to, and lists the backends that are defined |
-| `sudo nobby telemetry export off` | Stops sending on. What is kept on the machine goes on |
+| `sudo nobby telemetry export BACKEND` | Exports to a backend the harness or the owner has defined, such as `honeycomb`. It asks for the key, when the backend has one, and stores it as a secret |
+| `sudo nobby telemetry export BACKEND --address URL [--header HEADER]` | Defines a backend of the owner's own and exports to it. With `--header` it asks for a key; without, there is none |
+| `nobby telemetry export` | Says where telemetry is exported, and lists the backends that are defined |
+| `sudo nobby telemetry export off` | Stops the export. Spans are still stored in the journal |
 
 `list` is the first look: that telemetry arrives, which agents ran and which failed. It counts
 nothing else, and takes no option to group or filter. Every span is in the journal whole, so
@@ -171,7 +171,7 @@ of the telemetry against observability by wide events:
    the agent's name on every span (#28). `nobby telemetry export` is built before `list` and
    `show`, so that each later step is checked in a backend.
 6. The harness's own senders speak JSON, and a request the proxy cannot read is counted and
-   sent on. No protobuf reader is written. The local record then holds every span the harness
+   forwarded. No protobuf reader is written. The local record then holds every span the harness
    itself causes to be sent, a `claude -p` child's among them, with no parser of bytes from an
    agent in the proxy. A reader for protobuf traces can be added later behind the same
    commands, if agents that send protobuf turn out to be common.
@@ -206,7 +206,7 @@ Each step stops for review, and each is shown in the trial machine.
 
 ## Not proven
 
-- That a hosted backend takes Claude Code's OTLP as protobuf, sent on unchanged with a key
+- That a hosted backend takes Claude Code's OTLP as protobuf, forwarded unchanged with a key
   in a header.
 - That Claude Code sends its traces as JSON when its protocol is `http/json`, and that the
   proxy reads them. Its documentation lists `http/json` for traces, logs and metrics. A run
@@ -219,5 +219,5 @@ Shown before, and relied on here: an agent in the sandbox with a limited network
 listener on `127.0.0.1:4318`. A mock collector received the Hermes Agent plugin's spans
 that way (`trials/hermes-plugin.md`).
 
-Honeycomb took the harness's OTLP as JSON, sent on unchanged with a key in a header, from a
+Honeycomb took the harness's OTLP as JSON, forwarded unchanged with a key in a header, from a
 Python agent and from the Hermes Agent plugin (`trials/honeycomb.md`).

@@ -262,7 +262,7 @@ Not run:
 - A second trigger for a unit while the template unit's instance for it is still running.
   systemd merges a start job into one that is already queued, so that run could get no run
   span.
-- An agent adopted with `--in-place`, and one with `--groups`.
+- An agent adopted with `--in-place`, and one with `--cgroup`.
 - systemd 255, on Ubuntu 24.04.
 - Whether a given OpenTelemetry SDK reads `TRACEPARENT` from its environment. Claude Code
   does.

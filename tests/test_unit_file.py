@@ -52,7 +52,7 @@ class Grants(Base):
     def test_the_units_of_new_and_of_adopt_for_a_long_running_agent_are_ones_it_changes(self):
         self.write(agent_cli.unit_text('mail', '/x/gateway run', None, [('--ro', '/etc/a'), ('--tmp', '/home/u'), ('--rw', '/home/u/.x')],
                                        stays=True, memory='1G', groups='g', kind='hermes'))
-        self.assertEqual(unit_file.grants('mail'), [('--stays-up', None), ('--groups', None), ('--ro', '/etc/a'), ('--tmp', '/home/u'), ('--rw', '/home/u/.x')])
+        self.assertEqual(unit_file.grants('mail'), [('--long-running', None), ('--cgroup', None), ('--ro', '/etc/a'), ('--tmp', '/home/u'), ('--rw', '/home/u/.x')])
         self.assertEqual(unit_file.add('mail', '--ro', '/home/u/.x/plugins/nobby'), 'added')
         self.assertEqual(unit_file.grants('mail')[-2:], [('--rw', '/home/u/.x'), ('--ro', '/home/u/.x/plugins/nobby')])
 

@@ -4,17 +4,17 @@
 
 An agent's own client is pointed at http://127.0.0.1:PORT/SERVICE, where SERVICE is a model
 service (docs/model-access.md), and is given a token in place of the key. The proxy takes a
-request for /SERVICE/..., looks the token up, and sends the request on to the service's own
+request for /SERVICE/..., looks the token up, and forwards the request to the service's own
 address with the real key put in by the service's form. The agent never holds the real key: what
 it stores is a token that this proxy alone accepts, on this machine alone, for one agent and,
 when it was made for one, for one model service.
 
 What it does:
-  - A request without a token the proxy gave is refused, and nothing is sent on. So is one for
+  - A request without a token the proxy gave is refused, and nothing is forwarded. So is one for
     another model service than the token was made for.
   - A request goes only to the address in the service's file, and only under that address's path.
   - Each agent may be given a most number of requests in a day; past it, requests are refused.
-    A request is counted before it is sent on. One the service answers 404 or 405, an address or
+    A request is counted before it is forwarded. One the service answers 404 or 405, an address or
     a method the service has not, is taken off the count again: an agent's client that tries
     addresses to find out what a service offers does not use its day up that way.
   - One line is written for each request: the agent, the service, the path, the status, the sizes
@@ -23,10 +23,10 @@ What it does:
   - What one agent can take from the others is kept small. An agent may have a most number of
     requests under way at once (16, or `requests` in the settings); one more is refused at once
     and is not counted. The proxy holds a most number of connections (256, or `connections`);
-    one more is refused at once. The head of a request, which carries the token, has a minute
+    one more is refused at once. The request line and headers, which carry the token, have a minute
     to arrive from the moment the connection is made, however it is sent: a connection whose
     head has not arrived by then is ended. A connection carries one request and is closed
-    after its answer. The body of a request is sent on as it arrives and is never held whole;
+    after its answer. The body of a request is forwarded as it arrives and is never held whole;
     an agent that sends its body a little at a time holds one of its own requests and no
     other agent's.
   - A request says its length once, with Content-Length. One sent in pieces
@@ -59,7 +59,7 @@ REQUESTS = 16                # the requests one agent may have under way at once
 CONNECTIONS = 256            # the connections the proxy holds at once, unless the settings say
 NOT_COUNTED = (404, 405)     # what the service answers for an address or a method it has not
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
-# Headers of the agent's request that are not sent on: the ones that name the agent's token, and
+# Headers of the agent's request that are not forwarded: the ones that name the agent's token, and
 # the ones that belong to its connection to the proxy.
 NOT_SENT = {'host', 'authorization', 'x-api-key', 'api-key', 'proxy-authorization', 'content-length', 'connection',
             'keep-alive', 'transfer-encoding', 'accept-encoding', 'te', 'upgrade'}
@@ -184,7 +184,7 @@ class Proxy:
         self.requests, self._under_way = requests, {}
         # The day and each agent's count for it. They are kept apart: "day" is a name an agent can have.
         self._day, self._counts = None, {}
-        # The day's counts as they were left, so that starting again does not begin them again. A
+        # The day's counts as they were left, so that a restart does not reset them. A
         # file that does not read counts as none, and the day in it decides whether it still holds.
         # Its form is {"day": DAY, "counts": {AGENT: N}}. The form before had the agents beside
         # "day" in one table; a file left in that form is read too.
@@ -206,9 +206,9 @@ class Proxy:
         if not token and auth[:7].lower() == 'bearer ': token = auth[7:].strip()
         if not token: raise Refused(401, 'no-token', 'this request carries no key')
         # The file is read again whenever it is another file, another size or another time: a token
-        # taken away is refused at the next request, also when it went within the clock's one tick.
+        # revoked is refused at the next request, also when it went within the clock's one tick.
         # It is read once: whose a token is and what it is good for come from the same lines. Read
-        # twice, a token taken away between the two was still its agent's and good for every service.
+        # twice, a token revoked between the two was still its agent's and good for every service.
         with self._lock:
             try: st = os.stat(self.tokens_file); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
             except OSError: seen = None
@@ -240,7 +240,7 @@ class Proxy:
         url = urllib.parse.urlsplit(svc['url'])
         rest, base = '/' + rest, url.path.rstrip('/')
         # The check reads the path as a model service would: decoded until it no longer changes, with
-        # a backslash taken for a slash. What is sent on is the path as it came.
+        # a backslash taken for a slash. What is forwarded is the path as it came.
         seen = rest
         for _ in range(8):
             once = urllib.parse.unquote(seen)
@@ -282,7 +282,7 @@ class Proxy:
             self._unsaved = True
 
     def headers(self, svc, sent):
-        """The headers to send on: the agent's own, without its token, and the service's key."""
+        """The headers to forward: the agent's own, without its token, and the service's key."""
         out = {k: v for k, v in sent.items() if k.lower() not in NOT_SENT}
         key = self.keys[svc['name']]
         have = {k.lower() for k in out}
@@ -294,7 +294,7 @@ class Proxy:
         return out
 
 class _Body:
-    """The body of an agent's request, read as it is sent on and never held whole."""
+    """The body of an agent's request, read as it is forwarded and never buffered whole."""
     def __init__(self, f, size): self.f, self.left = f, size
     def read(self, n=-1):
         if self.left <= 0: return b''
@@ -311,7 +311,7 @@ def _handler(proxy):
         def log_error(self, *a): pass  # one that did not arrive: nothing of it is written
 
         def handle_one_request(self):
-            # The head of the request has until then to arrive, however slowly it is sent: the
+            # The request line and headers have until then to arrive, however slowly it is sent: the
             # time above is for one read, and a head sent a byte at a time would never run it out.
             self.server.expect(self.connection)
             try: super().handle_one_request()
@@ -333,7 +333,7 @@ def _handler(proxy):
                 agent, only = proxy.agent(sent)
                 svc, url, rest = proxy.route(self.path)
                 if only is not None and only != svc['name']: raise Refused(403, 'other-service', 'this key was given for another model service')
-                # How long the request is has to be said once and plainly: that many bytes are sent on.
+                # How long the request is has to be said once and plainly: that many bytes are forwarded.
                 lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
                 if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
                     raise Refused(400, 'framing', 'the proxy takes a request whose length is given once, with Content-Length')
@@ -408,7 +408,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         finally:
             if self.slots is not None: self.slots.release()
 
-    # Connections whose request head has not arrived, each with the time it has until. Who asks is
+    # Connections whose request line and headers have not arrived, each with the time it has until. Who asks is
     # not known before the head is here, so this is all that keeps one program from holding the
     # proxy's connections for as long as it likes.
     def expect(self, connection):
@@ -442,7 +442,7 @@ def main(argv):
         tokens_file = option('--tokens')
         if not tokens_file: raise IndexError
         if cmd == 'issue' and 1 <= len(argv) <= 2: print(issue(tokens_file, argv[0], *argv[1:])); return 0
-        if cmd == 'revoke' and len(argv) == 1: print(f'{revoke(tokens_file, argv[0])} taken away'); return 0
+        if cmd == 'revoke' and len(argv) == 1: print(f'{revoke(tokens_file, argv[0])} revoked'); return 0
         if cmd == 'serve':
             port, cap = int(option('--port')), option('--cap')
             if not argv or any(a.startswith('-') for a in argv): raise IndexError

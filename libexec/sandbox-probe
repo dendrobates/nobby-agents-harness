@@ -30,7 +30,7 @@
 #   abstract NAME                           each abstract Unix socket; "abstract none" when the
 #                                           table was read and holds none; "abstract not-measured"
 #                                           when it could not be read
-#   state-folders N[: NAMES]                the directories directly under the state root that can be
+#   state-directories N[: NAMES]                the directories directly under the state root that can be
 #                                           read. An agent that sees only its own shows its own.
 #   approval-requests N                     how many agents' approval request directories can be read
 # To find what a listener answers, the probe opens a connection and closes it. It sends nothing
@@ -182,7 +182,7 @@ names=$(for d in "$sroot"/*/; do
   if [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ]; then basename "$d"; fi
 done | LC_ALL=C sort | tr '\n' ' ')
 n=$(echo $names | wc -w)
-if [ "$n" -gt 0 ]; then echo "state-folders $n: ${names% }"; else echo "state-folders 0"; fi
+if [ "$n" -gt 0 ]; then echo "state-directories $n: ${names% }"; else echo "state-directories 0"; fi
 aroot=${NOBBY_HARNESS_APPROVALS:-/var/lib/nobby-agents-harness/approvals}
 n=0; for d in "$aroot"/*/requests; do
   if [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ]; then n=$((n + 1)); fi

@@ -220,8 +220,8 @@ to copy.
 
 - `list` shows each declared service, whether it is running, and which agents it serves.
 - `setup`, run by root, checks the declaration, makes the service's user, writes the line that
-  makes its socket directory and has the directory made, writes the drop-in that grants the private
-  item, reloads systemd, and prints what is left for the owner: the
+  makes its socket directory and has the directory made, writes the drop-in that grants the
+  secret, reloads systemd, and prints what is left for the owner: the
   secret to make, the agents to list, the line each listed agent's unit needs, and the
   command that starts the service. It starts and enables nothing. A package that ships a
   service runs it from its own install script.
@@ -257,8 +257,8 @@ to copy.
   contract is a socket under `/run`. Nothing stops a service from also listening on a port, and
   `check` does not look for one yet.
 - **A call while the service is starting.** A service makes its sockets after it starts. An
-  agent that calls in that moment, or in the 30 seconds before a service that failed is started
-  again, is answered `unavailable`. It fails safe, and nothing here removes that interval. Removing
+  agent that calls in that moment, or in the 30 seconds before a service that failed is
+  restarted, is answered `unavailable`. It fails safe, and nothing here removes that interval. Removing
   it means systemd owning the sockets, which is to be decided together with a user per agent.
 - **A service that ignores the owner's rules.** A service holds the means to act. Nothing here
   checks an approval before an operation runs. The helper checks the effects a declaration
@@ -354,8 +354,8 @@ installed, 2026-11-16:
   socket belong to `nobby-callers`, and the service's user is not a member.
 - The example agent, in its sandbox, is answered by both operations: with its own name, which
   it did not state, and with the token from the secret seen and not returned.
-- With the service stopped, the agent runs and is answered `unavailable`. With it started
-  again, the agent is answered, and the socket directory is the one from before.
+- With the service stopped, the agent runs and is answered `unavailable`. With it
+  restarted, the agent is answered, and the socket directory is the one from before.
 - The template as it is in this repository, installed from a package with no override: the
   service starts, and the example agent is answered by both operations.
 

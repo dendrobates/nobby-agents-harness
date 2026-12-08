@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """The key proxy (nobby_harness/key_proxy.py). The model service is a mock on this machine
 that records what it was sent; nothing here leaves the machine. So these prove what the proxy
-sends on and what it refuses, not that a real service accepts it."""
+forwards and what it refuses, not that a real service accepts it."""
 import hashlib, http.client, http.server, json, os, shutil, socket, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-key-proxy-test-')
@@ -95,7 +95,7 @@ class Forwards(Base):
 class Refuses(Base):
     def refused(self, path, headers=None, status=401):
         got, text = self.ask(path, headers)
-        self.assertEqual(got, status); self.assertEqual(Upstream.seen, [], 'nothing was sent on')
+        self.assertEqual(got, status); self.assertEqual(Upstream.seen, [], 'nothing was forwarded')
         self.assertIn('nobby key proxy', json.loads(text)['error']['message'])
 
     def test_a_request_with_no_key_and_one_with_a_key_the_proxy_did_not_give(self):
@@ -121,7 +121,7 @@ class Refuses(Base):
                      '/openai/v1/./admin', '/openai/v1/..', '/openai/v1/%2e%2e', '/openai/v1/' + ('%' + '25' * 9 + '2e') * 2 + '/admin'):
             self.refused(path, status=404)
         self.assertEqual(self.ask('/openai/v1/models/meta-llama%2FLlama-3?a=%2e%2e')[0], 200)
-        self.assertEqual(Upstream.seen[-1]['path'], '/v1/models/meta-llama%2FLlama-3?a=%2e%2e', 'sent on as it came')
+        self.assertEqual(Upstream.seen[-1]['path'], '/v1/models/meta-llama%2FLlama-3?a=%2e%2e', 'forwarded as it came')
 
     def test_a_token_made_for_one_model_service_is_refused_for_another_and_one_made_for_none_is_good_for_each(self):
         one = key_proxy.issue(self.tokens, 'narrow', 'sk-', service='openai')
@@ -151,9 +151,9 @@ class Limits(Base):
 
     def test_a_request_the_service_has_no_address_or_method_for_does_not_count_and_any_other_does(self):
         self.assertEqual([self.ask('/anthropic/v1/nowhere')[0] for _ in range(4)] + [self.ask('/anthropic/v1/nomethod')[0]], [404] * 4 + [405])
-        self.assertEqual(self.proxy._counts.get('bot'), 0, 'each was counted, sent on, and taken off again')
+        self.assertEqual(self.proxy._counts.get('bot'), 0, 'each was counted, forwarded, and subtracted')
         self.assertEqual([self.ask('/anthropic/v1/bad')[0], self.ask('/anthropic/v1/messages')[0], self.ask('/anthropic/v1/messages')[0]], [400, 200, 429], 'a request the service refused counts')
-        self.assertEqual(self.ask('/anthropic/v1/nowhere')[0], 429, 'past the limit nothing is sent on, whatever it asks for')
+        self.assertEqual(self.ask('/anthropic/v1/nowhere')[0], 429, 'past the limit nothing is forwarded, whatever it asks for')
         self.assertEqual(len(Upstream.seen), 7)
 
     def test_a_request_taken_off_the_count_is_taken_off_the_day_it_was_counted_in(self):
@@ -179,7 +179,7 @@ class OneAgentAndTheOthers(Base):
         return s.server_address[1]
 
     def test_whose_a_token_is_and_what_it_is_good_for_come_from_one_reading_of_the_file(self):
-        # The file as it is when a token made for one service is taken away between two readings:
+        # The file as it is when a token made for one service is revoked between two readings:
         # the first reading has the token, any later one has not.
         h, readings = key_proxy._hash(self.token), []
         self.addCleanup(setattr, key_proxy, '_lines', key_proxy._lines)
@@ -258,7 +258,7 @@ class OneAgentAndTheOthers(Base):
                 got += more
         except OSError: pass                                        # closed with the second request unread
         time.sleep(0.3)
-        self.assertLessEqual(got.count(b'HTTP/1.1 200'), 1); self.assertEqual(len(Upstream.seen), 2, 'the first of the two was sent on, and the one before them')
+        self.assertLessEqual(got.count(b'HTTP/1.1 200'), 1); self.assertEqual(len(Upstream.seen), 2, 'the first of the two was forwarded, and the one before them')
 
     def test_an_answer_that_has_begun_is_broken_off_and_not_begun_a_second_time(self):
         s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=10); self.addCleanup(s.close)
@@ -406,7 +406,7 @@ class CountsOutlastARestart(Base):
         for bad in ('{"day": 5}', '{"day": "x", "bot": -3}', '{"day": "x", "bot": "many"}', '[1]'):
             with open(self.counts, 'w') as f: f.write(bad)
             self.assertEqual({k: v for k, v in self.again()._counts.items() if k != 'day'}, {}, bad)
-        p = key_proxy.Proxy(['anthropic'], self.tokens, cap=1, log=self.lines.append, counts_file=os.path.join(TOP, 'no-such-folder', 'counts'))
+        p = key_proxy.Proxy(['anthropic'], self.tokens, cap=1, log=self.lines.append, counts_file=os.path.join(TOP, 'no-such-directory', 'counts'))
         p.count('bot')
         with self.assertRaises(key_proxy.Refused): p.count('bot')
         self.assertEqual([l for l in self.lines if 'unsaved' in l], ['agent=- unsaved=FileNotFoundError'], 'said once')

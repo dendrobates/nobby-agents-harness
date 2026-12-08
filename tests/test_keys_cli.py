@@ -132,7 +132,7 @@ class Tokens(Base):
     def test_revoke_takes_every_token_of_that_agent_and_of_no_other(self):
         for a in ('bot', 'bot', 'other'): self.keys('token', a, 'anthropic')
         status, out, err = self.keys('revoke', 'bot')
-        self.assertEqual(status, 0); self.assertIn('Took away 2 tokens', out)
+        self.assertEqual(status, 0); self.assertIn('Revoked 2 tokens', out)
         self.assertEqual(sorted(key_proxy.known(key_proxy.tokens_file()).values()), ['other'])
         status, out, err = self.keys('revoke', 'bot')
         self.assertEqual(status, 1); self.assertIn('has no token', err)
@@ -157,7 +157,7 @@ class List(Base):
         self.assertIn('The key proxy is running: serves anthropic on 127.0.0.1:9400, 50 requests a day for each agent\n', out)
         self.assertRegex(out, r'  bot +1 token, for anthropic\n      anthropic +today: 2 answered\n +the model service refused or did not answer: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
                               r' +the proxy refused, and sent nothing on: 1 \(over-limit: 1\)\n')
-        self.assertRegex(out, r'  gone +0 tokens, taken away\n      anthropic +today: 1 answered\n')
+        self.assertRegex(out, r'  gone +0 tokens, revoked\n      anthropic +today: 1 answered\n')
         self.assertIn('requests today with no token the proxy gave, refused: 2 (no-token: 1, unknown-token: 1)\n', out)
 
     def test_a_request_the_service_refused_is_not_counted_as_answered(self):
@@ -245,27 +245,27 @@ class Give(Base):
             status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); made = self.ran[-1][2].strip()
             self.assertEqual(status, 1, word); self.assertIn(word, err)
             self.assertNotIn('restarted, to read them', out + err); self.assertNotIn('now asks', out)
-            self.assertIn('did not come up again to read them', err); self.assertIn('The 1 token it had for anthropic before was taken away.', err)
+            self.assertIn('did not come up again to read them', err); self.assertIn('The 1 token it had for anthropic before was revoked.', err)
             self.assertIn('If it still runs, it has not read them, and the proxy refuses the token it holds.', err)
-            self.assertIn('Start it again:  sudo systemctl restart agent-bot.service', err)
+            self.assertIn('Restart it:  sudo systemctl restart agent-bot.service', err)
             self.assertNotIn(made, out + err); self.assertNotIn(first, out + err)
             self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'}, 'the new token stands and the one before is gone')
         self.restart, self.state = (0, ''), 'active'
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
-        self.assertEqual((status, err), (0, '')); self.assertIn('It was restarted, to read them. The 1 token it had for anthropic before was taken away.', out)
+        self.assertEqual((status, err), (0, '')); self.assertIn('It was restarted, to read them. The 1 token it had for anthropic before was revoked.', out)
 
     def test_the_first_token_of_an_agent_that_does_not_come_up_again_says_nothing_of_a_token_it_holds(self):
         self.restart = (1, '')
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual(status, 1); self.assertIn('systemd could not restart it: status 1.', err)
-        self.assertIn('If it still runs, it has not read them. Start it again', err); self.assertNotIn('taken away', err)
+        self.assertIn('If it still runs, it has not read them. Restart it', err); self.assertNotIn('revoked', err)
 
     def test_given_a_second_time_the_tokens_it_had_for_that_service_are_taken_away_and_those_for_another_are_not(self):
         self.keys('setup', 'anthropic', 'local', '--port', '9555')
         self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); first = self.ran[-1][2].strip()
         self.keys('token', 'bot', 'local'); self.keys('token', 'other', 'anthropic')
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); second = self.ran[-1][2].strip()
-        self.assertEqual(status, 0); self.assertIn('The 1 token it had for anthropic before was taken away.', out)
+        self.assertEqual(status, 0); self.assertIn('The 1 token it had for anthropic before was revoked.', out)
         left = key_proxy.made_for(key_proxy.tokens_file()); who = key_proxy.known(key_proxy.tokens_file())
         self.assertNotIn(key_proxy._hash(first), left); self.assertEqual(left[key_proxy._hash(second)], 'anthropic')
         self.assertEqual(sorted((who[h], s) for h, s in left.items()), [('bot', 'anthropic'), ('bot', 'local'), ('other', 'anthropic')])

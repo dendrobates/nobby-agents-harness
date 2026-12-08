@@ -33,7 +33,7 @@ StateDirectoryMode=0700
 ExecStart=/usr/libexec/nobby-agents-harness/run-service %i
 Restart=on-failure
 RestartSec=30
-# Exit status 2 is "the declaration or the settings are wrong": starting again would not help.
+# Exit status 2 is "the declaration or the settings are wrong": a restart would not help.
 RestartPreventExitStatus=2
 # What it may touch: its sockets and its state. Its secret, when its declaration names
 # one, is granted by a drop-in that nobby services add writes; a template cannot read that name.

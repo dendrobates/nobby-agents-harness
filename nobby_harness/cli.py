@@ -32,7 +32,7 @@ GROUPS = {
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'what agents ask a person before they do'),
     'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
     'telemetry': (telemetry_feature, {'list': 'list', 'show': 'show', 'on': 'on', 'off': 'off', 'export': 'export'},
-                  'what agents sent, telemetry from inside an adopted agent, and where telemetry is sent on to'),
+                  'what agents sent, telemetry from inside an adopted agent, and where telemetry is exported'),
 }
 NOTIFY = '    nobby notify test [PRIORITY]                             send a labeled test to every notification channel'
 WHOLE = ('    nobby check                                              look for what is set up wrong, in every part\n'

@@ -49,7 +49,7 @@ the library or a new command.
 - **Why this way.** `nobby-service check` already reads units through `systemctl cat`.
   `systemctl show` prints the merged result, but many properties do not come back in a form
   `systemd-run -p` accepts, so the text of the files is the safer source.
-- **Does not.** It does not read `[Unit]` or `[Install]`, as today. It does not promise that
+- **Does not.** It does not parse `[Unit]` or `[Install]`, as today. It does not promise that
   every `[Service]` line is one a transient unit accepts. That limit exists today and is
   unchanged.
 - **Proof.** Offline: tests with mocks for `systemctl` and `systemd-run` on the path, which
@@ -69,7 +69,7 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 | `listen not-measured TABLE` | A table under `/proc/net` could not be read, so what it holds is not known: `tcp`, `tcp6`, or the table that lists the machine's addresses (`fib_trie`, `if_inet6`) when a listener on the wildcard address needed it. `listen none` is then never printed, and what the other tables hold is still reported. |
 | `abstract NAME` | An abstract Unix socket visible to the agent. Listed, not connected to. `abstract none` when the table was read and holds none; `abstract not-measured` when it could not be read. |
 | `NETWORK DATA SUBSTITUTED: ...` | The `listen` and `abstract` lines were read from a directory a test supplied, not from the kernel. Printed first, and only then. |
-| `state-folders N: NAMES` | The directories directly under the state root that the agent can read: the root the unit's variable names, and the packaged one when it names none. A directory is named when the agent can read it or anything added back below it. |
+| `state-directories N: NAMES` | The directories directly under the state root that the agent can read: the root the unit's variable names, and the packaged one when it names none. A directory is named when the agent can read it or anything added back below it. |
 | `approval-requests N` | How many agents' approval request directories the agent can read |
 
 - **How listeners are found.** From `/proc/net/tcp` and `/proc/net/tcp6`, the sockets in the
