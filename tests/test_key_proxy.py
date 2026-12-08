@@ -286,6 +286,19 @@ class OneAgentAndTheOthers(Base):
         self.assertTrue(all(l.startswith('agent=bot refused=framing ') for l in self.lines) and len(self.lines) == 4, self.lines)
         self.assertEqual(self.ask('/anthropic/v1/messages', body=None, method='GET')[0], 200, 'a request with no body gives no length')
 
+    def test_a_request_with_a_folded_header_line_is_refused_and_nothing_is_forwarded(self):
+        """Issue #57: a header line folded over more than one line (obs-fold) is refused with 400."""
+        for fold in ('X-B: b\r\n\tAuthorization: Bearer other', 'X-B: b\r\n x-api-key: other'):
+            s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=5)
+            s.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + f'\r\n{fold}\r\nContent-Length: 2\r\n\r\n{{}}'.encode())
+            self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), fold); s.close()
+        for _ in range(40):
+            if len(self.lines) >= 2: break
+            time.sleep(0.05)
+        self.assertEqual(Upstream.seen, []); self.assertEqual(self.proxy._counts, {}, 'none was counted')
+        self.assertTrue(all(l.startswith('agent=bot refused=framing ') for l in self.lines) and len(self.lines) == 2, self.lines)
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200, 'a request with no folded line is forwarded')
+
     def test_a_connection_no_thread_could_be_started_for_gives_its_place_back(self):
         import socketserver
         port = self.another(connections=1)

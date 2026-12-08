@@ -337,6 +337,11 @@ def _handler(proxy):
                 lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
                 if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
                     raise Refused(400, 'framing', 'the proxy takes a request whose length is given once, with Content-Length')
+                # RFC 9112 section 5.2: a proxy that receives a header line folded over more than one line
+                # (obs-fold) rejects the request or replaces the fold. http.client would send the
+                # continuation line to the model service as received (#57).
+                if any('\r' in v or '\n' in v for v in self.headers.values()):
+                    raise Refused(400, 'framing', 'the proxy refuses a request with a header line folded over more than one line (obs-fold)')
                 size = int(next(iter(lengths), 0))
                 if size > MAX_BODY: raise Refused(413, 'too-large', 'the request is larger than the proxy takes')
                 proxy.enter(agent)

@@ -99,6 +99,10 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     line (obs-fold) on a plain HTTP request as it received it. It now
     refuses such a request with HTTP 400 and the reason framing (RFC 9112
     section 5.2). In 0.8.1 and 0.8.2. (#57)
+  * Fix: the key proxy forwarded a header line folded over more than one line
+    (obs-fold) to the model service as it received it. It now refuses such a
+    request with HTTP 400 and the reason framing (RFC 9112 section 5.2).
+    (#57)
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 
