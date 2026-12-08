@@ -253,7 +253,7 @@ class Remove(Base):
         with open(item, 'w') as f: f.write('k\n')
         _, out, _ = self.agent('remove', 'digest', '--purge', '--yes')
         self.assertTrue(os.path.exists(item)); self.assertTrue(os.path.exists(os.path.join(ETC, 'models', 'hosted.conf')))
-        self.assertIn(f'held these private items, which are left in {ETC}/private: model-hosted.', out)
+        self.assertIn(f'was granted these secrets, which are left in {ETC}/private: model-hosted.', out)
 
     def test_the_drop_ins_of_the_unit_go_with_it(self):
         d = os.path.join(self.units, 'agent-digest.service.d'); os.mkdir(d)
@@ -310,7 +310,7 @@ class Remove(Base):
         status, out, _ = self.agent('remove', 'digest', '--yes')
         self.assertEqual(status, 0)
         self.assertIn('its 2 tokens of the key proxy', out.split('Removed the agent')[0])
-        self.assertIn('Its 2 tokens of the key proxy were taken away.', out)
+        self.assertIn('Its 2 tokens of the key proxy were revoked.', out)
         for token in (mine, second):
             with self.assertRaises(key_proxy.Refused) as refused: proxy.agent({'x-api-key': token})
             self.assertEqual((refused.exception.status, refused.exception.kind), (401, 'unknown-token'))
@@ -329,7 +329,7 @@ class Remove(Base):
         os.makedirs(key_proxy.tokens_file())          # a tokens file that cannot be read or written, for root as well
         status, out, _ = self.agent('remove', 'digest', '--purge', '--yes')
         self.assertEqual((status, self.there()), (1, [True] * 5))
-        self.assertIn('Its tokens of the key proxy could not be taken away', out); self.assertIn('Nothing was removed.', out)
+        self.assertIn('Its tokens of the key proxy could not be revoked', out); self.assertIn('Nothing was removed.', out)
         self.assertNotIn('Removed the agent', out)
         os.rmdir(key_proxy.tokens_file())
         self.assertEqual(self.agent('remove', 'digest', '--purge', '--yes')[0], 0)
@@ -472,7 +472,7 @@ class Adopt(Base):
 
     def test_a_command_a_unit_cannot_carry_is_refused_and_nothing_is_written(self):
         for command, word in ((['python3', self.run_py], 'full path'), (['/nowhere/python3'], 'there is no'),
-                              (['/usr/bin/python3', self.run_py, 'two words'], 'a space or a quote')):
+                              (['/usr/bin/python3', self.run_py, 'two words'], 'a space, a quote or a backslash')):
             status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', '--', *command)
             self.assertEqual((status, self.made()), (1, ([], [])), command); self.assertIn(word, err)
 
@@ -575,13 +575,13 @@ class Adopt(Base):
         for line in ('stays-up', 'Restart', 'TimeoutStopSec', 'Delegate', '[Install]', 'Type=exec'): self.assertNotIn(line, u)
 
     def test_asked_by_questions_one_that_stays_is_asked_its_memory_and_not_how_often(self):
-        answers = '\n'.join(['', 'you', '', '', 'stays', '4G', 'y']) + '\n'
+        answers = '\n'.join(['', 'you', '', '', 'long-running', '4G', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertIn('MemoryMax=4G', self.unit()); self.assertIn('The most memory it may use [2G]', out)
         self.assertNotIn('How often', out); self.assertEqual(self.made(), (['agent-bot.service'], []))
 
     def test_one_that_finishes_is_not_asked_its_memory(self):
-        answers = '\n'.join(['', 'you', '', '', 'finishes', 'daily', 'y']) + '\n'
+        answers = '\n'.join(['', 'you', '', '', 'scheduled', 'daily', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertNotIn('The most memory', out); self.assertIn('OnCalendar=daily', self.read(self.units, 'agent-bot.timer'))
 
@@ -620,7 +620,7 @@ class Adopt(Base):
         self.stays('--yes', '--no-run')
         self.script('systemctl', 'exit 1\n')
         status, out, _ = self.agent('run', 'bot')
-        self.assertEqual(status, 1); self.assertIn('could not start agent-bot.service again', out)
+        self.assertEqual(status, 1); self.assertIn('could not restart agent-bot.service', out)
 
     def test_run_of_one_that_finishes_is_as_it_was(self):
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
@@ -678,7 +678,7 @@ class Telemetry(Adopt):
         self.assertEqual((status, err), (0, ''))
         self.assertEqual(self.calls, [('on', 'bot', 'hermes', 'is-active --quiet agent-bot.service')])
         self.assertIn(f'Telemetry from inside it will be turned on once it runs: the plugin is copied into {self.plugin}', out)
-        self.assertLess(out.index('It is still running'), out.index('TELEMETRY ON')); self.assertLess(out.index('TELEMETRY ON'), out.index('Keep it up'))
+        self.assertLess(out.index('It is still running'), out.index('TELEMETRY ON')); self.assertLess(out.index('TELEMETRY ON'), out.index('Start it now and at every boot'))
 
     def test_no_telemetry_declines_it_and_asked_by_questions_enter_takes_yes_and_no_declines(self):
         status, out, _ = self.hermes('--yes', '--no-telemetry')
@@ -697,7 +697,7 @@ class Telemetry(Adopt):
         status, out, _ = self.agent('adopt', 'a2', *base, '--kind', 'hermes', '--rw', self.own, *self.command)
         self.assertEqual(status, 0); self.assertNotIn('Telemetry', out)
         status, out, _ = self.agent('adopt', 'a3', *base, '--long-running', '--kind', 'hermes', *self.command)
-        self.assertEqual(status, 0); self.assertIn('Telemetry from inside it is not offered: Hermes Agent\'s own folder is not among the folders it writes', out)
+        self.assertEqual(status, 0); self.assertIn('Telemetry from inside it is not offered: Hermes Agent\'s own directory is not among the directories it writes', out)
         self.assertEqual(self.calls, [])
 
     def test_no_run_says_how_to_turn_it_on_and_a_telemetry_that_fails_ends_with_1_with_the_agent_adopted(self):
@@ -713,7 +713,7 @@ class Telemetry(Adopt):
     def test_remove_lists_the_plugin_and_takes_it_out_before_the_agent_is_stopped(self):
         self.hermes('--yes', '--no-telemetry'); os.makedirs(self.plugin)
         status, out, _ = self.agent('remove', 'bot', typed='n\n')
-        self.assertEqual((status, self.calls), (1, [])); self.assertIn(f'  {self.plugin}/    the harness\'s telemetry plugin, in the agent\'s own folder', out)
+        self.assertEqual((status, self.calls), (1, [])); self.assertIn(f'  {self.plugin}/    the harness\'s telemetry plugin, in the agent\'s own directory', out)
         with open(self.asked, 'w'): pass
         status, out, _ = self.agent('remove', 'bot', '--yes')
         self.assertEqual((status, self.calls), (0, [('off', 'bot', [])]))          # systemd was asked nothing before it
@@ -727,7 +727,7 @@ class Telemetry(Adopt):
         self.hermes('--yes', '--no-telemetry'); os.makedirs(self.plugin)
         self.result = self.feature.Refused('the reason')
         status, out, _ = self.agent('remove', 'bot', '--yes')
-        self.assertEqual(status, 0); self.assertIn(f'The telemetry plugin was not taken out: the reason. It is left in {self.plugin}.', out)
+        self.assertEqual(status, 0); self.assertIn(f'The telemetry plugin was not removed: the reason. It is left in {self.plugin}.', out)
         self.assertIn('Removed the agent "bot"', out)
 
     def test_show_says_what_is_on_for_the_agent_before_what_its_sandbox_lets_it_reach(self):
@@ -914,7 +914,7 @@ class Network(Adopt):
         self.assertEqual(self.lines(self.asked)[:3], ['daemon-reload', 'daemon-reload', 'enable --now nobby-host-proxy.service'])
 
     def test_enter_at_its_question_takes_limited_and_open_leaves_the_network_as_it_is(self):
-        answers = lambda net: '\n'.join(['', 'you', '', '', 'finishes', net, 'daily', 'y']) + '\n'
+        answers = lambda net: '\n'.join(['', 'you', '', '', 'scheduled', net, 'daily', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers(''))
         self.assertEqual(status, 0); self.assertIn('Its network, "limited" or "open" [limited]: ', out); self.assertIsNotNone(self.hosts())
         self.assertLess(out.index('Its network will be limited'), out.index('Write it? [y/N]'))
@@ -941,7 +941,7 @@ class Network(Adopt):
         self.assertEqual(self.lines(self.asked)[-1], 'disable --now nobby-host-proxy.service')
 
     def test_a_no_at_write_it_limits_nothing(self):
-        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', 'you', '', '', 'finishes', '', 'daily', 'n']) + '\n')
+        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', 'you', '', '', 'scheduled', '', 'daily', 'n']) + '\n')
         self.assertEqual(status, 1); self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), [])
 
     def test_open_as_an_option_writes_no_list_and_asks_nothing_of_the_way_out(self):
@@ -962,9 +962,9 @@ class Network(Adopt):
         agent_cli._leads_inside = lambda host: (asked.append(host), '10.0.0.5')[1]
         _, out, _ = self.agent('adopt', 'bot', '--in-place', '--model', 'house', '--yes', '--no-run', *self.command)
         self.assertEqual(asked, ['models.example.net'])
-        self.assertIn('That name leads to an address of a private network, 10.0.0.5. The egress proxy refuses such a name', out)
+        self.assertIn('That name resolves to a private address, 10.0.0.5. The egress proxy refuses such a name', out)
         self.assertIn(f'{ETC}/models/house.conf', out); self.assertIn('sudo nobby network allow bot ADDRESS', out)
-        self.assertLess(out.index('That name leads'), out.index('The agent "bot" has a unit'))
+        self.assertLess(out.index('That name resolves'), out.index('The agent "bot" has a unit'))
         with open(os.path.join(ETC, 'models', 'byaddress.conf'), 'w') as f: f.write('[service]\nform = openai-chat\nurl = http://10.0.0.5:8080/v1\nmodel = m\n')
         _, out, _ = self.agent('adopt', 'bot2', '--in-place', '--model', 'byaddress', '--yes', '--no-run', *self.command)
         self.assertEqual(len(asked), 1, 'an address is not looked up'); self.assertNotIn('That name leads', out)
@@ -991,12 +991,12 @@ class Network(Adopt):
         base = ['--in-place', '--no-model', '--long-running', '--kind', 'openclaw', '--code', self.proj, '--', '/usr/bin/python3', index, 'gateway']
         status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', *base)
         self.assertEqual((status, err, ran), (0, '', [])); self.assertIn('kind = openclaw\n', self.hosts())
-        self.assertIn('Once it runs, tell OpenClaw\'s own part of the egress proxy:  sudo nobby network limit bot', out)
+        self.assertIn('Once it runs, configure OpenClaw\'s own component for the egress proxy:  sudo nobby network limit bot', out)
         status, out, err = self.agent('adopt', 'bot2', '--yes', *base)
         self.assertEqual((status, err), (0, ''))
         self.assertEqual([argv[2:5] for argv in ran], [['config', 'set', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork'], ['config', 'set', 'browser.extraArgs']])
         self.assertEqual(ran[1][-1], '["--proxy-server=http://127.0.1.3:9401"]')
-        self.assertIn('OpenClaw has a part that is told of the egress proxy with its own settings', out); self.assertIn('The name service is opened for it, as OpenClaw needs.', out)
+        self.assertIn('OpenClaw has a component that takes the egress proxy from its own settings', out); self.assertIn('DNS is allowed for it, as OpenClaw needs.', out)
         self.assertIn('127.0.0.53', self.read(self.dropin('bot2'))); self.assertIn('OpenClaw\'s own parts were told of the egress proxy', out)
         asked = self.lines(self.asked)
         self.assertLess(asked.index('start agent-bot2.service'), len(asked) - 1 - asked[::-1].index('restart agent-bot2.service'))

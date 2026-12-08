@@ -18,7 +18,7 @@ After `--` is the command that starts the agent today. It must begin with a full
     Other directories or files it reads, with spaces between (empty for none):
     Directories or files it writes, with spaces between (empty for none): /home/someone/mailbot/state
     The model service it asks: hosted, local, or none [hosted]:
-    Does it run and exit, or is it long-running? "finishes" or "stays" [finishes]:
+    Is it scheduled, to run and exit, or long-running? "scheduled" or "long-running" [scheduled]:
     Its network, "limited" or "open" [limited]:
     How often its timer runs it, as systemd writes it [hourly]: Mon..Fri 08:00
 
