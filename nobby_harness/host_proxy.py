@@ -1,54 +1,56 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The egress proxy: the one route to other machines for an agent whose network is limited.
+"""The egress proxy: the only route to other machines for an agent whose network is limited.
 
-An agent whose unit may reach this machine's own addresses and nothing else (nobby network limit)
-is told of this proxy by the usual variables, and reaches a host only through it. The proxy lets a
-request through when the host is on that agent's list, and refuses it otherwise.
+An agent whose unit may reach loopback addresses and nothing else (nobby network limit) finds
+this proxy through the proxy variables, and reaches a host only through it. The proxy forwards
+a request when the host is on that agent's list, and refuses it otherwise.
 
-Which agent is asking is known by the address it asked at. Every address that begins 127. is this
-machine; each agent has one of its own for the proxy, and its unit may reach that one and no
-other agent's. So an agent cannot use another agent's list, and cannot be written down as another.
+The agent is identified by the address the request arrived at. Every address in 127.0.0.0/8 is
+this machine; each agent has one of its own for the proxy, and its unit may reach that one and
+no other agent's. So an agent cannot use another agent's list, and cannot be logged as another.
 
 An agent's file, /etc/nobby-agents/hosts/AGENT.conf, section [hosts]:
     address = 127.0.1.5              the address the proxy listens at for this agent
     names = api.example.com *.example.org example.net:8443
-    watch = 1796300000               optional: until this time (seconds), let every host through
-    resolver = open                  optional: the agent's unit lets it reach the name service
+    watch = 1796300000               optional: until this time (seconds), allow every host
+    resolver = open                  optional: the agent's unit lets it reach systemd-resolved
     kind = openclaw                  optional: the agent is one the harness knows (nobby_harness/agents)
-The last two are nobby network' own, kept here with the rest; the proxy does not go by them.
-A name is a host, or "*." and a name of two parts or more for every host under it; never "*" for
-everything. A host is reached on ports 443 and 80; another port is written with it. A numeric
-address is reached only when it is written out. A name that leads to an address of this machine
-or of a private network is refused, so that a listed name cannot be turned into a way in.
+The last two belong to nobby network, stored here with the rest; the proxy ignores them.
+A name is a host, or "*." and a name of two labels or more for every host under it; never "*"
+for everything. A host is reached on ports 443 and 80; another port is written with it. A
+numeric address is reached only when it is listed literally. A name that resolves to a loopback
+or private address is refused, so that a listed name cannot be used for DNS rebinding into the
+local network.
 
-While it watches, every host is let through and written down, for the owner to make the list
-from; the watch ends by itself. A file that cannot be parsed lets nothing through.
+While it watches, every host is allowed and logged, for the owner to build the list from; the
+watch ends by itself. A file that cannot be parsed allows nothing.
 
-One line is written for each request: the agent, the host and port, and whether it was allowed,
+One line is logged for each request: the agent, the host and port, and whether it was allowed,
 watched or refused and why. Never a path, a header or any content.
 
-A connection is relayed for as long as its host is allowed: every few seconds an open connection is
-re-checked, against the agent's list and its watch as they are then, and is ended when the
-host is no longer allowed. So a host removed from the list, and a watch that has ended, end the
-connections made under them; nothing is looked up for that. That holds while the body of a plain
-request is passed on, too. The connection is ended within a few seconds; where a write to a side
-that does not take it is held up, or the agent sends its body a little at a time, within about
-half a minute, which is as long as one read or one write may take.
+A connection is relayed for as long as its host is allowed: every few seconds an open connection
+is re-checked, against the agent's list and its watch as they are then, and is closed when the
+host is no longer allowed. So a host removed from the list, and a watch that has ended, close
+the connections made under them; no name is resolved for that. That applies while the body of a
+plain request is forwarded, too. The connection is closed within a few seconds; where a write
+to a peer that has stopped reading is blocked, or the agent sends its body slowly, within about half
+a minute, which is the timeout of one read or one write.
 
-What one agent can take from the others is kept small. Each agent has its own listener and may
-hold a most number of connections at once (128, or `connections` in the settings); one more is
-refused at once. All agents together may hold 1024 (`total`), and no more than the open files
-the service may have allow, two for each connection; so it takes several agents at their most
-to fill it, never one. A connection that is silent for half a minute while its request arrives
-is dropped; an agent that sends its request a little at a time holds one of its own connections
-and no other agent's. The body of a plain request is passed on in pieces as it arrives and is
-never held whole. A plain request says its length once, with Content-Length: one sent in
-pieces (Transfer-Encoding), or with two lengths, is refused.
+What one agent can take from the others is bounded. Each agent has its own listener and a limit
+of connections at once (128, or `connections` in the settings); one more is refused immediately.
+All agents together may hold 1024 (`total`), and no more than the service's open file limit
+allows, two file descriptors for each connection; so it takes several agents at their limit to
+fill it, never one. A connection that is silent for half a minute while its request arrives is
+dropped; an agent that sends its request slowly occupies one of its own connections and no
+other agent's. The body of a plain request is forwarded in chunks as it arrives and is never
+buffered whole. A plain request gives its length once, with Content-Length: one with
+Transfer-Encoding, with two different Content-Length values, or with a folded header line is
+refused.
 
-What it does not prevent: a program that is not an agent under the harness asking at any of the
-addresses; an agent sending what it holds to a host on its own list; and, where the owner opened
-the name service for an agent, that agent sending a little out in the names it looks up.
+What it does not prevent: a program that is not an agent under the harness connecting to any of
+the addresses; an agent sending what it holds to a host on its own list; and, where the owner
+allowed DNS for an agent, that agent exfiltrating data in DNS queries.
 
 run() is the service, nobby-host-proxy.service: it reads [host-proxy] port, connections and total
 in /etc/nobby-agents/host-proxy.conf. nobby network (hosts_cli.py) is the command for a person.
@@ -57,17 +59,17 @@ import http.server, ipaddress, os, re, resource, select, socket, socketserver, s
 from . import config, paths
 
 PORT = 9401
-PORTS = (443, 80)              # the ports a listed host is reached on, unless the line names one
+PORTS = (443, 80)              # the ports a listed host is reached on, unless the entry names one
 SETTINGS = 'host-proxy'
 LABEL = r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
 HOST = re.compile(rf'{LABEL}(\.{LABEL})*\Z')
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 MOST = 300                     # seconds a connection may be silent
-AGAIN = 5                      # seconds between asking whether an open connection's host is still let through
-WAIT = 30                      # seconds a request may take to arrive, and a write to be taken
-CONNECTIONS = 128              # the connections one agent may hold at once, unless the settings say
-TOTAL = 1024                   # the connections all agents together may hold, unless the settings say
-PIECE = 65536                  # the bytes held of a request's body at a time
+AGAIN = 5                      # seconds between checks that an open connection's host is still allowed
+WAIT = 30                      # seconds a request may take to arrive, and the timeout of one write
+CONNECTIONS = 128              # the connections one agent may hold at once, unless the settings set another number
+TOTAL = 1024                   # the connections all agents together may hold, unless the settings set another number
+PIECE = 65536                  # the bytes of a request's body buffered at a time
 
 class Refused(Exception):
     def __init__(self, why): super().__init__(why); self.why = why
@@ -88,18 +90,18 @@ def name(text):
         text, _, p = text.partition(':')
         if not p.isdigit() or not 1 <= int(p) <= 65535: raise ValueError(f'"{text}:{p}": a port is a number from 1 to 65535')
         port = int(p)
-    if text == '*' or text in ('*.', ''): raise ValueError('"*" would let every host through, and no line can: an agent\'s network is opened with nobby network open')
+    if text == '*' or text in ('*.', ''): raise ValueError('"*" would allow every host, and no entry can: remove an agent\'s limit with nobby network open')
     if _address(text): return text, port
     if text.startswith('*.'):
         rest = text[2:]
         if '*' in rest or not HOST.match(rest) or '.' not in rest:
-            raise ValueError(f'"{text}": after "*." comes a name of two parts or more, such as *.example.com')
+            raise ValueError(f'"{text}": after "*." comes a name of two labels or more, such as *.example.com')
         return text, port
     if '*' in text or not HOST.match(text): raise ValueError(f'"{text}" is not the name of a host')
     return text, port
 
 class Rules:
-    """An agent's list. allows(host, port) -> whether a line lets that host and port through."""
+    """An agent's list. allows(host, port) -> whether an entry allows that host and port."""
     def __init__(self, names=()):
         self.lines = [name(n) for n in names]
     def allows(self, host, port):
@@ -121,7 +123,7 @@ def read(agent):
         if s != 'hosts': raise config.ConfigError(f'{source}: [{s}] is not a section here; it has [hosts]')
     got = config.check(sections.get('hosts', {}), {'address': 'required', 'names': 'optional', 'watch': 'optional', 'resolver': 'optional', 'kind': 'optional'}, source, 'hosts')
     at = _address(got['address'])
-    if at is None or not at.is_loopback or at.version != 4: raise config.ConfigError(f'{source} [hosts]: "address" is an address of this machine, one that begins 127.')
+    if at is None or not at.is_loopback or at.version != 4: raise config.ConfigError(f'{source} [hosts]: "address" is an IPv4 loopback address, in 127.0.0.0/8')
     try: rules = Rules((got.get('names') or '').split())
     except ValueError as e: raise config.ConfigError(f'{source} [hosts]: "names": {e}')
     watch = got.get('watch') or '0'
@@ -142,19 +144,19 @@ class Out:
     """The rules and the listeners. port: the port at each agent's address (0: any, for a test)."""
     def __init__(self, port=PORT, log=None, clock=time.time, resolve=None, connect=None, outside=None, connections=CONNECTIONS, total=TOTAL):
         self.port, self.clock, self.connections = port, clock, connections
-        # A connection takes two open files, its own and the one to the host. No more are let in
-        # than the files the service may have open allow, with room left for the listeners.
+        # A connection takes two file descriptors, its own and the one to the host. No more are accepted
+        # than the service's open file limit allows, with room left for the listeners.
         self.total = max(1, min(total, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 320) // 2))
         self.room = threading.BoundedSemaphore(self.total)
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self.resolve = resolve or (lambda host, port: [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)])
         self.connect = connect or (lambda address, port: socket.create_connection((address, port), timeout=30))
-        self.outside = outside or _outside      # whether an address is neither this machine's nor a private network's
+        self.outside = outside or _outside      # whether an address is neither loopback nor private
         self.listeners, self._files, self._lock, self._said = {}, {}, threading.Lock(), {}
 
     def of(self, agent):
-        """An agent's file as it is now, read again when it changed. A file that cannot be parsed is
-        said once and lets nothing through."""
+        """An agent's file as it is now, re-read when it changed. A file that cannot be parsed is
+        logged once and allows nothing."""
         try: st = os.stat(file_of(agent)); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
         except OSError: seen = None
         with self._lock:
@@ -176,7 +178,7 @@ class Out:
         if not numeric and not HOST.match(host): raise Refused('not-a-host')
         listed = mine['rules'].allows(host, port)
         watching = mine['watch'] > self.clock()
-        if numeric:                              # an address is reached only when it is written out, also while watching
+        if numeric:                              # an address is reached only when it is listed literally, also while watching
             if not mine['rules'].written_out(host): raise Refused('address-not-written-out')
             if not listed: raise Refused('not-listed')
             return 'allowed', host
@@ -188,8 +190,8 @@ class Out:
         return ('allowed' if listed else 'watched'), found[0]
 
     def still(self, agent, host, port):
-        """Whether a host that was let through is let through now, by the agent's list and its watch
-        as they are now. Nothing is looked up. A file that is gone or cannot be parsed lets nothing through."""
+        """Whether a host that was allowed is allowed now, by the agent's list and its watch
+        as they are now. No name is resolved. A file that is missing or cannot be parsed allows nothing."""
         mine = self.of(agent)
         if mine is None: return False
         host = host.lower().rstrip('.')
@@ -219,14 +221,14 @@ class Out:
         self.listeners = {}
 
 def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic):
-    """Bytes both ways until either side ends, both are silent too long, or still() says the host
-    is no longer let through; it is asked every `again` seconds, also while bytes flow.
-    -> (from a, from b, why it was ended here or None)."""
+    """Relay bytes both ways until either side closes, both are silent too long, or still() says the host
+    is no longer allowed; it is called every `again` seconds, also while bytes flow.
+    -> (from a, from b, why it was closed here or None)."""
     counts = {a: 0, b: 0}
     again, silent = AGAIN if again is None else again, MOST if silent is None else silent
     spoke = asked = now()
     try:
-        # poll, not select: select takes no file whose number is 1024 or more.
+        # poll, not select: select takes no file descriptor of 1024 or more.
         by, waits = {a.fileno(): a, b.fileno(): b}, select.poll()
         for s in (a, b): waits.register(s, select.POLLIN)
         while True:
@@ -250,11 +252,11 @@ def _handler(out, agent):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
         timeout = WAIT                 # a request that does not arrive in this time is dropped
-        def log_error(self, *a): pass  # one that did not arrive: nothing of it is written
+        def log_error(self, *a): pass  # a request that did not arrive: nothing of it is logged
         def log_message(self, *a): pass
 
         def carry(self, verdict, up, where, host, port):
-            """Pass bytes both ways for as long as the host is let through, and write the line."""
+            """Relay bytes both ways for as long as the host is allowed, and log the line."""
             try: sent, back, why = _relay(self.connection, up, lambda: out.still(agent, host, port))
             finally: up.close()
             out.log(f'agent={agent} host={where} {verdict} in={sent} out={back}' + (f' ended={why}' if why else ''))
@@ -285,12 +287,12 @@ def _handler(out, agent):
         def plain(self):
             url = urllib.parse.urlsplit(self.path)
             if url.scheme != 'http' or not url.hostname: return self.refuse('not-a-host', '-')
-            # How long the request is has to be said once and plainly: the proxy passes on that many
-            # bytes and no more. One sent in pieces, or with two lengths, is refused, not guessed at.
+            # The request's length has to be given once and unambiguously: the proxy forwards that many
+            # bytes and no more. One with Transfer-Encoding, or with two lengths, is refused, not interpreted.
             lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
             if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
                 return self.refuse('framing', f'{url.hostname.lower()}:{url.port or 80}', 400,
-                                   'nobby: the egress proxy takes a plain request whose length is given once, with Content-Length\n')
+                                   'nobby: the egress proxy accepts a plain request with one Content-Length and no Transfer-Encoding\n')
             # RFC 9112 section 5.2: a proxy that receives a header line folded over more than one line
             # (obs-fold) rejects the request or replaces the fold. The continuation line would reach
             # the upstream server as received, and a server that reads it as a header line of its own
@@ -313,12 +315,12 @@ def _handler(out, agent):
                 head += [f'Host: {named}' if port == 80 else f'Host: {named}:{port}']
                 head += [f'{k}: {v}' for k, v in self.headers.items() if k.lower() not in ('host', 'proxy-connection', 'proxy-authorization', 'connection', 'keep-alive')]
                 up.sendall(('\r\n'.join(head + ['Connection: close', '', ''])).encode('latin-1'))
-                while sent < size:           # the body in pieces as it arrives, never whole
+                while sent < size:           # the body in chunks as it arrives, never buffered whole
                     # Re-checked every few seconds, as an open connection is: a body is forwarded only while its host is allowed.
                     if time.monotonic() - asked >= AGAIN:
                         asked = time.monotonic()
                         if not out.still(agent, host, port): why = 'no-longer-let-through'; break
-                    data = self.rfile.read1(min(size - sent, PIECE))       # what has arrived, without waiting for a whole piece
+                    data = self.rfile.read1(min(size - sent, PIECE))       # what has arrived, without waiting for a whole chunk
                     if not data: why = 'broke-off'; break
                     up.sendall(data); sent += len(data)
             except (OSError, ValueError): why = 'broke-off'
@@ -329,8 +331,8 @@ def _handler(out, agent):
     return Handler
 
 class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    """One agent's listener. slots: the connections it may hold at once; one more is refused at
-    once, in a line written at most every ten seconds, so that an agent cannot fill the journal."""
+    """One agent's listener. slots: the connections it may hold at once; one more is refused
+    immediately, with a line logged at most every ten seconds, so that an agent cannot fill the journal."""
     daemon_threads = True; allow_reuse_address = True
     note, agent, slots, room, _told = None, '-', None, None, 0.0
     def handle_error(self, request, client_address):
@@ -350,15 +352,15 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             if self.slots is not None: self.slots.release()
             return self.turn_away(request, 'too-many-connections-in-all')
         try: super().process_request(request, client_address)
-        except BaseException:                 # no thread could be started for it: what it held is given back
+        except BaseException:                 # no thread could be started for it: its slot is released
             self.give_back(); raise
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request, client_address)
         finally: self.give_back()
 
 def _settings():
-    """[host-proxy] in /etc/nobby-agents/host-proxy.conf -> {port, connections, total}; each as it
-    is without a file or a line: PORT, CONNECTIONS for the connections one agent may hold at once,
+    """[host-proxy] in /etc/nobby-agents/host-proxy.conf -> {port, connections, total}; each with its default
+    when there is no file or no line: PORT, CONNECTIONS for the connections one agent may hold at once,
     and TOTAL for those all agents together may hold."""
     source = paths.etc(SETTINGS + '.conf')
     try:
@@ -382,7 +384,7 @@ def run():
     except config.ConfigError as e:
         print(f'host-proxy: {e}', file=sys.stderr); return 2
     out.log(f'the egress proxy, on port {out.port} at each agent\'s own address, {out.connections} connections at once for each agent, {out.total} for all'
-            + (f' ({s["total"]} were asked for; the open files it may have allow no more)' if out.total < s['total'] else ''))
+            + (f' ({s["total"]} were requested; its open file limit allows no more)' if out.total < s['total'] else ''))
     while True:
         out.scan(); time.sleep(2)
 

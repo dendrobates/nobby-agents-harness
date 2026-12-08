@@ -218,7 +218,7 @@ class Limit(Base):
 
     def test_what_is_refused_writes_nothing(self):
         self.assertIn('there is no agent "ghost"', self.no('limit', 'ghost'))
-        for bad, why in (('*', 'every host'), ('*.com', 'two parts or more'), ('exa mple', 'not the name of a host'), ('a.b:99999', 'a port is')):
+        for bad, why in (('*', 'every host'), ('*.com', 'two labels or more'), ('exa mple', 'not the name of a host'), ('a.b:99999', 'a port is')):
             self.assertIn(why, self.no('limit', 'bot', bad))
         self.assertEqual(sorted(os.listdir(self.units)), ['agent-bot.service', 'agent-other.service'])
         self.assertFalse(os.path.exists(host_proxy.file_of('bot'))); self.assertFalse(os.path.exists(hosts_cli.dropin('bot')))
@@ -226,7 +226,7 @@ class Limit(Base):
 
     def test_a_list_that_cannot_be_parsed_stops_a_new_address_being_given(self):
         self.write(host_proxy.file_of('other'), '[hosts]\naddress = 10.0.0.1\n')
-        self.assertIn('"address" is an address of this machine', self.no('limit', 'bot'))
+        self.assertIn('"address" is an IPv4 loopback address', self.no('limit', 'bot'))
         self.assertFalse(os.path.exists(host_proxy.file_of('bot')))
 
     def test_only_root_and_only_a_valid_command_line(self):
