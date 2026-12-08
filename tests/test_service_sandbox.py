@@ -4,8 +4,8 @@ caller for (docs/design/services.md, "Who is asking").
 
 A service here is serve() in a thread of this process, on sockets in a temporary directory. The
 caller is a program run through the real libexec/sandbox, with bwrap, on this machine. So these
-prove that the sandbox's view is what tells one agent from another, and what happens when a
-unit adds back more than its own socket directory. They prove nothing about a service's unit, its
+test that the sandbox's mount namespace is what separates one agent from another, and what happens when a
+unit adds back more than its own socket directory. They test nothing about a service's unit, its
 user or the callers group; the service and the caller here are one user, as all agents are.
 Where bwrap cannot run, every test is skipped and nothing is proven. Nothing leaves this
 machine. Run: python3 tests/test_service_sandbox.py
@@ -45,24 +45,24 @@ class InTheSandbox(Running):
 
     def folder(self, agent): return os.path.join(self.run_root, 'echo', agent)
 
-    def test_the_temporary_folder_is_hidden_inside_so_only_a_grant_shows_a_socket(self):
+    def test_the_temporary_directory_is_hidden_inside_so_only_a_grant_shows_a_socket(self):
         self.assertEqual(self.call(), 'ERROR unavailable')
         self.assertEqual(self.call(claim='scheduler'), 'ERROR unavailable')
 
-    def test_an_agent_granted_its_own_socket_folder_is_taken_for_itself_without_saying_who_it_is(self):
+    def test_an_agent_granted_its_own_socket_directory_is_identified_as_itself_without_stating_its_name(self):
         self.assertEqual(self.call('--ro-try', self.folder('scheduler')), 'scheduler')
         self.assertEqual(self.call('--ro-try', self.folder('gmail')), 'gmail')
 
-    def test_an_agent_granted_its_own_socket_folder_cannot_be_taken_for_another(self):
+    def test_an_agent_granted_its_own_socket_directory_cannot_impersonate_another(self):
         self.assertEqual(self.call('--ro-try', self.folder('scheduler'), claim='gmail'), 'ERROR unavailable')
 
-    def test_an_agent_granted_the_whole_folder_or_one_above_it_is_taken_for_any_agent_it_names(self):
+    def test_an_agent_granted_the_whole_directory_or_one_above_it_can_impersonate_any_agent_it_names(self):
         # This is what nobby check reports: such a grant gives up the separation.
         for grant in (os.path.join(self.run_root, 'echo'), self.run_root):
             self.assertEqual(self.call('--ro-try', grant, claim='gmail'), 'gmail', grant)
             self.assertEqual(self.call('--ro-try', grant, claim='scheduler'), 'scheduler', grant)
 
-    def test_outside_the_sandbox_the_same_user_is_taken_for_any_agent_it_names(self):
+    def test_outside_the_sandbox_the_same_user_can_impersonate_any_agent_it_names(self):
         # All agents are one user. The separation is the sandbox, not the account.
         r = subprocess.run([sys.executable, '-P', '-c', CALL, 'gmail'], env={**os.environ, 'PYTHONPATH': REPO}, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.stdout.strip(), 'gmail')

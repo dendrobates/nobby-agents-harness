@@ -1,21 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby model: set up a model service, see the ones there are, and ask one.
+"""The command line of nobby model: set up a model service, list the existing ones, and query one.
 
     nobby model add                                          set up a model service, by questions
     nobby model list [--no-check]                            each service, and whether it answers
     nobby model ask [SERVICE] [--model ID] [--input FILE] TEXT   ask a model and print its answer
 
-setup asks which service, its address, its key and which model to ask when an agent names none,
-chosen from the list the service itself gives. It stores the key as a secret, writes the
+add prompts for the service, its URL, its key and the default model,
+chosen from the list the service itself returns. It stores the key as a secret, writes the
 service's file, sends one short request if allowed to, and prints the lines an agent's unit
 needs. It offers a model server it finds listening on this machine first, then the templates
 the package ships, then any other address. Run it as root. Nothing is written until every
-question about the service is answered; ending it before then leaves no trace.
+question about the service is answered; ending it before then leaves nothing written.
 
-list shows each service's name, address, form, whether it answers, and the model it asks when
-none is named. "answers" means the address replied and did not refuse the key; no model is
-asked anything. --no-check sends nothing.
+list shows each service's name, address, form, whether it answers, and its default model, used when
+none is named. "answers" means the address replied and did not refuse the key; no prompt is
+sent. --no-check sends nothing.
 
 ask prints the model's answer. With --input, TEXT is the instructions and the file is the text
 they apply to; --input - reads standard input. Standard input is read only then: a command that
@@ -24,7 +24,7 @@ Without SERVICE it asks the service $NOBBY_MODEL names, or
 the only one there is. --model asks another model of the same service.
 
 A service's key is a secret. In an agent the unit grants it; at a terminal only root can
-read the store, so run as root.
+read the secrets directory, so run as root.
 
 Exit status: 0; 1 when a service did not answer or its settings are wrong, with the reason on
 standard error; 2 when the command line is wrong.
@@ -39,10 +39,10 @@ TEST = 'Reply with the single word: ready'
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
 
 class Stopped(Exception):
-    """The person gave no answer, or said no: setup ends and writes nothing more."""
+    """The person gave no answer, or said no: add ends and writes nothing more."""
 
 def _listed(svc, secret, timeout=10):
-    """What a service says when asked for its models -> ('answers', [id]), or (why not, [])."""
+    """The service's response to a request for its model list -> ('answers', [id]), or (why not, [])."""
     try: reply = model.send(svc, svc['module'].check(svc['url']), None, timeout, secret=secret or '')
     except model.Error as e:
         return {'refused': 'refused', 'no_answer': 'no answer', 'timeout': 'no answer'}.get(e.type, 'answers'), []
@@ -50,7 +50,7 @@ def _listed(svc, secret, timeout=10):
     except Exception: return 'answers', []
 
 def _write(path, text, mode):
-    """Write a file whole, with its mode from the start, in place of any that was there."""
+    """Write a whole file, with its mode set at creation, replacing any existing one."""
     tmp = f'{path}.new'
     try: os.unlink(tmp)
     except FileNotFoundError: pass
@@ -83,7 +83,7 @@ def setup(out, err, stdin):
         os.makedirs(folder, 0o755, exist_ok=True); os.makedirs(store, 0o700, exist_ok=True)
         if not (os.access(folder, os.W_OK) and os.access(store, os.W_OK)): raise PermissionError
     except OSError:
-        print(f'nobby model: setup writes in {folder} and {store}. Run it as root.', file=err)
+        print(f'nobby model: add writes in {folder} and {store}. Run it as root.', file=err)
         return 1
 
     # 1. Which service. A server found on this machine, then the templates, then any address.
@@ -126,7 +126,7 @@ def setup(out, err, stdin):
     headers = dict(sections.get('headers', {})) if sections else {}
     svc = model.sketch(name, start['form'], url, headers)
 
-    # 3. Its key, tried at once, and the models it offers.
+    # 3. Its key, tested at once, and the models it offers.
     wants = bool(start.get('key')) if sections else None
     secret, ids = None, []
     for _ in range(3):
@@ -134,7 +134,7 @@ def setup(out, err, stdin):
         elif wants is None: secret = ask('Key (empty if the service has none)', secret=True) or None
         state, ids = _listed(svc, secret)
         if state == 'refused':
-            say('The service refused that key.' if secret else 'The service wants a key.'); wants = True; continue
+            say('The service refused that key.' if secret else 'The service requires a key.'); wants = True; continue
         if state != 'answers' and not yes(f'The service gave {state} at {url}. Set it up anyway?', False): raise Stopped('no answer from the service')
         break
     else: raise Stopped('the key was refused')
@@ -145,16 +145,16 @@ def setup(out, err, stdin):
         say(f'The service offers {len(ids)} models:')
         for n, i in enumerate(ids[:SHOWN], 1): say(f'  {n}  {i}')
         if len(ids) > SHOWN: say(f'  and {len(ids) - SHOWN} more; type the id of one of those.')
-    answer = ask('Model to ask when an agent names none (a number from the list, an id, or empty for none)' if ids
-                 else 'Model to ask when an agent names none (its id, or empty for none)', chosen)
+    answer = ask('Default model, used when an agent names none (a number from the list, an id, or empty for none)' if ids
+                 else 'Default model, used when an agent names none (its id, or empty for none)', chosen)
     chosen = ids[int(answer) - 1] if answer.isdigit() and 1 <= int(answer) <= min(len(ids), SHOWN) else answer or None
 
-    # 5. What the form cannot do without.
+    # 5. What the form requires.
     request = {k: v for k, v in (sections.get('request', {}) if sections else {}).items() if v != 'CHANGE-ME'}
     for need in module.REQUIRED:
-        if need not in request: request[need] = needed(f'{need} (the form {start["form"]} takes no request without it)')
+        if need not in request: request[need] = needed(f'{need} (the form {start["form"]} requires it in every request)')
 
-    # 6. Write: the key first, so that the file never names a secret that is not there.
+    # 6. Write: the key first, so that the file never names a secret that does not exist.
     item = f'model-{name}' if secret else None
     lines = [f'# Written by nobby model add on {datetime.date.today().isoformat()}. docs/model-access.md says what each line means.',
              '[service]', f'form = {start["form"]}', f'url = {url}']
@@ -181,7 +181,7 @@ def setup(out, err, stdin):
     if send:
         try: say(f'It answered: {model.ask(TEST, service=name, timeout=120).strip()}')
         except model.Error as e:
-            say(f'The request failed: {e}'); say(f'The service is set up. When that is put right: nobby model ask {name} "hello"')
+            say(f'The request failed: {e}'); say(f'The service is set up. When that is fixed: nobby model ask {name} "hello"')
             status = 1
     say()
     say("An agent's unit names the service to the sandbox" + (', and is granted its key:' if item else ':'))

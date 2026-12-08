@@ -17,11 +17,11 @@ A model service is a file the owner wrote, <configuration root>/models/<name>.co
     [request]
     max_tokens = 4096
 
-form   the shape of request the service takes; one file per form in nobby_harness/forms.
-url    the service's address, as the form's official clients take it.
+form   the request format the service accepts; one file per form in nobby_harness/forms.
+url    the service's base URL, as the form's official clients take it.
 key    the name of the secret that holds the key, never the key. Left out when the
        service has none.
-model  the model asked when a call names none. The owner's choice.
+model  the default model, used when a call names none. The owner's choice.
 summary  a line about the service, for a person. `nobby model add` shows it for a template.
 [request]  settings sent with every request to this service, as written: whatever its model
        needs or the owner wants. A whole number, a decimal number, true and false are
@@ -43,16 +43,16 @@ In an agent the unit names the service to the sandbox and grants the key:
     ExecStart=.../sandbox --model hosted ... -- COMMAND
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
 
-The sandbox then adds that service's file back, so ask() finds it, and gives the agent's command
-the variables environment() below works out, so a client the agent already has finds the
+The sandbox then binds that service's file into the agent's view, so ask() finds it, and gives the agent's command
+the variables environment() below computes, so a client the agent already has finds the
 service too, with no change to the agent.
 
-At a terminal the key is read from the secrets store, which only root can read.
+At a terminal the key is read from the secrets directory, which only root can read.
 
 A failure raises Error. Its `type` is one of: no_service, bad_settings, no_model, no_key,
 no_answer, timeout, refused, redirect, http_<status>, bad_reply. Its message says what to do and
 never holds the key. Each call is one telemetry record (otel.py) under the step the agent is
-in: service, form, model, the tokens the service reports, how long, and the failure's type,
+in: service, form, model, the tokens the service reports, the duration, and the failure's type,
 never its message.
 """
 import importlib, json, os, pkgutil, re, socket, time, urllib.error, urllib.request
@@ -64,7 +64,7 @@ FORM = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 DETAIL = 300        # the most characters of a service's own error message that are shown
 
 class Error(Exception):
-    """A call that did not give an answer. `type` is an error code; the message says what to do."""
+    """A call that failed. `type` is an error code; the message says what to do."""
     def __init__(self, type, message):
         super().__init__(message)
         self.type = type
@@ -73,7 +73,7 @@ def folder():
     return paths.etc('models')
 
 def names():
-    """The names of the services there are, sorted."""
+    """The names of the existing services, sorted."""
     try: found = os.listdir(folder())
     except OSError: return []
     return sorted(n[:-5] for n in found if n.endswith('.conf') and config.NAME.match(n[:-5]))
@@ -93,7 +93,7 @@ def form(name, source='nobby model'):
 
 def sketch(name, form_name, url, headers=None):
     """A service that has no file yet, for `nobby model add` to ask before it writes one: the
-    same shape service() gives, with no key item, no model and no request settings."""
+    same structure service() returns, with no key item, no model and no request settings."""
     return {'name': name, 'source': 'what was entered', 'form': form_name, 'module': form(form_name), 'url': url, 'key': None,
             'model': None, 'request': {}, 'headers': dict(headers or {}), 'env': {}}
 
@@ -143,7 +143,7 @@ def service(name):
     request = {k: _value(v) for k, v in sections.get('request', {}).items()}
     for need in module.REQUIRED:
         if need not in request:
-            raise Error('bad_settings', f'{source}: the form {s["form"]} takes no request without "{need}". Add it under [request].')
+            raise Error('bad_settings', f'{source}: the form {s["form"]} requires "{need}" in every request. Add it under [request].')
     return {'name': name, 'source': source, 'form': s['form'], 'module': module, 'url': s['url'], 'key': s.get('key') or None,
             'model': s.get('model') or None, 'request': request, 'headers': dict(sections.get('headers', {})),
             'env': dict(sections.get('env', {}))}
@@ -151,9 +151,9 @@ def service(name):
 def key(svc, granted_only=False):
     """The service's key, or None when it has none.
 
-    In a run that has secrets (a unit's run), only from those: an item the unit did not
-    grant does not exist for the agent, whoever it runs as. Otherwise, at a terminal, from the
-    secrets store, which only root can read. granted_only: never from the store."""
+    In a run that has systemd credentials (a unit's run), only from those: a secret the unit did not
+    grant does not exist for the agent, whatever user it runs as. Otherwise, at a terminal, from the
+    secrets directory, which only root can read. granted_only: never from the directory."""
     item = svc['key']
     if not item: return None
     store = paths.etc('private', item)
@@ -187,10 +187,10 @@ def environment(names, environ=None):
     one, _KEY when the service has one. <NAME> is the service's name in upper case, with _ for
     anything that is not a letter or a digit.
     The first service of each form also gives the two variables that form's official clients
-    read, its ENV: the address and the key. A service without a key gives the word "none" for
+    read, its ENV: the address and the key. A service without a key gives the string "none" for
     the key, because a client refuses to start without one. A variable the unit already set is
     left as the unit set it.
-    Then what each file has under [env], which is the owner's own word and wins.
+    Then what each file has under [env], which the owner set and which takes precedence.
     NOBBY_MODEL is the first service named, unless the unit set it."""
     environ = os.environ if environ is None else environ
     out, files, forms_seen = {}, [], set()
@@ -221,7 +221,7 @@ def for_sandbox(names, out=None, err=None):
     """environment() for libexec/sandbox, which is a shell script: each variable as
     E<name>=<value> and each file as F<path>, every one ended by a zero byte, on standard output.
     -> 0, or 3 with the reason on standard error; 3 so that the sandbox can tell it from Python
-    failing to start or to find this library. Values go by a pipe and never on a command line,
+    failing to start or to find this library. Values are passed through a pipe and never as command-line arguments,
     where another process could read a key."""
     import sys
     try: variables, files = environment(names)
@@ -240,7 +240,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _open = urllib.request.build_opener(_NoRedirect).open
 
 def _detail(e, secret):
-    """The service's own words for an error, cut, and without the key. '' when there are none."""
+    """The service's own error message, truncated, with the key removed. '' when there are none."""
     try:
         j = json.loads(e.read(65536))
         err = j.get('error') if isinstance(j, dict) else None
@@ -266,7 +266,7 @@ def send(svc, address, body=None, timeout=300, secret=None):
         with e:
             if e.code in (401, 403):
                 raise Error('refused', f'The model service "{name}" refused the key ({e.code}). Check the secret "{svc["key"]}".'
-                            if svc['key'] else f'The model service "{name}" refused the request ({e.code}): it wants a key, and {svc["source"]} names none.')
+                            if svc['key'] else f'The model service "{name}" refused the request ({e.code}): it requires a key, and {svc["source"]} names none.')
             if 300 <= e.code < 400:
                 raise Error('redirect', f'The model service "{name}" answered with a redirect ({e.code}), which is not followed. '
                                         f'Check "url" in {svc["source"]}.')
@@ -294,7 +294,7 @@ def ask(instructions, input=None, service=None, model=None, timeout=300):
         reply = send(svc, address, body, timeout)
         try: answer, usage = svc['module'].answer(reply)
         except Exception:
-            raise Error('bad_reply', f'The model service "{svc["name"]}" gave a reply the form {svc["form"]} cannot read. '
+            raise Error('bad_reply', f'The model service "{svc["name"]}" gave a reply the form {svc["form"]} cannot parse. '
                                      f'Check "form" in {svc["source"]}.')
         rec.update({k: v for k, v in usage.items() if v not in (None, [])}, ok=True)
         return answer
@@ -305,7 +305,7 @@ def ask(instructions, input=None, service=None, model=None, timeout=300):
         otel.span('model.ask', start, time.time_ns(), rec, rec['service'] or 'model')
 
 def answers(svc, timeout=10):
-    """Whether a service is there, without asking a model anything -> a few words for a person.
+    """Whether a service is reachable, without sending a prompt -> a few words for a person.
     A GET to the address the form gives for it. Any reply that is not a refusal of the key counts:
     it shows that the address answers, not that a model does."""
     try: secret = key(svc)

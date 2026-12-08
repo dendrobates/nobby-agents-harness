@@ -198,12 +198,12 @@ class TheKey(Base):
         self.assertIn('LoadCredential=model-hosted:', self.fails('no_key', 'hello'))
         self.assertEqual(s.seen, [])
 
-    def test_an_empty_key_is_said_to_be_empty(self):
+    def test_an_empty_key_is_reported_to_be_empty(self):
         self.openai(); self.write_item('model-hosted', '')
         self.assertIn('is empty', self.fails('no_key', 'hello'))
 
 class Failures(Base):
-    def test_a_refused_key_names_the_private_item_and_never_shows_the_key(self):
+    def test_a_refused_key_names_the_secret_and_never_shows_the_key(self):
         self.openai(reply={'error': {'message': f'Incorrect API key provided: {KEY}'}}, status=401)
         self.assertIn('Check the secret "model-hosted"', self.fails('refused', 'hello'))
 
@@ -235,7 +235,7 @@ class Failures(Base):
         self.openai(raw=b'<html>welcome</html>')
         self.assertIn('not JSON', self.fails('bad_reply', 'hello'))
         self.openai(reply={'content': [{'type': 'text', 'text': 'four'}]})
-        self.assertIn('cannot read', self.fails('bad_reply', 'hello'))
+        self.assertIn('cannot parse', self.fails('bad_reply', 'hello'))
         self.openai(reply={'choices': [{'message': {'content': None, 'tool_calls': []}}]})
         self.fails('bad_reply', 'hello')
 
@@ -401,7 +401,7 @@ class Setup(Base):
         self.assertEqual(s.seen[-1]['body']['model'], 'large')
         self.assertEqual(model_cli.main(['list'], out=io.StringIO(), err=io.StringIO()), 0)
 
-    def test_a_template_with_a_key_stores_the_key_as_a_private_item_only_root_reads_and_never_shows_it(self):
+    def test_a_template_with_a_key_stores_the_key_as_a_secret_only_root_reads_and_never_shows_it(self):
         s = self.stand_in(OPENAI, offers=['a', 'b'], accepts='typed-key')
         status, out, err = self.setup(self.choice('openai:'), 'hosted', s.url + '/v1', 'typed-key', 'b', 'y')
         self.assertEqual((status, err), (0, ''))

@@ -12,7 +12,7 @@ means to do itself. It runs outside the agents' sandbox, as a user of its
 own, and agents call it over a socket. A service is a declaration and a
 program; it ships no unit of its own.
 .B nobby services
-is how the owner of a machine sees the services and prepares one to run.
+lists the shared services and prepares one to run.
 .TP
 .B list
 Each declared service: whether its unit is running, which agents the owner
@@ -21,20 +21,20 @@ lists for it, and its summary.
 .BI add " NAME"
 Run as root. Checks the declaration of
 .IR NAME ,
-makes the service's own user
+creates the service's own user
 .BI nobby-svc- NAME\fR,
 writes the line in
 .I /etc/tmpfiles.d
-that makes its socket directory now and at every boot, writes the drop-in that
-grants its unit the secret the declaration names, and reloads systemd. It then prints what is left for the owner: the
+that creates its socket directory now and at every boot, writes the drop-in that
+grants its unit the secret the declaration names, and reloads systemd. It then prints the remaining steps for the owner: the
 secret to create, the agents to list, the line each listed agent's unit
 needs, and the command that starts the service.
 .B add
 starts nothing and enables nothing. It may be run again at any time.
 .PP
 .B nobby check
-looks for what is wrong and lists all of it: a declaration that cannot be
-parsed, a service with no user, a service whose socket directory nothing makes
+checks the setup and lists every problem: a declaration that cannot be
+parsed, a service with no user, a service whose socket directory nothing creates
 at boot, a secret that is not granted or does
 not exist, an agent the owner lists whose unit lacks the socket line, a unit
 with the socket line for an agent the owner does not list, a unit that adds
@@ -47,13 +47,13 @@ A unit is read together with its drop-ins.
 An agent the owner lists for the service in
 .IR /etc/nobby-agents/services.conf ,
 and whose unit adds back that agent's own socket directory into its sandbox.
-Both are needed. A service knows which agent is asking by the socket the
-request came on, never by a name the agent states.
+Both are needed. A service identifies the calling agent by the socket the
+request arrived on, never by a name the agent states.
 .PP
 The user the agents run as is a member of the group
 .BR nobby-callers ,
 which grants one thing: connecting to these sockets. No service's own user
-is a member, so a service cannot call another service as if it were an
+is a member, so a service cannot call another service while impersonating an
 agent.
 .SH FILES
 .TP
@@ -62,7 +62,7 @@ A declaration shipped by a package.
 .TP
 .I /usr/local/share/nobby-agents-harness/services/NAME.conf
 A declaration the owner added. A package's declaration of the same name
-wins.
+takes precedence.
 .TP
 .I /etc/nobby-agents/services.conf
 The owner's list: for each service, the agents it serves. With no line for a
@@ -75,7 +75,7 @@ no agent is.
 .I /etc/tmpfiles.d/nobby-service-NAME.conf
 Written by
 .BR "nobby services add" .
-It makes the service's socket directory at every boot.
+It creates the service's socket directory at every boot.
 .TP
 .I /run/nobby-agents-harness/services/NAME/AGENT/socket
 The socket one agent calls the service on.

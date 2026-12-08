@@ -17,21 +17,21 @@ nobby-model \- nobby model: set up a model service, see the ones there are, and 
 .SH DESCRIPTION
 A model service is a file the owner wrote,
 .IR /etc/nobby-agents/models/ NAME .conf :
-an address, the form of request the service takes, the name of the
-secret that holds its key, and the model to ask when none is named. An agent
-asks a service and holds no address and no key in its code.
+a URL, the request format (form) the service accepts, the name of the
+secret that holds its key, and the default model. An agent
+calls a service and holds no URL and no key in its code.
 .B nobby model
-sets a service up, shows the services and asks one, at a terminal. An agent
-that is a shell script asks with
+sets a service up, lists the services and queries one, at a terminal. An agent
+that is a shell script calls a model with
 .B nobby-agent ask
 .RB ( nobby-agent (1)),
 and one written in Python with
 .BR nobby_harness.model .
 .TP
 .B add
-Sets up a service by questions: which service, a name for it, its address, its
-key, and the model to ask when an agent names none, chosen from the list the
-service itself gives. It offers first a model server it finds listening on
+Sets up a service interactively: which service, a name for it, its URL, its
+key, and the default model, chosen from the list the
+service itself returns. It offers first a model server it finds listening on
 this machine, then the templates in
 .IR /usr/share/nobby-agents-harness/models ,
 then any other address. A key is tested at once, and the command prompts for it again when the
@@ -42,28 +42,28 @@ question about the service is answered. Run it as root. A file written by hand
 does the same; see below.
 .TP
 .B list
-One line for each service: its name, its address, its form, whether it
-answers, and its model. "answers" means the address replied and did not refuse
-the key. No model is asked anything, so it does not show that a model answers.
-The other words are "refused the key", "no answer", "redirects", "key not
-readable" and "key is empty". A file that is wrong is shown with what is wrong
-in it.
+One line for each service: its name, its URL, its form, whether it
+answers, and its model. "answers" means the URL replied and did not refuse
+the key. No prompt is sent, so it does not show that a model answers.
+The other states are "refused the key", "no answer", "redirects", "key not
+readable" and "key is empty". An invalid file is shown with its error.
+
 .B \-\-no\-check
 sends nothing.
 .TP
 .BI ask " TEXT"
-Asks a model and prints its answer. With
+Sends a prompt to a model and prints its reply. With
 .BI \-\-input " FILE"
 .I TEXT
 is the instructions and the file is the text they apply to;
 .B \-\-input \-
 reads standard input, which is read only then. Without
 .I SERVICE
-it asks the service
+it uses the service
 .B NOBBY_MODEL
-names, or the only one there is.
+names, or the only one that exists.
 .BI \-\-model " ID"
-asks another model of the same service, by the id the service knows it under.
+uses another model of the same service, by the service's model ID.
 .PP
 A service's file:
 .PP
@@ -84,7 +84,7 @@ that has none. What is under
 .B [request]
 is sent with every request, as written. Two more sections are optional:
 .B [headers]
-are sent in place of the form's own of the same name, for a service that wants
+are sent in place of the form's own of the same name, for a service that requires
 another version of its form or reads the key from another header, and
 .B [env]
 sets extra variables for an agent whose client reads the usual ones
@@ -94,8 +94,9 @@ stands for the key. The forms are
 .B openai-chat
 and
 .BR anthropic-messages ;
-the second takes no request without
-.BR max_tokens .
+the second requires
+.B max_tokens
+in every request.
 The package names no model.
 .PP
 A key is a secret. In an agent the unit names the service to the sandbox
@@ -106,23 +107,23 @@ and grants the key:
     LoadCredential=model-hosted:/etc/nobby-agents/private/model-hosted
 .fi
 .PP
-The sandbox adds that service's file back, and gives the command the variables
+The sandbox binds that service's file into the agent's view, and gives the command the variables
 the official clients of the service's form read (OPENAI_BASE_URL and
 OPENAI_API_KEY, or ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY), and
 NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL for each service. So an agent
 that has its own client needs no change. In a unit's run the key is the one the
 unit granted and no other. At a terminal only root can read the directory of
-secrets, so a service with a key is asked as root.
+secrets, so a service with a key is called as root.
 .PP
 Each
 .B ask
 is one telemetry record: the service, the form, the model, the tokens the
-service reports, how long it took and, for a failure, an error code for what
-went wrong. Neither the text nor the answer is recorded.
+service reports, the duration and, for a failure, an error code for what
+went wrong. Neither the prompt nor the reply is recorded.
 .SH ENVIRONMENT
 .TP
 .B NOBBY_MODEL
-The service to ask when none is named. The sandbox sets it to the first service
+The service used when none is named. The sandbox sets it to the first service
 the unit names, unless the unit set it.
 .TP
 .B NOBBY_AGENT

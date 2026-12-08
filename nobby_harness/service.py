@@ -28,9 +28,9 @@ A service:
 run() is serve() for a program: settings that are wrong end it with one line and exit status 2,
 which tells systemd that restarting it would not help.
 
-serve() makes one socket per agent the owner listed for this service, and the agent's name a
+serve() creates one socket per agent the owner listed for this service, and the agent's name a
 function receives is the name of the directory the request's socket is in. It is never a name the
-agent stated. To refuse, a function raises service.Error('denied') with a word of its own; any
+agent stated. To refuse, a function raises service.Error('denied') with an error code of its own; any
 other exception reaches the agent as `failed` and nothing else. No message of an exception is
 ever sent to an agent or written to the log: it could hold a secret.
 
@@ -44,16 +44,16 @@ Three files say what exists and who may use it:
                         settings = mail-send
                         [ops]
                         send = reaches-outside cannot-undo
-                    A package's declaration wins over an added one of the same name.
+                    A package's declaration takes precedence over an added one of the same name.
   the owner's file  services.conf, read through config.py:
                         [mail-send]
                         agents = scheduler gmail
                     No file, or no section for a service, serves nobody.
   the settings      the service's own, in a section named after it: its secret (`private`)
-                    and its plain file under the admin's directory (`settings`). A key declared
+                    and its plain file in /etc/nobby-agents (`settings`). A key declared
                     `secret` is accepted only in the secret.
 
-On the wire: one connection, one request, one reply, each a single line of JSON.
+Wire protocol: one connection, one request, one reply, each a single line of JSON.
 
     {"op": "send", "args": {...}}
     {"ok": true, "result": {...}}      or      {"ok": false, "error": "denied"}
@@ -62,13 +62,13 @@ Requests are answered one at a time. A function that runs longer than the limit 
 `timeout`; it is not stopped, it is left to finish on its own. Until it has finished, every
 other call is answered `busy` and nothing is run, so two calls never run together.
 
-Who can connect: a socket is made with mode 0660 in a directory with mode 0750, both owned by the
-service's user. The service never gives them to a group itself. For its unit
-(nobby-service@.service) systemd-tmpfiles makes the service's socket directory, with the
-group nobby-callers and the set-group-id bit, so every directory and socket made inside belongs to
+Who can connect: a socket is created with mode 0660 in a directory with mode 0750, both owned by the
+service's user. The service never changes their group itself. For its unit
+(nobby-service@.service) systemd-tmpfiles creates the service's socket directory, with the
+group nobby-callers and the setgid bit, so every directory and socket created inside belongs to
 that group, and its members, the agents' user, can connect. The service's own user is not a
-member, so a service cannot connect to another service's sockets. Each directory is made in one
-step with its mode: a later chmod by a user outside the group would drop the bit. Run any other
+member, so a service cannot connect to another service's sockets. Each directory is created in one
+call with its mode: a later chmod by a user outside the group would clear the setgid bit. Run any other
 way, only the service's own user can connect.
 """
 import json, os, re, selectors, socket, sys, threading
@@ -81,11 +81,11 @@ WORD = re.compile(r'[a-z][a-z0-9_]*\Z')
 SOCKET = 'socket'
 
 class Error(Exception):
-    """Raised by a service's function to refuse a call. Its one argument is the word the agent
+    """Raised by a service's function to refuse a call. Its one argument is the error code the agent
     gets as `error`: lower case letters, digits and `_`. Anything else is sent as `failed`."""
 
 class Reply:
-    """What a call came to. ok and result, or not ok and error, an error code."""
+    """The result of a call. ok and result, or not ok and error, an error code."""
     def __init__(self, ok, result=None, error=None):
         self.ok, self.result, self.error = ok, result, error
     def __repr__(self): return '<reply ok>' if self.ok else f'<reply {self.error}>'
@@ -114,7 +114,7 @@ def _declared(name, sections, source):
     for s in sections:
         if s not in ('service', 'ops'): raise config.ConfigError(f'{source}: [{s}] is not a section here')
     head = config.check(sections.get('service', {}), {'summary': 'required', 'exec': 'required', 'private': 'optional', 'settings': 'optional'}, source, 'service')
-    if not os.path.isabs(head['exec']): raise config.ConfigError(f'{source} [service]: "exec" is the full path of a program')
+    if not os.path.isabs(head['exec']): raise config.ConfigError(f'{source} [service]: "exec" is the absolute path of a program')
     for key in ('private', 'settings'):
         if head.get(key) and not config.NAME.match(head[key]): raise config.ConfigError(f'{source} [service]: "{key}" is a settings name')
     ops = {}
@@ -138,7 +138,7 @@ def declared():
 # ---- who may use it: the owner's file
 
 def served(name):
-    """The agents the owner lets call the service `name`, in the order written. Nobody unless the
+    """The agents the owner allows to call the service `name`, in the order written. Nobody unless the
     owner's file says so."""
     try: lines = config.load(OWNERS).get(name)
     except config.Missing: return []
@@ -151,7 +151,7 @@ def served(name):
 # ---- an agent calls
 
 def call(name, op, args=None, timeout=30, agent=None):
-    """Ask the service `name` to do `op` -> Reply. Never raises for a service that is absent,
+    """Call the operation `op` of the service `name` -> Reply. Never raises for a service that is absent,
     stopped or not granted to this agent: that is Reply(False, error='unavailable').
 
     agent   only for a run outside a sandbox. Inside one, the agent sees exactly one socket directory
@@ -185,7 +185,7 @@ def call(name, op, args=None, timeout=30, agent=None):
     return Reply(False, error=r['error'] if isinstance(r.get('error'), str) and WORD.match(r['error']) else 'bad_reply')
 
 def _line(s):
-    """Bytes up to the first newline, or everything when the other side closes first. It stops
+    """Bytes up to the first newline, or everything when the peer closes first. It stops
     reading once it holds more than MAX with no newline, so a line longer than MAX comes back
     longer than MAX and the caller can tell."""
     data = b''
@@ -286,8 +286,8 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
             except OSError: pass
 
 def _listen(root, agent):
-    """Make one agent's directory and socket under `root` -> (the listening socket, its path).
-    The directory is made in one step with its mode and the socket is bound under a umask, with no
+    """Create one agent's directory and socket under `root` -> (the listening socket, its path).
+    The directory is created in one call with its mode and the socket is bound under a umask, with no
     chmod and no chown after: see "Who can connect" at the top."""
     folder = os.path.join(root, agent); path = os.path.join(folder, SOCKET)
     if len(path.encode()) > 100: raise config.ConfigError(f'{path} is too long for a socket: shorten the name of the service or the agent')
@@ -305,7 +305,7 @@ def _listen(root, agent):
 
 def run(functions, settings=None, **more):
     """serve(), for a service's program: what is wrong with a declaration or with settings is
-    said in one line and ends the program with exit status 2."""
+    printed in one line and ends the program with exit status 2."""
     try: serve(functions, settings=settings, **more)
     except config.ConfigError as e:
         print(f'service: {e}', file=sys.stderr); sys.exit(2)
@@ -320,7 +320,7 @@ def launch(argv):
         print(f'run-service: {e}', file=sys.stderr); return 2
     program = decl['exec']
     if not (os.path.isfile(program) and os.access(program, os.X_OK)):
-        print(f'run-service: {decl["source"]} [service]: "exec" names {program}, which is not a program that can be run', file=sys.stderr); return 2
+        print(f'run-service: {decl["source"]} [service]: "exec" names {program}, which is not an executable file', file=sys.stderr); return 2
     os.environ['NOBBY_SERVICE'] = decl['name']
     try: os.execv(program, [program])
     except OSError as e:

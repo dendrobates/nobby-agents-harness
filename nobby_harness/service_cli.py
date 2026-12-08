@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby services: a person sees which shared services are declared, sets one
-up, and looks for what is wrong. What a service is, is in service.py; this file reads arguments
+"""The command line of nobby services: it lists the declared shared services, sets one
+up, and checks the setup. What a service is, is in service.py; this file reads arguments
 and prints. Design: docs/design/services.md.
 
     nobby services list                                      the declared services, whether each runs, and for whom
-    nobby services add NAME                                  make the service's user, socket directory and drop-in (root)
+    nobby services add NAME                                  create the service's user, socket directory and drop-in (root)
 
-setup starts nothing and enables nothing. Exit status: 0 done, 1 not done or check found
+add starts nothing and enables nothing. Exit status: 0 done, 1 not done or check found
 something wrong, 2 the command line is wrong.
 """
 import grp, os, pwd, re, subprocess, sys
@@ -16,9 +16,9 @@ from . import config, paths, service
 USAGE = __doc__.split('\n\n')[1]
 PREFIX, CALLERS, AGENTS_USER = 'nobby-svc-', 'nobby-callers', 'nobby-agents'
 LONGEST = 32 - len(PREFIX)             # a user name holds 32 characters
-DROPINS = '/etc/systemd/system'        # where setup writes a service's drop-in
+DROPINS = '/etc/systemd/system'        # where add writes a service's drop-in
 DROPIN = '10-private-item.conf'
-TMPFILES = '/etc/tmpfiles.d'           # where setup writes the line that makes a service's socket directory
+TMPFILES = '/etc/tmpfiles.d'           # where add writes the line that creates a service's socket directory
 UNIT_DIRS = ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system')   # where units and their drop-ins are
 
 class Refused(Exception):
@@ -32,7 +32,7 @@ def tmpfile(name): return os.path.join(TMPFILES, f'nobby-service-{name}.conf')
 def grant(name, agent): return '--ro-try ' + paths.service('run', name, agent)
 def strict(name, agent): return '--ro ' + paths.service('run', name, agent)
 
-# ---- what this machine has. Tests replace these; nothing else here asks the machine.
+# ---- queries of this machine. Tests replace these; nothing else here queries the machine.
 
 def _user(name):
     """Whether this machine has the user."""
@@ -47,7 +47,7 @@ def _in_group(login, group):
     except KeyError: return False
 
 def _active(unit_name):
-    """Whether systemd says the unit is running."""
+    """Whether systemd reports the unit as active."""
     try: return subprocess.run(['systemctl', 'is-active', '--quiet', unit_name], capture_output=True, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError): return False
 
@@ -80,8 +80,8 @@ def _loaders(private):
     return sorted(set(out))
 
 def _shared(name, decl):
-    """Who else holds the secret this service's declaration names -> a list of words. A
-    service is meant to hold an item of its own: one that another unit also loads is a secret two
+    """Who else holds the secret this service's declaration names -> a list of names. A
+    service is meant to hold a secret of its own: one that another unit also loads is a secret two
     programs can read."""
     private, out = decl['private'], []
     for other in service.declared():
@@ -93,8 +93,8 @@ def _shared(name, decl):
     return out
 
 def _there(path):
-    """Whether the file exists. None when this person may not look: the secrets store is
-    root's, and a missing file and a hidden one must not be told the same way."""
+    """Whether the file exists. None when this user cannot check: the secrets directory is readable by
+    root only, and a missing file and an unreadable one must not be reported the same way."""
     try: os.stat(path); return True
     except FileNotFoundError: return False
     except OSError: return None
@@ -104,7 +104,7 @@ def _root():
     return os.geteuid() == 0
 
 def _do(argv):
-    """Run a command that changes the machine. Refused, with its last line, when it fails."""
+    """Run a command that changes the machine. Refused, with the last line of its output, when it fails."""
     try: r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e: raise Refused(f'{argv[0]} could not be run ({e})') from None
     if r.returncode: raise Refused(f'{" ".join(argv[:2])} failed: {(r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "exit " + str(r.returncode)}')
@@ -115,14 +115,14 @@ def _declaration(name):
     """service.declaration, and the one limit that comes from the user's name."""
     decl = service.declaration(name)
     if len(name) > LONGEST:
-        raise config.ConfigError(f'{decl["source"]}: the name "{name}" is longer than {LONGEST} characters, so its user {user(name)} cannot be made')
+        raise config.ConfigError(f'{decl["source"]}: the name "{name}" is longer than {LONGEST} characters, so its user {user(name)} cannot be created')
     return decl
 
 def list_(out):
     rows = []
     for name in service.declared():
         try: decl = _declaration(name); state = 'running' if _active(unit(name)) else 'not running'; summary = decl['summary']
-        except config.ConfigError: state, summary = 'WRONG', 'its declaration does not read (nobby check)'
+        except config.ConfigError: state, summary = 'WRONG', 'its declaration cannot be parsed (nobby check)'
         try: agents = ' '.join(service.served(name)) or 'nobody'
         except config.ConfigError: agents = '?'
         rows.append((name, state, 'serves ' + agents, summary))
@@ -131,25 +131,25 @@ def list_(out):
     for row in rows: print('  '.join(row[i].ljust(widths[i]) for i in range(3)) + '  ' + row[3], file=out)
 
 def _dropin_text(name, private):
-    return (f'# Written by nobby services add {name}, from the service\'s declaration. The next setup writes\n'
-            f'# it again, so a change made here is lost: change the declaration.\n'
+    return (f'# Written by nobby services add {name}, from the service\'s declaration. The next add rewrites\n'
+            f'# it, so a change made here is lost: change the declaration.\n'
             f'[Service]\nLoadCredential={private}:{item(private)}\n')
 
 def _tmpfile_text(name):
     return (f'# Written by nobby services add {name}. The socket directory of the shared service {name}: its\n'
-            f'# own user, the group agents connect through, and the bit that gives that group to what is\n'
-            f'# made inside. /run is empty after a boot; systemd-tmpfiles makes the directory again.\n'
+            f'# own user, the group agents connect through, and the setgid bit, so that what is\n'
+            f'# created inside inherits that group. /run is empty after a boot; systemd-tmpfiles creates the directory again.\n'
             f'd {paths.service("run", name)} 2750 {user(name)} {CALLERS} -\n')
 
 def setup(name, out):
-    """Make what the service needs before its unit can start: its user, its socket directory, and
+    """Create what the service needs before its unit can start: its user, its socket directory, and
     the drop-in that grants it the secret its declaration names. Starts and enables nothing."""
     decl = _declaration(name)
-    if not _root(): raise Refused('setup makes a user and writes a unit drop-in: run it with sudo')
+    if not _root(): raise Refused('add creates a user and writes a unit drop-in: run it with sudo')
     if _in_group(AGENTS_USER, CALLERS) is None:
         raise Refused(f'this machine has no group {CALLERS}; is nobby-agents-harness installed?')
     login = user(name)
-    if _user(login): print(f'user {login} is there already', file=out)
+    if _user(login): print(f'user {login} already exists', file=out)
     else:
         _do(['adduser', '--system', '--group', '--quiet', '--home', paths.service('state', name), '--no-create-home',
              '--shell', '/usr/sbin/nologin', '--comment', f'nobby-agents shared service {name}', login])
@@ -159,7 +159,7 @@ def setup(name, out):
     with open(lines + '.new', 'w') as f: f.write(_tmpfile_text(name))
     os.chmod(lines + '.new', 0o644); os.replace(lines + '.new', lines)
     _do(['systemd-tmpfiles', '--create', lines])
-    print(f'wrote {lines}: its socket directory {paths.service("run", name)} is made now and at every boot', file=out)
+    print(f'wrote {lines}: its socket directory {paths.service("run", name)} is created now and at every boot', file=out)
     path = dropin(name)
     if decl['private']:
         os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
@@ -167,13 +167,13 @@ def setup(name, out):
         os.chmod(path + '.new', 0o644); os.replace(path + '.new', path)
         print(f'wrote {path}: the unit is granted the secret "{decl["private"]}"', file=out)
         shared = _shared(name, decl)
-        if shared: print(f'NOTE: the secret "{decl["private"]}" is also held by {", ".join(shared)}. A service is meant to hold an item of its own.', file=out)
+        if shared: print(f'NOTE: the secret "{decl["private"]}" is also held by {", ".join(shared)}. A service is meant to hold a secret of its own.', file=out)
     elif os.path.exists(path):
         os.unlink(path); print(f'removed {path}: the declaration names no secret now', file=out)
     _do(['systemctl', 'daemon-reload'])
     print('What is left for you:', file=out)
     if decl['private'] and not _there(item(decl['private'])):
-        print(f'  make the secret {item(decl["private"])} (root only, mode 600), with a section [{name}]', file=out)
+        print(f'  create the secret {item(decl["private"])} (root only, mode 600), with a section [{name}]', file=out)
     agents = service.served(name)
     if not agents:
         print(f'  list the agents it serves in {paths.etc(service.OWNERS + ".conf")}:', file=out)
@@ -199,9 +199,9 @@ def check(out):
         if section not in names: bad(f'{paths.etc(service.OWNERS + ".conf")}: [{section}] is a service nobody declared')
     if not names: ok('no service is declared')
     units = _units() if names else {}
-    for agent, text in sorted(units.items()):      # the sandbox is what tells one agent from another
+    for agent, text in sorted(units.items()):      # the sandbox is what separates one agent from another
         if re.search(rf'^User={AGENTS_USER}\s*$', text, re.M) and not re.search(r'^ExecStart=\S*/sandbox[\s\\]', text, re.M):
-            bad(f'the unit of {agent} runs as {AGENTS_USER} without the sandbox, so it can connect to every agent\'s socket of every service and be taken for that agent')
+            bad(f'the unit of {agent} runs as {AGENTS_USER} without the sandbox, so it can connect to every agent\'s socket of every service and impersonate that agent')
     for name in names:
         before = len(wrong)
         try: decl = _declaration(name)
@@ -210,7 +210,7 @@ def check(out):
             with open(tmpfile(name)) as f: lines = f.read()
         except OSError: lines = None
         if not _user(user(name)): bad(f'{name}: there is no user {user(name)} (sudo nobby services add {name})')
-        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not make its socket directory, so the service cannot start after a boot (sudo nobby services add {name})')
+        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not create its socket directory, so the service cannot start after a boot (sudo nobby services add {name})')
         path = dropin(name)
         try:
             with open(path) as f: written = f.read()
@@ -219,19 +219,19 @@ def check(out):
             if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the secret "{decl["private"]}" (sudo nobby services add {name})')
             if _there(item(decl['private'])) is False: bad(f'{name}: the secret {item(decl["private"])} does not exist')
             shared = _shared(name, decl)
-            if shared: bad(f'{name}: the secret "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold an item of its own')
+            if shared: bad(f'{name}: the secret "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold a secret of its own')
         elif written is not None: bad(f'{name}: {path} grants a secret the declaration no longer names (sudo nobby services add {name})')
         try: agents = service.served(name)
         except config.ConfigError as e: bad(str(e)); agents = []
         root = paths.service('run', name)
         for agent in agents:
-            if agent not in units: bad(f'{name}: {agent} is listed, and there is no unit agent-{agent}.service to give it the socket')
+            if agent not in units: bad(f'{name}: {agent} is listed, and there is no unit agent-{agent}.service to grant it the socket')
             elif strict(name, agent) in units[agent]:
                 bad(f'{name}: the unit of {agent} adds its socket directory back with --ro; while the service is not running the agent cannot start at all. Use {grant(name, agent)}')
             elif grant(name, agent) not in units[agent]: bad(f'{name}: {agent} is listed, and its unit does not have the line {grant(name, agent)}')
         for agent, text in sorted(units.items()):
             for other in sorted(set(re.findall(re.escape(root) + r'/([a-z0-9_-]+)', text))):
-                if other != agent: bad(f'{name}: the unit of {agent} adds back the socket directory of {other}; a service would take it for {other}')
+                if other != agent: bad(f'{name}: the unit of {agent} adds back the socket directory of {other}; a service would identify it as {other}')
                 elif agent not in agents: bad(f'{name}: the unit of {agent} has the socket line, and the owner\'s file does not list {agent}, so there is no socket')
             for added in sorted(set(p.rstrip('/') or '/' for p in re.findall(r'--(?:ro|ro-try|rw)\s+(\S+)', text))):
                 if added == root: bad(f'{name}: the unit of {agent} adds back the whole directory {root}, every agent\'s socket')
