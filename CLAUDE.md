@@ -38,7 +38,9 @@ something here disagrees with a chat's memory, this wins.
   language and figurative phrasing, not technical vocabulary. Commands, paths, unit names and
   identifiers are in code formatting. Short, direct, no em dashes. Two names are fixed: "owner"
   for the person who runs the machine, and "egress proxy" for `nobby-host-proxy.service`. Docs
-  say what a thing does and what it does not prevent.
+  say what a thing does and what it does not prevent. `tests/test_terminology.py` fails when a
+  file gains a coined phrase it has a rule for. When it fails, correct the text. Never add a
+  line to `tests/terminology_baseline.txt` or raise a count in it.
 - **Guides and records are separate.** A doc a user follows says what to type and what happens.
   Decision dates and dated test runs go in the design note or the commit, not in the guide.
 - **Commit messages.** A commit made with an AI assistant ends with its `Co-Authored-By`
