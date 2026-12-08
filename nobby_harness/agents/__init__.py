@@ -1,23 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""What the harness knows about agents other people make: for each, how its own client is given
+"""Support for third-party agents: for each, how its own client is given
 the key proxy's address and a token in place of the key (nobby keys grant, nobby adopt
---keys). One file each, named for the agent. An agent that is not here is given its address and
+--keys). One file each, named for the agent. An agent with no file here is given the address and
 token by hand (nobby keys grant).
 
 A file has:
-    SUMMARY                      the agent's name, as its makers write it
-    cli(command) -> [words]      the agent's own command line program, worked out from the command
+    SUMMARY                      the agent's name, as its developers write it
+    cli(command) -> [arguments]  the agent's own command line program, derived from the command
                                  that starts the agent; None when it cannot be
-    steps(address, provider)     what to run with that program, in order: (words, input, may fail).
-                                 "{token}" in a word or in the input stands for the token.
-    wrong(address, provider)     a sentence when this agent cannot use that address; '' otherwise
+    steps(address, provider)     what to run with that program, in order: (arguments, standard input, may fail).
+                                 "{token}" in an argument or in the input is replaced by the token.
+    wrong(address, provider)     an error message when this agent cannot use that address; '' otherwise
 
 And, for an agent whose network is limited (nobby network limit, nobby adopt), when it
 needs them:
-    network(way) -> steps        what to run, as above, so that a part of the agent that does not go by
-                                 the proxy variables goes through the egress proxy; way None: what takes that back
-    RESOLVER = True              it looks names up itself, so its unit lets it reach the name service
+    network(way) -> steps        what to run, as above, so that a component of the agent that ignores
+                                 the proxy environment variables uses the egress proxy; way None: the steps that undo it
+    RESOLVER = True              it resolves host names itself, so its unit allows it to reach the DNS resolver
 """
 import importlib, os, pkgutil
 
@@ -25,7 +25,7 @@ def names():
     return sorted(m.name.replace('_', '-') for m in pkgutil.iter_modules(__path__))
 
 def recipe(kind):
-    """The file of one agent, by its name. KeyError when there is none."""
+    """The module of one agent, by its name. KeyError when there is none."""
     if kind not in names(): raise KeyError(kind)
     return importlib.import_module(f'{__name__}.{kind.replace("-", "_")}')
 
@@ -34,7 +34,7 @@ UNITS = '/etc/systemd/system'      # where an agent's unit is
 KIND = 'Environment=NOBBY_AGENT_KIND='
 
 def kind_of(agent, units=None):
-    """The kind of an agent, as its unit says it (docs/design/commands.md): the line
+    """The kind of an agent, as its unit records it (docs/design/commands.md): the line
     Environment=NOBBY_AGENT_KIND=KIND, which nobby adopt --kind writes. '' when the unit has no
     such line, when there is no such unit, and when the kind is one the harness does not know."""
     try:
@@ -44,10 +44,10 @@ def kind_of(agent, units=None):
     return found[-1] if found and found[-1] in names() else ''
 
 def remember(agent, kind, units=None, reload=None):
-    """Write the kind into the unit of an agent that was adopted before the kind was kept there,
-    under the line that names the agent. True when the unit now says it; False when there is no
+    """Write the kind into the unit of an agent that was adopted before the kind was stored there,
+    under the line that names the agent. True when the unit now has it; False when there is no
     unit, or none with that line, and then nothing is changed. reload: called once the line is
-    written, to have systemd read the unit again; a caller that does that itself gives none.
+    written, to run daemon-reload; a caller that does that itself passes none.
     The agent sees the variable from its next start."""
     path = os.path.join(units or UNITS, f'agent-{agent}.service')
     try:

@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-# The telemetry proxy: what listens where every agent sends its spans, 127.0.0.1:4318, and keeps
+# The telemetry proxy: it listens on 127.0.0.1:4318, where every agent sends its spans, and stores
 # each span as one entry in the journal (nobby_harness/telemetry_proxy.py). It runs as its own
-# user and writes no file but one socket, below. The package enables and starts it, so that telemetry is kept with
-# nothing to set up. When the port is already in use, by a collector the owner runs, it ends
+# user and writes no file but one socket, below. The package enables and starts it, so that telemetry is stored with
+# no setup. When the port is already in use, by a collector the owner runs, it exits
 # with status 3 and is not restarted.
-# With nothing set it holds no key and sends nothing on. When the owner sets a backend, its key
-# is a secret of this unit, in a drop-in, and what it sends on goes through the egress
-# proxy: the address limit below stays as it is.
+# With no backend configured it holds no key and exports nothing. When the owner configures a backend, its key
+# is a systemd credential of this unit, in a drop-in, and what it exports goes through the egress
+# proxy: the IP address filter below is unchanged.
 # Turn it off:  sudo systemctl disable --now nobby-telemetry-proxy.service
 [Unit]
 Description=The telemetry proxy: keeps each span an agent sends in the journal
@@ -24,9 +24,9 @@ RestartSec=30
 RestartPreventExitStatus=3
 ProtectSystem=strict
 ProtectHome=yes
-# Nowhere it may write: ProtectSystem=strict leaves /run, the temporary directories and the shared
+# No writable path: ProtectSystem=strict leaves /run, the temporary directories and the shared
 # memory directories writable, so each is made read-only or an empty read-only directory here. The
-# journal's socket under /run still takes entries: a read-only directory does not close a socket.
+# journal's socket under /run still accepts entries: a read-only mount does not block connecting to a socket.
 ReadOnlyPaths=/run
 # The one file it creates: the Unix domain socket /run/nobby-telemetry/harness.sock, on which
 # harness processes running as UID 0 send their spans (docs/design/run-span.md). Mode 0700 keeps

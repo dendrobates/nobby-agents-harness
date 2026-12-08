@@ -9,23 +9,23 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Its own user, made by nobby services add: never the agents' user, so no agent can read what
+# Its own user, created by nobby services add: never the agents' user, so no agent can read what
 # the service holds, and not a member of nobby-callers, so it cannot connect to another
 # service's sockets.
 User=nobby-svc-%i
 Group=nobby-svc-%i
 # Its sockets, one directory per agent the owner lists, under a directory that belongs to this user and
-# to the group the agents' user is in, with the bit that makes everything created inside belong
-# to that group. The service itself never could give it to that group: it is not a member.
-# systemd-tmpfiles makes the directory, at boot and when nobby services add is run, from the line
-# setup writes in /etc/tmpfiles.d. The unit does not make it. A line of the unit that made it,
-# even one run as root, could not: systemd builds the unit's view of the file system first, and
-# that fails when a path named here is not there. Found on the first start after a restart.
+# to the group the agents' user is in, with the setgid bit, so that everything created inside belongs
+# to that group. The service itself could not chown it to that group: it is not a member.
+# systemd-tmpfiles creates the directory, at boot and when nobby services add is run, from the line
+# setup writes in /etc/tmpfiles.d. The unit does not create it. A line of the unit that created it,
+# even one run as root, could not: systemd sets up the unit's mount namespace first, and
+# that fails when a path named here does not exist. Found on the first start after a restart.
 #
 # This is not a RuntimeDirectory= on purpose. systemd sets the owner and mode of a directory it
-# manages again each time it starts a process of the unit, which undid the group, and it removes
+# manages again each time it starts a process of the unit, which reset the group, and it removes
 # the directory when the unit stops. Nothing removes this one, so an agent that is running, and has
-# the directory added back into its sandbox, finds the same directory when the service is back.
+# the directory added back into its sandbox, finds the same directory when the service restarts.
 ReadWritePaths=/run/nobby-agents-harness/services/%i
 # Its own state, which nothing else can read.
 StateDirectory=nobby-agents-harness/services/%i
@@ -33,7 +33,7 @@ StateDirectoryMode=0700
 ExecStart=/usr/libexec/nobby-agents-harness/run-service %i
 Restart=on-failure
 RestartSec=30
-# Exit status 2 is "the declaration or the settings are wrong": a restart would not help.
+# Exit status 2 is "the declaration or the settings are invalid": a restart would not help.
 RestartPreventExitStatus=2
 # What it may touch: its sockets and its state. Its secret, when its declaration names
 # one, is granted by a drop-in that nobby services add writes; a template cannot read that name.

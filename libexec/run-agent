@@ -3,13 +3,13 @@
 # Copyright 2026 Rick Clark
 # nobby run AGENT [-- COMMAND [ARGS...]]
 #
-# Runs a command the way agent-AGENT.service runs: same user, working directory, secrets
+# Runs a command the way agent-AGENT.service runs: same user, working directory, systemd credentials
 # (LoadCredential lines), limits and sandbox, in a transient systemd unit. For manual test runs:
 #   nobby run mail -- /usr/bin/python3 triage.py --dry-run
 #   nobby run mail -- /usr/libexec/nobby-agents-harness/sandbox-probe
 #   nobby run mail                the unit's own command, now, with its output here
 # Run it as root for a system unit, and as the unit's owner for a user unit.
-# This file is the helper that `nobby run` and `nobby show` start; nobody types its name.
+# This file is the helper that `nobby run` and `nobby show` start; it is not run by hand.
 # It reads the unit file together with its drop-ins, in the order systemd applies them: a
 # setting or a sandbox grant that exists only in a drop-in is applied to the manual run.
 set -euo pipefail
@@ -56,10 +56,10 @@ while IFS= read -r line; do
           if [ "$past" = 1 ]; then mine+=("$x"); else sandbox+=("$x"); [ "$x" != "--" ] || past=1; fi
         done;;
         *) mine=("${w[@]}");; esac;;
-    # How it starts and stops is not copied.
+    # Start and stop settings are not copied.
     Exec*|Type|Restart*|Timeout*) ;;
     # Everything else in [Service]: user, credentials, working directory, environment, limits.
-    # In order, so a later line wins where one value is kept and adds where a list is kept.
+    # In order, so a later line replaces a single-valued setting and appends to a list-valued one.
     *) kept+=("$line");;
   esac
 done < <(printf '%s\n' "$text" | sed -e ':a' -e '/\\$/N; s/\\\n *//; ta')

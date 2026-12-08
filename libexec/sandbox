@@ -13,22 +13,22 @@
 # paths are added back:
 #   --ro PATH    visible, read-only
 #   --ro-try PATH  the same when PATH exists, and nothing when it does not. For a shared service's
-#                socket directory, which is not there while the service has not been started: the
+#                socket directory, which does not exist until the service has started: the
 #                agent then runs and finds the service unavailable. Every other option fails when
-#                its path is missing, so that a mistyped grant is seen.
+#                its path is missing, so that a mistyped grant is detected.
 #   --rw PATH    visible, writable
-#   --tmp PATH   an empty directory it may write, in memory: nothing of the real directory is seen,
-#                and what it writes there is gone when it stops. For the home directory of an
+#   --tmp PATH   an empty writable directory, in memory: nothing of the real directory is seen,
+#                and what it writes there is discarded when it stops. For the home directory of an
 #                agent that runs as a person: its tools find a home they can write, and none
 #                of the person's files. List it before what is added back inside it.
 #   --hide PATH  hidden again inside an earlier --ro/--rw (an empty directory, or an empty file)
-#   --model NAME a model service the agent may ask (docs/model-access.md). Its file,
+#   --model NAME a model service the agent may call (docs/model-access.md). Its file,
 #                /etc/nobby-agents/models/NAME.conf, is added back read-only, that one file, and
 #                the command gets the variables a client reads to find the service: the usual
 #                ones of the service's form, and NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL.
 #                So an agent's own client works unchanged, and so do nobby_harness.model and
-#                nobby-agent ask. The unit grants the service's key as a secret. The agent
-#                does not start when the service's file is wrong or its key was not granted.
+#                nobby-agent ask. The unit grants the service's key as a systemd credential. The agent
+#                does not start when the service's file is invalid or its key was not granted.
 #   --systemd    the user systemd sockets (bus and private), for agents that list or control
 #                units; only meaningful when the agent runs under a user manager
 #   --host-pids  the agent sees every process on the machine, not only its own
@@ -36,13 +36,13 @@
 #                under a unit with Delegate=yes: it sees the unit's real cgroup path and may
 #                write the unit's own cgroup directory, and no other. Outside a unit it does nothing.
 #   --long-running  for a long-running agent under a systemd unit (docs/long-running-agents.md).
-#                Without it the agent is killed the moment the sandbox ends, so that a manual run
+#                Without it the agent is killed when the sandbox exits, so that a manual run
 #                leaves nothing behind; a stop then kills the agent before it can shut down. With
 #                it the agent is not tied to the sandbox: systemd signals every process of the
 #                unit, the agent shuts down, and systemd kills what is left when the unit's stop
-#                time runs out. Outside a unit nothing does that last part.
-# Its secrets ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
-# So does the resolver configuration file, when /etc/resolv.conf is a link to a file under /run: that one
+#                timeout expires. Outside a unit nothing kills them.
+# Its systemd credentials ($CREDENTIALS_DIRECTORY, from the unit's LoadCredential lines) stay visible.
+# So does the resolver configuration file, when /etc/resolv.conf is a symlink to a file under /run: that one
 # file, read-only, not the directory it is in. Without it no hostname would resolve.
 # Options apply in order, so list a parent before what it adds back or hides.
 #
@@ -52,8 +52,8 @@
 # agent that uses the user's systemd manager cannot have its own PID namespace. The network
 # namespace is shared: every localhost port is reachable.
 #
-# So one agent never sees another agent's state, tokens or configuration unless its unit says
-# so, and it reaches no socket under /run (the system D-Bus, journald, other daemons) unless its
+# So one agent never sees another agent's state, tokens or configuration unless its unit grants
+# it, and it reaches no socket under /run (the system D-Bus, journald, other daemons) unless its
 # unit adds that path back. What this does not prevent is in docs/design/confinement-baseline.md.
 #
 # Why bwrap: it needs no privilege, so the same file view applies in a system unit, a user unit
@@ -62,13 +62,13 @@
 # Units call this in ExecStart; nobby run applies the same options to manual runs.
 set -euo pipefail
 R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
-# /run comes first: the runtime directory and the secrets are usually inside it.
+# /run comes first: the runtime directory and the credentials directory are usually inside it.
 hide=(/run /home /srv)
 pids=own
 tied=1
 groups=0
 models=()
-# The packaged roots are hidden always: a unit that names neither still runs closed.
+# The packaged roots are always hidden, also for a unit that names neither.
 for d in "$R" /var/lib/nobby-agents /etc/nobby-agents "${NOBBY_AGENTS_STATE:-}" "${NOBBY_AGENTS_ETC:-}"; do
   d=${d%/}
   new=1; for h in "${hide[@]}"; do if [ "$h" = "$d" ]; then new=0; fi; done
@@ -100,13 +100,13 @@ done
 [ $# -gt 0 ] || { echo "sandbox: no command" >&2; exit 2; }
 if [ ${#models[@]} -gt 0 ]; then
   # The library reads the services' files and the keys, so that there is one reader of settings.
-  # What it finds comes back on a pipe, each piece ended by a zero byte, and the last piece is
+  # Its output comes back on a pipe as NUL-terminated records, and the last record is
   # its exit status. A key is exported here and is never on a command line.
   mapfile -d '' -t got < <(/usr/bin/python3 -P -c 'import sys
 from nobby_harness import model
 sys.exit(model.for_sandbox(sys.argv[1:]))' "${models[@]}" && s=0 || s=$?; printf 'S%s\0' "$s")
   if [ "${got[-1]}" != S0 ]; then
-    # 3: the library said what is wrong. Anything else: Python or the library is not there.
+    # 3: the library reported the error. Anything else: Python or the library is missing.
     [ "${got[-1]}" = S3 ] || echo "sandbox: --model needs /usr/bin/python3 and the nobby_harness library" >&2
     exit 1
   fi

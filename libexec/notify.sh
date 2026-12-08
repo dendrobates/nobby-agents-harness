@@ -5,20 +5,20 @@
 # notify.sh --check
 # notify.sh --test [priority 1-5]
 #
-# Sends an alert. Used by every agent that alerts. The agent says what happened and how urgent it
-# is (3 default, 4 high, 5 urgent); the owner's settings decide which channels it goes to.
+# Sends an alert. Used by every agent that alerts. The agent gives the title, the message and the priority
+# (3 default, 4 high, 5 urgent); the owner's settings decide which channels it goes to.
 #
 # This file is only the entry point. Routing is nobby_harness/notify.py, each channel is a file in
 # nobby_harness/channels/, and the design is docs/design/notifications.md.
 #
-# Settings: the secret "notify", granted to each alerting agent by its unit
+# Settings: the systemd credential "notify", granted to each alerting agent by its unit
 #     LoadCredential=notify:/etc/nobby-agents/private/notify
-# A unit that still grants only the older item "ntfy-url" works as before: every alert goes to
+# A unit that still grants only the older credential "ntfy-url" works as before: every alert goes to
 # that ntfy topic.
 #
 # --check  checks the settings and prints them with secrets masked.
-# --test   sends one labeled message through every configured channel and says how each went.
-# Run both the way an agent would see them:  nobby run AGENT -- .../notify.sh --check
+# --test   sends one labeled message through every configured channel and prints each result.
+# Run both in an agent's environment:  nobby run AGENT -- .../notify.sh --check
 #
 # Environment:
 #   NOBBY_NOTIFY=off      send nothing and exit 0. Any of off, 0, false, no. NOBBY_NTFY=off is

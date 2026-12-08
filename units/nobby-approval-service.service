@@ -17,12 +17,12 @@ User=nobby-approvals
 Group=nobby-approvals
 SupplementaryGroups=nobby-approvers
 ExecStart=/usr/libexec/nobby-agents-harness/approval-service
-# The surface's secrets. No agent's unit is ever granted this item. For a surface other than
+# The surface's secrets. No agent's unit is ever granted this credential. For a surface other than
 # Slack, a drop-in replaces this line.
 LoadCredential=approval-slack:/etc/nobby-agents/private/approval-slack
 Restart=on-failure
 RestartSec=30
-# Exit status 2 is "the settings are wrong": a restart would not help.
+# Exit status 2 is "the settings are invalid": a restart would not help.
 RestartPreventExitStatus=2
 # What it may touch: the requests and decisions, and its own record of what it showed.
 ProtectSystem=strict

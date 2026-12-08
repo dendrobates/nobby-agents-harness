@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """OpenClaw. Its gateway is started as: node [options] <code>/dist/index.js gateway ...; its own
 command line program is <code>/openclaw.mjs, run by the same node. It takes a provider's address
-as a setting and a key on its input, and applies both to a gateway that is running."""
+as a setting and a key on its standard input, and applies both to a gateway that is running."""
 import json
 SUMMARY = 'OpenClaw'
 
@@ -17,11 +17,11 @@ def steps(address, provider):
 
 def wrong(address, provider): return ''
 
-# Its browser does not go by the proxy variables: it is given the egress proxy as an argument. OpenClaw
+# Its browser ignores the proxy environment variables: it is given the egress proxy as an argument. OpenClaw
 # refuses to open a page through a proxy unless its own setting for private networks allows it. With
 # the egress proxy in between, a page at a private address is refused there.
-# Before its browser opens a page OpenClaw looks the page's name up itself, and stops when it gets
-# no answer (getaddrinfo EAI_AGAIN). So its unit lets it reach the name service.
+# Before its browser opens a page OpenClaw resolves the page's host name itself, and stops when it gets
+# no answer (getaddrinfo EAI_AGAIN). So its unit allows it to reach the DNS resolver.
 RESOLVER = True
 
 def network(way):

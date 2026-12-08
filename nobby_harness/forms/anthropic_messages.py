@@ -9,14 +9,14 @@
     [request]
     max_tokens = 4096
 
-The url is the one the form's official clients take as their base: it has no /v1, and the form
-adds /v1/messages. The form takes no request without max_tokens, and the right number depends on
+The url is the one the form's official clients take as their base URL: it has no /v1, and the form
+adds /v1/messages. The form rejects a request without max_tokens, and the right value depends on
 the model, so the owner writes it under [request]; nothing here supplies one.
 
-Every request carries a version of the form, and the key as a bearer token. Both are what the
-form's own documentation and its official clients gave on 2026-11-24. The version decides what
-a request may hold, so a service that wants another one, or a gateway that reads the key from
-the older x-api-key header, says so in its file:
+Every request carries the API version, and the key as a bearer token. Both follow the
+form's own documentation and its official clients as of 2026-11-24. The version determines what
+a request may contain, so a service that requires another one, or a gateway that reads the key from
+the older x-api-key header, sets that in its file:
 
     [headers]
     anthropic-version = 2023-06-01
@@ -36,7 +36,7 @@ def ask(url, model, instructions, text, request):
 
 def answer(reply):
     parts = [b['text'] for b in reply['content'] if isinstance(b, dict) and b.get('type') == 'text']
-    if not parts: raise ValueError('no text in the reply')
+    if not parts: raise ValueError('no text in the response')
     u = reply.get('usage') or {}
     return ''.join(parts), {'input_tokens': u.get('input_tokens'), 'output_tokens': u.get('output_tokens'),
                             'cache_read_tokens': u.get('cache_read_input_tokens'),

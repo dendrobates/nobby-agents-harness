@@ -6,9 +6,9 @@
     form = openai-chat
     url = https://api.example.com/v1
 
-The url is the one the form's official clients take as their base: it ends in /v1 for most
+The url is the one the form's official clients take as their base URL: it ends in /v1 for most
 services, and the form adds /chat/completions. The key, when the service has one, is sent as a
-bearer token. Many hosted services and most model servers that run on a machine speak this form.
+bearer token. Many hosted services and most local model servers use this form.
 """
 ENV = {'url': 'OPENAI_BASE_URL', 'key': 'OPENAI_API_KEY'}
 REQUIRED = ()
@@ -24,7 +24,7 @@ def ask(url, model, instructions, text, request):
 def answer(reply):
     choices = reply['choices']
     text = choices[0]['message']['content']
-    if not isinstance(text, str): raise ValueError('no text in the reply')
+    if not isinstance(text, str): raise ValueError('no text in the response')
     u = reply.get('usage') or {}
     return text, {'input_tokens': u.get('prompt_tokens'), 'output_tokens': u.get('completion_tokens'),
                   'cached_tokens': (u.get('prompt_tokens_details') or {}).get('cached_tokens'),

@@ -1,6 +1,6 @@
 .TH NOBBY 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby \- run AI agents as system services: make or adopt an agent, run it, see what it reaches, remove it
+nobby \- run AI agents as system services: create or adopt an agent, run it, show what it can reach, remove it
 .SH SYNOPSIS
 .B nobby new
 .I AGENT
@@ -55,14 +55,14 @@ nobby \- run AI agents as system services: make or adopt an agent, run it, see w
 \&...
 .SH DESCRIPTION
 .B nobby
-is the command of the owner, the person who runs the machine. An agent is an
+is the owner's command; the owner administers the machine. An agent is an
 ordinary systemd service,
 .BI agent- AGENT .service \fR,
-that runs in a sandbox. The commands on this page make, run, show and remove
-agents. The rest are in groups, each with a page of its own:
+that runs in a sandbox. The commands on this page create, run, show and remove
+agents. The other commands are in groups, each with its own page:
 .TP
 .B network
-Which hosts an agent reaches.
+The hosts an agent can reach.
 .BR nobby-network (1).
 .TP
 .B keys
@@ -106,63 +106,65 @@ after any command or group prints its usage.
 .SH COMMANDS
 .TP
 .BI new " AGENT"
-Makes an agent and runs it once. It makes the agent's code, one file in
+Creates an agent and runs it once. It creates the agent's code, one file in
 .IR /usr/local/share/nobby-agents/ AGENT ;
 its unit and a timer that is not enabled, in
 .IR /etc/systemd/system ;
 and its settings directory,
 .IR /etc/nobby-agents/ AGENT .
-The agent works as it is: it runs as the service user, in the sandbox, with
+The agent works unmodified: it runs as the service user, in the sandbox, with
 its settings read-only and its state directory writable; it records telemetry;
-and it asks a model when a model service is set up. The code belongs to the
+and it calls a model when a model service is configured. The code belongs to the
 person who ran the command through sudo, so editing it needs no root, and the
-agent cannot write it. Every grant in the unit is one line, with the lines to
-add a directory, a secret or a model service there to copy.
+agent cannot write it. Every grant in the unit is one line, and the unit has
+the lines for adding a directory, a secret or a model service, to copy.
 .IP
 .B \-\-shell
-makes a shell script in place of the Python one.
+creates a shell script instead of the Python one.
 .BI \-\-model " SERVICE"
-names the model service the agent asks; without it the first one that is set
-up is used, and with none set up the agent is made without one.
+names the model service the agent calls; without it the first configured
+one is used, and with none configured the agent is created without one.
 .B \-\-no\-run
 starts nothing.
 .IP
-Nothing that is there already is replaced: a name that is taken, by code or by
+Nothing that exists is replaced: a name already used, by code or by
 a unit, is refused.
 .TP
 .BI adopt " AGENT " "\-\- " COMMAND
-Puts the harness on an agent that already exists.
+Puts an existing agent under the harness.
 .I COMMAND
-is what starts it today, beginning with a full path. It gives the agent a unit
-with the sandbox. It looks at nothing and asks for facts, shows the unit, and
-asks before writing it. Each fact can be given as an option; see
+is the command that starts it today, beginning with an absolute path. It gives
+the agent a unit with the sandbox. It inspects nothing and prompts for each
+setting, shows the unit, and
+asks before writing it. Each setting can be given as an option; see
 .B OPTIONS OF ADOPT
-below. What started the agent before is not removed.
+below. Whatever started the agent before is not removed.
 .TP
 .BI run " AGENT"
-Runs a scheduled agent now, the way its unit does, with its output on the
-terminal, and then says its exit status and how long it took. A long-running
-agent is not run a second time beside itself: it is restarted in its own
-unit, and what it says is shown until Ctrl-C. It keeps running.
+Runs a scheduled agent now, as its unit does, with its output on the
+terminal, and then prints its exit status and duration. A long-running
+agent is not run as a second instance: it is restarted in its own
+unit, and its output is shown until Ctrl-C. It keeps running.
 .IP
 With
 .B \-\-
 .IR COMMAND ,
 it runs that command in place of the agent's own, in a transient systemd unit
 with the settings of the agent's unit: the same user, working directory,
-systemd credentials, environment, limits and sandbox. A command tried by hand then
+systemd credentials, environment, limits and sandbox. A command run by hand then
 sees what the agent sees. The settings are read from the unit file together
 with its drop-ins, in the order systemd applies them.
 .TP
 .B list
 Every agent on the machine, one line each: its name, its kind when the harness
-knows one, whether it is long-running or scheduled, what systemd says of it,
+knows one, whether it is long-running or scheduled, the state systemd reports,
 whether its network is limited, and whether telemetry from inside it is on.
 .TP
 .BI show " AGENT"
-One agent. First what is on for it: its kind and what systemd says of it, its
+One agent. First what is enabled for it: its kind and the state systemd
+reports, its
 network, telemetry and approvals, and the commands for its log and its state.
-Then what its sandbox lets it see and reach: the probe, started the way the
+Then what its sandbox allows it to see and reach: the probe, started the way the
 unit starts the agent. The local listeners and the abstract sockets, which a
 machine can have a hundred of, are counted on one line each.
 .B \-\-all
@@ -174,20 +176,20 @@ user, with the agent's environment and in its working directory. An agent's own 
 such as the one that shows its status or installs an addition, then see the
 agent they manage, which they do not from outside its sandbox. Root may run
 it, and so may the user the agent runs as. The command sees what the agent
-sees and no more. It is not held by the unit's limits, and it ends when the
-agent does.
+sees and no more. It is not subject to the unit's limits, and it ends when the
+agent exits.
 .TP
 .BI remove " AGENT"
-Removes the agent. It lists what it will remove and asks for a yes. It
+Removes the agent. It lists what it will remove and asks for confirmation. It
 then stops and disables the agent's timer, stops the agent (and disables it,
 when it is long-running), and removes its unit, its timer, any drop-ins of the
 unit, its list of hosts and its code. Its settings and its state are left
 unless
 .B \-\-purge
 is given. A model service and a secret are never touched; the
-secrets the unit held are named.
+secrets the unit referenced are listed.
 .IP
-The tokens of the key proxy that the agent was given
+The key proxy tokens granted to the agent
 .RB ( nobby-keys (1))
 are revoked, with or without
 .BR \-\-purge ,
@@ -195,18 +197,18 @@ once the agent is stopped and before anything is removed. When they cannot be
 revoked, nothing is removed and the exit status is 1. The harness's telemetry
 plugin, when the agent has it
 .RB ( nobby-telemetry (1)),
-is taken out of the agent's own directory and settings first. The rest of the
+is removed from the agent's own directory and settings first. The rest of the
 agent's own directory is not touched.
 .B \-\-yes
-asks nothing.
+skips the confirmation.
 .TP
 .B check
-Looks for what is set up wrong in every part, one after another: approvals,
-shared services and notifications. A part the owner never set up is said to be
-not set up and is not counted as wrong.
+Checks the setup of every part in sequence: approvals,
+shared services and notifications. A part the owner never set up is reported as
+not set up and is not counted as an error.
 .TP
 .BR "notify test" " [" \fIPRIORITY\fR ]
-Sends a labeled test to every notification channel the owner set up.
+Sends a labeled test to every notification channel the owner configured.
 .TP
 .BR help " [" \fIGROUP\fR ]
 Every command, or one group's.
@@ -220,7 +222,7 @@ In place, the agent runs as the person who ran the command, with its code left
 where it is. Copied, it runs as the service user from a copy under
 .IR /usr/local/share/nobby-agents .
 An agent that runs as the person gets an empty home directory it may write. It is
-kept in memory, is gone when the agent stops, and holds none of the person's
+in memory only, is discarded when the agent stops, and holds none of the person's
 files: only what the unit adds back inside it.
 .TP
 .BI \-\-ro " PATH" "\fR, \fP" \-\-rw " PATH"
@@ -228,28 +230,28 @@ A directory or file it reads beside its code, and one it writes. Each may be
 given more than once.
 .TP
 .BI \-\-model " SERVICE" "\fR, \fP" \-\-no\-model
-The model service it asks, or none. The agent's own client finds the service
+The model service it calls, or none. The agent's own client finds the service
 through the unit.
 .TP
 .BI \-\-every " WHEN"
-How often the timer of a scheduled agent runs it, as systemd writes it:
+How often the timer of a scheduled agent runs it, in systemd calendar syntax:
 hourly, daily, Mon..Fri 08:00. The timer is not enabled.
 .TP
 .B \-\-long\-running
-The agent does not run and finish: it stays running, as a gateway that listens
+The agent does not run and exit: it keeps running, as a gateway that listens
 does. Its unit keeps it running: systemd restarts it whenever it exits,
-starts it with the machine once the unit is enabled, and on a stop keeps it
-down and gives it time to shut down. It has no timer. It is started in place
+starts it at boot once the unit is enabled, and on a stop leaves it
+stopped and gives it time to shut down. It has no timer. It is started in place
 of a first run, and
 .B adopt
-says whether it is still running a few seconds later; one that is not is
+reports whether it is still running a few seconds later; one that is not is
 stopped again.
 .TP
 .BI \-\-memory " SIZE"
-The most memory a long-running agent may use, 2G unless told.
+The memory limit of a long-running agent, 2G by default.
 .TP
 .BI \-\-cgroup " NAME"
-For a long-running agent that keeps the processes it starts in control groups
+For a long-running agent that keeps the processes it starts in cgroups
 of its own: it starts in the cgroup
 .IR NAME ,
 sees the unit's real cgroup path, and may write the unit's own cgroup directory and
@@ -260,35 +262,35 @@ The kind of agent it is, for one the harness knows:
 .B hermes
 or
 .BR openclaw .
-It is kept in the unit, and no later command asks for it.
+It is stored in the unit, and no later command asks for it.
 .TP
 .BI \-\-keys " SERVICE"
-Once the agent runs, gives it a token of the key proxy in place of its key for
+Once the agent runs, gives it a key proxy token in place of its key for
 that model service, as
 .B nobby keys grant
 does. It needs
 .B \-\-kind
 and a long-running agent.
 .BI \-\-provider " NAME"
-is the name the agent calls the service by, when it is not
+is the agent's name for the service, when it is not
 .IR SERVICE .
-What can be known to be wrong is refused before anything is written. When the
+An error that can be detected is refused before anything is written. When the
 agent's own command fails afterwards, the agent stays adopted with the key it
 had.
 .TP
 .BR "\-\-network limited" ", " "\-\-network open"
-Limited, the agent reaches this machine and the hosts on a list of its own,
+Limited, the agent reaches this machine and the hosts on its own list,
 which starts empty
 .RB ( nobby-network (1)).
 Open, it reaches any host.
 .B adopt
 asks; Enter and
 .B \-\-yes
-take limited. A model service on another machine that the agent is given with
+select limited. A model service on another machine that the agent is given with
 .B \-\-model
-starts on its list. Before it asks to write anything,
+is added to its list. Before it asks to write anything,
 .B adopt
-says what the limit means for the agent. The limit is put on before the
+reports what the limit means for the agent. The limit is applied before the
 agent's first start; when it cannot be, the agent is not started.
 .TP
 .B \-\-no\-telemetry
@@ -298,19 +300,19 @@ whose own directory is among the directories it writes:
 .B adopt
 asks whether to turn on telemetry from inside it, and Enter and
 .B \-\-yes
-take yes. This option declines. See
+select yes. This option declines. See
 .BR nobby-telemetry (1).
 .TP
 .BR \-\-yes ", " \-\-no\-run
 .B \-\-yes
-writes the unit without asking, and takes for each fact not given what Enter
-would have given.
+writes the unit without asking, and uses for each setting not given the value
+Enter selects.
 .B \-\-no\-run
 starts nothing.
 .PP
 .B adopt
 moves no secret of the agent's. It changes nothing in the agent but what it
-says before it asks: a token of the key proxy, the egress proxy for a part of
+lists before it asks: a key proxy token, the egress proxy for a part of
 the agent that has settings of its own, and the telemetry plugin. Each is done
 with the agent's own command.
 .SH EXIT STATUS
@@ -327,7 +329,7 @@ not be done, there is no such agent, the answer to
 .B remove
 was not yes, or
 .B check
-found something wrong. 2 when the command line is wrong.
+found a problem. 2 when the command line is invalid.
 .SH FILES
 .TP
 .IR /etc/systemd/system/agent- AGENT .service
@@ -340,7 +342,7 @@ Its settings, which it reads.
 Its state, which it writes.
 .TP
 .IR /usr/local/share/nobby-agents/ AGENT
-The code of an agent made with
+The code of an agent created with
 .BR new ,
 or copied by
 .BR adopt .
@@ -348,7 +350,7 @@ or copied by
 .I /usr/share/nobby-agents-harness/starters
 What
 .B new
-makes an agent from. A starter is a directory holding one file.
+creates an agent from. A starter is a directory holding one file.
 .SH EXAMPLES
 .nf
 sudo nobby new my-agent

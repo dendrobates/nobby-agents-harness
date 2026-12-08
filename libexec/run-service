@@ -3,14 +3,14 @@
 # Copyright 2026 Rick Clark
 # run-service NAME
 #
-# Starts the shared service declared as NAME: reads its declaration, refuses one that does not
-# read, and runs the program it names with NOBBY_SERVICE=NAME. Started by
+# Starts the shared service declared as NAME: reads its declaration, refuses one that cannot be
+# parsed, and runs the program it names with NOBBY_SERVICE=NAME. Started by
 # nobby-service@NAME.service, as the service's own user. Design: docs/design/services.md.
 #
-# Exit status 2 means the declaration is wrong or the program cannot be run: a restart would
-# not help, and the unit does not try.
+# Exit status 2 means the declaration is invalid or the program cannot be run: a restart would
+# not help, and the unit does not restart it.
 #
-# This file is only the entry point; the work is nobby_harness/service.py.
+# This file is only the entry point; the implementation is nobby_harness/service.py.
 # -P: do not look for modules in the current directory.
 exec /usr/bin/python3 -P -c 'import sys
 from nobby_harness import service

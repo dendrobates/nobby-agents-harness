@@ -26,7 +26,7 @@ AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'i
 # A group: its name -> (its file, the verb typed -> the name the file uses for it, a one-line summary).
 GROUPS = {
     'network': (hosts_cli, {'limit': 'limit', 'open': 'open', 'allow': 'allow', 'deny': 'deny', 'watch': 'watch', 'list': 'list', 'show': 'list'},
-                'which hosts an agent reaches'),
+                'the hosts an agent can reach'),
     'keys': (keys_cli, {'add': 'setup', 'grant': None, 'revoke': 'revoke', 'list': 'list'}, 'keeping a model service\'s key out of an agent'),
     'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'requests agents file before they act'),
