@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The egress proxy (nobby_harness/host_proxy.py). The hosts an agent asks for are mocks on this
-machine: names are looked up by a mock that gives them outside addresses, and connections go
+machine: names are resolved by a mock that returns public addresses, and connections go
 to a mock server here. Nothing leaves the machine. So these test what the proxy allows
 and refuses, not that a real host is reached."""
 import http.client, http.server, os, shutil, socket, sys, tempfile, threading, time, unittest
@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         def resolve(host, port):
             self.looked_up.append(host)
             if host == 'gone.test': raise socket.gaierror('none')
-            return ['10.0.0.7' if host in self.inside else '203.0.113.5']     # a documentation address (TEST-NET-3) stands for a public one
+            return ['10.0.0.7' if host in self.inside else '203.0.113.5']     # a documentation address (TEST-NET-3) represents a public one
         def connect(address, port): return socket.create_connection(self.there.server_address, timeout=10)
         self.out = host_proxy.Out(port=0, log=self.lines.append, clock=lambda: self.now[0], resolve=resolve, connect=connect,
                                   outside=lambda a: a.startswith('203.0.113.'))
@@ -69,7 +69,7 @@ class Base(unittest.TestCase):
         return r.status, text
 
     def tunnel(self, agent, where):
-        """CONNECT through the agent's own address -> (status, what came back through the tunnel)."""
+        """CONNECT through the agent's own address -> (status, the data received through the tunnel)."""
         s = socket.create_connection(self.at(agent), timeout=10)
         s.sendall(f'CONNECT {where} HTTP/1.1\r\nHost: {where}\r\n\r\n'.encode())
         head = b''
@@ -160,7 +160,7 @@ class Refuses(Base):
         before = len(self.lines)
         self.assertEqual(self.tunnel(agent, where)[0], 403, where)
         want = f'agent={agent} host={where.lower()} refused={why}'
-        for _ in range(50):                       # its line is written after the answer has gone, and another may come first
+        for _ in range(50):                       # its line is written after the response is sent, and another may come first
             if want in self.lines[before:]: break
             time.sleep(0.05)
         self.assertIn(want, self.lines[before:])
@@ -222,7 +222,7 @@ class StaysOpen(Base):
         s.sendall(b'GET /still HTTP/1.1\r\nHost: x\r\n\r\n')
         got = b''
         try:
-            while b'GET /still' not in got:          # the answer's head and its text can come apart
+            while b'GET /still' not in got:          # the response's headers and body can arrive separately
                 more = s.recv(4096)
                 if not more: return False
                 got += more
@@ -248,7 +248,7 @@ class StaysOpen(Base):
         self.assertTrue(any(l.startswith('agent=narrow host=anything.test:443 watched ') and l.endswith(' ended=no-longer-let-through') for l in self.said(1)))
 
     def test_the_body_of_a_plain_request_is_forwarded_only_while_its_host_is_allowed(self):
-        self.there.handle_error = lambda *a: None                   # the mock host is cut off half way, as it is meant to be
+        self.there.handle_error = lambda *a: None                   # the connection to the mock host is closed half way, as intended
         s = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(s.close)
         s.sendall(b'POST http://site.test/put HTTP/1.1\r\nHost: site.test\r\nContent-Length: 1000000\r\n\r\n' + b'x' * 100)
         time.sleep(0.3)
@@ -258,7 +258,7 @@ class StaysOpen(Base):
             for _ in range(100):                                    # a little at a time, as an agent that means to go on would
                 s.sendall(b'x' * 10); sent += 10; time.sleep(0.02)
             self.assertEqual(s.recv(4096), b'')
-        except OSError: pass                                        # cut off while it was still sending
+        except OSError: pass                                        # closed while it was still sending
         self.assertLess(sent, 1100, 'it was cut off')
         lines = self.said(1)
         self.assertTrue(any(l.startswith('agent=bot host=site.test:80 allowed in=') and l.endswith(' ended=no-longer-let-through') for l in lines), lines)

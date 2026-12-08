@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the approval library, nobby_harness/approval.py.
 
-Nothing leaves a temporary directory: the notification that tells the owner an answer is needed is captured
+Nothing leaves a temporary directory: the notification that tells the owner a decision is needed is captured
 here, and "a person's answer" is a decision file this test writes the way nobby approvals will.
 Run: python3 tests/test_approval.py
 """

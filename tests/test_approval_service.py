@@ -2,7 +2,7 @@
 """Tests of the approval service (nobby_harness/approval_service.py) with a mock surface.
 
 Requests are filed the way an agent files them, in a temporary directory; the surface records what
-it was asked to show and hands the service the clicks a test makes. Nothing leaves the machine.
+it was asked to show and passes the service the clicks a test makes. Nothing leaves the machine.
 Run: python3 tests/test_approval_service.py
 """
 import json, os, stat, sys, unittest

@@ -53,7 +53,7 @@ class Listing(Cli):
 
 class WhatAnAgentWrote(Cli):
     """An agent writes its own request files, so one can hold anything. What is not a request as
-    ask() writes one is shown to nobody, cannot be answered, and holds up no other request."""
+    ask() writes one is shown to nobody, cannot be answered, and blocks no other request."""
     def write(self, record, agent='scheduler', name=None):
         import json
         path = os.path.join(approval.folder(agent, 'requests'), name or f'{record["id"]}.json')
@@ -110,13 +110,13 @@ class WhatAnAgentWrote(Cli):
         self.ask(); r = self.request(); path = os.path.join(approval.folder('scheduler', 'requests'), r['id'] + '.json')
         for key, value in (('expires_at', 2 ** 63), ('asked_at', -10 ** 30), ('withdrawn_at', 10 ** 40)):
             self.write({**r, key: value}); self.assertEqual(approval.all_requests(), [], key)
-        self.write({**r, 'expires_at': self.now + 50 * 365 * 86400})          # no word on how long a request may stay open
+        self.write({**r, 'expires_at': self.now + 50 * 365 * 86400})          # no value for how long a request may stay open
         self.assertEqual(len(approval.all_requests()), 1); self.assertEqual(self.run_cli('show', r['id']), 0)
 
     def test_a_requests_directory_its_agent_made_unreadable_blocks_no_other_agent_and_check_says_so(self):
         if os.geteuid() == 0: self.skipTest('root lists a closed directory')
         good = self.ask(agent='mailer', key='m1'); self.ask()
-        d = approval.folder('scheduler', 'requests'); os.chmod(d, 0)          # the directory goes with the temporary one it is in
+        d = approval.folder('scheduler', 'requests'); os.chmod(d, 0)          # the directory is removed with the temporary one it is in
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.closed(), ['scheduler'])
         self.assertEqual(self.run_cli('list'), 0); self.assertIn('mailer', self.out.getvalue())
         self.assertEqual(self.run_cli('yes', good.id), 0)

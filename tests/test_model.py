@@ -30,9 +30,9 @@ ANTHROPIC = {'model': 'served-name', 'content': [{'type': 'text', 'text': 'four'
              'usage': {'input_tokens': 9, 'output_tokens': 3}}
 
 class StandIn:
-    """A model service on 127.0.0.1 that keeps what it is sent and answers as it is told to."""
+    """A model service on 127.0.0.1 that records what it is sent and responds as configured."""
     def __init__(self, reply=None, status=200, raw=None, wait=0, location=None, offers=None, accepts=None):
-        # offers: the models a GET is told of. accepts: the only key that is not answered 401.
+        # offers: the models a GET lists. accepts: the only key that is not answered 401.
         seen = self.seen = []
         class Handler(http.server.BaseHTTPRequestHandler):
             def answer(self):
@@ -380,7 +380,7 @@ class Setup(Base):
         return status, out.getvalue(), err.getvalue()
 
     def choice(self, word):
-        """The number setup gives the choice whose line holds `word`."""
+        """The number setup assigns to the choice whose line contains `word`."""
         _, out, _ = self.setup()
         return next(l.split()[0] for l in out.splitlines() if word in l)
 
@@ -449,7 +449,7 @@ class Setup(Base):
         status, out, err = self.setup(self.choice('openai:'), 'hosted', s.url + '/v1')
         self.assertEqual(status, 1); self.assertIn('stopped', err)
         self.assertEqual((os.listdir(os.path.join(ETC, 'models')), os.listdir(os.path.join(ETC, 'private'))), ([], ['model-hosted']))
-        self.assertEqual(self.read('private', 'model-hosted'), KEY + '\n')     # the one the test made, untouched
+        self.assertEqual(self.read('private', 'model-hosted'), KEY + '\n')     # the one the test created, untouched
 
     def test_a_service_that_gives_no_answer_is_set_up_only_on_a_yes(self):
         gone = self.stand_in(); gone.close(); self.stand_ins.remove(gone)
@@ -470,7 +470,7 @@ class Setup(Base):
         self.assertEqual((status, out), (1, '')); self.assertIn('Run it as root', err)
 
 class WhatTheSandboxGives(Base):
-    """model.environment: the variables `sandbox --model` sets, worked out here with no sandbox."""
+    """model.environment: the variables `sandbox --model` sets, computed here with no sandbox."""
     def files(self):
         d = tempfile.mkdtemp(dir=ETC)
         with open(os.path.join(d, 'model-hosted'), 'w') as f: f.write(KEY + '\n')

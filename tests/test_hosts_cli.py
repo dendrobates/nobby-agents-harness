@@ -27,7 +27,7 @@ class Base(unittest.TestCase):
         # drop-in existed; a running unit has an invocation ID, which a restart changes.
         self.held, self.began, self.under_way = set(), {}, set()
         self.says_nothing_of, self.also_allowed, self.down_after_restart = set(), '', None      # faults, each for one test
-        self.restarted, self.state_after_restart = set(), None          # what systemd says of a unit's state once it was restarted; '' is no answer
+        self.restarted, self.state_after_restart = set(), None          # the state systemd reports for a unit once it was restarted; '' is no response
         self.way_starts = self.reload_works = self.restart_works = self.restart_moves_on = self.reads_drop_ins = True
         def systemctl(*argv):
             self.calls.append(argv)
@@ -118,7 +118,7 @@ class Limit(Base):
         self.says_not_limited('systemd has not loaded the limit for its unit', 'systemctl show agent-bot.service -p IPAddressDeny')
 
     def test_it_is_not_called_limited_when_it_runs_and_was_not_restarted(self):
-        self.active.add('agent-bot.service'); self.restart_moves_on = False     # systemctl restart said yes, and the same process runs
+        self.active.add('agent-bot.service'); self.restart_moves_on = False     # systemctl restart succeeded, and the same process runs
         self.says_not_limited('It could not be restarted, and the running processes are not limited')
 
     def test_a_run_that_is_in_progress_is_reported_to_be_unlimited_and_is_not_ended(self):
@@ -326,7 +326,7 @@ class List(Base):
         self.assertIn('its list cannot be parsed, so it reaches no other machine', self.ok('list'))
 
 class AKind(Base):
-    """An agent the harness knows: its own component is configured for the egress proxy with its own commands."""
+    """An agent the harness supports: its own component is configured for the egress proxy with its own commands."""
     def setUp(self):
         super().setUp()
         self.write(os.path.join(self.units, 'agent-bot.service'), '[Service]\nExecStart=/x/sandbox \\\n    -- /usr/bin/node /opt/oc/dist/index.js gateway\n')
@@ -404,7 +404,7 @@ class AKind(Base):
         self.ok('limit', 'bot', '--kind', 'openclaw'); self.inside.clear()
         self.active.discard('agent-bot.service')
         self.assertIn('Start it, then open it', self.no('open', 'bot')); self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))
-        self.active.add('agent-bot.service'); self.fails.add('unset')          # a setting that is not there any more does not stop it
+        self.active.add('agent-bot.service'); self.fails.add('unset')          # a setting that no longer exists does not stop it
         self.ok('open', 'bot')
         self.assertEqual([argv[2:] for _, argv in self.inside], [['config', 'unset', 'browser.extraArgs'], ['config', 'unset', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork']])
         self.assertFalse(os.path.exists(hosts_cli.dropin('bot')))

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Tests of the command line as a whole (docs/design/commands.md): nobby, the owner's one command
 (nobby_harness/cli.py), nobby-agent, the command of an agent's own code
-(nobby_harness/agent_command.py), and the name nobby-telemetry, which is kept until 0.9.
+(nobby_harness/agent_command.py), and the name nobby-telemetry, which is supported until 0.9.
 
 What each command does is tested with its own file. Here: that a command typed reaches the
-part it belongs to with the words that part knows, and what help, --help and --version say.
-The parts are mocks that write down what they were handed. Nothing leaves this machine.
+part it belongs to with the names that module uses, and what help, --help and --version print.
+The modules are mocks that record what they were passed. Nothing leaves this machine.
 Run: python3 tests/test_cli.py
 """
 import io, os, re, subprocess, sys, tempfile, unittest
@@ -18,7 +18,7 @@ from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli,
 PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature)
 
 class Base(unittest.TestCase):
-    """Each part's main is replaced by one that writes down what it was handed and returns 0."""
+    """Each part's main is replaced by one that records what it was passed and returns 0."""
     def setUp(self):
         self.handed = []
         for part in PARTS:
@@ -103,7 +103,7 @@ class Owner(Base):
             rows = [line.split() for line in self.out.getvalue().splitlines()]
             self.assertEqual(rows[:3], [['AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK', 'TELEMETRY'], ['hermes', 'hermes', 'long-running', 'active', 'limited', '-'],
                                         ['mail', '-', 'scheduled', 'inactive', 'open', '-']])
-            self.assertEqual(len(rows), 4)                # and one line that says where to look next
+            self.assertEqual(len(rows), 4)                # and one line that names the next command
             self.assertEqual(self.nobby('list', 'mail'), 2)
         self.out.truncate(0); self.out.seek(0)
         with tempfile.TemporaryDirectory() as units:
@@ -168,7 +168,7 @@ class Owner(Base):
         self.assertEqual(self.handed, [('agent_cli', ['run', 'mail'])])
 
 class Kind(unittest.TestCase):
-    """Where an agent's kind is kept: one line of its unit (nobby_harness/agents)."""
+    """Where an agent's kind is stored: one line of its unit (nobby_harness/agents)."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.unit = os.path.join(self.tmp.name, 'agent-bot.service')
@@ -315,8 +315,8 @@ class Guides(unittest.TestCase):
                 self.assertIsNone(re.search(gone, text), (name, gone))
 
 class Units(unittest.TestCase):
-    """The harness's own units run as accounts the package makes. A unit that names an account
-    that is not there does not start: systemd ends it with status 217."""
+    """The harness's own units run as accounts the package creates. A unit that names an account
+    that does not exist does not start: systemd fails it with status 217."""
     def test_every_user_and_group_a_unit_names_is_one_the_package_makes(self):
         with open(os.path.join(REPO, 'packaging', 'debian', 'nobby-agents-harness.postinst')) as f: made = f.read()
         units = os.path.join(REPO, 'units')
@@ -330,7 +330,7 @@ class Units(unittest.TestCase):
                 for account in value.split() or ['']:
                     seen += 1
                     self.assertRegex(account, r'\A[a-z][a-z0-9-]*(%i)?\Z', (name, line))          # one word: a name with a space is no account
-                    if '%i' in account: continue                                                   # made by nobby services add, for each service
+                    if '%i' in account: continue                                                   # created by nobby services add, for each service
                     self.assertRegex(made, rf'(?m)^\s*(adduser|addgroup|getent (passwd|group)) .*\b{re.escape(account)}\b|^\s+{re.escape(account)}\s*$', (name, account))
         self.assertGreaterEqual(seen, 6)
 

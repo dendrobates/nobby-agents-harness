@@ -5,7 +5,7 @@ unit names them (docs/design/measured-baseline.md).
 
 These run the real sandbox, with bwrap, on this machine, and look from inside with
 libexec/sandbox-probe. Where bwrap cannot run, every test is skipped and nothing is proven. A
-test that needs something this machine does not have is skipped and says what was not proven.
+test that needs something this machine does not have is skipped and prints what was not proven.
 Nothing leaves this machine. Run: python3 tests/test_sandbox.py
 """
 import os, re, shutil, signal, socket, subprocess, tempfile, time, unittest

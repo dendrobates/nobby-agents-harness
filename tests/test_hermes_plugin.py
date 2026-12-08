@@ -13,9 +13,9 @@ sys.path.insert(0, REPO)
 from nobby_harness import otel
 
 PLUGIN = os.path.join(REPO, 'plugins', 'hermes')
-RUN = '0123456789abcdef0123456789abcdef'      # what systemd gives a run of a unit: 32 hex digits
+RUN = '0123456789abcdef0123456789abcdef'      # a systemd invocation ID: 32 hex digits
 VARS = ('AGENT_TRACE_ID', 'AGENT_PARENT_SPAN', 'INVOCATION_ID', 'NOBBY_AGENT', 'NOBBY_OTEL')
-SECRET = 'the-users-own-words'                # stands for content: it must be in no span
+SECRET = 'the-users-own-words'                # represents content: it must be in no span
 
 def attrs(span):
     out = {}
@@ -118,7 +118,7 @@ class Plugin(Base):
         self.assertEqual({s['parentSpanId'] for s in tries}, {turn['spanId']})
         self.assertEqual({s['status']['code'] for s in tries}, {otel.STATUS_ERROR})
         self.assertEqual(int(tries[0]['endTimeUnixNano']) - int(tries[0]['startTimeUnixNano']), 250_000_000)
-        # Hermes Agent counts each try's time from the first try: a later try begins where the one before ended.
+        # Hermes Agent counts each attempt's time from the first attempt: a later attempt begins where the one before ended.
         self.assertEqual(tries[1]['startTimeUnixNano'], tries[0]['endTimeUnixNano'])
         self.assertEqual(tries[2]['startTimeUnixNano'], tries[1]['endTimeUnixNano'])
         self.assertNotIn(SECRET, repr(tries)); self.assertNotIn('the provider said', repr(tries))

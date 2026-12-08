@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
 
     def probe(self, **more):
         env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'NOBBY_AGENTS_STATE', 'NOBBY_AGENTS_ETC', 'CREDENTIALS_DIRECTORY')}
-        # A directory of empty tables stands in for /proc/net, so no test but the one that says so
+        # A directory of empty tables replaces /proc/net, so no test but the one that says so
         # connects to what happens to listen on this machine. Empty and read is "none"; a table
         # that is not there is "not-measured", so every table is made unless a test removed it.
         net = os.path.join(self.tmp.name, 'net')
@@ -214,7 +214,7 @@ class Listeners(Net):
         self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable', f'listen 127.0.0.2 {port} reachable'])
 
     def test_each_address_gets_its_own_answer(self):
-        """What the kernel is said to list is the wildcard address; what listens is one address."""
+        """The kernel table lists the wildcard address; what listens is one address."""
         _, port = self.listener('127.0.0.2'); self.listed(kernel_line('0.0.0.0', port)); self.own('127.0.0.1', '127.0.0.2')
         self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} refused', f'listen 127.0.0.2 {port} reachable'])
 
@@ -317,7 +317,7 @@ class NotMeasured(Net):
         self.assertEqual(self.lines('listen'), ['listen none'])
 
 class Substituted(Net):
-    """A run on data a test supplied must never be taken for a measurement of the kernel."""
+    """A run on data a test supplied must never be mistaken for a measurement of the kernel."""
     def test_a_run_on_substituted_data_says_so_once_before_what_it_reports_and_names_the_folder(self):
         _, port = self.listener(); self.listed(kernel_line('127.0.0.1', port))
         out = self.probe(); said = [l for l in out if l.startswith('NETWORK DATA SUBSTITUTED')]

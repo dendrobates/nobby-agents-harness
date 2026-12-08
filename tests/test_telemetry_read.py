@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """nobby telemetry list and show (nobby_harness/telemetry_read.py). journalctl, systemd and ss are
-mocks that answer what a test gives them, in the form journalctl -o json prints. Nothing is
+mocks that return what a test gives them, in the form journalctl -o json prints. Nothing is
 read from this machine's journal and nothing leaves the machine. So these test what the two
 commands count and print from entries of that form, not that journalctl gives that form."""
 import io, json, os, sys, unittest
@@ -153,7 +153,7 @@ class NotRead(Base):
         self.assertEqual(self.out.getvalue(), ''); self.assertIn('sudo', self.err.getvalue()); self.assertIn('adm', self.err.getvalue())
 
     def test_a_user_with_a_user_journal_is_not_shown_it_as_if_no_agent_ran(self):
-        self.may = False                                           # journalctl would answer with no entry and no error
+        self.may = False                                           # journalctl would return no entry and no error
         for argv in (('list',), ('show', 'mail')):
             self.assertEqual(self.nobby(*argv), 1)
         self.assertEqual((self.out.getvalue(), self.asked), ('', [])); self.assertIn('sudo', self.err.getvalue())

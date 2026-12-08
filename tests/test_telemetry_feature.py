@@ -35,7 +35,7 @@ class Base(unittest.TestCase):
                 text = text.replace('  enabled:\n    - nobby\n', '  enabled: []\n'); shutil.rmtree(self.folder, ignore_errors=True)
             with open(self.config, 'w') as f: f.write(text)
             return 0, 'done'
-        def apart(agent, argv):          # the same command for an agent that is stopped, in a unit of its own
+        def apart(agent, argv):          # the same command for an agent that is stopped, in its own unit
             self.apart.append(argv[1:]); status = inside(agent, argv); self.ran.pop()
             return status
         saved = [(feature, n, getattr(feature, n)) for n in ('_systemctl', '_inside', '_apart', '_owner', '_sleep', 'SOURCE')]

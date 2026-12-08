@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
         self.write(os.path.join(ETC, 'models', 'local.conf'), '[service]\nform = openai-chat\nurl = http://127.0.0.1:8080/v1\n')
         self.write(os.path.join(ETC, 'private', 'model-anthropic'), REAL + '\n')
         self.calls, self.active, self.journal = [], False, ''
-        self.restart, self.state = (0, ''), 'active'          # what systemd answers a restart of an agent, and the state it then gives
+        self.restart, self.state = (0, ''), 'active'          # systemd's result for a restart of an agent, and the state it then reports
         class Done:
             def __init__(s, code, out='', err=''): s.returncode, s.stdout, s.stderr = code, out, err
         def systemctl(*argv):
@@ -192,7 +192,7 @@ class Settings(Base):
             sys.stderr = err
             self.assertEqual(key_proxy.run(), 2)                       # no settings file
             self.conf('[key-proxy]\nport = 9400\nservices = absent\n'); self.assertEqual(key_proxy.run(), 2)
-            os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'none')   # as in the unit: a key that was not handed over
+            os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'none')   # as in the unit: a key that was not granted
             self.conf('[key-proxy]\nport = 9400\nservices = anthropic\n'); self.assertEqual(key_proxy.run(), 2)
         finally:
             sys.stderr = old; os.environ.pop('CREDENTIALS_DIRECTORY', None)
@@ -221,7 +221,7 @@ class Give(Base):
         with open(unit) as f: self.assertIn('Environment=NOBBY_AGENT=bot\nEnvironment=NOBBY_AGENT_KIND=openclaw\n', f.read())
         self.assertIn(('daemon-reload',), self.calls, 'systemd reads the line before the agent is restarted')
         ran = len(self.ran)
-        self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 0)                     # now the unit says it
+        self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 0)                     # now the unit has it
         self.assertGreater(len(self.ran), ran)
 
     def test_it_creates_a_token_runs_the_agents_own_commands_with_it_restarts_the_agent_and_never_shows_it(self):
@@ -296,7 +296,7 @@ class Give(Base):
         from nobby_harness import agent_cli
         def refuses(*a, **k): raise agent_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
         self.addCleanup(setattr, agent_cli, 'inside', agent_cli.inside)
-        agent_cli.inside, keys_cli._inside = refuses, REAL_INSIDE      # the real way in, to an agent that is not there
+        agent_cli.inside, keys_cli._inside = refuses, REAL_INSIDE      # the real inside(), for an agent that does not exist
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual((status, out), (1, ''))
         self.assertEqual(err, 'nobby keys: the agent "bot" is not running: there is no sandbox to run a command in\n')

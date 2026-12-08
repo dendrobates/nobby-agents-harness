@@ -5,7 +5,7 @@ calls between an agent and a service, and starting a service's program (docs/des
 A service here is serve() running in a thread of this process, on sockets in a temporary directory.
 So these test the library and the launcher. They test nothing about a service's unit or the
 sandbox. Who may connect is tested with three temporary users, and only when run as root; as
-anyone else that group of tests is skipped and says so. Nothing leaves this machine.
+anyone else that group of tests is skipped and prints that. Nothing leaves this machine.
 Run: python3 tests/test_service.py
 """
 import contextlib, io, json, os, shutil, socket, stat, subprocess, sys, tempfile, threading, time, unittest
@@ -101,7 +101,7 @@ class Owner(Base):
 
 class Running(Base):
     """A service in a thread. start() returns once every socket listens. What the service writes
-    for the journal is kept in self.log."""
+    for the journal is stored in self.log."""
     def setUp(self):
         super().setUp()
         self.log = io.StringIO()

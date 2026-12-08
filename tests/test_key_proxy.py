@@ -15,7 +15,7 @@ from nobby_harness import key_proxy
 REAL = 'the-real-key-0123456789'
 
 class Upstream(http.server.BaseHTTPRequestHandler):
-    """The mock model service: records each request, answers in three pieces."""
+    """The mock model service: records each request, responds in three chunks."""
     protocol_version = 'HTTP/1.1'
     seen = []
     go = threading.Event()            # a request for /slow is answered once this is set
@@ -26,7 +26,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         Upstream.seen.append({'method': self.command, 'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'body': body})
         status = next((s for word, s in (('/nowhere', 404), ('/nomethod', 405), ('/bad', 400)) if word in self.path), 200)   # by the path asked for
         self.send_response(status); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
-        if '/breaks' in self.path: self.wfile.write(b'zz\r\n'); self.wfile.flush(); self.connection.shutdown(socket.SHUT_RDWR); return      # its answer begins, and what follows does not read
+        if '/breaks' in self.path: self.wfile.write(b'zz\r\n'); self.wfile.flush(); self.connection.shutdown(socket.SHUT_RDWR); return      # its response begins, and what follows cannot be parsed
         for piece in (b'one ', b'two ', b'three'):
             self.wfile.write(b'%x\r\n%s\r\n' % (len(piece), piece)); self.wfile.flush()
         self.wfile.write(b'0\r\n\r\n')
@@ -169,7 +169,7 @@ class Limits(Base):
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
 
 class OneAgentAndTheOthers(Base):
-    """What one agent can take from the others is kept small."""
+    """What one agent can take from the others is bounded."""
     def another(self, **settings):
         """A second server on the same rules, with other settings -> its port."""
         connections = settings.pop('connections', key_proxy.CONNECTIONS)
@@ -211,7 +211,7 @@ class OneAgentAndTheOthers(Base):
         time.sleep(0.2)
         one_more = socket.create_connection(('127.0.0.1', port), timeout=5)
         self.assertTrue(one_more.recv(4096).startswith(b'HTTP/1.1 503')); one_more.close()
-        for _ in range(40):                    # the line is written after the answer is sent
+        for _ in range(40):                    # the line is written after the response is sent
             if self.lines: break
             time.sleep(0.05)
         self.assertIn('agent=- refused=too-many-connections - / 503', self.lines); self.assertEqual(Upstream.seen, [])
@@ -279,7 +279,7 @@ class OneAgentAndTheOthers(Base):
             s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=5)
             s.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + f'\r\n{head}\r\n\r\n{{}}'.encode())
             self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), head); s.close()
-        for _ in range(40):                    # a line is written after its answer is sent
+        for _ in range(40):                    # a line is written after its response is sent
             if len(self.lines) >= 4: break
             time.sleep(0.05)
         self.assertEqual(Upstream.seen, []); self.assertEqual(self.proxy._counts, {}, 'none was counted')
@@ -333,7 +333,7 @@ class KeepsNoSecret(Base):
     def test_a_line_is_written_for_each_request_with_the_agent_and_without_key_token_or_content(self):
         self.ask('/anthropic/v1/messages?x=secret-in-query'); self.ask('/anthropic/v1/messages', {'x-api-key': 'sk-test-not-given'})
         import time
-        for _ in range(50):                       # the line of a request is written once its reply has gone
+        for _ in range(50):                       # the line of a request is written once its response is sent
             if len(self.lines) == 2: break
             time.sleep(0.1)
         lines = sorted(self.lines)
@@ -376,7 +376,7 @@ class CountsOutlastARestart(Base):
         self.assertEqual(kept['counts'], {'bot': 2}); self.assertEqual(os.stat(self.counts).st_mode & 0o777, 0o600)
         with self.assertRaises(key_proxy.Refused) as c: self.again().count('bot')
         self.assertEqual(c.exception.status, 429)
-        self.again().count('other')                                # another agent is not held by it
+        self.again().count('other')                                # another agent is not limited by it
 
     def test_a_file_left_in_the_form_before_is_read_and_used(self):
         import time as t

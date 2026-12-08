@@ -257,7 +257,7 @@ class TheProgram(Programs):
     def test_the_times_are_the_execmain_timestamps_when_the_unit_still_has_the_invocation_id(self):
         mono = time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000
         self.unit('agent-mail.service', InvocationID=RUN, ExecMainStartTimestampMonotonic=mono - 7_000_000, ExecMainExitTimestampMonotonic=mono - 2_000_000)
-        self.journal_has(1, 2)                                     # not used: the unit answers for this invocation
+        self.journal_has(1, 2)                                     # not used: the unit still has this invocation
         self.assertEqual(self.run_it(), (0, ''))
         self.assertAlmostEqual(float(self.entry()['NOBBY_DURATION_MS']), 5000, delta=50)
         self.assertFalse([l for l in self.ran() if l.startswith('journalctl')])

@@ -187,7 +187,7 @@ class Limits(Base):
         self.assertEqual(s.recv(100), b''); self.assertLess(time.monotonic() - began, 5); s.close()
 
 class Backend:
-    """A mock backend on this machine: keeps what it is sent, and answers with `status`."""
+    """A mock backend on this machine: records what it is sent, and responds with `status`."""
     def __init__(self, status=200, port=0, to=None):
         self.got, self.status, self.to = [], status, to
         me = self
@@ -237,7 +237,7 @@ class SendingOn(Base):
     def test_a_backend_that_does_not_answer_gets_each_request_once_it_does_in_the_order_received(self):
         port = a_free_port(); s = self.sender(port)
         for n in ('a', 'b', 'c'): self.post(body(span(n)))
-        self.assertTrue(until(lambda: s.failing == 'no answer' and len(s.items) == 3))      # a sender is answered before its request is put in the queue
+        self.assertTrue(until(lambda: s.failing == 'no answer' and len(s.items) == 3))      # a client gets its response before its request is queued
         e = self.proxy.tell_sent()
         self.assertEqual((e['MESSAGE'], e['NOBBY_TELEMETRY'], e['NOBBY_NOT_SENT_WAITING']), ('not exported to mock: the backend is not accepting requests (no answer); queued: 3', 'not-sent', '3'))
         b = self.backend(port=port)

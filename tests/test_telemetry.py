@@ -15,7 +15,7 @@ from nobby_harness import otel, telemetry_cli
 COMMAND = os.path.join(REPO, 'bin', 'nobby-agent')
 VARS = ('AGENT_TRACE_ID', 'AGENT_PARENT_SPAN', 'INVOCATION_ID', 'NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_ENDPOINT',
         'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_EXPORTER_OTLP_PROTOCOL', 'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL')
-RUN = '0123456789abcdef0123456789abcdef'      # what systemd gives a run of a unit: 32 hex digits
+RUN = '0123456789abcdef0123456789abcdef'      # a systemd invocation ID: 32 hex digits
 
 def attrs(span):
     """A span's attributes as a plain dict."""

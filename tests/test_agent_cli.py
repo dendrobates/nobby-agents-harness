@@ -22,9 +22,9 @@ from nobby_harness import agent_cli
 ETC = os.environ['NOBBY_AGENTS_ETC']
 DASH_P = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], capture_output=True).returncode == 0 if os.path.exists('/usr/bin/python3') else False
 
-# What the mock systemctl answers when nobby network asks whether a unit holds its limit and runs.
+# What the mock systemctl returns when nobby network queries whether a unit has its limit and is running.
 def shows(asked):
-    """What it says of a unit: its limit as nobby network wrote it; and whether it runs, by what it was last asked
+    """What it reports for a unit: its limit as nobby network wrote it; and whether it runs, by what it was last asked
     to do with it: active after a start, inactive after a stop and when it was never started."""
     return ('case "$*" in show*IPAddressDeny*) echo "::/0 0.0.0.0/0";; show*IPAddressAllow*) echo "127.0.0.1/32 ::1/128";; show*InvocationID*) echo;; '
             f'show*ActiveState*) case "$(grep -E "^((re)?start|stop|disable --now) $2\\$" "{asked}" | tail -1)" in start*|restart*) echo active;; *) echo inactive;; esac;; esac\n')
@@ -357,7 +357,7 @@ class Remove(Base):
         self.assertEqual((status, out, self.there()), (1, '', [True] * 5)); self.assertIn('Run it as root', err)
 
 class Adopt(Base):
-    """An agent that exists: a program in a directory of its own, somewhere the sandbox hides."""
+    """An agent that exists: a program in its own directory, at a path the sandbox hides."""
     def setUp(self):
         super().setUp()
         self.proj = os.path.join(TOP, 'state', 'proj')          # under a root the sandbox hides, as /home is
@@ -369,11 +369,11 @@ class Adopt(Base):
         self.addCleanup(setattr, agent_cli, '_person', self.person)
         self.command = ['--', '/usr/bin/python3', self.run_py, '--once']
         self.addCleanup(setattr, agent_cli, 'WAIT', agent_cli.WAIT); agent_cli.WAIT = 0
-        # adopt looks one name up, a model service's on another machine. Here it looks nothing up.
+        # adopt resolves one name, a model service's on another machine. Here it resolves nothing.
         self.addCleanup(setattr, agent_cli, '_leads_inside', agent_cli._leads_inside); agent_cli._leads_inside = lambda host: None
 
     def agent(self, *argv, typed=''):
-        # These are tests of the unit, so the network is left open unless a test says otherwise. The
+        # These are tests of the unit, so the network is left open unless a test sets it otherwise. The
         # network has its own tests, in the class Network below.
         if argv[0] == 'adopt' and not {'--network', 'limited', '--network', 'open'} & set(argv[:argv.index('--') if '--' in argv else len(argv)]) and not getattr(self, 'asks_network', False):
             argv = (argv[0], '--network', 'open') + argv[1:]
@@ -629,12 +629,12 @@ class Adopt(Base):
 
     def test_remove_takes_nothing_away_from_under_an_agent_that_could_not_be_stopped(self):
         self.stays('--yes')
-        # A systemd that says yes to a stop and goes on saying the agent runs.
+        # A systemd that accepts a stop and continues to report the agent as active.
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in show*ActiveState*) echo active;; esac\n')
         status, out, err = self.agent('remove', 'bot', '--purge', '--yes')
         self.assertEqual(status, 1); self.assertIn('agent-bot.service could not be stopped: systemd reports it as active. Nothing was removed.', out)
         self.assertTrue(os.path.exists(os.path.join(self.units, 'agent-bot.service'))); self.assertNotIn('Removed the agent', out)
-        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in show*) exit 1;; esac\n')          # and one that does not answer
+        self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$*" in show*) exit 1;; esac\n')          # and one that does not respond
         status, out, err = self.agent('remove', 'bot', '--yes')
         self.assertEqual(status, 1); self.assertIn('systemd did not report whether it is running. Nothing was removed.', out)
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\n' + shows(self.asked))
@@ -649,7 +649,7 @@ class Adopt(Base):
 
 class Telemetry(Adopt):
     """Telemetry from inside an agent of a kind the harness has a plugin for: adopt offers it,
-    remove takes it out, and show says how it stands. nobby telemetry on and off are mocks
+    remove removes it, and show reports its state. nobby telemetry on and off are mocks
     here; their own tests are in test_telemetry_feature.py."""
     def setUp(self):
         super().setUp()
@@ -819,7 +819,7 @@ class Inside(unittest.TestCase):
 
     def entered(self, command, **more):
         """Run inside() on a mock agent: a real process whose environment names a directory of its
-        own first on its PATH, with an nsenter of its own in it, and a library to load. systemd's
+        own first on its PATH, with its own nsenter in it, and a library to load. systemd's
         answer is that process. The nsenter that is run is a mock too: it records the
         environment it was started with and runs what follows "--", entering nothing.
         -> (what inside() gave, the environment nsenter had, whether the agent's own nsenter ran)."""
@@ -839,7 +839,7 @@ class Inside(unittest.TestCase):
         real = subprocess.run
         with open(f'/proc/{agent.pid}/cgroup') as f: its_group = next(line.strip().split(':', 2)[2] for line in f if line.startswith('0::'))
         def run(argv, *a, **k):
-            if argv[0] == 'systemctl':          # systemd's two answers: the unit's main process, and the unit's control group
+            if argv[0] == 'systemctl':          # systemd's two responses: the unit's main PID, and the unit's cgroup
                 return subprocess.CompletedProcess(argv, 0, stdout=(self.group or its_group) + '\n' if 'ControlGroup' in argv else f'{agent.pid}\n')
             self.words = argv
             return real(argv, *a, **k)
@@ -895,7 +895,7 @@ class Inside(unittest.TestCase):
 
 
 class Network(Adopt):
-    """adopt and the agent's network: limited unless the person says open (nobby network). systemctl is
+    """adopt and the agent's network: limited unless the person chooses open (nobby network). systemctl is
     the mock, so these test what is written, printed and requested of systemd, in which order."""
     asks_network = True
 
