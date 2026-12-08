@@ -13,7 +13,7 @@ sys.path.insert(0, REPO)
 from nobby_harness import otel, telemetry_cli
 
 COMMAND = os.path.join(REPO, 'bin', 'nobby-agent')
-VARS = ('AGENT_TRACE_ID', 'AGENT_PARENT_SPAN', 'INVOCATION_ID', 'NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_ENDPOINT',
+VARS = ('AGENT_TRACE_ID', 'AGENT_PARENT_SPAN', 'INVOCATION_ID', 'NOBBY_RUN_SPAN', 'NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_ENDPOINT',
         'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_EXPORTER_OTLP_PROTOCOL', 'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL')
 RUN = '0123456789abcdef0123456789abcdef'      # a systemd invocation ID: 32 hex digits
 
@@ -199,6 +199,40 @@ class Run(Base):
         otel.note('x'); otel._root_span()
         self.assertNotIn('parentSpanId', self.sent[-1])
 
+    def test_where_the_harness_sends_the_run_span_a_step_a_note_and_a_model_call_name_it_as_parent(self):
+        self.load(INVOCATION_ID=RUN, NOBBY_RUN_SPAN='1', NOBBY_AGENT='mail')
+        with otel.step('one'): otel.note('inside')
+        otel.note('outside')
+        otel.span('model.ask', 1, 2, {'ok': True, 'agent': 'mail', 'model': 'm'}, 'local')
+        otel._root_span()
+        s = {x['name']: x for x in self.sent}
+        self.assertEqual(sorted(s), ['chat m', 'inside', 'one', 'outside'])             # no root span from this process
+        self.assertEqual({x['traceId'] for x in self.sent}, {RUN})
+        self.assertEqual([s[n]['parentSpanId'] for n in ('one', 'outside', 'chat m')], [RUN[:16]] * 3)
+        self.assertEqual(s['inside']['parentSpanId'], s['one']['spanId'])
+
+    def test_under_systemd_without_nobby_run_span_the_process_sends_its_own_root_span(self):
+        for more in ({}, {'NOBBY_RUN_SPAN': '0'}, {'NOBBY_RUN_SPAN': 'yes'}):
+            self.load(INVOCATION_ID=RUN, NOBBY_AGENT='mail', **more)
+            with otel.step('one'): pass
+            otel._root_span()
+            step, root = self.sent
+            self.assertEqual((root['name'], step['parentSpanId']), ('invoke_agent mail', root['spanId']), more)
+            self.assertNotEqual(root['spanId'], RUN[:16]); self.assertNotIn('parentSpanId', root)
+
+    def test_nobby_run_span_without_an_invocation_id_or_in_a_trace_the_caller_names_changes_nothing(self):
+        for env in ({'NOBBY_RUN_SPAN': '1'}, {'NOBBY_RUN_SPAN': '1', 'INVOCATION_ID': RUN, 'AGENT_TRACE_ID': 'f' * 32}):
+            self.load(**env)
+            otel.note('x'); otel._root_span()
+            note, root = self.sent
+            self.assertEqual((root['name'], note['parentSpanId']), ('invoke_agent', root['spanId']), env)
+
+    def test_a_process_under_a_step_of_the_run_puts_its_spans_under_that_step_and_sends_no_root(self):
+        self.load(INVOCATION_ID=RUN, NOBBY_RUN_SPAN='1', AGENT_TRACE_ID=RUN, AGENT_PARENT_SPAN='ab' * 8)
+        otel.note('x'); otel._root_span()
+        note, = self.sent
+        self.assertEqual((note['traceId'], note['parentSpanId']), (RUN, 'ab' * 8))
+
     def test_with_no_name_set_the_agent_is_left_out_not_guessed(self):
         otel.note('x')
         self.assertNotIn('agent', attrs(self.sent[0]))
@@ -221,6 +255,15 @@ class Cli(Base):
         self.assertEqual((span['name'], a['reason'], a['n'], a['agent'], a['call']), ('skipped', 'nothing-new', 2, 'watcher', 'note'))
         self.assertNotIn('parentSpanId', span)
         self.assertFalse(otel._root['registered'])      # the command is not the run: it sends no root
+
+    def test_where_the_harness_sends_the_run_span_note_and_step_name_it_as_parent(self):
+        self.load(INVOCATION_ID=RUN, NOBBY_RUN_SPAN='1')
+        self.assertEqual(self.cli('note', 'skipped'), 0)
+        self.assertEqual(self.cli('step', 'fetch', '--', '/bin/true'), 0)
+        self.assertEqual([(s['traceId'], s['parentSpanId']) for s in self.sent], [(RUN, RUN[:16])] * 2)
+        self.load(INVOCATION_ID=RUN)                                                   # no run span is sent for this run
+        self.assertEqual(self.cli('note', 'skipped'), 0)
+        self.assertNotIn('parentSpanId', self.sent[0])
 
     def test_step_runs_the_command_and_exits_as_it_did(self):
         self.assertEqual(self.cli('step', 'fetch', 'size=3', '--', '/bin/sh', '-c', 'exit 3'), 3)
@@ -309,6 +352,19 @@ class AsAnAgentRunsIt(unittest.TestCase):
         self.assertEqual(s['from-shell']['parentSpanId'], s['outer']['spanId'])
         self.assertEqual(s['invoke_agent watcher']['parentSpanId'], s['outer']['spanId'])
         self.assertEqual(s['inside']['parentSpanId'], s['invoke_agent watcher']['spanId'])
+        self.assertEqual(s['moment']['parentSpanId'], s['inside']['spanId'])
+
+    def test_where_the_harness_sends_the_run_span_a_shell_step_and_a_python_process_under_it_send_no_root(self):
+        self.env['NOBBY_RUN_SPAN'] = '1'
+        agent = ('import sys; sys.path.insert(0, sys.argv[1])\nfrom nobby_harness import otel\n'
+                 'with otel.step("inside", n=1): otel.note("moment")\n')
+        r = self.run_it('step', 'outer', '--', '/bin/sh', '-c', f'"{COMMAND}" note from-shell && /usr/bin/python3 -P -c \'{agent}\' "{REPO}"')
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        s = self.by_name()
+        self.assertEqual(sorted(s), ['from-shell', 'inside', 'moment', 'outer'])
+        self.assertEqual({x['traceId'] for x in s.values()}, {RUN})
+        self.assertEqual(s['outer']['parentSpanId'], RUN[:16])
+        self.assertEqual((s['from-shell']['parentSpanId'], s['inside']['parentSpanId']), (s['outer']['spanId'],) * 2)
         self.assertEqual(s['moment']['parentSpanId'], s['inside']['spanId'])
 
     def test_a_signal_sent_to_the_command_reaches_what_it_runs_and_the_step_is_still_recorded(self):

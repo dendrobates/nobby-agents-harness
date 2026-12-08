@@ -125,4 +125,14 @@ fi
 if [ -n "$own" ] && [ -d "$own" ]; then a+=(--bind "$own" "$own"); else a+=(--unshare-cgroup-try); fi
 if [ "$pids" = own ]; then a+=(--unshare-pid); fi
 if [ "$tied" = 1 ]; then a+=(--die-with-parent); fi
+# TRACEPARENT (W3C Trace Context), for an agent's own OpenTelemetry SDK: the trace id is the
+# systemd invocation ID, and the parent is the run span, whose span id is the first 16 hex digits
+# of that ID (docs/design/run-span.md). Set only where the harness sends a run span for this run
+# (NOBBY_RUN_SPAN=1). Not set for --long-running: such an agent's spans are in a trace for each
+# unit of its work, not in the trace of a run that ends when the agent stops. A TRACEPARENT that
+# is already set is kept.
+if [ "$tied" = 1 ] && [ "${NOBBY_RUN_SPAN:-}" = 1 ] && [ "${NOBBY_OTEL:-}" != off ] && [ -z "${TRACEPARENT:-}" ] \
+   && [[ "${INVOCATION_ID:-}" =~ ^[0-9a-f]{32}$ ]]; then
+  export TRACEPARENT="00-$INVOCATION_ID-${INVOCATION_ID:0:16}-01"
+fi
 exec /usr/bin/bwrap "${a[@]}" -- "$@"

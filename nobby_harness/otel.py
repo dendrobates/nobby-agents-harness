@@ -51,6 +51,17 @@ same INVOCATION_ID, and that is the trace id. So a Python agent and every nobby-
 in the same run land in one trace, and the trace id finds the run's journal
 (journalctl _SYSTEMD_INVOCATION_ID=<id>). Outside systemd each process starts a trace of its own.
 
+The root span of that trace is the run span, where the harness sends one: run_span.py, started by
+systemd when the unit stops, also when the process was killed. Its span id is the first 16 hex
+digits of the invocation ID, so a process of the run names it as a parent before it exists. The
+harness sets NOBBY_RUN_SPAN=1 where it tells systemd to start run-span: in its drop-in for
+units named agent-*.service, and in the transient unit of `nobby run AGENT`. With that variable
+and an invocation ID, a span of this process with no enclosing step has the run span as its
+parent, and no root span is sent from here; the counters calls, steps and errors are then on
+no span. Without the variable no run span is sent for this process: a unit with another name, a
+user unit, `nobby run AGENT -- COMMAND`. This process then sends its own root span, as it does
+outside systemd.
+
 Environment: NOBBY_AGENT names the agent on every step and note; a unit sets it once.
 AGENT_TRACE_ID (32 hex) joins an existing trace and takes precedence over INVOCATION_ID. AGENT_PARENT_SPAN
 (16 hex) is the span this process's spans belong under; `nobby-agent step` sets both for the
@@ -140,6 +151,10 @@ _off = os.environ.get('NOBBY_OTEL') == 'off'
 _trace_id = os.environ.get('AGENT_TRACE_ID') or _hex(os.environ.get('INVOCATION_ID'), 32) or secrets.token_hex(16)
 _run_id = _hex(os.environ.get('INVOCATION_ID'), 32)        # this run of the unit, when systemd started it
 _parent = _hex(os.environ.get('AGENT_PARENT_SPAN'), 16)    # the span this process belongs under, if any
+# The run span's id, when the harness sends a run span for this run and this process's trace is
+# the run's: the first 16 hex digits of the invocation ID (run_span.py). None otherwise.
+_run_span = _run_id[:16] if _run_id and _trace_id == _run_id and os.environ.get('NOBBY_RUN_SPAN') == '1' else None
+_top = (_parent or _run_span) if _run_span else None       # with a run span: the parent of a span that has no enclosing step
 _root_id = secrets.token_hex(8)
 _root_start = time.time_ns()
 _root = {'agent': os.environ.get('NOBBY_AGENT') or None, 'calls': 0, 'steps': 0, 'errors': 0, 'registered': False}
@@ -176,8 +191,9 @@ def _send(spans):
 
 
 def _root_span():
-    """The run's root span, sent at exit. Only sent if a call, a step or a note was sent."""
-    if not (_root['calls'] or _root['steps']):
+    """This process's root span, sent at exit. Only sent if a call, a step or a note was sent,
+    and not when the harness sends the run span, which is then the root."""
+    if _run_span or not (_root['calls'] or _root['steps']):
         return
     ok = _root['errors'] == 0
     agent = _root['agent']
@@ -250,6 +266,12 @@ def trace_id():
     return _trace_id
 
 
+def top():
+    """The parent of a span with no enclosing step, for a sender that is not the run itself
+    (telemetry_cli.py): the span the caller named, else the run span, else None."""
+    return _parent or _run_span
+
+
 def _counted():
     """Have the run's root span sent when this process ends."""
     if not _root['registered']:
@@ -279,7 +301,7 @@ def _emit(kind, name, start_ns, end_ns, values, ok=True, error=None, span_id=Non
             attrs['gen_ai.operation.name'] = operation
             name = f'{operation} {name}'[:TEXT]
         if root:
-            parent = parent or _root_id
+            parent = parent or _top or _root_id
             _root['steps'] += 1
             _root['errors'] += 0 if ok else 1
             _counted()
@@ -417,7 +439,7 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
         _root['errors'] += 0 if ok else 1
         _counted()
         _send([{
-            'traceId': _trace_id, 'spanId': span_id or secrets.token_hex(8), 'parentSpanId': _open[-1].id if _open else _root_id,
+            'traceId': _trace_id, 'spanId': span_id or secrets.token_hex(8), 'parentSpanId': _open[-1].id if _open else (_top or _root_id),
             'name': name, 'kind': KIND_CLIENT,
             'startTimeUnixNano': str(start_ns), 'endTimeUnixNano': str(end_ns),
             'attributes': [_attr(k, v) for k, v in attrs.items() if v is not None],

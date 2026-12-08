@@ -77,12 +77,18 @@ props=(); for p in "${kept[@]}"; do props+=(-p "$p"); done
 # agent's later runs without a run span (issue #58). run-span takes the agent's unit name from
 # the instance name. With no ID, none is passed and this run has no run span.
 # `nobby run AGENT -- COMMAND` runs another command and gets none.
+# NOBBY_RUN_SPAN says which it is to the run's processes: 1 where the two properties are passed, so
+# that their spans name the run span as their parent, and 0 where they are not. It is the last
+# property, after the Environment= lines of the unit and of the package's drop-in, which sets 1.
+span=0
 if [ "$own" = 1 ] && [ "$(id -u)" = 0 ]; then
   read -r run < /proc/sys/kernel/random/uuid || run=
   run=${run//-/}; run=${run:0:16}
   if [[ "$run" =~ ^[0-9a-f]{16}$ ]]; then
     props+=(-p "OnSuccess=nobby-run-span-success@$name.run-$run.service" -p "OnFailure=nobby-run-span-failure@$name.run-$run.service")
+    span=1
   fi
 fi
+props+=(-p "Environment=NOBBY_RUN_SPAN=$span")
 # sh -c lets relative commands resolve inside the unit's working directory.
 exec systemd-run "${scope[@]}" --wait --pipe --collect --quiet "${props[@]}" -- /bin/sh -c 'exec "$@"' sh "${sandbox[@]}" "$@"

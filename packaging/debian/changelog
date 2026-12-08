@@ -97,6 +97,26 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     nobby.cpu.time and nobby.restarts are sent only when the unit still
     has the run's invocation ID. An attribute systemd reports no value for
     is omitted. (#27 step 2, #43)
+  * The run span is the root span of the trace of an agent's own spans.
+    The package's drop-in for agent-*.service sets NOBBY_RUN_SPAN=1 beside
+    OnSuccess= and OnFailure=, and nobby run AGENT, as root, sets it in its
+    transient unit. With that variable and a systemd invocation ID, a span
+    from nobby_harness.otel, nobby-agent step or nobby-agent note that has
+    no enclosing step has the run span's id as its parentSpanId, and
+    nobby_harness.otel sends no invoke_agent span of its own. Before, a
+    Python agent's trace had two invoke_agent spans, a shell agent's spans
+    had no parent, and the trace of a run that was killed had no root
+    span. The attributes calls, steps and errors, which were on the
+    invoke_agent span that nobby_harness.otel sent, are on no span. The
+    root span's status is ERROR only when the unit's result is not
+    success: a step that failed in a process that exited with status 0 no
+    longer gives the root span an error status. libexec/sandbox sets
+    TRACEPARENT (W3C Trace Context) to the run's trace id and the run
+    span's id, for an agent's own OpenTelemetry SDK. It is not set for
+    --long-running, and a TRACEPARENT that is already set is kept. Where
+    the harness sends no run span (a unit with another name, a user unit,
+    nobby run AGENT -- COMMAND), NOBBY_RUN_SPAN is not 1 and nothing
+    changes. (#27 step 3)
   * Fix: the telemetry proxy wrote no journal entry for a span when the
     client closed the connection before the HTTP response was written. The
     write raised EPIPE and the handler exited before the entry was written,

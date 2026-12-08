@@ -10,6 +10,9 @@ The package ships a drop-in for every unit named agent-*.service,
     OnSuccess=nobby-run-span-success@%n.service
     OnFailure=nobby-run-span-failure@%n.service
 
+    [Service]
+    Environment=NOBBY_RUN_SPAN=1
+
 When the agent unit becomes inactive or failed, systemd starts one of the two template units.
 Their ExecStart= is `/usr/libexec/nobby-agents-harness/run-span %i`. This process therefore runs
 in a unit of the harness, with that unit's environment and sandboxing. No process is started

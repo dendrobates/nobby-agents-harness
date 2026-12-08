@@ -70,6 +70,7 @@ class Base(unittest.TestCase):
         cut = words.index('--')
         head, after = words[:cut], words[cut + 1:]
         props = [head[i + 1] for i, w in enumerate(head) if w == '-p']
+        self.assertEqual(props.pop(), 'Environment=NOBBY_RUN_SPAN=0')       # another command than the unit's own: no run span is sent for it
         self.assertEqual(after[:4], ['/bin/sh', '-c', 'exec "$@"', 'sh'])
         return props, after[4:]
 
@@ -173,11 +174,17 @@ class TheUnitsOwnCommand(Base):
 
     def test_only_the_units_own_command_run_by_root_gets_onsuccess_and_onfailure_for_the_run_span(self):
         def passed():
-            with open(self.ran) as f: return [l for l in f.read().splitlines() if l.startswith(('OnSuccess=', 'OnFailure=', 'ExecStopPost='))]
+            with open(self.ran) as f: lines = f.read().splitlines()
+            said.append([l for l in lines if l.startswith('Environment=NOBBY_RUN_SPAN=')])
+            return [l for l in lines if l.startswith(('OnSuccess=', 'OnFailure=', 'ExecStopPost='))]
+        said = []
         self.run_agent('mail', unit=UNIT); own = passed()
         self.run_agent('mail', '--', '/bin/true', unit=UNIT); other = passed()
         self.run_agent('mail', unit=UNIT); again = passed()
         self.assertEqual(other, [])
+        # NOBBY_RUN_SPAN is 1 exactly where OnSuccess= and OnFailure= are passed
+        self.assertEqual(said, [['Environment=NOBBY_RUN_SPAN=1' if ROOT else 'Environment=NOBBY_RUN_SPAN=0'], ['Environment=NOBBY_RUN_SPAN=0'],
+                                ['Environment=NOBBY_RUN_SPAN=1' if ROOT else 'Environment=NOBBY_RUN_SPAN=0']])
         if ROOT:                                                  # an instance name for this run, never the one the agent's unit names (issue #58)
             import re
             ids = [re.fullmatch(r'On(Success|Failure)=nobby-run-span-(success|failure)@agent-mail\.service\.run-([0-9a-f]{16})\.service', p) for p in own + again]

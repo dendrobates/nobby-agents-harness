@@ -2,8 +2,8 @@
 
 Status: a proposal for
 [#27](https://github.com/dendrobates/nobby-agents-harness/issues/27), written 2026-12-07.
-Five decisions are made (see "Decided"); none is open. Steps 1 and 2 of the build order are
-built; steps 3 and 4 are not. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
+Six decisions are made (see "Decided"); none is open. Steps 1 to 3 of the build order are
+built; step 4 is not. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
 to `OnSuccess=` and `OnFailure=` on 2026-12-07
 ([#47](https://github.com/dendrobates/nobby-agents-harness/issues/47)).
 
@@ -32,6 +32,9 @@ process is started with the agent unit's environment.
       [Unit]
       OnSuccess=nobby-run-span-success@%n.service
       OnFailure=nobby-run-span-failure@%n.service
+
+      [Service]
+      Environment=NOBBY_RUN_SPAN=1
 
 - **Two template units**, `nobby-run-span-success@.service` and
   `nobby-run-span-failure@.service`, identical but for the name. Their `ExecStart=` is
@@ -86,15 +89,33 @@ systemd gives every start of a unit an invocation ID, 128 bits. The harness alre
 as the trace id. The run span's span id is the first 16 hex characters of the invocation ID.
 Any process of the run can compute the run span's id before the span exists, with no IPC.
 
-| Sender | What changes |
-|---|---|
-| `nobby-agent step` and `nobby-agent note`, from any language | A span with no enclosing step sets `parentSpanId` to the run span's id |
-| `nobby_harness.otel`, under a unit | The same. Its `atexit` handler no longer sends a root span |
-| `nobby_harness.otel`, with no `$INVOCATION_ID` | As today: its own root span, sent at exit |
-| An agent's own OpenTelemetry SDK | `libexec/sandbox` sets `TRACEPARENT` (W3C Trace Context) to the run's trace id and the run span's id. An SDK that reads `TRACEPARENT` from the environment joins the trace. One that does not is unchanged |
+The harness sets `NOBBY_RUN_SPAN=1` in the environment of a run for which it tells systemd to
+start `run-span`: the drop-in sets it for every unit named `agent-*.service`, and
+`libexec/run-agent` sets it in the transient unit of `sudo nobby run AGENT`. A process uses
+the run span as its parent only with that variable and a valid `$INVOCATION_ID` (decision 6).
 
-The library's root span carried three counters: `calls`, `steps` and `errors`. Under a unit
-they are no longer on the root span. A backend counts the spans of the trace.
+| Sender | With `NOBBY_RUN_SPAN=1` and `$INVOCATION_ID` | Without |
+|---|---|---|
+| `nobby-agent step` and `nobby-agent note`, from any language | A span with no enclosing step has the run span's id as its `parentSpanId` | No `parentSpanId`, as before |
+| `nobby_harness.otel` | The same, for a step, a note and a model call. Its `atexit` handler sends no root span | Its own root span, `invoke_agent NAME`, sent at exit, as before |
+| A process started by `nobby-agent step NAME -- COMMAND` | Its spans are under that step, and it sends no root span | Its own root span, under that step, as before |
+| An agent's own OpenTelemetry SDK | `libexec/sandbox` sets `TRACEPARENT` (W3C Trace Context) to the run's trace id and the run span's id, unless the agent is long-running or `TRACEPARENT` is already set. An SDK that reads `TRACEPARENT` from the environment joins the trace | `TRACEPARENT` is not set |
+
+Without the variable: a unit with another name, a user unit, `nobby run AGENT -- COMMAND`,
+and a process started outside systemd. The harness sends no run span for those.
+
+`nobby_harness.otel` and `nobby-agent` ignore `TRACEPARENT`. They take a trace id and a
+parent span id from `AGENT_TRACE_ID` and `AGENT_PARENT_SPAN` ([#59](https://github.com/dendrobates/nobby-agents-harness/issues/59)).
+
+`TRACEPARENT` is not set for a long-running agent. Its run span is sent when it stops, and
+each unit of its work, such as a turn of the Hermes Agent plugin, is a trace of its own with
+the attribute `nobby.run_id`. With `TRACEPARENT` set, every span of an SDK in the agent would
+be in one trace with no root span until the agent stops.
+
+The root span that `nobby_harness.otel` sent had three attributes, `calls`, `steps` and
+`errors`, and an error status when any step or model call had failed. With the run span as
+root they are on no span, and the root span's status is `ERROR` only when
+`$MONITOR_SERVICE_RESULT` is not `success`. A backend counts the spans of the trace.
 
 ## What `run-span` reads
 
@@ -236,7 +257,8 @@ a finished invocation (`trials/run-span.md`):
 - With no telemetry proxy on the machine, because the owner disabled
   `nobby-telemetry-proxy.service` or runs an OpenTelemetry Collector on TCP port 4318, the
   Unix domain socket does not exist and no run span is sent. A collector does not reject
-  `nobby.source` from an agent, so the attribute would prove nothing there.
+  `nobby.source` from an agent, so the attribute would prove nothing there. The
+  spans of the agent's own process then name a parent span that is never sent ([#60](https://github.com/dendrobates/nobby-agents-harness/issues/60)).
 - It does not cover an agent started outside systemd, such as a script run from a shell.
   `nobby_harness.otel` sends its own root span there, as today.
 - It does not delay or fail a run. The template unit is started after the agent unit is
@@ -312,6 +334,15 @@ a finished invocation (`trials/run-span.md`):
    is not systemd's, the agent's egress allowlist; and for a long-running agent the
    attributes are on no span of a turn, a model call or a tool call (see "What it does not
    do").
+6. A process uses the run span as its parent only where the harness says a run span is sent,
+   with `NOBBY_RUN_SPAN=1` set by the drop-in and by `libexec/run-agent`, beside the
+   `OnSuccess=` and `OnFailure=` they set. The note's first rule was a valid `$INVOCATION_ID`
+   alone. A process has one in every systemd unit, and the harness sends a run span only for
+   a unit named `agent-*.service` and for `sudo nobby run AGENT`: in a unit with another
+   name, a user unit and `nobby run AGENT -- COMMAND`, an agent's spans would have named a
+   parent span that is never sent, and `nobby_harness.otel` would have stopped sending the
+   root span it sends there today. The cost: one more variable in an agent's environment. An
+   agent that sets it for itself changes only the parent of its own spans.
 
 ## Decisions still to make
 
@@ -331,13 +362,13 @@ Each step stops for review, and each is run in the trial virtual machine.
    Built (`trials/run-span.md`).
 3. `parentSpanId`: `nobby-agent step` and `note`, `nobby_harness.otel` under a unit,
    `TRACEPARENT` from `libexec/sandbox`. Run with a shell agent and a Python agent, and
-   checked in a backend.
+   checked in a backend. Built (`trials/run-span.md`).
 4. `telemetry.md` with the list of attributes, the man page, and the row in
    `threat-model.md`.
 
 ## Not proven
 
-Steps 1 and 2 were run in one virtual machine, Ubuntu 26.04.1, systemd 259, and against a hosted
+Steps 1 to 3 were run in one virtual machine, Ubuntu 26.04.1, systemd 259, and against a hosted
 backend. `trials/run-span.md` has what was run and what was not.
 
 Not run:
@@ -351,4 +382,5 @@ Not run:
 - A unit that names more than one model service, and a unit whose `watch` has ended.
 - systemd 255, on Ubuntu 24.04.
 - Whether a given OpenTelemetry SDK reads `TRACEPARENT` from its environment. Claude Code
-  does.
+  does. No SDK was run in an agent with the `TRACEPARENT` that `libexec/sandbox` sets.
+- A user unit, and a long-running Python agent that uses `otel.step`.

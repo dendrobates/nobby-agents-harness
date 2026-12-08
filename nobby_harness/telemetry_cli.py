@@ -62,7 +62,7 @@ def run(name, given, command):
         if code < 0: status, error = 128 - code, f'signal_{-code}'
         else: status, error = code, f'exit_{code}' if code else None
     otel._emit('step', name, start, time.time_ns(), {**given, 'exit_status': status}, ok=status == 0, error=error,
-               span_id=span, parent=otel._parent, root=False)
+               span_id=span, parent=otel.top(), root=False)
     return status
 
 def main(argv, err=None):
@@ -73,7 +73,7 @@ def main(argv, err=None):
         given = values(rest)
         if given is None: return usage()
         now = time.time_ns()
-        otel._emit('note', name, now, now, given, parent=otel._parent, root=False)
+        otel._emit('note', name, now, now, given, parent=otel.top(), root=False)
         return 0
     if cmd == 'step' and '--' in rest:
         at = rest.index('--')

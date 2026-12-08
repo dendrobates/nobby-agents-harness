@@ -339,6 +339,69 @@ Not run on this build:
 - `libexec/run-agent` with `/proc/sys/kernel/random/uuid` unreadable.
 - systemd 255 on Ubuntu 24.04.
 
+## Run: the agent's own spans under the run span
+
+2026-12-08, the same virtual machine, Ubuntu 26.04.1, systemd 259. A test build of 0.8.3 with
+step 3 of the build order, installed with `dpkg -i`. Every command was run as root.
+`systemctl show` of an agent's unit had `NOBBY_RUN_SPAN=1` in its `Environment` property,
+from the drop-in.
+
+### One trace for each run
+
+For each run, every span the telemetry proxy stored with the run's trace id.
+
+| The run | Spans | `invoke_agent` spans | Spans whose parent is not in the trace |
+|---|---|---|---|
+| A Python agent from `sudo nobby new`: its first run, in the transient unit of `nobby new` | 4: the run span, `ask` and `done` under it, `chat MODEL` under `ask` | 1, the run span | 0 |
+| The same agent's own unit, by `systemctl start`, its timer active | The same 4 | 1 | 0 |
+| `sudo nobby run AGENT` | The same 4 | 1 | 0 |
+| A shell agent from `sudo nobby new --shell`, its own unit | The same 4 | 1 | 0 |
+| A unit written by hand, `python3` with `otel.step` and `otel.note`, no sandbox, exit status 0 | 4: the run span, `fetch` and `write` under it, `found` under `fetch` | 1 | 0 |
+| The same, killed with `SIGKILL` after the two steps | The same 4. The run span has status `ERROR`, `signal: signal KILL` | 1 | 0 |
+| The same, with a third step that raises `ValueError`; exit status 1 | 5. The run span has `exit-code: exit status 1`, and the step `broken` has `ValueError` | 1 | 0 |
+| The same with `Environment=NOBBY_OTEL=off` | 0 | 0 | 0 |
+
+In every trace the run span's span id was the first 16 hex characters of the trace id, and it
+was the one span with `NOBBY_SOURCE=harness`. The hand-written units set no `NOBBY_AGENT`:
+their step and note spans have no `gen_ai.agent.name`, and only the run span has it
+([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)).
+
+### Where the harness sends no run span
+
+| The run | Result |
+|---|---|
+| A unit named `s3other.service`, the same Python program | 4 spans: `invoke_agent s3other` sent by `nobby_harness.otel`, with no parent, and the steps under it. No span with `NOBBY_SOURCE=harness` |
+| `sudo nobby run AGENT -- /usr/bin/python3 steps.py` | The same: the process's own root span and 0 spans whose parent is not in the trace |
+
+### `TRACEPARENT` inside `libexec/sandbox`
+
+| The unit | `$TRACEPARENT` of the agent's process |
+|---|---|
+| `ExecStart=libexec/sandbox -- COMMAND` | `00-`, the unit's `$INVOCATION_ID`, `-`, its first 16 characters, `-01` |
+| `libexec/sandbox --long-running -- COMMAND` | Not set |
+| The first, with `Environment=NOBBY_OTEL=off` | Not set |
+
+### In `nobby telemetry show` and in a backend
+
+`nobby telemetry show AGENT` printed the run span first, marked `sent by the harness`, and the
+agent's spans indented under it, for the run that was killed and for the run with a failed
+step. With `sudo nobby telemetry export honeycomb`, one run each of the Python agent, the
+shell agent, the hand-written unit and the unit that is killed: in Honeycomb each trace had
+the run span as its root span, with the agent's spans as its children, and the trace of the
+killed run had status `ERROR` on its root span.
+
+No template unit's journal had a line from `run-span`, and PID 1 logged no `multiple trigger
+source candidates` line. Afterwards the agents and unit files were removed and the export
+was stopped.
+
+Not run on this build:
+
+- An OpenTelemetry SDK in an agent, reading the `TRACEPARENT` that `libexec/sandbox` sets.
+- A user unit (`systemctl --user`).
+- A long-running Python agent that uses `otel.step`, and the Hermes Agent plugin.
+- An OpenTelemetry Collector on TCP port 4318 in place of the telemetry proxy.
+- systemd 255 on Ubuntu 24.04.
+
 ## Seen, and part of step 2
 
 A Python agent's trace has two `invoke_agent` spans, one from `nobby_harness.otel` and the

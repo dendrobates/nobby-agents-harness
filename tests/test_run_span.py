@@ -517,7 +517,8 @@ class ThePackage(unittest.TestCase):
 
     def test_the_drop_in_starts_one_template_unit_for_each_dependency_type_and_runs_no_command(self):
         self.assertEqual(self.lines('units', 'agent-.service.d', '10-nobby-run-span.conf'),
-                         ['[Unit]', 'OnSuccess=nobby-run-span-success@%n.service', 'OnFailure=nobby-run-span-failure@%n.service'])
+                         ['[Unit]', 'OnSuccess=nobby-run-span-success@%n.service', 'OnFailure=nobby-run-span-failure@%n.service',
+                          '', '[Service]', 'Environment=NOBBY_RUN_SPAN=1'])
 
     def test_no_unit_of_the_package_and_not_nobby_run_start_a_command_in_an_agent_units_environment(self):
         for d, _, files in os.walk(os.path.join(REPO, 'units')):

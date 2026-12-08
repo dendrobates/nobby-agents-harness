@@ -396,5 +396,32 @@ class LocalListeners(Base):
         out = self.probe('--ro', os.path.join(state, 'mine'))
         self.assertIn('state-directories 1: mine', out)
 
+class TraceParent(Base):
+    """TRACEPARENT for an agent's own OpenTelemetry SDK (docs/design/run-span.md)."""
+    RUN = '0123456789abcdef0123456789abcdef'
+    def traceparent(self, *options, **env):
+        for v in ('INVOCATION_ID', 'NOBBY_RUN_SPAN', 'NOBBY_OTEL', 'TRACEPARENT'): self.env.pop(v, None)
+        self.env.update(env)
+        r = self.sandbox(*options, '--', '/bin/sh', '-c', 'echo "${TRACEPARENT:-none}"')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_it_is_the_invocation_id_and_the_run_spans_id_where_the_harness_sends_a_run_span(self):
+        self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1'), f'00-{self.RUN}-{self.RUN[:16]}-01')
+
+    def test_it_is_not_set_without_nobby_run_span_without_an_invocation_id_or_with_nobby_otel_off(self):
+        self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN), 'none')
+        self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='0'), 'none')
+        self.assertEqual(self.traceparent(NOBBY_RUN_SPAN='1'), 'none')
+        self.assertEqual(self.traceparent(INVOCATION_ID='not-an-id', NOBBY_RUN_SPAN='1'), 'none')
+        self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1', NOBBY_OTEL='off'), 'none')
+
+    def test_it_is_not_set_for_a_long_running_agent(self):
+        self.assertEqual(self.traceparent('--long-running', INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1'), 'none')
+
+    def test_one_that_is_already_set_is_kept(self):
+        mine = '00-' + 'a' * 32 + '-' + 'b' * 16 + '-01'
+        self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1', TRACEPARENT=mine), mine)
+
 if __name__ == '__main__':
     unittest.main()
