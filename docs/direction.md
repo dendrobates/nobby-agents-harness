@@ -27,24 +27,24 @@ Two goals decide what is built and in what order:
 
 - **Easy to use.** A feature works with nothing to set up. A larger setup is a setting.
 - **Observability first.** The harness is a reference platform for observing unattended
-  agents. What an agent did is recorded without work by its author, in the form the
-  OpenTelemetry GenAI conventions give, and can be read on the machine or in a backend.
+  agents. What an agent did is recorded without work by its author, as spans that follow the
+  OpenTelemetry GenAI semantic conventions, and can be read on the machine or in a backend.
   There are two sources. The agent's own process sends spans from inside the sandbox: steps,
   turns and tool calls, which only the agent knows. The harness's processes, outside the
-  sandbox, record what they carry: the key proxy each model API request, and the egress proxy
-  each connection. Those are journald entries today, and spans in the agent's trace when #13
-  is built. A span for each run, sent by a program systemd starts after the run, is #27. A
-  span the harness sent is marked, and the telemetry proxy refuses that mark from an agent
-  (`design/run-span.md`). Not built.
+  sandbox, record the traffic they proxy: the key proxy each model API request, and the egress
+  proxy each connection. Those are journald entries today, and spans in the agent's trace when #13
+  is built. A span for each run, sent from `ExecStopPost=`, is #27. A span the harness sent has
+  the attribute `nobby.source` with the value `harness`, and the telemetry proxy rejects a span
+  with that attribute on port 4318, the port agents send to (`design/run-span.md`). Not built.
 
 It is a platform with three parts:
 
-- **Containment.** The sandbox, per-unit grants, private items, the service user, and a limited
-  network for each agent (`private-network.md`, in 0.8.1).
+- **Containment.** The sandbox, per-unit grants, secrets, the service user, and an egress
+  allowlist for each agent (`private-network.md`, in 0.8.1).
 - **Shared services for agents.** Model calls, settings, notifications, approvals.
 - **Telemetry.** The two sources above; the telemetry proxy, which receives OTLP on
-  `127.0.0.1:4318` and writes each span to journald; and `nobby telemetry export`, which sends
-  them on to a backend the owner names (#23, in 0.8.3).
+  `127.0.0.1:4318` and writes each span to journald; and `nobby telemetry export`, which
+  forwards them to a backend the owner names (#23, in 0.8.3).
 
 The rule for every shared service: an agent asks for it and never learns how it is delivered. A
 shared service that holds a secret belongs outside the containment boundary, with agents calling
@@ -100,8 +100,8 @@ Raise a conflict with the maintainer; do not silently pick.
 
 ## What this means for decisions now
 
-- Keep each agent's policy (file grants, private items, limits, schedule) in one place per agent
-  and in a regular form. A later tool has to read it. No policy hidden in wrapper scripts or
+- Keep each agent's policy (file grants, secrets, limits, schedule) in one place per agent
+  and in a consistent format. A later tool has to read it. No policy hidden in wrapper scripts or
   scattered across drop-ins.
 - A third-party agent will be a separate package that drops its definition into a directory the
   harness owns, with the owner's overrides in `/etc`. Lay out directories so that is
@@ -130,9 +130,11 @@ machine with Ubuntu 26.04.
 
 Still open inside the sandbox:
 
-- An agent's network is open unless its owner limits it (`private-network.md`, in 0.8.1).
-  `nobby adopt` limits an agent unless told otherwise; `nobby new` does not ask.
-- Every port on 127.0.0.1 and every abstract socket is open to every agent, limited or not.
+- An agent's egress is unrestricted unless its owner sets an egress allowlist with
+  `nobby network limit` (`private-network.md`, in 0.8.1). `nobby adopt` sets one unless told
+  otherwise; `nobby new` does not ask.
+- Every port on 127.0.0.1 and every abstract socket is reachable by every agent, with or
+  without an egress allowlist.
   The probe lists what each agent reaches (`design/measured-baseline.md`).
 - There is no seccomp filter.
 - Every agent that calls Claude can read and change the service user's sign-in.
@@ -144,7 +146,7 @@ Still open inside the sandbox:
 - That systemd's own confinement in a system unit (`ProtectSystem`, `PrivateNetwork`,
   `IPAddressAllow`, `SystemCallFilter`) is sufficient for agents that drive a browser or run a
   model CLI.
-- A limited network on any machine but the one virtual machine it was shown in
+- An egress allowlist on any machine but the one virtual machine it was tested in
   (`private-network.md`).
 - The systemd version floor across Ubuntu 24.04 and 26.04.
 
@@ -152,9 +154,9 @@ Still open inside the sandbox:
 
 Telemetry that works with nothing to set up, and is right for every agent:
 
-- A telemetry proxy of the harness's own, started by the package. It keeps spans on the
-  machine, `nobby telemetry list` and `show` read them, and `nobby telemetry export` sends
-  them on to a backend or a collector (#23, `design/telemetry-delivery.md`).
+- A telemetry proxy of the harness's own, started by the package. It stores spans in
+  journald, `nobby telemetry list` and `show` read them, and `nobby telemetry export` forwards
+  them to a backend or a collector (#23, `design/telemetry-delivery.md`).
 - A span for the run of an agent written in any language (#27).
 - The agent's name on every span (#28).
 
@@ -175,10 +177,10 @@ know which agent is calling.
 - 0.8.1.1: what was fixed since 0.8.1, the documentation rewritten as guides, and a package
   that installs the documentation and the examples.
 - 0.8.1: an agent that manages itself (`long-running-agents.md`); the key proxy, which holds a
-  model service's key so that an agent holds none (`key-proxy.md`); and a limited network for
+  model service's key so that an agent holds none (`key-proxy.md`); and an egress allowlist for
   each agent (`private-network.md`).
 - 0.8.0: `nobby adopt` for a long-running agent, such as a gateway that listens
-  (`long-running-agents.md`). It was shown with a stand-in, and since with OpenClaw and Hermes
+  (`long-running-agents.md`). It was tested with a mock agent, and since with OpenClaw and Hermes
   Agent.
 - 0.7.0: `nobby adopt` for an agent that already exists (`existing-agent.md`).
 
@@ -200,10 +202,10 @@ Built and released:
   `sandbox --model`, which lets an agent's own client work unchanged. A call made through the
   library is one telemetry record.
 - Keeping a key away from the agent that uses it (`key-proxy.md`, in 0.8.1): the key proxy
-  (`nobby keys`) holds the key, and an agent is given a token of its own in place of it.
+  (`nobby keys`) holds the key, and an agent is given a per-agent token instead.
 - Notifications to a person, on the channels that person chooses.
 - Approvals. An agent asks before an action with an effect outside itself.
-- Settings and private items, one format and one loader.
+- Settings and secrets, one format and one loader.
 - A contract for adding a service: a declaration and a program, no change to the harness.
 
 To build:
@@ -217,7 +219,7 @@ the harness's processes record outside the sandbox.
 
 Sent by the agent's own process. Released:
 
-- One run of a unit is one trace. The trace id is the id systemd gives the run, and
+- One run of a unit is one trace. The trace id is the run's systemd invocation ID, and
   `journalctl _SYSTEMD_INVOCATION_ID=ID` finds the run's log (0.5.1).
 - Spans with the OpenTelemetry GenAI attribute names: model calls made through the library,
   and steps and notes from `otel.step`, `otel.note`, `nobby-agent step` and `note` (0.5.1).
@@ -231,15 +233,15 @@ Recorded outside the sandbox. Released:
 
 Built, in 0.8.3 (#23):
 
-- The telemetry proxy listens on `127.0.0.1:4318` and keeps each span as one journald entry.
+- The telemetry proxy listens on `127.0.0.1:4318` and stores each span as one journald entry.
   Before it, a span was dropped unless the owner ran a collector.
 - `nobby telemetry list` and `show AGENT` read those entries. `nobby telemetry export BACKEND`
-  sends each request on to an OTLP backend, with the backend's key held outside every agent.
+  forwards each request to an OTLP backend, with the backend's key held outside every agent.
 
 Not built:
 
-- A span for each run, sent by a program systemd starts after the run and marked as the
-  harness's own (#27, `design/run-span.md`). For 0.8.3.
+- A span for each run, sent from `ExecStopPost=` with the attribute `nobby.source=harness`
+  (#27, `design/run-span.md`). For 0.8.3.
 - The agent's name on every span (#28). For 0.8.3.
 - Spans from the key proxy and the egress proxy, in the agent's trace (#13). After 0.8.3, and
   after #46 is decided.
@@ -248,7 +250,7 @@ Open: an agent can send a span under another agent's name. The telemetry proxy d
 the name (`threat-model.md`).
 
 Shown in one virtual machine, Ubuntu 26.04.1: a Python agent started by systemd, and Hermes
-Agent with the plugin, each kept by the telemetry proxy (`trials/telemetry-proxy.md`). Honeycomb
+Agent with the plugin, each stored by the telemetry proxy (`trials/telemetry-proxy.md`). Honeycomb
 accepted both agents' spans unchanged (`trials/honeycomb.md`). Not shown: Ubuntu 24.04.
 
 ### 3. An easy way to write a new agent
