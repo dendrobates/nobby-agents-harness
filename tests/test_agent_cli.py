@@ -68,7 +68,7 @@ class Base(unittest.TestCase):
         except FileNotFoundError: return []
 
 class New(Base):
-    def test_it_makes_the_code_the_unit_a_timer_and_the_settings_folder_and_says_where(self):
+    def test_it_makes_the_code_the_unit_a_timer_and_the_settings_directory_and_says_where(self):
         status, out, err = self.agent('new', 'digest')
         self.assertEqual((status, err), (0, ''))
         program, unit = os.path.join(self.code, 'digest', 'agent.py'), os.path.join(self.units, 'agent-digest.service')
@@ -79,7 +79,7 @@ class New(Base):
         self.assertEqual(os.stat(unit).st_mode & 0o777, 0o644)
         self.assertNotIn('@NAME@', self.read(program)); self.assertIn("paths.state('digest')", self.read(program))
 
-    def test_the_unit_runs_the_agent_as_the_service_user_in_the_sandbox_with_its_own_two_folders_and_no_more(self):
+    def test_the_unit_runs_the_agent_as_the_service_user_in_the_sandbox_with_its_own_two_directories_and_no_more(self):
         self.agent('new', 'digest')
         unit = self.read(self.units, 'agent-digest.service')
         for line in ('User=nobby-agents', 'Environment=NOBBY_AGENT=digest', 'StateDirectory=nobby-agents/digest', 'NoNewPrivileges=yes',
@@ -122,7 +122,7 @@ class TheModel(Base):
         self.assertIn('    --model hosted \\\n', self.unit())
         self.assertIn(f'\nLoadCredential=model-hosted:{ETC}/private/model-hosted\n', self.unit()); self.assertIn('model     hosted', out)
 
-    def test_a_service_without_a_key_grants_no_private_item(self):
+    def test_a_service_without_a_key_grants_no_secret(self):
         self.service('local')
         self.agent('new', 'digest')
         self.assertIn('    --model local \\\n', self.unit())
@@ -191,7 +191,7 @@ class RunAndSee(Base):
         status, _, _ = self.agent('see', 'digest')
         self.assertEqual((status, self.lines(self.ran)), (0, ['digest -- /usr/libexec/nobby-agents-harness/sandbox-probe']))
 
-    def test_see_prints_the_folders_and_grants_as_they_are_and_counts_the_listeners_and_sockets(self):
+    def test_see_prints_the_directories_and_grants_as_they_are_and_counts_the_listeners_and_sockets(self):
         self.probe(self.PROBE)
         _, out, _ = self.agent('see', 'digest')
         self.assertEqual(out.splitlines(), self.PROBE[:7] + [
@@ -223,7 +223,7 @@ class Remove(Base):
 
     def there(self): return [os.path.lexists(p) for p in self.all]
 
-    def test_it_lists_what_it_will_take_away_and_removes_nothing_without_a_yes(self):
+    def test_it_lists_what_it_will_revoke_and_removes_nothing_without_a_yes(self):
         for typed in ('', 'n\n', 'maybe\n'):
             status, out, _ = self.agent('remove', 'digest', typed=typed)
             self.assertEqual((status, self.there(), self.lines(self.asked)), (1, [True] * 5, []), typed)
@@ -248,7 +248,7 @@ class Remove(Base):
         status, out, _ = self.agent('remove', 'digest', '--yes')
         self.assertEqual((status, self.there()[:3]), (0, [False] * 3)); self.assertNotIn('[y/N]', out)
 
-    def test_a_model_service_and_a_private_item_are_never_touched_and_the_items_the_unit_held_are_named(self):
+    def test_a_model_service_and_a_secret_are_never_touched_and_the_items_the_unit_held_are_named(self):
         item = os.path.join(ETC, 'private', 'model-hosted')
         with open(item, 'w') as f: f.write('k\n')
         _, out, _ = self.agent('remove', 'digest', '--purge', '--yes')
@@ -272,7 +272,7 @@ class Remove(Base):
         self.assertTrue(os.path.isfile(os.path.join(self.units, 'agent-digest-two.service')))
         self.assertTrue(os.path.isdir(os.path.join(self.code, 'digest-two'))); self.assertTrue(os.path.isdir(os.path.join(ETC, 'digest-two')))
 
-    def test_a_name_the_harness_uses_for_its_own_folders_is_refused_so_that_purge_can_never_take_the_private_items(self):
+    def test_a_name_the_harness_uses_for_its_own_directories_is_refused_so_that_purge_can_never_take_the_secrets(self):
         item = os.path.join(ETC, 'private', 'model-hosted')
         with open(item, 'w') as f: f.write('k\n')
         os.makedirs(os.path.join(TOP, 'state', 'harness'))
@@ -286,7 +286,7 @@ class Remove(Base):
         self.assertTrue(os.path.isdir(os.path.join(TOP, 'state', 'harness')))
         self.assertTrue(os.path.exists(other), 'another agent\'s list of hosts was removed')
 
-    def test_every_folder_the_code_keeps_under_the_configuration_and_state_roots_is_a_name_no_agent_can_have(self):
+    def test_every_directory_the_code_keeps_under_the_configuration_and_state_roots_is_a_name_no_agent_can_have(self):
         import glob, re
         used = set()
         for path in glob.glob(os.path.join(REPO, 'nobby_harness', '*.py')):
@@ -302,7 +302,7 @@ class Remove(Base):
         os.makedirs(key_proxy.STATE, exist_ok=True)
         return key_proxy.tokens_file(), [key_proxy.issue(key_proxy.tokens_file(), a, service='hosted') for a in agents]
 
-    def test_its_tokens_of_the_key_proxy_are_taken_away_and_another_agents_token_stays_good(self):
+    def test_its_tokens_of_the_key_proxy_are_revoked_and_another_agents_token_stays_good(self):
         from nobby_harness import key_proxy
         path, (mine, second, other) = self.tokens('digest', 'digest', 'digest-two')
         proxy = key_proxy.Proxy([], path)
@@ -324,7 +324,7 @@ class Remove(Base):
         self.agent('remove', 'digest', typed='y\n')
         self.assertEqual(key_proxy.known(path), {}); self.assertEqual(self.there()[3:], [True, True])
 
-    def test_when_its_tokens_cannot_be_taken_away_nothing_is_removed(self):
+    def test_when_its_tokens_cannot_be_revoked_nothing_is_removed(self):
         from nobby_harness import key_proxy
         os.makedirs(key_proxy.tokens_file())          # a tokens file that cannot be read or written, for root as well
         status, out, _ = self.agent('remove', 'digest', '--purge', '--yes')
@@ -344,7 +344,7 @@ class Remove(Base):
         status, out, _ = self.agent('remove', 'digest', '--yes')
         self.assertEqual((status, self.lines(path)), (0, before)); self.assertNotIn('token', out)
 
-    def test_an_agent_that_is_not_there_is_said_so_and_nothing_is_asked(self):
+    def test_an_agent_that_is_not_there_is_reported_so_and_nothing_is_asked(self):
         status, out, err = self.agent('remove', 'nothing', typed='y\n')
         self.assertEqual((status, out), (1, '')); self.assertIn('there is no agent "nothing"', err)
         self.assertEqual(self.lines(self.asked), [])
@@ -382,7 +382,7 @@ class Adopt(Base):
     def unit(self, name='bot'): return self.read(self.units, f'agent-{name}.service')
     def made(self): return sorted(os.listdir(self.units)), sorted(os.listdir(self.code))
 
-    def test_left_where_it_is_it_runs_as_the_person_with_its_code_folder_added_back_and_no_state_of_the_harness(self):
+    def test_left_where_it_is_it_runs_as_the_person_with_its_code_directory_added_back_and_no_state_of_the_harness(self):
         status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
         self.assertEqual((status, err), (0, ''))
         u = self.unit()
@@ -413,7 +413,7 @@ class Adopt(Base):
         modes = [os.stat(p).st_mode & 0o777 for p in (self.proj, self.run_py, tool, data)]
         self.assertEqual(modes, [0o750, 0o640, 0o750, 0o770])
 
-    def test_what_it_reads_comes_before_what_it_writes_and_its_code_folder_is_granted_once(self):
+    def test_what_it_reads_comes_before_what_it_writes_and_its_code_directory_is_granted_once(self):
         self.agent('adopt', 'bot', '--in-place', '--rw', os.path.join(self.proj, 'data'), '--ro', self.other, '--ro', self.proj,
                    '--no-model', '--yes', '--no-run', *self.command)
         grants = [l.strip().rstrip('\\').strip() for l in self.unit().splitlines() if l.startswith('    --')]
@@ -439,7 +439,7 @@ class Adopt(Base):
         self.assertIn('OnCalendar=Mon..Fri 08:00', self.read(self.units, 'agent-bot.timer')); self.assertIn('User=nobby-agents', self.unit())
         self.assertIn('is still there', out)
 
-    def test_an_answer_that_names_something_that_is_not_there_is_asked_again(self):
+    def test_an_answer_that_names_something_that_is_not_there_is_retried(self):
         answers = '\n'.join(['', 'you', '/nowhere/at/all', self.other, '', '', '', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertIn('there is no /nowhere/at/all', out); self.assertIn(f'--ro {self.other}', self.unit())
@@ -512,7 +512,7 @@ class Adopt(Base):
         self.assertIn('Delegate=yes\n', u); self.assertIn('\nDelegateSubgroup=gateway\n', u)
         self.assertIn('sandbox \\\n    --long-running \\\n    --cgroup \\\n', u)
 
-    def test_keys_needs_its_kind_an_agent_that_stays_up_and_a_key_proxy_that_serves_it_and_writes_nothing_otherwise(self):
+    def test_keys_needs_its_kind_an_agent_that_is_long_running_and_a_key_proxy_that_serves_it_and_writes_nothing_otherwise(self):
         base = ['adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run']
         for more, word in ((['--long-running', '--keys', 'anthropic'], 'needs --kind KIND'),
                            (['--keys', 'anthropic', '--kind', 'openclaw'], 'long-running agent'), (['--long-running', '--keys', 'anthropic', '--kind', 'other'], 'knows no agent "other"'),
@@ -521,15 +521,15 @@ class Adopt(Base):
             self.assertEqual(status, 1, more); self.assertIn(word, err); self.assertIn('Nothing was written', err)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
 
-    def test_keys_for_an_agent_that_does_not_come_up_again_says_it_was_given_its_token_and_one_that_was_refused_says_it_was_not(self):
+    def test_keys_for_an_agent_that_does_not_start_after_the_restart_says_it_was_given_its_token_and_one_that_was_refused_says_it_was_not(self):
         from nobby_harness import keys_cli
         saved = (keys_cli.ready, keys_cli.give); self.addCleanup(lambda: (setattr(keys_cli, 'ready', saved[0]), setattr(keys_cli, 'give', saved[1])))
         keys_cli.ready = lambda *a, **k: None
         def give(*a, **k): raise self.fault
         keys_cli.give = give
-        self.fault = keys_cli.NotUp('the agent "bot" was given a token of its own, and did not come up again to read them: systemd says it is "failed".')
+        self.fault = keys_cli.NotUp('the agent "bot" was given a token of its own, and did not start after the restart to load them: systemd reports it as "failed".')
         status, out, err = self.stays('--keys', 'anthropic', '--kind', 'openclaw', '--yes')
-        self.assertEqual(status, 1); self.assertIn('It is adopted, and the agent "bot" was given a token of its own, and did not come up again', out)
+        self.assertEqual(status, 1); self.assertIn('It is adopted, and the agent "bot" was given a token of its own, and did not start after the restart', out)
         self.assertNotIn('was not given a token', out); self.assertNotIn('with the key it had', out)
         self.fault = keys_cli.Refused('its own command failed')
         status, out, err = self.agent('adopt', 'bot2', '--in-place', '--no-model', '--long-running', '--keys', 'anthropic', '--kind', 'openclaw', '--yes', *self.command)
@@ -550,7 +550,7 @@ class Adopt(Base):
         u = self.unit()
         self.assertIn(f'    --ro {ETC}/bot \\\n    --tmp {home} \\\n    --ro {self.proj} \\\n', u)
 
-    def test_code_inside_a_folder_it_may_write_is_listed_after_that_folder_so_that_it_stays_read_only(self):
+    def test_code_inside_a_directory_it_may_write_is_listed_after_that_directory_so_that_it_stays_read_only(self):
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--rw', os.path.dirname(self.proj), '--yes', '--no-run', *self.command)
         u = self.unit()
         self.assertIn(f'    --rw {os.path.dirname(self.proj)} \\\n    --ro {self.proj} \\\n', u)
@@ -591,7 +591,7 @@ class Adopt(Base):
         self.assertEqual(self.lines(self.asked), ['daemon-reload', 'start agent-bot.service', 'is-active --quiet agent-bot.service'])
         self.assertIn('It is still running', out); self.assertIn('systemctl enable --now agent-bot.service', out); self.assertIn('MemoryMax=1G', self.unit())
 
-    def test_one_that_is_not_running_after_its_start_is_stopped_and_how_to_look_is_said(self):
+    def test_one_that_is_not_running_after_its_start_is_stopped_and_how_to_look_is_reported(self):
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$1" in is-active) exit 3;; esac\n')
         status, out, _ = self.stays('--yes')
         self.assertEqual((status, self.lines(self.asked)[-1]), (1, 'stop agent-bot.service'))
@@ -607,7 +607,7 @@ class Adopt(Base):
             status, _, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *options, *self.command)
             self.assertEqual((status, self.made()), (1, ([], [])), options); self.assertIn(word, err)
 
-    def test_run_starts_one_that_stays_up_again_and_shows_what_it_says_and_runs_no_second_copy(self):
+    def test_run_starts_one_that_is_long_running_again_and_shows_what_it_says_and_runs_no_second_copy(self):
         self.script('journalctl', f'printf "journalctl %s\\n" "$*" >> "{self.asked}"\n')
         self.stays('--yes', '--no-run')
         status, out, _ = self.agent('run', 'bot')
@@ -616,7 +616,7 @@ class Adopt(Base):
         self.assertTrue(asked[2].startswith('journalctl -u agent-bot.service -f -o cat --since '), asked)
         self.assertIn('leaves it running', out)
 
-    def test_run_says_so_when_one_that_stays_up_cannot_be_started_again(self):
+    def test_run_says_so_when_one_that_is_long_running_cannot_be_restarted(self):
         self.stays('--yes', '--no-run')
         self.script('systemctl', 'exit 1\n')
         status, out, _ = self.agent('run', 'bot')
@@ -641,7 +641,7 @@ class Adopt(Base):
         status, out, err = self.agent('remove', 'bot', '--yes')
         self.assertEqual(status, 0); self.assertIn('Removed the agent "bot"', out)
 
-    def test_remove_stops_and_disables_one_that_stays_up(self):
+    def test_remove_stops_and_disables_one_that_is_long_running(self):
         self.stays('--yes', '--no-run')
         status, out, _ = self.agent('remove', 'bot', '--yes')
         self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload', 'disable --now agent-bot.service', 'daemon-reload']))
@@ -690,7 +690,7 @@ class Telemetry(Adopt):
         status, out, _ = self.hermes(typed='\n\n\n\ny\n', name='bot3')
         self.assertEqual((status, [c[:3] for c in self.calls]), (0, [('on', 'bot3', 'hermes')]))
 
-    def test_it_is_not_offered_to_a_kind_with_no_plugin_a_scheduled_agent_or_one_whose_own_folder_is_not_granted(self):
+    def test_it_is_not_offered_to_a_kind_with_no_plugin_a_scheduled_agent_or_one_whose_own_directory_is_not_granted(self):
         base = ['--in-place', '--no-model', '--yes']
         status, out, _ = self.agent('adopt', 'a1', *base, '--long-running', '--kind', 'openclaw', '--rw', self.own, *self.command)
         self.assertEqual(status, 0); self.assertNotIn('Telemetry', out)
@@ -700,7 +700,7 @@ class Telemetry(Adopt):
         self.assertEqual(status, 0); self.assertIn('Telemetry from inside it is not offered: Hermes Agent\'s own directory is not among the directories it writes', out)
         self.assertEqual(self.calls, [])
 
-    def test_no_run_says_how_to_turn_it_on_and_a_telemetry_that_fails_ends_with_1_with_the_agent_adopted(self):
+    def test_no_run_says_how_to_turn_it_on_and_a_telemetry_that_fails_exits_with_1_with_the_agent_adopted(self):
         status, out, _ = self.hermes('--yes', '--no-run')
         self.assertEqual((status, self.calls), (0, [])); self.assertIn('Once it runs, turn on telemetry from inside it:  sudo nobby telemetry on bot', out)
         self.result = 1
@@ -879,7 +879,7 @@ class Inside(unittest.TestCase):
         self.assertEqual(self.words[-1], '/bin/true')
         for word in self.words: self.assertNotIn("the agent's own", word); self.assertNotIn('own.so', word)
 
-    def test_a_command_that_is_not_there_is_said_in_one_line(self):
+    def test_a_command_that_is_not_there_is_reported_in_one_line(self):
         (status, said), _, _ = self.entered(['no-such-command-here'], capture=True)
         self.assertNotEqual(status, 0); self.assertEqual(len(said.strip().splitlines()), 1); self.assertIn('no-such-command-here', said)
 
@@ -931,7 +931,7 @@ class Network(Adopt):
         status, out, err = self.agent('adopt', 'bot9', '--copy', '--model', 'near', '--yes', '--no-run', *self.command)
         self.assertEqual((status, err), (0, '')); self.assertIn('The model service near is on this machine', out)
 
-    def test_remove_takes_its_list_away_and_stops_the_way_out_when_no_agent_is_limited_any_more(self):
+    def test_remove_takes_its_list_away_and_stops_the_egress_proxy_when_no_agent_is_limited_any_more(self):
         for name in ('bot', 'bot2'): self.agent('adopt', name, '--in-place', '--no-model', '--yes', '--no-run', *self.command)
         os.remove(self.asked)
         status, out, _ = self.agent('remove', 'bot', '--yes')
@@ -944,7 +944,7 @@ class Network(Adopt):
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', 'you', '', '', 'scheduled', '', 'daily', 'n']) + '\n')
         self.assertEqual(status, 1); self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), [])
 
-    def test_open_as_an_option_writes_no_list_and_asks_nothing_of_the_way_out(self):
+    def test_open_as_an_option_writes_no_list_and_asks_nothing_of_the_egress_proxy(self):
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--network', 'open', '--yes', '--no-run', *self.command)
         self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), ['daemon-reload'])
 
@@ -956,7 +956,7 @@ class Network(Adopt):
         _, out, _ = self.agent('adopt', 'bot2', '--in-place', '--model', 'near', '--yes', '--no-run', *self.command)
         self.assertIn('names = \n', self.hosts('bot2')); self.assertIn('The model service near is on this machine, so it answers.', out)
 
-    def test_a_model_service_named_by_a_host_that_leads_to_a_private_network_is_said_before_it_is_written(self):
+    def test_a_model_service_named_by_a_host_that_leads_to_a_private_network_is_reported_before_it_is_written(self):
         with open(os.path.join(ETC, 'models', 'house.conf'), 'w') as f: f.write('[service]\nform = openai-chat\nurl = http://models.example.net:8080/v1\nmodel = m\n')
         asked = []
         agent_cli._leads_inside = lambda host: (asked.append(host), '10.0.0.5')[1]
@@ -982,7 +982,7 @@ class Network(Adopt):
         self.assertEqual(status, 0); self.assertLess(asked.index('enable --now nobby-host-proxy.service'), asked.index('start agent-bot.service'))
         self.assertTrue(os.path.exists(self.dropin()))
 
-    def test_an_agent_the_harness_knows_is_told_of_the_way_out_once_it_runs(self):
+    def test_an_agent_the_harness_knows_is_told_of_the_egress_proxy_once_it_runs(self):
         from nobby_harness import keys_cli
         code = os.path.join(self.proj, 'dist'); os.makedirs(code); index = os.path.join(code, 'index.js'); open(index, 'w').close()
         ran = []

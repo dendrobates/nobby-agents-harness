@@ -29,78 +29,78 @@ nobby-keys \- nobby keys: the key proxy holds the keys of model services, so tha
 .br
 .B nobby keys list
 .SH DESCRIPTION
-An agent that asks a hosted model keeps the key of that service where it can read it. An agent
-that is tricked can read the key and send it out. The key proxy takes the key away from the
+An agent that calls a hosted model stores the key of that service where it can read it. An agent
+that is manipulated by prompt injection can read the key and exfiltrate it. The key proxy removes the key from the
 agent: the proxy holds it, the agent's own client is pointed at the proxy, and the agent is
-given a token in place of the key. The proxy puts the real key into each request and sends it to
-the service's own address and nowhere else. A token is good at this proxy, on this machine, and
+given a token in place of the key. The proxy adds the real key to each request and forwards it to
+the service's own address and nowhere else. A token is valid at this proxy, on this machine, and
 can be revoked for one agent.
 .PP
 The proxy is the unit
 .BR nobby-key-proxy.service .
-It runs as its own user, listens on this machine's own address only, and gets the keys as systemd
+It runs as its own user, listens on 127.0.0.1 only, and gets the keys as systemd
 credentials of its unit.
 .TP
 .BI add " SERVICE" ...
-Says which model services the proxy holds the keys of. Each is a model service there already is
+Sets which model services the proxy holds the keys of. Each is an existing model service
 .RB ( "nobby model list" ).
 It writes the proxy's settings,
 .IR /etc/nobby-agents/key-proxy.conf ,
-and a drop-in of the unit with one line for each key. It starts and enables nothing, and prints
+and a drop-in of the unit with one LoadCredential= line for each key. It starts and enables nothing, and prints
 the command that does.
 .BI \-\-port " PORT"
-is the port it listens on, 9400 unless told.
+is the port it listens on, 9400 unless set.
 .BI \-\-cap " N"
-is the most requests each agent may make in a day; without it there is no limit. The count is
-kept in a file, so that starting the proxy again does not begin it again. A day is a day of
-UTC. A request the service answers 404 or 405, an address or a method it has not, is not
+is the number of requests each agent may make in a day; without it there is no limit. The count is
+stored in a file, so that a restart of the proxy does not reset it. The count resets at the
+UTC day boundary. A request the service answers with 404 or 405, an unknown path or method, is not
 counted.
-Two more lines may be written in the settings by hand, and
+Two more settings may be added to the file by hand, and
 .B add
 keeps them:
 .B requests
-is the most requests one agent may have under way at once, 16 unless set, and
+is the most requests one agent may have in progress at once, 16 unless set, and
 .B connections
 is the most connections the proxy holds at once, 256 unless set. One more of either is refused
 at once.
 .TP
 .BI grant " AGENT SERVICE"
-Makes a token for an agent of a kind the harness knows
+Creates a token for an agent of a kind the harness knows
 .RB ( openclaw ,
 .BR hermes )
-and puts the address and the token into the agent itself. The agent's own commands are run
+and sets the address and the token in the agent. The agent's own commands are run
 inside the agent while it runs, and it is then restarted. The token is never shown. Only
-the token's SHA-256 is kept. The kind is read from the agent's unit, where
+the token's SHA-256 is stored. The kind is read from the agent's unit, where
 .B nobby adopt \-\-kind
-wrote it; for an agent adopted before the kind was kept there,
+wrote it; for an agent adopted before the kind was stored there,
 .BI \-\-kind " KIND"
-says it once, and it is written into the unit. The agent's own program is worked out from its
+gives it once, and it is written into the unit. The agent's own program is determined from its
 unit;
 .BI \-\-with " PROGRAM"
 names it.
 .BI \-\-provider " NAME"
-is the name the agent calls the service by, when it is not
+is the name the agent uses for the service, when it is not
 .IR SERVICE .
 Once the agent has its new token, the tokens it had for that model service are revoked.
-When one of the agent's commands fails, the token is revoked again. A new kind of agent is
+When one of the agent's commands fails, the token is revoked. A new kind of agent is
 a new file in the harness's directory of agents.
 .B nobby adopt
 does this with
 .BR \-\-keys .
 .TP
 .BI grant " AGENT SERVICE " \-\-show
-Makes a token for any agent and prints it once, with the address the agent's client is to be
-given. It is also what
+Creates a token for any agent and prints it once, with the address to give the agent's
+client. It is also what
 .B grant
-does for an agent whose kind the harness does not know. Only the token's SHA-256 is kept. The
-token begins as keys of that kind are known to begin
-(sk\-ant\-api03\-, sk\-proj\-, sk\- and so on), for a client that goes by how a key begins, and
-holds nothing else of the key. An agent may treat a key differently by its beginning: Hermes
-Agent takes one that begins sk\-ant\- with no kind it knows for a sign-in token and is then
+does for an agent whose kind the harness does not know. Only the token's SHA-256 is stored. The
+token starts with the prefix that keys of that kind have
+(sk\-ant\-api03\-, sk\-proj\-, sk\- and so on), for a client that checks the prefix, and
+contains nothing else of the key. An agent may treat a key differently by its prefix: Hermes
+Agent treats one that starts with sk\-ant\- and has no kind it knows as a sign-in token and is then
 refused by the service;
 .BI \-\-like " PREFIX"
-gives another beginning. The token is good for that model service and no other. It is one more
-token: the agent's older ones stay good until
+gives another prefix. The token is valid for that model service and no other. It is an additional
+token: the agent's older ones stay valid until
 .BR revoke .
 .TP
 .BI revoke " AGENT"
@@ -108,22 +108,22 @@ Revokes every token of an agent. The proxy refuses the agent's next request.
 .TP
 .B list
 Prints whether the proxy is running and what it serves, and for each agent how many tokens it
-has and which model services they are good for and, for today and for each model service: how
+has and which model services they are valid for and, for today and for each model service: how
 many requests the service answered; how many the service refused
-or did not answer, by its status; and how many the proxy refused and did not forward, by the
-reason. Then the requests that carried no token the proxy gave. The counts are read from the
-proxy's own lines in the journal. A status from the service is the HTTP status the service returned, which the
-agent also received: 401 or 403, the key; 400, the request or the account; 429, too many; 404, an
-address the service has not.
+or did not answer, by HTTP status; and how many the proxy refused and did not forward, by
+reason. Then the requests that carried no token the proxy issued. The counts are read from the
+proxy's journal lines. A status from the service is the HTTP status the service returned, which the
+agent also received: 401 or 403, the key; 400, the request or the account; 429, rate limited; 404, a
+path the service does not have.
 .SH WHAT THE PROXY WRITES
 One line for each request: the agent, the model service, the path, the status, the sizes and the
 time. Never a key, a token, a header or any content.
 .SH WHAT IT DOES NOT PREVENT
 The agent spending the key through the proxy, up to its limit. A program that runs as the same
-user as the agent reading the agent's token. An agent going round the proxy to any host, unless its
+user as the agent reading the agent's token. An agent bypassing the proxy to reach any host, unless its
 network is limited
 .RB ( nobby-network (1)). A key the agent held before it was given a token is still in the agent's
-files, and should be changed where it was made.
+files, and should be rotated with the provider.
 .SH EXIT STATUS
 1 when something could not be done, 2 when the command line is wrong.
 .SH FILES

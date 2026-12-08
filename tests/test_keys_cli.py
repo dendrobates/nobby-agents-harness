@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """nobby keys (nobby_harness/keys_cli.py) and the key proxy's own settings. systemd, the journal,
 root and the proxy's user are mocks, and every path is under a temporary directory. So these
-prove what the command writes and says, not that systemd then does it."""
+test what the command writes and prints, not that systemd then does it."""
 import io, os, shutil, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-keys-cli-test-')
@@ -60,7 +60,7 @@ class Setup(Base):
         self.assertIn('local has no key', out)
         for text in (out, d, self.read(os.path.join(ETC, 'key-proxy.conf'))): self.assertNotIn(REAL, text)
 
-    def test_lines_a_person_added_to_the_settings_by_hand_are_kept_when_it_is_set_up_again(self):
+    def test_lines_a_person_added_to_the_settings_by_hand_are_kept_when_add_is_run_again(self):
         self.keys('setup', 'anthropic')
         with open(os.path.join(ETC, 'key-proxy.conf'), 'a') as f: f.write('requests = 4\nconnections = 40\n')
         self.assertEqual(self.keys('setup', 'anthropic', 'local', '--cap', '9')[0], 0)
@@ -70,11 +70,11 @@ class Setup(Base):
             self.write(os.path.join(ETC, 'key-proxy.conf'), f'[key-proxy]\nport = 9400\nservices = anthropic\n{wrong}\n')
             with self.assertRaises(key_proxy.config.ConfigError): key_proxy.settings()
 
-    def test_one_that_is_running_is_said_to_need_starting_again(self):
+    def test_one_that_is_running_is_told_to_restart(self):
         self.active = True
         self.assertIn('sudo systemctl restart nobby-key-proxy.service', self.keys('setup', 'anthropic')[1])
 
-    def test_a_model_service_that_is_not_there_is_refused_and_nothing_is_written(self):
+    def test_a_model_service_that_does_not_exist_is_refused_and_nothing_is_written(self):
         status, out, err = self.keys('setup', 'anthropic', 'absent')
         self.assertEqual(status, 1); self.assertIn('No model service named "absent"', err)
         self.assertFalse(os.path.exists(os.path.join(ETC, 'key-proxy.conf'))); self.assertFalse(os.path.exists(keys_cli.dropin()))
@@ -91,7 +91,7 @@ class Tokens(Base):
     def setUp(self):
         super().setUp(); self.keys('setup', 'anthropic', 'local', '--port', '9555')
 
-    def test_a_token_is_shown_once_with_the_address_and_only_its_sha256_is_kept(self):
+    def test_a_token_is_shown_once_with_the_address_and_only_its_sha256_is_stored(self):
         status, out, err = self.keys('token', 'bot', 'anthropic')
         self.assertEqual((status, err), (0, ''))
         self.assertIn('address   http://127.0.0.1:9555/anthropic\n', out)
@@ -102,7 +102,7 @@ class Tokens(Base):
         self.assertEqual(os.stat(key_proxy.tokens_file()).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(os.path.dirname(key_proxy.tokens_file())).st_mode & 0o777, 0o700)
 
-    def test_it_begins_as_keys_of_that_kind_are_known_to_begin_and_holds_nothing_else_of_the_key(self):
+    def test_it_has_the_prefix_of_keys_of_that_kind_and_nothing_else_of_the_key(self):
         # The key here has a "-" among its secret characters, right after the known beginning.
         for _ in range(20):
             out = self.keys('token', 'bot', 'anthropic')[1]
@@ -116,7 +116,7 @@ class Tokens(Base):
         self.assertIn('  token     sk-ant-usr-', self.keys('token', 'bot', 'anthropic')[1])
         self.write(os.path.join(ETC, 'private', 'model-anthropic'), 'zz_unlisted_SECRETSECRET\n')
         unlisted = self.keys('token', 'bot', 'anthropic')[1]
-        self.assertIn('begins in no way that is listed', unlisted); self.assertNotIn('zz_', unlisted)
+        self.assertIn('has no listed prefix', unlisted); self.assertNotIn('zz_', unlisted)
         plain = self.keys('token', 'bot', 'local')[1]
         self.assertNotIn('no way that is listed', plain, 'a service with no key needs no such word')
         self.assertRegex(plain, r'  token     [A-Za-z0-9_-]{60,}\n')
@@ -129,7 +129,7 @@ class Tokens(Base):
         status, out, err = self.keys('token', 'bot', 'anthropic')
         self.assertEqual(status, 1); self.assertIn('sudo nobby keys add', err)
 
-    def test_revoke_takes_every_token_of_that_agent_and_of_no_other(self):
+    def test_revoke_revokes_every_token_of_that_agent_and_of_no_other(self):
         for a in ('bot', 'bot', 'other'): self.keys('token', a, 'anthropic')
         status, out, err = self.keys('revoke', 'bot')
         self.assertEqual(status, 0); self.assertIn('Revoked 2 tokens', out)
@@ -156,20 +156,20 @@ class List(Base):
         self.assertEqual((status, err), (0, ''))
         self.assertIn('The key proxy is running: serves anthropic on 127.0.0.1:9400, 50 requests a day for each agent\n', out)
         self.assertRegex(out, r'  bot +1 token, for anthropic\n      anthropic +today: 2 answered\n +the model service refused or did not answer: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
-                              r' +the proxy refused, and sent nothing on: 1 \(over-limit: 1\)\n')
+                              r' +the proxy refused, and forwarded nothing: 1 \(over-limit: 1\)\n')
         self.assertRegex(out, r'  gone +0 tokens, revoked\n      anthropic +today: 1 answered\n')
-        self.assertIn('requests today with no token the proxy gave, refused: 2 (no-token: 1, unknown-token: 1)\n', out)
+        self.assertIn('requests today with no token the proxy issued, refused: 2 (no-token: 1, unknown-token: 1)\n', out)
 
     def test_a_request_the_service_refused_is_not_counted_as_answered(self):
         self.assertEqual(keys_cli.tally('agent=bot service=anthropic POST /v1/messages 400 in=1 out=2 ms=3\n'),
                          {'bot': {'anthropic': {'answered': 0, 'service': {'400': 1}, 'here': {}}}})
 
-    def test_an_agent_that_asks_two_model_services_has_a_line_for_each(self):
+    def test_an_agent_that_calls_two_model_services_has_a_line_for_each(self):
         self.keys('setup', 'anthropic', 'local'); self.keys('token', 'bot', 'anthropic'); self.keys('token', 'bot', 'local')
         self.journal = ('agent=bot service=anthropic POST /v1/messages 200 in=1 out=2 ms=3\n' * 3 + 'agent=bot service=local POST /v1/chat/completions 200 in=1 out=2 ms=3\n'
                         'agent=bot refused=other-service POST /local/v1/chat/completions 403\n')
         out = self.keys('list')[1]
-        self.assertRegex(out, r'  bot +2 tokens, for anthropic, local\n      anthropic +today: 3 answered\n      local +today: 1 answered\n +the proxy refused, and sent nothing on: 1 \(other-service: 1\)\n')
+        self.assertRegex(out, r'  bot +2 tokens, for anthropic, local\n      anthropic +today: 3 answered\n      local +today: 1 answered\n +the proxy refused, and forwarded nothing: 1 \(other-service: 1\)\n')
 
     def test_with_nothing_set_up_it_says_so_and_needs_no_root(self):
         keys_cli._root = lambda: False
@@ -186,7 +186,7 @@ class Settings(Base):
             with self.assertRaises(config.ConfigError) as c: key_proxy.settings()
             self.assertIn(word, str(c.exception), body)
 
-    def test_the_service_ends_with_status_2_when_its_settings_a_service_or_a_key_is_wrong(self):
+    def test_the_service_exits_with_status_2_when_its_settings_a_service_or_a_key_is_wrong(self):
         err, old = io.StringIO(), sys.stderr
         try:
             sys.stderr = err
@@ -224,7 +224,7 @@ class Give(Base):
         self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 0)                     # now the unit says it
         self.assertGreater(len(self.ran), ran)
 
-    def test_it_makes_a_token_runs_the_agents_own_commands_with_it_starts_the_agent_again_and_never_shows_it(self):
+    def test_it_creates_a_token_runs_the_agents_own_commands_with_it_restarts_the_agent_and_never_shows_it(self):
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual((status, err), (0, ''))
         (a1, argv1, in1), (a2, argv2, in2) = self.ran
@@ -236,31 +236,31 @@ class Give(Base):
         self.assertNotIn('it had for', out, 'it had none before')
         self.assertIn(('restart', 'agent-bot.service'), self.calls)
 
-    def test_an_agent_that_does_not_come_up_again_is_said_so_with_status_1_and_what_was_done_stands(self):
+    def test_an_agent_that_does_not_start_after_the_restart_is_reported_so_with_status_1_and_what_was_done_stands(self):
         self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); first = self.ran[-1][2].strip()
         for restart, state, word in (((1, 'Job for agent-bot.service failed.\nSee the journal.'), 'active', 'systemd could not restart it: See the journal. The 1 token'),
-                                     ((0, ''), 'failed', 'systemd says it is "failed"'), ((0, ''), 'activating', 'systemd says it is "activating"'),
-                                     ((0, ''), None, 'systemd did not say whether it runs')):
+                                     ((0, ''), 'failed', 'systemd reports it as "failed"'), ((0, ''), 'activating', 'systemd reports it as "activating"'),
+                                     ((0, ''), None, 'systemd did not report whether it is running')):
             self.restart, self.state = restart, state
             status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); made = self.ran[-1][2].strip()
             self.assertEqual(status, 1, word); self.assertIn(word, err)
             self.assertNotIn('restarted, to read them', out + err); self.assertNotIn('now asks', out)
-            self.assertIn('did not come up again to read them', err); self.assertIn('The 1 token it had for anthropic before was revoked.', err)
-            self.assertIn('If it still runs, it has not read them, and the proxy refuses the token it holds.', err)
+            self.assertIn('did not start after the restart to load them', err); self.assertIn('The 1 token it had for anthropic before was revoked.', err)
+            self.assertIn('If it is still running, it has not loaded them, and the proxy refuses the token it holds.', err)
             self.assertIn('Restart it:  sudo systemctl restart agent-bot.service', err)
             self.assertNotIn(made, out + err); self.assertNotIn(first, out + err)
             self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {key_proxy._hash(made): 'bot'}, 'the new token stands and the one before is gone')
         self.restart, self.state = (0, ''), 'active'
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
-        self.assertEqual((status, err), (0, '')); self.assertIn('It was restarted, to read them. The 1 token it had for anthropic before was revoked.', out)
+        self.assertEqual((status, err), (0, '')); self.assertIn('It was restarted, to load them. The 1 token it had for anthropic before was revoked.', out)
 
-    def test_the_first_token_of_an_agent_that_does_not_come_up_again_says_nothing_of_a_token_it_holds(self):
+    def test_the_first_token_of_an_agent_that_does_not_start_after_the_restart_says_nothing_of_a_token_it_holds(self):
         self.restart = (1, '')
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual(status, 1); self.assertIn('systemd could not restart it: status 1.', err)
-        self.assertIn('If it still runs, it has not read them. Restart it', err); self.assertNotIn('revoked', err)
+        self.assertIn('If it is still running, it has not loaded them. Restart it', err); self.assertNotIn('revoked', err)
 
-    def test_given_a_second_time_the_tokens_it_had_for_that_service_are_taken_away_and_those_for_another_are_not(self):
+    def test_given_a_second_time_the_tokens_it_had_for_that_service_are_revoked_and_those_for_another_are_not(self):
         self.keys('setup', 'anthropic', 'local', '--port', '9555')
         self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw'); first = self.ran[-1][2].strip()
         self.keys('token', 'bot', 'local'); self.keys('token', 'other', 'anthropic')
@@ -281,7 +281,7 @@ class Give(Base):
         self.assertEqual(words[2][:6], ['auth', 'add', 'anthropic', '--type', 'api-key', '--api-key'])
         self.assertIn(key_proxy._hash(words[2][6]), key_proxy.known(key_proxy.tokens_file()))
 
-    def test_a_command_of_the_agents_that_fails_is_tried_again_then_the_token_is_taken_away_and_an_older_one_is_kept(self):
+    def test_a_command_of_the_agents_that_fails_is_retried_then_the_token_is_revoked_and_an_older_one_is_kept(self):
         self.keys('token', 'bot', 'anthropic'); before = dict(key_proxy.known(key_proxy.tokens_file()))
         self.failing = {'models': 7}
         status, out, err = self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw')
@@ -292,7 +292,7 @@ class Give(Base):
         for _, _, text in self.ran:
             if text: self.assertNotIn(text.strip(), err)
 
-    def test_an_agent_that_is_not_running_is_said_so_in_one_line_and_no_token_is_left_behind(self):
+    def test_an_agent_that_is_not_running_is_reported_so_in_one_line_and_no_token_is_left_behind(self):
         from nobby_harness import agent_cli
         def refuses(*a, **k): raise agent_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
         self.addCleanup(setattr, agent_cli, 'inside', agent_cli.inside)
@@ -302,7 +302,7 @@ class Give(Base):
         self.assertEqual(err, 'nobby keys: the agent "bot" is not running: there is no sandbox to run a command in\n')
         self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {})
 
-    def test_what_cannot_work_is_refused_before_a_token_is_made(self):
+    def test_what_cannot_work_is_refused_before_a_token_is_created(self):
         for argv, word in ((['give', 'bot', 'anthropic', '--kind', 'other'], 'knows no agent "other"'), (['give', 'bot', 'absent', '--kind', 'openclaw'], 'does not serve "absent"')):
             status, out, err = self.keys(*argv)
             self.assertEqual(status, 1, argv); self.assertIn(word, err)
@@ -316,7 +316,7 @@ class Give(Base):
         self.assertEqual(self.ran, []); self.assertFalse(os.path.exists(key_proxy.tokens_file()))
         self.assertEqual(self.keys('give', 'bot', 'anthropic')[0], 2)
 
-    def test_with_names_the_agents_own_program_and_provider_the_name_the_agent_calls_the_service_by(self):
+    def test_with_names_the_agents_own_program_and_provider_the_name_the_agent_uses_for_the_service(self):
         self.cli = ['/opt/oc', 'run']
         self.assertEqual(self.keys('give', 'bot', 'anthropic', '--kind', 'openclaw', '--with', '/opt/oc run', '--provider', 'claude')[0], 0)
         self.assertEqual(self.ran[0][1], ['/opt/oc', 'run', 'config', 'set', 'models.providers.claude.baseUrl', 'http://127.0.0.1:9555/anthropic'])
