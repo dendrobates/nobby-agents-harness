@@ -72,12 +72,6 @@ private-item        3  libexec/sandbox
 folder             11  libexec/sandbox-probe
 private-item        1  libexec/sandbox-probe
 private-item        1  nobby_harness/__init__.py
-again               6  nobby_harness/agent_cli.py
-does-not-read       1  nobby_harness/agent_cli.py
-folder             18  nobby_harness/agent_cli.py
-private-item        4  nobby_harness/agent_cli.py
-stays-up            8  nobby_harness/agent_cli.py
-taken-away          7  nobby_harness/agent_cli.py
 folder              5  nobby_harness/agents/hermes.py
 again               2  nobby_harness/approval.py
 folder             14  nobby_harness/approval.py
@@ -171,10 +165,7 @@ folder              3  plugins/hermes/__init__.py
 private-item        1  starters/python/agent.py
 folder              1  starters/shell/agent.sh
 private-item        1  starters/shell/agent.sh
-folder             10  tests/test_agent_cli.py
-stand-in            8  tests/test_agent_cli.py
-stays-up            1  tests/test_agent_cli.py
-taken-away          1  tests/test_agent_cli.py
+folder              1  tests/test_agent_cli.py
 again               1  tests/test_approval.py
 folder              1  tests/test_approval.py
 folder              2  tests/test_approval_service.py

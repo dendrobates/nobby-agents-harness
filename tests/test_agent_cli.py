@@ -2,7 +2,7 @@
 """Tests of nobby (docs/new-agent.md): what `new` makes, that the agent it makes runs as it
 is, and what `run` and `see` start.
 
-Every folder `new` writes in is one made here. systemctl and the helper run-agent are stand-ins, first
+Every directory `new` writes in is created here. systemctl and the helper run-agent are mocks, first
 on the path: each writes down what it was asked and runs nothing. So these prove what would be
 written and what systemd would be asked. They do not prove that systemd accepts the unit or
 that the agent runs under it: no systemd runs here. Nothing leaves this machine.
@@ -22,7 +22,7 @@ from nobby_harness import agent_cli
 ETC = os.environ['NOBBY_AGENTS_ETC']
 DASH_P = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], capture_output=True).returncode == 0 if os.path.exists('/usr/bin/python3') else False
 
-# What the stand-in systemctl answers when nobby network asks whether a unit holds its limit and runs.
+# What the mock systemctl answers when nobby network asks whether a unit holds its limit and runs.
 def shows(asked):
     """What it says of a unit: its limit as nobby network wrote it; and whether it runs, by what it was last asked
     to do with it: active after a start, inactive after a stop and when it was never started."""
@@ -284,7 +284,7 @@ class Remove(Base):
                 self.assertEqual((status, out), (2, ''), argv); self.assertIn('a name the harness uses', err)
         self.assertTrue(os.path.exists(item)); self.assertTrue(os.path.exists(os.path.join(ETC, 'models', 'hosted.conf')))
         self.assertTrue(os.path.isdir(os.path.join(TOP, 'state', 'harness')))
-        self.assertTrue(os.path.exists(other), 'another agent\'s list of hosts was taken away')
+        self.assertTrue(os.path.exists(other), 'another agent\'s list of hosts was removed')
 
     def test_every_folder_the_code_keeps_under_the_configuration_and_state_roots_is_a_name_no_agent_can_have(self):
         import glob, re
@@ -292,7 +292,7 @@ class Remove(Base):
         for path in glob.glob(os.path.join(REPO, 'nobby_harness', '*.py')):
             with open(path) as f: used.update(re.findall(r"""paths\.(?:etc|state)\(['"]([a-z0-9-]+)['"]""", f.read()))
         self.assertIn('hosts', used, 'the code is no longer read as this test expects')
-        self.assertEqual(used - agent_cli.RESERVED, set(), 'a folder of the harness\'s own that an agent could be named after')
+        self.assertEqual(used - agent_cli.RESERVED, set(), 'a directory of the harness\'s own that an agent could be named after')
         self.assertIn('harness', agent_cli.RESERVED)        # paths.harness_state(): the usage logs
 
     def tokens(self, *agents):
@@ -336,7 +336,7 @@ class Remove(Base):
 
     def test_an_agent_with_no_token_and_a_machine_with_no_key_proxy_are_removed_as_before(self):
         from nobby_harness import key_proxy
-        status, out, _ = self.agent('remove', 'digest', '--yes')                 # no key proxy: no state folder of it at all
+        status, out, _ = self.agent('remove', 'digest', '--yes')                 # no key proxy: no state directory of it at all
         self.assertEqual((status, os.path.exists(key_proxy.STATE)), (0, False)); self.assertNotIn('token', out)
         self.agent('new', 'digest', '--no-run')
         path, (other,) = self.tokens('digest-two')                               # a key proxy, and a token that is another agent's
@@ -357,7 +357,7 @@ class Remove(Base):
         self.assertEqual((status, out, self.there()), (1, '', [True] * 5)); self.assertIn('Run it as root', err)
 
 class Adopt(Base):
-    """An agent that exists: a program in a folder of its own, somewhere the sandbox hides."""
+    """An agent that exists: a program in a directory of its own, somewhere the sandbox hides."""
     def setUp(self):
         super().setUp()
         self.proj = os.path.join(TOP, 'state', 'proj')          # under a root the sandbox hides, as /home is
@@ -405,7 +405,7 @@ class Adopt(Base):
         self.assertNotIn(self.proj, u.split('ExecStart')[1])
 
     def test_a_copy_is_made_readable_to_the_service_users_group_and_closed_to_everyone_else(self):
-        # Every mode is set here: what a new file or folder gets depends on the machine.
+        # Every mode is set here: what a new file or directory gets depends on the machine.
         tool, data = os.path.join(self.proj, 'tool'), os.path.join(self.proj, 'data')
         open(tool, 'w').close()
         for path, mode in ((self.proj, 0o700), (self.run_py, 0o600), (tool, 0o755), (data, 0o777)): os.chmod(path, mode)
@@ -491,7 +491,7 @@ class Adopt(Base):
             self.assertEqual(self.agent(*argv)[0], 2, argv)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
 
-    # An agent that stays up (docs/long-running-agents.md).
+    # A long-running agent (docs/long-running-agents.md).
     def stays(self, *options, typed=''):
         return self.agent('adopt', 'bot', '--in-place', '--no-model', '--long-running', *options, *self.command, typed=typed)
 
@@ -649,7 +649,7 @@ class Adopt(Base):
 
 class Telemetry(Adopt):
     """Telemetry from inside an agent of a kind the harness has a plugin for: adopt offers it,
-    remove takes it out, and show says how it stands. nobby telemetry on and off are stand-ins
+    remove takes it out, and show says how it stands. nobby telemetry on and off are mocks
     here; their own tests are in test_telemetry_feature.py."""
     def setUp(self):
         super().setUp()
@@ -718,7 +718,7 @@ class Telemetry(Adopt):
         status, out, _ = self.agent('remove', 'bot', '--yes')
         self.assertEqual((status, self.calls), (0, [('off', 'bot', [])]))          # systemd was asked nothing before it
         self.assertLess(out.index('TELEMETRY OFF'), out.index('Removed the agent "bot"'))
-        self.assertTrue(os.path.isdir(self.own))                                         # the agent's own folder is not remove's to take
+        self.assertTrue(os.path.isdir(self.own))                                         # remove does not delete the agent's own directory
 
     def test_remove_goes_on_when_the_plugin_could_not_be_taken_out_and_does_nothing_about_telemetry_for_an_agent_without_it(self):
         self.hermes('--yes', '--no-telemetry')
@@ -773,7 +773,7 @@ class TheAgentItMakes(Base):
 
 class Inside(unittest.TestCase):
     """in: which process is the agent's, and how its sandbox is entered. The process tree is a
-    stand-in folder; that nsenter then enters a real sandbox is proven where one runs, not here."""
+    mock directory; that nsenter then enters a real sandbox is tested where one runs, not here."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
 
@@ -818,9 +818,9 @@ class Inside(unittest.TestCase):
         with self.assertRaises(agent_cli.Refused): agent_cli.enter_argv(12, self.SPACES, 1000, 1001, 1002)
 
     def entered(self, command, **more):
-        """Run inside() on a stand-in agent: a real process whose environment names a folder of its
+        """Run inside() on a mock agent: a real process whose environment names a directory of its
         own first on its PATH, with an nsenter of its own in it, and a library to load. systemd's
-        answer is that process. The nsenter that is run is a stand-in too: it writes down the
+        answer is that process. The nsenter that is run is a mock too: it records the
         environment it was started with and runs what follows "--", entering nothing.
         -> (what inside() gave, the environment nsenter had, whether the agent's own nsenter ran)."""
         top = self.tmp.name; own, units = os.path.join(top, 'own'), os.path.join(top, 'units')
@@ -850,7 +850,7 @@ class Inside(unittest.TestCase):
         with open(os.path.join(top, 'had')) as f: had = dict(l.rstrip('\n').split('=', 1) for l in f if '=' in l)
         return got, had, os.path.exists(os.path.join(top, 'own-ran'))
 
-    group = None          # the control group systemd says the unit has; None: the stand-in agent's own
+    group = None          # the cgroup systemd reports for the unit; None: the mock agent's own
 
     def test_a_process_that_is_not_one_of_the_units_is_not_entered(self):
         self.group = '/system.slice/agent-another.service'
@@ -865,7 +865,7 @@ class Inside(unittest.TestCase):
 
     def test_nsenter_is_run_by_its_full_path_with_the_callers_environment_and_never_the_agents(self):
         _, had, own_ran = self.entered(['/bin/true'], capture=True)
-        self.assertFalse(own_ran, 'the nsenter in the folder the agent put first on its PATH was run')
+        self.assertFalse(own_ran, 'the nsenter in the directory the agent put first on its PATH was run')
         self.assertNotIn('LD_PRELOAD', had); self.assertNotIn('MARK', had)
         self.assertEqual(had.get('PATH'), os.environ.get('PATH'))
 
@@ -896,7 +896,7 @@ class Inside(unittest.TestCase):
 
 class Network(Adopt):
     """adopt and the agent's network: limited unless the person says open (nobby network). systemctl is
-    the stand-in, so these prove what is written, said and asked of systemd, in which order."""
+    the mock, so these test what is written, printed and requested of systemd, in which order."""
     asks_network = True
 
     def hosts(self, name='bot'):

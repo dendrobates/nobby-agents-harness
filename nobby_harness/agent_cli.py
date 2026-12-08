@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""The command line of nobby: make a new agent that already runs, put the harness on one
-that exists, run it, see what it can reach, and take it away again (docs/new-agent.md,
-docs/existing-agent.md).
+"""The agent commands of nobby: create a new agent that already runs, adopt an existing one,
+run it, show what it can reach, and remove it (docs/new-agent.md, docs/existing-agent.md).
 
     nobby new AGENT [--shell] [--model SERVICE] [--no-run]   make an agent, and run it once
     nobby adopt AGENT [OPTIONS] -- COMMAND [ARGS...]         put the harness on an agent that exists
@@ -13,26 +12,26 @@ docs/existing-agent.md).
     nobby exec AGENT -- COMMAND [ARGS...]                    run a command inside a running agent's sandbox
     nobby remove AGENT [--purge] [--yes]                     remove the agent, after a yes
 
-new makes an agent's code, its unit, a timer that is not enabled, and its settings folder, and
-runs it once. The agent it makes works as it is: confined by the sandbox, recording telemetry,
-and asking a model when a model service is set up. The code belongs to the person who ran the
-command, so editing it needs no root; the agent sees it read-only. Nothing that is there
-already is replaced: a name that is taken is refused.
+new creates an agent's code, its unit, a timer that is not enabled, and its settings directory,
+and runs it once. The agent it creates works as it is: confined by the sandbox, recording
+telemetry, and calling a model when a model service is set up. The code is owned by the person
+who ran the command, so editing it needs no root; the agent sees it read-only. Nothing that
+exists is replaced: a name that is in use is refused.
 
-run and see start the agent in a transient unit with the settings of its own, through
-libexec/run-agent: run starts its own command and shows its output, see starts the probe. An
-agent that stays up is not run a second time beside itself: run starts it again in its own unit
-and shows what it says until Ctrl-C, and it keeps running.
+run and show start the agent in a transient unit with the settings of its own unit, through
+libexec/run-agent: run starts its own command and shows its output, show starts the probe. A
+long-running agent is not run a second time beside itself: run restarts it in its own unit and
+follows its journal until Ctrl-C, and it keeps running.
 
-see prints the probe's lines as they are, but for two kinds a machine can have a hundred of:
+show prints the probe's lines unchanged, except for two kinds a machine can have a hundred of:
 the local listeners and the abstract sockets are counted, one line each. An agent can reach
-them all until the network is restricted, so the list says little about one agent's grants.
---all prints every line. Before the probe's lines, see says what is on for the agent: its kind,
-what systemd says of it, its network, telemetry and approvals, and the commands for its log.
+them all until its network is restricted, so the list says little about one agent's grants.
+--all prints every line. Before the probe's lines, show says what is on for the agent: its kind,
+its state in systemd, its network, telemetry and approvals, and the commands for its log.
 --all prints the probe's lines and nothing else.
 
-adopt takes an agent that already runs, by the command that starts it, and gives it a unit: the
-sandbox, a timer that is not enabled, and a first run. It looks at nothing; it asks for facts,
+adopt takes an existing agent, by the command that starts it, and gives it a unit: the
+sandbox, a timer that is not enabled, and a first run. It inspects nothing; it asks for facts,
 and each can be given as an option in place of the question:
     --code DIR      the directory its code is in
     --in-place      run it as the person who ran this, with its code left where it is
@@ -41,12 +40,12 @@ and each can be given as an option in place of the question:
     --rw PATH       one it writes; may be given more than once
     --model SERVICE the model service it asks; --no-model for none
     --every WHEN    how often its timer runs it, as systemd writes it: hourly, daily, Mon..Fri 08:00
-    --long-running  it does not run and finish: it stays running, as a gateway that listens does
+    --long-running  it is long-running: it does not run and exit, as a gateway that listens
     --memory SIZE   the most memory a long-running agent may use, as systemd writes it: 2G
-    --cgroup NAME   a long-running agent keeps the processes it starts in control groups of its
-                    own, and itself starts in the group NAME
+    --cgroup NAME   a long-running agent keeps the processes it starts in cgroups of its
+                    own, and itself starts in the cgroup NAME
     --kind KIND     the kind of agent it is, for one the harness knows (hermes, openclaw). It is
-                    kept in the unit, and no later command asks for it
+                    stored in the unit, and no later command asks for it
     --keys SERVICE  once it runs, give it a token of the key proxy in place of its key for that
                     model service (nobby keys grant). It needs --kind;
                     --provider NAME when the agent calls the service by another name
@@ -54,46 +53,52 @@ and each can be given as an option in place of the question:
                     of its own, which starts empty (nobby network). This is what Enter and --yes take
     --network open  its network is left as it is: it reaches any host
     --no-telemetry  for a long-running agent of a kind the harness has a plugin for (hermes): do
-                    not put the plugin in. Without it adopt asks, and Enter and --yes take yes
+                    not install the plugin. Without it adopt asks, and Enter and --yes take yes
                     (nobby telemetry)
     --yes           write the unit without asking; --no-run starts nothing
-An agent that stays up gets a unit that keeps it running and no timer, and is started in place
-of a first run (docs/long-running-agents.md). systemd starts it again whenever it ends, also
-when it ends by itself in order to be started again; only a stop keeps it down.
-An agent that runs as a person gets an empty home folder it may write, kept in memory and gone
-when it stops, with only what the unit adds back inside it.
-
-in runs a command inside the sandbox of an agent that is running, as the agent's user, with the
-agent's environment and in its folder: the agent's own commands then see the agent they
-manage. Root may run it, and so may the user the agent runs as. The command is not held by
-the unit's limits. The process entered is checked to be one of the agent's unit, and is held
-while it is looked at; root enters the namespaces that were looked at, by open files of them.
-A limited agent whose model service is on another machine has that service's host on its list from
-the start. When that host is a name that leads to a private network, which the egress proxy refuses,
-adopt says so and says what to change. adopt says what the limit means for the agent before it asks to write anything. When
-the limit cannot be put on, the agent is not started.
+A long-running agent gets a unit that keeps it running and no timer, and is started in place
+of a first run (docs/long-running-agents.md). systemd restarts it whenever it exits, also
+when it exits in order to be restarted; only a stop keeps it down.
+An agent that runs as a person gets an empty home directory it may write, in memory and
+discarded when it stops, with only what the unit adds back inside it.
+A limited agent whose model service is on another machine has that service's host on its list
+from the start. When that host is a name that resolves to a private address, which the egress
+proxy refuses, adopt says so and says what to change. adopt says what the limit means for the
+agent before it asks to write anything. When the limit cannot be applied, the agent is not
+started.
 It shows the unit it would write and asks before writing it. It moves no secret of the agent's;
 its own client finds a model service through the unit. It changes nothing in the agent but what
-it says before it asks: a token of the key proxy (--keys), the egress proxy for a part that has
-settings of its own, and the telemetry plugin. Each is done with the agent's own command.
+it says before it asks: a token of the key proxy (--keys), the egress proxy for a component
+that has settings of its own, and the telemetry plugin. Each is done with the agent's own
+command.
 
-remove lists what it will take away and asks for a yes. It stops and disables the agent's
-timer, stops the agent (and disables it, when it is one that stays up), and removes its unit,
-its timer, any drop-ins of the unit and its code. Nothing is taken away until systemd says that
-neither the agent nor its timer runs: when one could not be stopped, remove says so, removes
-nothing, and ends with status 1.
-Its settings and its state are left unless --purge is given. A model service and a private item
-are never touched: it names the private items the unit held, so that they can be dealt with.
-The tokens of the key proxy that the agent was given (nobby keys) are taken away, with or
-without --purge: a token is leave to ask a model service with a key the proxy holds, and it
-does not outlast the agent. They go once the agent is stopped and before anything is removed.
-When they cannot be taken away, remove says so, removes nothing, and ends with status 1.
-The harness's telemetry plugin, when the agent has it, is taken out of the agent's own folder
-first, as nobby telemetry off does. The rest of the agent's own folder is not touched.
+exec runs a command inside the sandbox of a running agent, as the agent's user, with the
+agent's environment and in its working directory: the agent's own commands then see the agent
+they manage. Root may run it, and so may the user the agent runs as. The command is not subject
+to the unit's limits. The process entered is checked to belong to the agent's unit, and is held
+by a pidfd while it is inspected; root enters the namespaces that were inspected, by open file
+descriptors of them.
+
+remove lists what it will delete and asks for a yes. It stops and disables the agent's
+timer, stops the agent (and disables it, when it is long-running), and removes its unit,
+its timer, any drop-ins of the unit and its code. Nothing is deleted until systemd reports that
+neither the agent nor its timer is running: when one could not be stopped, remove says so,
+removes nothing, and exits with status 1.
+Its settings and its state are left unless --purge is given. A model service and a secret
+are never touched: it names the secrets the unit was granted, so that the owner can deal with
+them.
+The tokens of the key proxy that the agent was given (nobby keys) are revoked, with or
+without --purge: a token authorizes requests to a model service with a key the proxy holds, and
+it does not outlast the agent. They are revoked once the agent is stopped and before anything
+is removed. When they cannot be revoked, remove says so, removes nothing, and exits with
+status 1.
+The harness's telemetry plugin, when the agent has it, is removed from the agent's own
+directory first, as nobby telemetry off does. The rest of the agent's own directory is not
+touched.
 --yes asks nothing, for a script.
 
-Run them as root. Exit status: for new with a run, and for run and see, the agent's own; 1 when
-something could not be made, there is no such agent, or the answer was not yes; 2 when the
+Run them as root. Exit status: for new with a run, and for run and show, the agent's own; 1 when
+something could not be created, there is no such agent, or the answer was not yes; 2 when the
 command line is wrong.
 """
 import grp, ipaddress, os, pwd, re, shutil, signal, socket, subprocess, sys, time, urllib.parse
@@ -101,10 +106,10 @@ from . import model, paths
 
 USAGE = __doc__.split('\n\n')[1]
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
-# Names the harness uses itself for folders under the configuration and state roots. An agent by
-# one of them would have the private items, the model services, every agent's list of hosts or the
-# usage logs as its own settings or state, and removing it with --purge would take them away.
-# A folder the harness comes to use there is added here: a test reads the code for them.
+# Names the harness uses itself for directories under the configuration and state roots. An agent
+# with one of them would have the secrets, the model services, every agent's list of hosts or the
+# usage logs as its own settings or state, and removing it with --purge would delete them.
+# A directory the harness starts to use there is added here: a test reads the code for them.
 RESERVED = {'private', 'models', 'hosts', 'harness', 'telemetry-backends', 'nobby-telemetry'}
 UNITS = '/etc/systemd/system'                   # where an owner's own units go
 CODE = '/usr/local/share/nobby-agents'          # where an owner's own agents go
@@ -112,21 +117,21 @@ STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
 RUN_AGENT = os.path.join(LIBEXEC, 'run-agent')    # starts a command the way the agent's unit does
 USER = 'nobby-agents'
-WAIT = 3                                        # seconds between starting an agent that stays up and looking
-NSENTER = '/usr/bin/nsenter'                    # by its full path: it is never looked for along a PATH
-# in: what runs first inside the sandbox, as the agent's user. It reads the agent's environment
-# from the open file whose number it is given, and starts the command with it.
+WAIT = 3                                        # seconds between starting a long-running agent and checking that it is active
+NSENTER = '/usr/bin/nsenter'                    # by absolute path: it is never resolved through PATH
+# exec: what runs first inside the sandbox, as the agent's user. It reads the agent's environment
+# from the file descriptor whose number it is given, and executes the command with it.
 START = ('import os, sys\n'
          'with os.fdopen(int(sys.argv[1]), "rb") as f: items = f.read().split(b"\\0")\n'
          'try: os.execvpe(sys.argv[2], sys.argv[2:], dict(i.split(b"=", 1) for i in items if b"=" in i))\n'
          'except OSError as e: sys.exit(f"nobby exec: {sys.argv[2]}: {e.strerror}")\n')
 
 class Refused(Exception):
-    """Something that has to be there is not, or something is in the way. Nothing more is made."""
+    """A precondition failed: something required is missing, or a path already exists. Nothing more is created."""
 
 def starter(kind):
-    """The one file of a starter -> (its path, its name). A starter is a folder in STARTERS that
-    holds one file, the agent as it begins; @NAME@ in it becomes the agent's name."""
+    """The one file of a starter -> (its path, its name). A starter is a directory in STARTERS that
+    holds one file, the agent's initial code; @NAME@ in it becomes the agent's name."""
     d = os.path.join(STARTERS, kind)
     try: files = sorted(f for f in os.listdir(d) if not f.startswith('.') and os.path.isfile(os.path.join(d, f)))
     except OSError: files = []
@@ -136,11 +141,11 @@ def starter(kind):
 def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None, stays=False, memory=None, groups=None, kind=None):
     """The unit of an agent. service: the model service it asks, as model.service() gives it, or
     None. grants: (option, path) pairs for the sandbox, in order; by default the agent's settings
-    read-only and its state writable. state: whether systemd makes it a state folder under the
+    read-only and its state writable. state: whether systemd creates a state directory for it under the
     harness's state root, which only the service user can reach. code_note: one line saying where
-    its code is and who can read it. stays: the agent stays up (docs/long-running-agents.md), so
-    its unit keeps it running and lets it shut down on a stop; memory is then the most it may use.
-    groups: the control group such an agent starts in when it keeps groups of its own, or None.
+    its code is and who can read it. stays: the agent is long-running (docs/long-running-agents.md), so
+    its unit keeps it running and lets it shut down on a stop; memory is then its memory limit.
+    groups: the cgroup such an agent starts in when it manages cgroups of its own, or None.
     kind: the kind of agent it is, for one the harness knows, or None (agents.kind_of reads it)."""
     state_folder, etc = paths.state(name), paths.etc(name)
     if grants is None: grants = [('--ro', etc), ('--rw', state_folder)]
@@ -198,7 +203,7 @@ def timer_text(name, every='hourly'):
                       'Persistent=true', '', '[Install]', 'WantedBy=timers.target', ''])
 
 def _write(path, text, mode, owner=None):
-    """A new file, never in place of one that is there."""
+    """A new file, never replacing an existing one (O_EXCL)."""
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), 'w') as f: f.write(text)
     os.chmod(path, mode)
     if owner: os.chown(path, *owner)
@@ -295,14 +300,14 @@ def _person():
     except KeyError: return None
 
 def _home(login):
-    """The home folder of a login, or None."""
+    """The home directory of a login, or None."""
     try: return pwd.getpwnam(login).pw_dir.rstrip('/') or None
     except KeyError: return None
 
 def _share(folder, owner, group):
-    """Make a copied code folder its owner's to edit and its group's to read, and no one else's:
+    """Make a copied code directory its owner's to edit and its group's to read, and no one else's:
     the group is the service user's, so the agent can read its code and other users of the
-    machine cannot. A folder in someone's home is often closed to everyone else, and a copy
+    machine cannot. A directory in someone's home often grants other users nothing, and a copy
     keeps the modes of what it was copied from. owner: (uid, gid) or None to leave it."""
     for root, dirs, names in os.walk(folder):
         for path in [root] + [os.path.join(root, n) for n in names]:
@@ -318,8 +323,8 @@ def _hidden(path):
 
 def _ordered(grants):
     """The grants with every path after the paths it is inside. The sandbox applies them in
-    order, and a folder listed after one inside it would cover that one: code left read-only
-    inside a folder the agent may write would become writable. Nothing else is moved."""
+    order, and a directory listed after a path inside it would be mounted over that path: code left
+    read-only inside a directory the agent may write would become writable. Nothing else is moved."""
     out = list(grants)
     for _ in range(len(out) ** 2 + 1):
         for i, (_, path) in enumerate(out):
@@ -331,7 +336,7 @@ def _ordered(grants):
     return out
 
 def _paths(text, what):
-    """'/a /b' -> ['/a', '/b'], each absolute and there. Raises ValueError saying which is not."""
+    """'/a /b' -> ['/a', '/b'], each absolute and existing. Raises ValueError saying which is not."""
     found = []
     for p in text.split():
         p = p.rstrip('/') or '/'
@@ -341,8 +346,8 @@ def _paths(text, what):
     return found
 
 def _leads_inside(host):
-    """An address this host's name leads to that is this machine's or a private network's, which the
-    egress proxy refuses (host_proxy); None when it leads to none, or the name cannot be looked up."""
+    """An address this host name resolves to that is a loopback or private address, which the
+    egress proxy refuses (host_proxy); None when it resolves to none, or the name cannot be resolved."""
     from . import host_proxy
     try: found = [i[4][0] for i in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
     except OSError: return None
@@ -356,7 +361,7 @@ def adopt(name, command, given, out, stdin):
         if not line: raise Refused('there was no answer. Nothing was written.')
         return line.strip() or default or ''
     def asked(key, prompt, default, check):
-        """An option when it was given, else the answer to a question, asked again when it is wrong."""
+        """An option when it was given, else the answer to a question, repeated when the answer is invalid."""
         if given.get(key) is not None or given.get('yes'):
             # --yes with a fact not given: what pressing Enter at its question would have given.
             try: return check(given[key] if given.get(key) is not None else default or '')
@@ -379,7 +384,7 @@ def adopt(name, command, given, out, stdin):
         if not all(os.access(d, os.W_OK) for d in (UNITS, CODE, paths.ETC)): raise PermissionError
     except OSError: raise Refused(f'adopt writes in {UNITS}, {CODE} and {paths.ETC}. Run it as root.') from None
 
-    # 1. Where its code is: by default the folder of the last word of the command that is a file.
+    # 1. Where its code is: by default the directory of the last argument of the command that is a file.
     files = [w for w in command if os.path.isabs(w) and os.path.isfile(w)]
     def folder(text):
         found = _paths(text, 'code')
@@ -421,7 +426,7 @@ def adopt(name, command, given, out, stdin):
     elif there: service = asked('model', f'The model service it asks: {", ".join(there)}, or none', there[0], which)
     else: service = None
 
-    # 5. Whether it finishes or stays up, and for one that stays, the most memory it may use.
+    # 5. Whether it is scheduled or long-running, and for a long-running one, its memory limit.
     def kind(text):
         text = text.strip().lower()
         if text in ('scheduled', 'sched'): return False
@@ -464,7 +469,7 @@ def adopt(name, command, given, out, stdin):
         try: here, named = ipaddress.ip_address(host).is_loopback, False
         except ValueError: here, named = host == 'localhost', True
         if not here: listed = [host if url.port in (None, 443, 80) else f'{host}:{url.port}']
-        if not here and named: private = _leads_inside(host)      # the one thing adopt looks up
+        if not here and named: private = _leads_inside(host)      # the one DNS lookup adopt makes
     if keys is not None:
         if not stays: raise Refused('--keys is for a long-running agent: its own commands are run inside it while it runs. Nothing was written.')
         from . import keys_cli
@@ -490,7 +495,7 @@ def adopt(name, command, given, out, stdin):
         telemetry = asked('telemetry', 'Telemetry from inside it, "yes" or "no"', 'yes', yes)
     not_yet = lambda: say(f'Telemetry from inside it is not on yet:  sudo nobby telemetry on {name}') if telemetry else None
 
-    # 6. How often, for one that finishes.
+    # 6. Its schedule, for a scheduled one.
     def when(text):
         text = ' '.join(text.split())
         if not text or '\n' in text: raise ValueError('say when, as systemd writes it: hourly, daily, Mon..Fri 08:00')
@@ -642,8 +647,8 @@ def adopt(name, command, given, out, stdin):
     return status
 
 def agent_process(main, proc='/proc'):
-    """The agent's own process under a unit's main process: the first one down the line of first
-    children that is not the sandbox's. None when there is none."""
+    """The agent's own process under a unit's main process: the first process, following first
+    children, that is not bwrap or the sandbox script. None when there is none."""
     def comm(pid):
         try:
             with open(f'{proc}/{pid}/comm') as f: return f.read().strip()
@@ -666,25 +671,25 @@ SPACES = ('mount', 'pid', 'ipc', 'uts')         # the namespaces of the sandbox 
 
 def enter_argv(pid, spaces, uid, gid, caller):
     """The nsenter command that enters the sandbox of process pid, which runs as uid and gid, for
-    a caller with that effective uid. spaces: {the name of a namespace: the number of an open file
-    of it}. Anyone but root and the agent's user is refused.
+    a caller with that effective uid. spaces: {the name of a namespace: a file descriptor open
+    on it}. Anyone but root and the agent's user is refused.
 
-    Root enters and becomes the agent's user. For root the namespaces are named by those open
-    files and never by the number of the process, so that the sandbox entered is the one that was
-    looked at: root is the caller a mistaken process would matter for.
+    Root enters and becomes the agent's user. For root the namespaces are named by those file
+    descriptors and never by the PID, so that the sandbox entered is the one that was
+    inspected: a reused PID matters most when the caller is root.
 
     The agent's user enters through the sandbox's own user namespace, and for that the process
-    is named by its number. The sandbox's user namespace lies inside another, which owns the
+    is named by its PID. The sandbox's user namespace lies inside another, which owns the
     other namespaces; they can be entered together with it, as nsenter does for a process it is
-    given, and not one after the other, as it does for files. The process was held and found
-    still there a moment before, and this caller gains nothing by entering a process of its own."""
+    given, and not one after the other, as it does for files. The process was held by a pidfd and confirmed
+    alive a moment before, and this caller gains nothing by entering a process of its own."""
     def of(name): return f'--{name}=/proc/self/fd/{spaces[name]}'
     if caller == 0: return [NSENTER] + [of(n) for n in SPACES] + ['--setuid', str(uid), '--setgid', str(gid)]
     if caller == uid: return [NSENTER, '--target', str(pid), '--user', '--preserve-credentials'] + [f'--{n}' for n in SPACES]
     raise Refused('only root and the user the agent runs as can run a command inside it')
 
 def _of_unit(pid, unit, proc='/proc'):
-    """Whether a process is one of a unit's: its control group is the unit's, or one inside it."""
+    """Whether a process is one of a unit's: its cgroup is the unit's, or a descendant of it."""
     try:
         group = subprocess.run(['systemctl', 'show', unit, '-p', 'ControlGroup', '--value'], capture_output=True, text=True).stdout.strip()
         with open(f'{proc}/{pid}/cgroup') as f: mine = [line.strip().split(':', 2)[2] for line in f if line.startswith('0::')]
@@ -692,25 +697,25 @@ def _of_unit(pid, unit, proc='/proc'):
     return bool(group) and bool(mine) and (mine[0] == group or mine[0].startswith(group.rstrip('/') + '/'))
 
 def inside(name, command, input=None, capture=False):
-    """in: run a command inside the sandbox of a running agent, as its user, with its environment
-    and in its folder. The exit status is the command's. input: text for the command to read.
+    """exec: run a command inside the sandbox of a running agent, as its user, with its environment
+    and in its working directory. The exit status is the command's. input: text for the command to read.
     capture: -> (the status, what it said), with nothing shown.
 
     The agent's environment is the agent's to set, so it is given to the command and to nothing
     before it. nsenter runs with the caller's own environment, by its full path: run with the
-    agent's, root would look for nsenter along the agent's PATH and load what the agent's
+    agent's, root would resolve nsenter through the agent's PATH and load what the agent's
     LD_PRELOAD names. The environment goes in as an open file that is in memory only, never as
-    words of a command line, where a key in it could be read by other users."""
+    command-line arguments, where a key in it could be read by other users."""
     unit = f'agent-{name}.service'
     if not os.path.lexists(os.path.join(UNITS, unit)): raise Refused(f'there is no agent "{name}"')
     main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
     pid = agent_process(main) if main.isdigit() and main != '0' else None
     if pid is None: raise Refused(f'the agent "{name}" is not running: there is no sandbox to run a command in')
-    # A process is known here by its number, and a number can come to mean another process once
-    # the first has ended. So the process is held open first; its user, environment, folder and
-    # namespaces are read and opened; and then the kernel is asked whether the process held is
-    # still there. If it is, everything read was read of that one process, and the namespaces
-    # entered are the ones opened, by their open files and not by the number.
+    # A process is identified here by its PID, and a PID can be reused once the process has
+    # exited. So a pidfd is opened first; its user, environment, working directory and
+    # namespaces are read and opened; and then the kernel is asked whether the process the pidfd
+    # refers to is still alive. If it is, everything read was read of that one process, and the
+    # namespaces entered are the ones opened, by their file descriptors and not by the PID.
     opened = []
     try:
         try: process = os.pidfd_open(pid); opened.append(process)
@@ -740,14 +745,14 @@ def inside(name, command, input=None, capture=False):
     return (r.returncode, (r.stdout or '') + (r.stderr or '')) if capture else r.returncode
 
 def _stays(unit):
-    """Whether a unit file is that of an agent that stays up: its sandbox line says so."""
+    """Whether a unit file is that of a long-running agent: its ExecStart= line says so."""
     try:
         with open(unit) as f: return any(line.strip().rstrip('\\').strip() == '--stays-up' for line in f)
     except OSError: return False
 
 def follow(name, out):
-    """run, for an agent that stays up: start it again in its own unit and show what it says
-    until Ctrl-C. The agent keeps running. -> 0, or 1 when it could not be started again."""
+    """run, for a long-running agent: restart it in its own unit and follow its journal
+    until Ctrl-C. The agent keeps running. -> 0, or 1 when it could not be restarted."""
     service, since = f'agent-{name}.service', time.strftime('%Y-%m-%d %H:%M:%S')
     if not _systemctl('restart', service):
         print(f'systemd could not restart {service}. Its log: sudo journalctl -u {service} -n 50', file=out)
@@ -777,7 +782,7 @@ def listing(out):
     for name in names:
         unit = os.path.join(UNITS, f'agent-{name}.service')
         try: limited = 'limited' if hosts_cli.state(name) else 'open'
-        except Exception: limited = 'not known'          # its list is there and cannot be read by this user, or does not read
+        except Exception: limited = 'not known'          # its list exists and cannot be read by this user, or cannot be parsed
         rows.append((name, agents.kind_of(name, UNITS) or '-', 'long-running' if _stays(unit) else 'scheduled',
                      _state(f'agent-{name}.service') or 'not known', limited, telemetry_feature.status(name, UNITS)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
@@ -821,18 +826,18 @@ def remove(name, purge, sure, out, stdin):
     for p, _ in going:
         if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove deletes from {os.path.dirname(p)}. Run it as root.')
     stays = _stays(unit)
-    # Its tokens of the key proxy. The count is for the list a person reads; what is taken away
-    # is decided below, by the file as it then is.
+    # Its tokens of the key proxy. The count is for the list a person reads; what is revoked
+    # is decided below, from the file as it is then.
     from . import key_proxy
     tokens = key_proxy.tokens_file()
     has = sum(1 for agent in key_proxy.known(tokens).values() if agent == name)
-    # The private items the unit held, read before the unit goes.
+    # The secrets the unit was granted, read before the unit is removed.
     held = []
     try:
         with open(unit) as f: held = [l.split('=', 1)[1].split(':', 1)[0].strip() for l in f if l.startswith('LoadCredential=')]
     except OSError: pass
 
-    # The harness's telemetry plugin in the agent's own folder, when something of it is there.
+    # The harness's telemetry plugin in the agent's own directory, when any part of it exists.
     from . import telemetry_feature
     plugin = telemetry_feature.folder(name, UNITS)
 
@@ -849,14 +854,14 @@ def remove(name, purge, sure, out, stdin):
         if not stdin.readline().strip().lower().startswith('y'):
             say(); say('Nothing was removed.')
             return 1
-    # The plugin goes while the agent can still be asked: its own command takes it out of its settings.
+    # The plugin is removed while the agent is still running: the agent's own command removes it from the agent's settings.
     if plugin:
         try: telemetry_feature.off(name, out)
         except telemetry_feature.Refused as e: say(f'The telemetry plugin was not removed: {e}. It is left in {plugin}.')
         say()
-    # It is stopped first, and nothing is taken away until systemd says that neither it nor its
-    # timer runs: its unit, its code and its state are not removed from under a process that is
-    # still there. A stop may take as long as the unit gives its agent to shut down.
+    # It is stopped first, and nothing is deleted until systemd reports that neither it nor its
+    # timer is running: its unit, its code and its state are not removed while a process still
+    # uses them. A stop may take as long as the unit's TimeoutStopSec=.
     if os.path.lexists(timer): _systemctl('disable', '--now', f'agent-{name}.timer')
     if os.path.lexists(unit): _systemctl(*(('disable', '--now') if stays else ('stop',)), f'agent-{name}.service', wait=150)
     for what in (f'agent-{name}.service', f'agent-{name}.timer'):
@@ -865,9 +870,9 @@ def remove(name, purge, sure, out, stdin):
             say(); say(f'{what} could not be stopped: systemd ' + (f'says it is {runs}' if runs else 'did not say whether it runs') + '. Nothing was removed.')
             say(f'See: systemctl status {what}    then    sudo nobby remove {name}')
             return 1
-    # Its tokens go before anything else does. The proxy knows an agent by its token and by
-    # nothing else, so a token left behind would still be answered once the agent is gone. When
-    # they cannot be taken away nothing is removed, and the command can be run again.
+    # Its tokens are revoked before anything else is removed. The proxy identifies an agent by its
+    # token alone, so a token left behind would still be accepted after the agent is removed. When
+    # they cannot be revoked nothing is removed, and the command can be repeated.
     try: taken = key_proxy.revoke(tokens, name)
     except (OSError, ValueError) as e:
         say(); say(f'Its tokens of the key proxy could not be revoked: {tokens}: {getattr(e, "strerror", None) or "it cannot be parsed"}. Nothing was removed.')
@@ -875,7 +880,7 @@ def remove(name, purge, sure, out, stdin):
         return 1
     for p, _ in going:
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
-        else: os.unlink(p)            # a file, or a link: the link goes and what it points at stays
+        else: os.unlink(p)            # a file, or a symbolic link: the link is removed and its target stays
     _systemctl('daemon-reload')
     if any(p == hosts for p, _ in going):
         from . import host_proxy, hosts_cli
