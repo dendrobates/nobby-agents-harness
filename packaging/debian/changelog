@@ -111,8 +111,9 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     sandbox options --stays-up and --groups are --long-running and --cgroup;
     the old names are still accepted, so a unit written by an earlier
     release works unchanged. The sandbox probe's line for the directories
-    under the state root is named state-directories. nobby adopt asks whether an agent is
-    "scheduled" or "long-running", and no longer takes "finishes" or
+    under the state root is named state-directories. nobby adopt asks
+    whether an agent is "scheduled" or "long-running", and no longer takes
+    "finishes" or
     "stays". tests/test_terminology.py fails when a file gains a coined
     phrase it has a rule for.
 
