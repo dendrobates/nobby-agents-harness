@@ -26,8 +26,6 @@ sent-on             1  docs/releases/0.8.1.1.md
 again               1  docs/releases/0.8.1.md
 folder              5  docs/releases/0.8.1.md
 folder              3  docs/releases/0.8.2.md
-private-item        1  docs/releases/0.8.3.md
-sent-on             4  docs/releases/0.8.3.md
 folder              6  docs/trials/adopt.md
 stand-in            1  docs/trials/adopt.md
 folder              5  docs/trials/approvals.md
@@ -61,12 +59,12 @@ again               2  docs/trials/telemetry-proxy.md
 private-item        1  docs/trials/telemetry-proxy.md
 sent-on             5  docs/trials/telemetry-proxy.md
 stand-in            5  docs/trials/telemetry-proxy.md
-again              10  packaging/debian/changelog
-folder             33  packaging/debian/changelog
+again               9  packaging/debian/changelog
+folder             32  packaging/debian/changelog
 name-server-file    1  packaging/debian/changelog
-private-item       12  packaging/debian/changelog
+private-item       10  packaging/debian/changelog
 request-head        1  packaging/debian/changelog
-sent-on             5  packaging/debian/changelog
+sent-on             1  packaging/debian/changelog
 stays-up            5  packaging/debian/changelog
 taken-away          6  packaging/debian/changelog
-way-out            13  packaging/debian/changelog
+way-out            12  packaging/debian/changelog
