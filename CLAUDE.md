@@ -22,13 +22,13 @@ something here disagrees with a chat's memory, this wins.
   settings loader, `nobby_harness.config`.
 - **Design before code.** A new shared service or a change of behaviour gets a note in `docs/`
   that the maintainer decides on, then is built in steps that each stop for review.
-- **Fail safe.** Silence is never consent. A setting that does not read grants nothing. A secret
+- **Fail safe.** Silence is never consent. A setting that cannot be parsed grants nothing. A secret
   never appears in an error or a log line.
 - **Tests run offline.** Every test file runs with `python3 tests/<file>` and nothing in it
-  leaves the machine; outside services are stand-ins. A test is named for the behaviour it
+  leaves the machine; outside services are mocks. A test is named for the behaviour it
   proves. Run all of them before a commit.
 - **Dependencies** are the Python standard library, or a package in the distribution's archive.
-- **Say what is proven and what is not.** Tested against a stand-in is not tested against the
+- **Say what is proven and what is not.** Tested against a mock is not tested against the
   real service; say which.
 - **Precise writing.** The reader is an engineer who knows Linux, systemd, HTTP and
   OpenTelemetry. Always use the standard technical term: directory, secret, systemd credential,

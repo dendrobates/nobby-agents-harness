@@ -1,6 +1,6 @@
 .TH NOBBY-TELEMETRY 1 "December 2026" "nobby-agents-harness" "User Commands"
 .SH NAME
-nobby-telemetry \- nobby telemetry: what agents sent, telemetry from inside an adopted agent, and where it is sent on to
+nobby-telemetry \- nobby telemetry: what agents sent, telemetry from inside an adopted agent, and where it is exported
 .SH SYNOPSIS
 .B nobby telemetry list
 .RB [ \-\-since
@@ -41,9 +41,9 @@ Hermes Agent
 .BI on " AGENT"
 Turns telemetry on. It copies the plugin's files from
 .I /usr/share/nobby-agents-harness/plugins
-into the agent's own plugins folder, enables the plugin with the agent's own
-command, adds a read-only grant for the plugin's folder to the agent's unit,
-and starts the agent again once. The agent then loads the plugin and cannot
+into the agent's own plugins directory, enables the plugin with the agent's own
+command, adds a read-only grant for the plugin's directory to the agent's unit,
+and restarts the agent once. The agent then loads the plugin and cannot
 change its files.
 .IP
 For an agent that is stopped, the agent's own command is run in a unit of its
@@ -68,8 +68,8 @@ says it once, and it is written into the unit.
 Turns it off and removes what
 .B on
 put in: the grant in the unit, the plugin's name in the agent's own settings,
-with the agent's own command for removing a plugin, and the plugin's folder.
-An agent that is running is started again once.
+with the agent's own command for removing a plugin, and the plugin's directory.
+An agent that is running is restarted once.
 .PP
 .B nobby adopt
 offers the same for a long-running agent given
@@ -142,13 +142,13 @@ or one the owner defines with
 .B \-\-address
 and, when it takes a key,
 .BR \-\-header .
-The key is asked for and not shown. It is kept as a private item of the proxy's unit. A backend
+The key is asked for and not shown. It is stored as a secret that the proxy's unit loads as a systemd credential. A backend
 on another machine is reached through the egress proxy, which lets the telemetry proxy reach
 that backend's host and no other.
 .PP
-With no argument it says where telemetry is sent on to and lists the backends.
+With no argument it says where telemetry is exported and lists the backends.
 .B nobby telemetry export off
-stops sending on. What is kept on this machine goes on either way.
+stops the export. What is kept on this machine goes on either way.
 .PP
 One agent's spans:
 .B journalctl NOBBY_TELEMETRY=span NOBBY_AGENT=NAME
@@ -195,8 +195,8 @@ The plugin's files, as the package installs them.
 .I HOME/.hermes/plugins/nobby
 Where
 .B on
-copies them: the plugins folder of Hermes Agent's own folder, which is the
-folder named
+copies them: the plugins directory of Hermes Agent's own directory, which is the
+directory named
 .I .hermes
 that the agent's unit lets it write.
 .SH EXAMPLES

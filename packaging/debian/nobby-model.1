@@ -17,8 +17,8 @@ nobby-model \- nobby model: set up a model service, see the ones there are, and 
 .SH DESCRIPTION
 A model service is a file the owner wrote,
 .IR /etc/nobby-agents/models/ NAME .conf :
-an address, the form of request the service takes, the name of the private
-item that holds its key, and the model to ask when none is named. An agent
+an address, the form of request the service takes, the name of the
+secret that holds its key, and the model to ask when none is named. An agent
 asks a service and holds no address and no key in its code.
 .B nobby model
 sets a service up, shows the services and asks one, at a terminal. An agent
@@ -34,8 +34,8 @@ key, and the model to ask when an agent names none, chosen from the list the
 service itself gives. It offers first a model server it finds listening on
 this machine, then the templates in
 .IR /usr/share/nobby-agents-harness/models ,
-then any other address. A key is tried at once, and asked for again when the
-service refuses it. It then stores the key as a private item that only root
+then any other address. A key is tested at once, and the command prompts for it again when the
+service refuses it. It then stores the key as a secret that only root
 can read, writes the service's file, sends one short request if allowed to,
 and prints the lines an agent's unit needs. Nothing is written until every
 question about the service is answered. Run it as root. A file written by hand
@@ -79,7 +79,7 @@ A service's file:
 .fi
 .PP
 .B key
-is the name of a private item, never the key, and is left out for a service
+is the name of a secret, never the key, and is left out for a service
 that has none. What is under
 .B [request]
 is sent with every request, as written. Two more sections are optional:
@@ -98,7 +98,7 @@ the second takes no request without
 .BR max_tokens .
 The package names no model.
 .PP
-A key is a private item. In an agent the unit names the service to the sandbox
+A key is a secret. In an agent the unit names the service to the sandbox
 and grants the key:
 .PP
 .nf
@@ -111,13 +111,13 @@ the official clients of the service's form read (OPENAI_BASE_URL and
 OPENAI_API_KEY, or ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY), and
 NOBBY_MODEL_<NAME>_URL, _KEY, _FORM and _MODEL for each service. So an agent
 that has its own client needs no change. In a unit's run the key is the one the
-unit granted and no other. At a terminal only root can read the store of
-private items, so a service with a key is asked as root.
+unit granted and no other. At a terminal only root can read the directory of
+secrets, so a service with a key is asked as root.
 .PP
 Each
 .B ask
 is one telemetry record: the service, the form, the model, the tokens the
-service reports, how long it took and, for a failure, a fixed word for what
+service reports, how long it took and, for a failure, an error code for what
 went wrong. Neither the text nor the answer is recorded.
 .SH ENVIRONMENT
 .TP

@@ -34,7 +34,7 @@ what systemd says of it, its network, telemetry and approvals, and the commands 
 adopt takes an agent that already runs, by the command that starts it, and gives it a unit: the
 sandbox, a timer that is not enabled, and a first run. It looks at nothing; it asks for facts,
 and each can be given as an option in place of the question:
-    --code FOLDER   the folder its code is in
+    --code DIR      the directory its code is in
     --in-place      run it as the person who ran this, with its code left where it is
     --copy          run it as the service user, with its code copied under /usr/local
     --ro PATH       a folder or file it reads, beside its code; may be given more than once

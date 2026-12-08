@@ -10,8 +10,6 @@
 
 # Text to correct: documentation, man pages, comments, docstrings and the strings programs print.
 # These lines are removed as each directory is corrected.
-does-not-read       1  CLAUDE.md
-stand-in            2  CLAUDE.md
 again               1  README.md
 again               1  docs/approvals.md
 folder              3  docs/approvals.md
@@ -44,7 +42,7 @@ again               1  docs/design/telemetry-delivery.md
 private-item        4  docs/design/telemetry-delivery.md
 sent-on             8  docs/design/telemetry-delivery.md
 stand-in            1  docs/design/telemetry-delivery.md
-folder              7  docs/existing-agent.md
+folder              6  docs/existing-agent.md
 stays-up            1  docs/existing-agent.md
 request-head        1  docs/key-proxy.md
 again               1  docs/long-running-agents.md
@@ -93,7 +91,7 @@ private-item        1  libexec/sandbox-probe
 private-item        1  nobby_harness/__init__.py
 again              12  nobby_harness/agent_cli.py
 does-not-read       2  nobby_harness/agent_cli.py
-folder             38  nobby_harness/agent_cli.py
+folder             36  nobby_harness/agent_cli.py
 private-item        6  nobby_harness/agent_cli.py
 stays-up           10  nobby_harness/agent_cli.py
 taken-away          9  nobby_harness/agent_cli.py
@@ -171,7 +169,6 @@ again               2  packaging/README.md
 folder              9  packaging/README.md
 folder              3  packaging/build-deb.sh
 private-item        2  packaging/debian/control
-fixed-word          1  packaging/debian/nobby-agent.1
 folder             11  packaging/debian/nobby-agents-harness.postinst
 private-item        2  packaging/debian/nobby-agents-harness.postinst
 way-out             1  packaging/debian/nobby-agents-harness.postinst
@@ -179,26 +176,6 @@ folder              2  packaging/debian/nobby-agents-harness.postrm
 private-item        1  packaging/debian/nobby-agents-harness.postrm
 sent-on             1  packaging/debian/nobby-agents-harness.postrm
 folder              3  packaging/debian/nobby-agents-harness.tmpfiles
-folder              3  packaging/debian/nobby-approvals.1
-again               1  packaging/debian/nobby-keys.1
-folder              1  packaging/debian/nobby-keys.1
-private-item        1  packaging/debian/nobby-keys.1
-sent-on             1  packaging/debian/nobby-keys.1
-again               1  packaging/debian/nobby-model.1
-fixed-word          1  packaging/debian/nobby-model.1
-private-item        5  packaging/debian/nobby-model.1
-again               3  packaging/debian/nobby-network.1
-does-not-read       1  packaging/debian/nobby-services.1
-folder              6  packaging/debian/nobby-services.1
-private-item        5  packaging/debian/nobby-services.1
-again               1  packaging/debian/nobby-telemetry.1
-folder              6  packaging/debian/nobby-telemetry.1
-private-item        1  packaging/debian/nobby-telemetry.1
-sent-on             3  packaging/debian/nobby-telemetry.1
-again               3  packaging/debian/nobby.1
-folder             14  packaging/debian/nobby.1
-private-item        4  packaging/debian/nobby.1
-taken-away          1  packaging/debian/nobby.1
 again               2  packaging/debian/rules
 folder              2  packaging/debian/tests/address-filter
 folder              1  packaging/release-ppa.sh

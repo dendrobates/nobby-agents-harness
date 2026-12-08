@@ -25,28 +25,28 @@ makes the service's own user
 .BI nobby-svc- NAME\fR,
 writes the line in
 .I /etc/tmpfiles.d
-that makes its socket folder now and at every boot, writes the drop-in that
-grants its unit the private item the declaration names, and reloads systemd. It then prints what is left for the owner: the
-private item to make, the agents to list, the line each listed agent's unit
+that makes its socket directory now and at every boot, writes the drop-in that
+grants its unit the secret the declaration names, and reloads systemd. It then prints what is left for the owner: the
+secret to create, the agents to list, the line each listed agent's unit
 needs, and the command that starts the service.
 .B add
 starts nothing and enables nothing. It may be run again at any time.
 .PP
 .B nobby check
-looks for what is wrong and lists all of it: a declaration that does not
-read, a service with no user, a service whose socket folder nothing makes
-at boot, a private item that is not granted or does
+looks for what is wrong and lists all of it: a declaration that cannot be
+parsed, a service with no user, a service whose socket directory nothing makes
+at boot, a secret that is not granted or does
 not exist, an agent the owner lists whose unit lacks the socket line, a unit
 with the socket line for an agent the owner does not list, a unit that adds
-back another agent's socket folder or a folder above it, a unit that runs as
-the agents' user without the sandbox, a private item that another unit or
+back another agent's socket directory or a directory above it, a unit that runs as
+the agents' user without the sandbox, a secret that another unit or
 service also holds, and the agents' user missing from the group
 .BR nobby-callers .
 A unit is read together with its drop-ins.
 .SH WHO MAY CALL A SERVICE
 An agent the owner lists for the service in
 .IR /etc/nobby-agents/services.conf ,
-and whose unit adds back that agent's own socket folder into its sandbox.
+and whose unit adds back that agent's own socket directory into its sandbox.
 Both are needed. A service knows which agent is asking by the socket the
 request came on, never by a name the agent states.
 .PP
@@ -69,13 +69,13 @@ The owner's list: for each service, the agents it serves. With no line for a
 service, it serves nobody.
 .TP
 .I /etc/nobby-agents/private/ITEM
-A service's private item, readable by root only. Its unit is granted it;
+A service's secret, readable by root only. Its unit is granted it;
 no agent is.
 .TP
 .I /etc/tmpfiles.d/nobby-service-NAME.conf
 Written by
 .BR "nobby services add" .
-It makes the service's socket folder at every boot.
+It makes the service's socket directory at every boot.
 .TP
 .I /run/nobby-agents-harness/services/NAME/AGENT/socket
 The socket one agent calls the service on.

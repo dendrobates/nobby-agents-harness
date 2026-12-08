@@ -110,14 +110,14 @@ Makes an agent and runs it once. It makes the agent's code, one file in
 .IR /usr/local/share/nobby-agents/ AGENT ;
 its unit and a timer that is not enabled, in
 .IR /etc/systemd/system ;
-and its settings folder,
+and its settings directory,
 .IR /etc/nobby-agents/ AGENT .
 The agent works as it is: it runs as the service user, in the sandbox, with
-its settings read-only and its state folder writable; it records telemetry;
+its settings read-only and its state directory writable; it records telemetry;
 and it asks a model when a model service is set up. The code belongs to the
 person who ran the command through sudo, so editing it needs no root, and the
 agent cannot write it. Every grant in the unit is one line, with the lines to
-add a folder, a private item or a model service there to copy.
+add a directory, a secret or a model service there to copy.
 .IP
 .B \-\-shell
 makes a shell script in place of the Python one.
@@ -137,12 +137,12 @@ is what starts it today, beginning with a full path. It gives the agent a unit
 with the sandbox. It looks at nothing and asks for facts, shows the unit, and
 asks before writing it. Each fact can be given as an option; see
 .B OPTIONS OF ADOPT
-below. What started the agent before is not taken away.
+below. What started the agent before is not removed.
 .TP
 .BI run " AGENT"
 Runs a scheduled agent now, the way its unit does, with its output on the
 terminal, and then says its exit status and how long it took. A long-running
-agent is not run a second time beside itself: it is started again in its own
+agent is not run a second time beside itself: it is restarted in its own
 unit, and what it says is shown until Ctrl-C. It keeps running.
 .IP
 With
@@ -150,7 +150,7 @@ With
 .IR COMMAND ,
 it runs that command in place of the agent's own, in a transient systemd unit
 with the settings of the agent's unit: the same user, working directory,
-private items, environment, limits and sandbox. A command tried by hand then
+systemd credentials, environment, limits and sandbox. A command tried by hand then
 sees what the agent sees. The settings are read from the unit file together
 with its drop-ins, in the order systemd applies them.
 .TP
@@ -170,7 +170,7 @@ prints every line of the probe and nothing else.
 .TP
 .BI exec " AGENT " \-\- " COMMAND"
 Runs a command inside the sandbox of an agent that is running, as the agent's
-user, with the agent's environment and in its folder. An agent's own commands,
+user, with the agent's environment and in its working directory. An agent's own commands,
 such as the one that shows its status or installs an addition, then see the
 agent they manage, which they do not from outside its sandbox. Root may run
 it, and so may the user the agent runs as. The command sees what the agent
@@ -184,8 +184,8 @@ when it is long-running), and removes its unit, its timer, any drop-ins of the
 unit, its list of hosts and its code. Its settings and its state are left
 unless
 .B \-\-purge
-is given. A model service and a private item are never touched; the private
-items the unit held are named.
+is given. A model service and a secret are never touched; the
+secrets the unit held are named.
 .IP
 The tokens of the key proxy that the agent was given
 .RB ( nobby-keys (1))
@@ -195,8 +195,8 @@ once the agent is stopped and before anything is removed. When they cannot be
 revoked, nothing is removed and the exit status is 1. The harness's telemetry
 plugin, when the agent has it
 .RB ( nobby-telemetry (1)),
-is taken out of the agent's own folder and settings first. The rest of the
-agent's own folder is not touched.
+is taken out of the agent's own directory and settings first. The rest of the
+agent's own directory is not touched.
 .B \-\-yes
 asks nothing.
 .TP
@@ -212,19 +212,19 @@ Sends a labeled test to every notification channel the owner set up.
 Every command, or one group's.
 .SH OPTIONS OF ADOPT
 .TP
-.BI \-\-code " FOLDER"
-The folder the agent's code is in.
+.BI \-\-code " DIR"
+The directory the agent's code is in.
 .TP
 .BR \-\-in\-place ", " \-\-copy
 In place, the agent runs as the person who ran the command, with its code left
 where it is. Copied, it runs as the service user from a copy under
 .IR /usr/local/share/nobby-agents .
-An agent that runs as the person gets an empty home folder it may write. It is
+An agent that runs as the person gets an empty home directory it may write. It is
 kept in memory, is gone when the agent stops, and holds none of the person's
 files: only what the unit adds back inside it.
 .TP
 .BI \-\-ro " PATH" "\fR, \fP" \-\-rw " PATH"
-A folder or file it reads beside its code, and one it writes. Each may be
+A directory or file it reads beside its code, and one it writes. Each may be
 given more than once.
 .TP
 .BI \-\-model " SERVICE" "\fR, \fP" \-\-no\-model
@@ -237,7 +237,7 @@ hourly, daily, Mon..Fri 08:00. The timer is not enabled.
 .TP
 .B \-\-long\-running
 The agent does not run and finish: it stays running, as a gateway that listens
-does. Its unit keeps it running: systemd starts it again whenever it ends,
+does. Its unit keeps it running: systemd restarts it whenever it exits,
 starts it with the machine once the unit is enabled, and on a stop keeps it
 down and gives it time to shut down. It has no timer. It is started in place
 of a first run, and
@@ -250,9 +250,9 @@ The most memory a long-running agent may use, 2G unless told.
 .TP
 .BI \-\-cgroup " NAME"
 For a long-running agent that keeps the processes it starts in control groups
-of its own: it starts in the group
+of its own: it starts in the cgroup
 .IR NAME ,
-sees the unit's real group path, and may write the unit's own group folder and
+sees the unit's real cgroup path, and may write the unit's own cgroup directory and
 no other.
 .TP
 .BI \-\-kind " KIND"
@@ -294,7 +294,7 @@ agent's first start; when it cannot be, the agent is not started.
 .B \-\-no\-telemetry
 For a long-running agent of a kind the harness has a plugin for
 .RB ( hermes ),
-whose own folder is among the folders it writes:
+whose own directory is among the directories it writes:
 .B adopt
 asks whether to turn on telemetry from inside it, and Enter and
 .B \-\-yes
@@ -322,7 +322,7 @@ and for
 .BR show ,
 the agent's own; for
 .B run
-of a long-running agent, 0 once it is started again. 1 when something could
+of a long-running agent, 0 once it is restarted. 1 when something could
 not be done, there is no such agent, the answer to
 .B remove
 was not yes, or
@@ -348,7 +348,7 @@ or copied by
 .I /usr/share/nobby-agents-harness/starters
 What
 .B new
-makes an agent from. A starter is a folder holding one file.
+makes an agent from. A starter is a directory holding one file.
 .SH EXAMPLES
 .nf
 sudo nobby new my-agent

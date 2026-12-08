@@ -29,7 +29,7 @@ Every question has an option:
 
 | Option | Answers |
 |---|---|
-| `--code FOLDER` | The code folder |
+| `--code DIR` | The code directory |
 | `--in-place`, `--copy` | Run as you, or as the service user from a copy |
 | `--ro PATH`, `--rw PATH` | What it reads and writes. Repeat for more. |
 | `--model SERVICE`, `--no-model` | The model service |

@@ -38,8 +38,8 @@ can be revoked for one agent.
 .PP
 The proxy is the unit
 .BR nobby-key-proxy.service .
-It runs as its own user, listens on this machine's own address only, and gets the keys as private
-items of its unit.
+It runs as its own user, listens on this machine's own address only, and gets the keys as systemd
+credentials of its unit.
 .TP
 .BI add " SERVICE" ...
 Says which model services the proxy holds the keys of. Each is a model service there already is
@@ -69,7 +69,7 @@ Makes a token for an agent of a kind the harness knows
 .RB ( openclaw ,
 .BR hermes )
 and puts the address and the token into the agent itself. The agent's own commands are run
-inside the agent while it runs, and it is then started again. The token is never shown. Only
+inside the agent while it runs, and it is then restarted. The token is never shown. Only
 the token's SHA-256 is kept. The kind is read from the agent's unit, where
 .B nobby adopt \-\-kind
 wrote it; for an agent adopted before the kind was kept there,
@@ -83,7 +83,7 @@ is the name the agent calls the service by, when it is not
 .IR SERVICE .
 Once the agent has its new token, the tokens it had for that model service are revoked.
 When one of the agent's commands fails, the token is revoked again. A new kind of agent is
-a new file in the harness's folder of agents.
+a new file in the harness's directory of agents.
 .B nobby adopt
 does this with
 .BR \-\-keys .
@@ -110,7 +110,7 @@ Revokes every token of an agent. The proxy refuses the agent's next request.
 Prints whether the proxy is running and what it serves, and for each agent how many tokens it
 has and which model services they are good for and, for today and for each model service: how
 many requests the service answered; how many the service refused
-or did not answer, by its status; and how many the proxy refused and did not send on, by the
+or did not answer, by its status; and how many the proxy refused and did not forward, by the
 reason. Then the requests that carried no token the proxy gave. The counts are read from the
 proxy's own lines in the journal. A status of the service's is the service's word, which the
 agent also got: 401 or 403, the key; 400, the request or the account; 429, too many; 404, an

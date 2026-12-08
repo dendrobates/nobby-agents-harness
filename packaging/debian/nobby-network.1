@@ -59,7 +59,7 @@ wrote it. For one adopted before the kind was kept there,
 .BI \-\-kind " KIND"
 says it once, and it is written into the unit. A part of such an agent that does not go by the
 proxy variables, as OpenClaw's browser, is told of the egress proxy with the agent's own
-commands, run inside it while it runs; the agent is then started again.
+commands, run inside it while it runs; the agent is then restarted.
 .IP
 It says the agent is limited only when systemd confirms it. Before it writes anything it tries
 whether this machine enforces a unit's address rules, with a short transient unit that may reach
@@ -70,13 +70,13 @@ systemd did not give is not read as one. Where one is not so, it says the agent 
 yet, and why, and ends with status 1. A run that is under way is not ended.
 .TP
 .B open
-Removes the limit: the drop-in and the list. The agent is started again when it runs, and
+Removes the limit: the drop-in and the list. The agent is restarted when it runs, and
 reaches any host. An agent of a kind that was given settings of its own has them taken back the
 same way, and so has to be running.
 .TP
 .BR allow ", " deny
-Add hosts to the agent's list, or remove them. The change holds at once; nothing is started
-again.
+Add hosts to the agent's list, or remove them. The change takes effect at once; nothing is
+restarted.
 .TP
 .B watch
 Lets every host through for a time and records each one, for the list to be made from. 24
