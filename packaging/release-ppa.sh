@@ -14,7 +14,7 @@
 # it refuses unless the checkout is the tag, the build tree matches the tag, and the upstream
 # tarball is the one the build recorded.
 #
-# An upload cannot be taken back: Launchpad never lets a version string be reused. The signer's
+# An upload cannot be undone: Launchpad never allows a version string to be reused. The signer's
 # name and address are the maintainer line of the changelog.
 set -u
 MODE=${1:-upload}

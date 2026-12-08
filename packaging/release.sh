@@ -4,31 +4,31 @@
 # as yourself; it asks for sudo where it needs it and for one yes before the upload.
 #
 #   bash packaging/release.sh          release the version at the top of the changelog
-#   bash packaging/release.sh check    run the tests and say what a release would do; change nothing
+#   bash packaging/release.sh check    run the tests and report what a release would do; change nothing
 #
-# What it does, in order, stopping at the first thing that fails:
+# What it does, in order, stopping at the first failure:
 #   1. runs every test file
 #   2. marks the changelog entry for release if it is UNRELEASED, commits that, and tags
 #   3. builds the packages from the tag (build-deb.sh)
 #   4. installs that build on this machine
-#   5. as root, with the installed build: makes an agent, has systemd start it, runs it, looks at
-#      what it can reach, and removes it again; then adopts an agent that exists, both ways it
-#      can run, and removes those too; then adopts a long-running one, stops it and sees that it
-#      shut down, kills it and sees systemd restart it, and removes it
+#   5. as root, with the installed build: creates an agent, has systemd start it, runs it, shows
+#      what it can reach, and removes it; then adopts an existing agent, in place and as a
+#      copy, and removes those too; then adopts a long-running one, stops it and checks that it
+#      shut down, kills it and checks that systemd restarts it, and removes it
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
-#   7. pushes the branch and the tag, and makes a release on the code host: the notes in
+#   7. pushes the branch and the tag, and creates a release on the code host: the notes in
 #      docs/releases/<version>.md, no packages. Without that file nothing is started.
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
-# taken back, so that the same version can be released again once the fault is fixed. The build
-# from step 4 stays installed. An upload cannot be taken back: Launchpad never lets a version be
+# deleted, so that the same version can be released again once the fault is fixed. The build
+# from step 4 stays installed. An upload cannot be undone: Launchpad never allows a version to be
 # used twice.
 #
 # Where it uploads, which key signs, and which repository gets the release are the maintainer's
 # own, and are in no file of this repository. They come from the environment or from
-#   ~/.config/nobby-agents-harness/release.conf      lines of NAME=value, read and never run
+#   ~/.config/nobby-agents-harness/release.conf      lines of NAME=value, parsed and never executed
 #     PPA=ppa:<owner>/<name>
-#     KEY=<fingerprint of the key Launchpad knows>
-#     REPO=<owner>/<name>        optional; without it step 7 makes no release
+#     KEY=<fingerprint of the key registered with Launchpad>
+#     REPO=<owner>/<name>        optional; without it step 7 creates no release
 set -euo pipefail
 MODE=${1:-release}
 SRC=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -72,11 +72,11 @@ echo "   ok every test file passes"
 
 if [ "$MODE" = check ]; then
   step "what a release would do"
-  echo "   version     $V, tag $TAG$([ "$HAVE_TAG" = 1 ] && echo ' (there already, on this commit)')"
+  echo "   version     $V, tag $TAG$([ "$HAVE_TAG" = 1 ] && echo ' (exists, on this commit)')"
   echo "   changelog   $([ "$DIST" = UNRELEASED ] && echo "UNRELEASED, to be marked for $SERIES and committed" || echo "marked for $DIST")"
   echo "   branch      $BRANCH, at $(git log -1 --format=%h)"
   echo "   upload to   $PPA, signed by the key ending ${KEY: -8}"
-  echo "   release on  ${REPO:-no repository is set, so no release would be made}"
+  echo "   release on  ${REPO:-no repository is set, so no release would be created}"
   echo "   notes       $NOTES, $(wc -l < "$NOTES") lines"
   echo "CHECK DONE. Nothing was changed."
   exit 0
@@ -114,7 +114,7 @@ scripts=(packaging/debian/*.preinst packaging/debian/*.postinst packaging/debian
 if [ -n "$before" ] && ! git diff --quiet "$before" "$TAG" -- "${scripts[@]}" 2>/dev/null; then
   echo "   the maintainer scripts changed since $before:"
   git --no-pager diff "$before" "$TAG" -- "${scripts[@]}" | grep -E '^[+-][^+-]' | sed 's/^/     /'
-else echo "   the maintainer scripts are as they were in ${before:-the first release}"; fi
+else echo "   the maintainer scripts are unchanged since ${before:-the first release}"; fi
 
 step "4/7 install the build on this machine (sudo)"
 sudo apt-get install -y --reinstall "${DEBS[@]}" > "$log" 2>&1 || { tail -25 "$log"; fail "the install"; }
@@ -134,21 +134,21 @@ echo "   ok systemd started agent-$a.service; its last lines:"
 sudo journalctl -u "agent-$a.service" -o cat -n 3 --no-pager | sed 's/^/     /' || true
 sudo nobby run "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby run"; }
 sudo nobby show "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby show"; }
-echo "   ok run and see; see printed $(wc -l < "$log") lines"
+echo "   ok run and show; show printed $(wc -l < "$log") lines"
 sudo nobby remove "$a" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; fail "nobby remove"; }
 for p in "/etc/systemd/system/agent-$a.service" "/etc/systemd/system/agent-$a.timer" "/usr/local/share/nobby-agents/$a" "/etc/nobby-agents/$a" "/var/lib/nobby-agents/$a"; do
   ! sudo test -e "$p" || fail "nobby remove --purge left $p"
 done
-echo "   ok removed, and nothing of it is left"
+echo "   ok removed, and nothing of it remains"
 
-# An agent that exists, adopted both ways. It lives under the home directory, as a real one does,
+# An existing agent, adopted in place and as a copy. It lives under the home directory, as a real one does,
 # so that the sandbox hides it until the unit adds it back.
 work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
 me=$(id -un); b="release-inplace-$$"; c="release-copy-$$"
 gone(){ for x in "$b" "$c"; do sudo nobby remove "$x" --purge --yes > /dev/null 2>&1 || true; done; rm -rf "$work"; }
 printf '#!/bin/sh\nn=$(cat "%s/state/runs" 2>/dev/null || echo 0)\necho $((n + 1)) > "%s/state/runs"\necho "the agent that was here already ran as $(id -un)"\n' "$work" "$work" > "$work/run.sh"
 printf '#!/bin/sh\necho "the copied agent ran as $(id -un) from $(dirname "$0")"\n' > "$work/say.sh"
-# Left where it is: it runs as the person, and keeps its own file between runs.
+# In place: it runs as the person, and keeps its own file between runs.
 sudo nobby adopt "$b" --in-place --rw "$work/state" --no-model --yes -- /bin/sh "$work/run.sh" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --in-place"; }
 grep -q "ran as $me\$" "$log" || { tail -20 "$log"; gone; fail "the agent adopted in place did not run as $me"; }
 sudo systemctl start "agent-$b.service" || { sudo journalctl -u "agent-$b.service" -o cat -n 15 --no-pager || true; gone; fail "systemd could not start the unit of the agent adopted in place"; }
@@ -163,7 +163,7 @@ for x in "$b" "$c"; do sudo nobby remove "$x" --purge --yes > "$log" 2>&1 || { t
 [ -f "$work/run.sh" ] && [ -f "$work/say.sh" ] || fail "removing the adopted agents touched the directory the first one was left in"
 ! sudo test -e "/usr/local/share/nobby-agents/$c" || fail "nobby remove left the copy"
 rm -rf "$work"
-echo "   ok both removed; the directory the agent was in to begin with was not touched"
+echo "   ok both removed; the agent's original directory was not touched"
 
 # A long-running agent (docs/long-running-agents.md), adopted in place. The mock takes a
 # second to shut down and leaves a file when it has, and writes a line each time it starts.
@@ -215,8 +215,8 @@ if [ -n "$REPO" ] && command -v gh >/dev/null; then
   # build is the only one published: a second build under the same version is a different file.
   gh release create "$TAG" --repo "$REPO" --verify-tag --title "$U" \
      --notes-file "$NOTES" \
-    && echo "   ok the release $TAG is made on the code host, with the notes in $NOTES and no packages" \
-    || echo "   COULD NOT MAKE the release on the code host. The upload is done; this can be done later."
+    && echo "   ok the release $TAG is created on the code host, with the notes in $NOTES and no packages" \
+    || echo "   COULD NOT CREATE the release on the code host. The upload is done; this can be done later."
 else echo "   no release on the code host: ${REPO:+gh is not installed}${REPO:-no repository is set}"; fi
 echo
-echo "RELEASED $N $V. The PPA builds and publishes it in its own time."
+echo "RELEASED $N $V. The PPA builds and publishes it later."

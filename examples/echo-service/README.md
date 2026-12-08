@@ -7,17 +7,17 @@ useful. It is here to be read and copied, and to show every part of the contract
 |---|---|
 | `echo.conf` | The declaration. Its file name is the service's name |
 | `serve` | The whole service, about twenty lines |
-| `call.py`, `agent-echo-caller.service` | An agent that calls it once and prints what it answers |
+| `call.py`, `agent-echo-caller.service` | An agent that calls it once and prints the responses |
 
 `docs/writing-a-service.md` explains each part. `docs/design/services.md` is the design.
 
 ## What it shows
 
 - **A service is a declaration and a program.** It ships no unit. The harness's one template
-  unit runs it, as a user of its own.
-- **The service knows which agent is asking.** `echo` answers with the agent's name, and the
+  unit runs it, as its own user.
+- **The service knows which agent is calling.** `echo` returns the agent's name, and the
   agent never stated one: it is the name of the socket directory the call arrived on.
-- **A secret reaches the service and no agent.** `hello` says whether a token was set and never
+- **A secret reaches the service and no agent.** `hello` reports whether a token was set and never
   returns it. The token is accepted only in the service's secret.
 - **An agent is granted a service in two places that must agree.** The owner lists it in
   `/etc/nobby-agents/services.conf`, and its unit adds back its own socket directory.
@@ -28,7 +28,7 @@ useful. It is here to be read and copied, and to show every part of the contract
 
 As root, with the `nobby-agents-harness` package installed.
 
-1. The service's program and its declaration, in the places the owner adds things:
+1. The service's program and its declaration, in the directories for the owner's additions:
 
        install -D -m 0755 serve /usr/local/lib/nobby-agents-harness/services/echo/serve
        install -D -m 0644 echo.conf /usr/local/share/nobby-agents-harness/services/echo.conf
@@ -37,9 +37,9 @@ As root, with the `nobby-agents-harness` package installed.
 
        nobby services add echo
 
-   It prints what is left, which is the next three steps.
+   It prints the remaining steps, which are the next three.
 
-3. Its secret, readable by root only. The value is made up; the service only says whether
+3. Its secret, readable by root only. The value is a placeholder; the service only reports whether
    one is set:
 
        printf '[echo]\ntoken = not-a-real-secret\n' > /etc/nobby-agents/private/echo
@@ -61,24 +61,24 @@ As root, with the `nobby-agents-harness` package installed.
        install -m 0644 agent-echo-caller.service /etc/systemd/system/
        systemctl daemon-reload
 
-6. Start the service, look at the setup, and run the agent:
+6. Start the service, check the setup, and run the agent:
 
        systemctl start nobby-service@echo.service
        nobby check
        systemctl start agent-echo-caller.service
        journalctl -u agent-echo-caller.service -n 5 --no-pager
 
-   The journal shows two lines: what `echo` answered, with `'agent': 'echo-caller'`, and what
-   `hello` answered, with `'token_set': True`.
+   The journal shows two lines: the response of `echo`, with `'agent': 'echo-caller'`, and the response of
+   `hello`, with `'token_set': True`.
 
-   Wait a moment between starting the service and starting the agent. The service makes its
-   socket after it starts, and an agent that calls before then is answered `unavailable`.
+   Wait a moment between starting the service and starting the agent. The service creates its
+   socket after it starts, and an agent that calls before then gets `unavailable`.
 
-## Seeing the grant matter
+## Testing the grant
 
 - Stop the service (`systemctl stop nobby-service@echo.service`) and start the agent again. It
-  runs, prints `NOT ANSWERED: unavailable` twice and ends with exit status 1.
-- Start the service, take `echo-caller` out of `services.conf`, restart the service and start
+  runs, prints `NOT ANSWERED: unavailable` twice and exits with status 1.
+- Start the service, remove `echo-caller` from `services.conf`, restart the service and start
   the agent. The same: there is no socket for it.
 - `nobby check` reports each of these.
 
@@ -91,5 +91,5 @@ As root, with the `nobby-agents-harness` package installed.
     rm -r /usr/local/share/nobby-agents/echo-caller /etc/nobby-agents/private/echo
     systemctl daemon-reload
 
-Then take the `[echo]` section out of `/etc/nobby-agents/services.conf`. The user
+Then remove the `[echo]` section from `/etc/nobby-agents/services.conf`. The user
 `nobby-svc-echo` stays, as system users do; `deluser nobby-svc-echo` removes it.

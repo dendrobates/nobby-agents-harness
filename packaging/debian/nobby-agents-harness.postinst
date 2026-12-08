@@ -25,7 +25,7 @@ if [ "$1" = "configure" ]; then
     # Approvals. The people who may answer an agent's request are the members of this group; it
     # starts empty and the service user is never added to it. The root of the requests and
     # decisions belongs to root, apart from the agents' state, so that no agent can write there.
-    # nobby approvals on AGENT makes an agent's directories under it.
+    # nobby approvals on AGENT creates an agent's directories under it.
     if ! getent group nobby-approvers >/dev/null; then
         addgroup --system --quiet nobby-approvers
     fi
@@ -46,7 +46,7 @@ if [ "$1" = "configure" ]; then
     # Shared services (docs/design/services.md). An agent connects to a service's socket as a member of
     # this group, and the group grants nothing else. Its only member is the agents' user. A
     # service's own user is never added, so a service cannot connect to another service's sockets.
-    # Each service keeps its state in a directory of its own under the root made here; systemd makes
+    # Each service keeps its state in a directory of its own under the root created here; systemd creates
     # that directory when the service first starts.
     if ! getent group nobby-callers >/dev/null; then
         addgroup --system --quiet nobby-callers
@@ -55,7 +55,7 @@ if [ "$1" = "configure" ]; then
         adduser --quiet nobby-agents nobby-callers
     fi
     [ -d /var/lib/nobby-agents-harness/services ] || install -d -o root -g root -m 0755 /var/lib/nobby-agents-harness/services
-    # The key proxy's own user and the directory its tokens are kept in. Only that user reads it.
+    # The key proxy's own user and the directory its tokens are stored in. Only that user reads it.
     if ! getent passwd nobby-keys >/dev/null; then
         adduser --system --group --quiet \
             --home /var/lib/nobby-agents-harness/key-proxy --no-create-home \
@@ -65,7 +65,7 @@ if [ "$1" = "configure" ]; then
     fi
     [ -d /var/lib/nobby-agents-harness/key-proxy ] || install -d -o nobby-keys -g nobby-keys -m 0700 /var/lib/nobby-agents-harness/key-proxy
     # The egress proxy's own user. It holds no key and has no directory of its own. Each limited agent's
-    # list of hosts is one file in the directory made here: names and an address, never a secret,
+    # list of hosts is one file in the directory created here: names and an address, never a secret,
     # so the directory is world-readable and only root writes it.
     if ! getent passwd nobby-hosts >/dev/null; then
         adduser --system --group --quiet \
@@ -76,7 +76,7 @@ if [ "$1" = "configure" ]; then
     fi
     [ -d /etc/nobby-agents/hosts ] || install -d -o root -g root -m 0755 /etc/nobby-agents/hosts
     # The telemetry proxy's own user. It holds no key, has no directory of its own and writes no
-    # file: it keeps each span an agent sends as an entry in the journal.
+    # file: it stores each span an agent sends as an entry in the journal.
     if ! getent passwd nobby-telemetry >/dev/null; then
         adduser --system --group --quiet \
             --home /nonexistent --no-create-home \
@@ -84,8 +84,8 @@ if [ "$1" = "configure" ]; then
             --comment "nobby-agents telemetry proxy" \
             nobby-telemetry
     fi
-    # systemd reads the unit files again, so that a unit started after an upgrade is the new one.
-    # Nothing is started or stopped by this: the owner starts a service again to get the new code.
+    # systemd reloads the unit files, so that a unit started after an upgrade is the new one.
+    # Nothing is started or stopped by this: the owner restarts a service to get the new code.
     # The one service the package itself enables and starts is the telemetry proxy, below, where
     # debhelper's own lines are.
     if [ -d /run/systemd/system ]; then

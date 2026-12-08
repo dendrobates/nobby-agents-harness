@@ -4,8 +4,8 @@ Two agents.
 
 **Triage** (`triage.py`, `agent-gmail.service`) reads new inbox mail. A local model sorts each
 message into reply, attention or ignore. For mail that needs a reply, Claude writes a draft in
-the owner's voice and the draft is saved in Gmail on the right thread. It never sends. Anything
-that needs the owner is alerted at once.
+the owner's voice and the draft is saved in Gmail on the right thread. It never sends. The owner
+is alerted at once about anything that needs attention.
 
 **Digest** (`digest.py`, `agent-gmail-digest.service`) sends one alert, a few times a day, with
 everything triage logged since the last one. It calls no model and holds no mail token: its
@@ -43,7 +43,7 @@ After the steps in `../README.md`:
 1. Secrets: `gmail-address` (your address), `ntfy-url`, and optionally `priority-domains`
    (uncomment its line in the unit).
 2. In `agent-gmail.service`, set `MAIL_SORT_MODEL` to a model your local endpoint serves.
-3. Copy `voice.default.md` to `/etc/nobby-agents/gmail/voice.md` and make it yours.
+3. Copy `voice.default.md` to `/etc/nobby-agents/gmail/voice.md` and edit it.
 4. Put your Google OAuth client file at `/var/lib/nobby-agents/gmail/credentials.json`, owned by
    `nobby-agents`, mode 600, and run `auth.py` as its docstring says.
 5. The service user needs its own Claude Code sign-in in `/var/lib/nobby-agents/.claude`.

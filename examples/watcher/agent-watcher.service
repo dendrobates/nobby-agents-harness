@@ -13,8 +13,8 @@ RuntimeDirectory=nobby-agents/watcher
 Environment=XDG_RUNTIME_DIR=/run/nobby-agents/watcher
 StateDirectory=nobby-agents/watcher
 # Everything this agent may see beyond the read-only system: its configuration, the harness's
-# usage logs, its own state, and the system bus socket, which the failed-units check asks
-# systemd over. /run is otherwise empty for it. Its one secret is the alert address.
+# usage logs, its own state, and the system bus socket, which the failed-units check uses
+# to query systemd. /run is otherwise empty for it. Its one secret is the alert URL.
 ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
     --ro /etc/nobby-agents/watcher \
     --ro /var/lib/nobby-agents/harness \

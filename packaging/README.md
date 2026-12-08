@@ -5,8 +5,8 @@ is specific to one distribution lives in a directory here.
 
 - `debian/` for Debian and Ubuntu. Two binary packages from one source:
   `python3-nobby-harness` (the library) and `nobby-agents-harness` (the sandbox, the helpers, the
-  commands, and the units of the approval service, the key proxy and the egress proxy; it creates
-  the agents' user, a user for each of those three services, the groups `nobby-approvers` and
+  commands, and the units of the approval service, the key proxy, the egress proxy and the
+  telemetry proxy; it creates the agents' user, a user for each of those four services, the groups `nobby-approvers` and
   `nobby-callers`, and the state and configuration roots).
 
 Another distribution gets its own directory beside it.
@@ -28,22 +28,22 @@ With `debhelper`, `dh-python`, `devscripts` and `lintian` installed, from a clea
     bash packaging/build-deb.sh
 
 That is a test build of HEAD, unsigned, with a version just below the release's so that the
-released build replaces it. The packages land in a directory beside the checkout (`OUT=` chooses
+released build replaces it. The packages are written to a directory beside the checkout (`OUT=` chooses
 another). Nothing an earlier build left there is deleted; it is moved into `prev/`.
 
-The packages install nothing that runs on its own: the approval service, the key proxy and the
-egress proxy are installed and never enabled or started by the package.
+The package enables and starts one service, the telemetry proxy. The approval service, the key
+proxy and the egress proxy are installed and never enabled or started by the package.
 
 The package installs `README.md`, `NOTICE`, the `docs/` directory and the `examples/` directory under
-`/usr/share/doc/nobby-agents-harness/`, as Debian Policy says for additional documentation. No
+`/usr/share/doc/nobby-agents-harness/`, as Debian Policy specifies for additional documentation. No
 program reads anything there, so it may be deleted.
 
 ## When to release
 
 Releases are by feature, and the maintainer chooses the features. Decided by the maintainer,
-2026-11-25. First the maintainer says which features a release is to hold; `docs/direction.md`
+2026-11-25. First the maintainer names the features of a release; `docs/direction.md`
 lists them under "The next release", with whether each is done. Only the maintainer adds one
-there or takes one away. The release is made when every one of them is done, and not before.
+there or removes one. The release is made when every one of them is done, and not before.
 
 Work that is finished and was not chosen waits on the main branch, unreleased, with its lines in
 the changelog. Nothing is released on its own because it happens to be ready.
@@ -54,34 +54,34 @@ One command, run by the maintainer, as themselves:
 
     bash packaging/release.sh
 
-It does a whole release in order and stops at the first thing that fails:
+It does a whole release in order and stops at the first failure:
 
 1. Runs every test file.
 2. Marks the changelog entry for release if it is `UNRELEASED`, commits that, and tags
    `v<upstream version>`.
 3. Builds the packages from the tag.
 4. Installs that build on this machine.
-5. As root, with the installed build: makes an agent, has systemd start it, runs it, looks at
-   what it can reach, and removes it again. Then it adopts an agent that exists, both ways it
-   can run, and removes those. Then it adopts a long-running agent, stops it and sees that it shut
-   down, kills it and sees systemd restart it, and removes it. This is the only test that
+5. As root, with the installed build: creates an agent, has systemd start it, runs it, shows
+   what it can reach, and removes it. Then it adopts an existing agent, in place and as a
+   copy, and removes those. Then it adopts a long-running agent, stops it and checks that it shut
+   down, kills it and checks that systemd restarts it, and removes it. This is the only test that
    runs as root from the installed package, and every release gets it. Since 0.8.1 an agent
    adopted with `--yes` has a limited network (`docs/private-network.md`), so these checks
-   also start the egress proxy, and stop it again when they remove the last limited agent on the
+   also start the egress proxy, and stop it when they remove the last limited agent on the
    machine.
 6. Signs the source package and uploads it, after one typed yes. It shows what changed in the
    maintainer scripts since the release before, so that they are read first.
-7. Pushes the branch and the tag, and makes a release on the code host: the notes in
+7. Pushes the branch and the tag, and creates a release on the code host: the notes in
    `docs/releases/<upstream version>.md`, no packages.
 
-Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is taken
-back, so that the same version can be released again once the fault is fixed; the build stays
-installed. An upload cannot be taken back: Launchpad never lets a version be used twice.
+Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is deleted,
+so that the same version can be released again once the fault is fixed; the build stays
+installed. An upload cannot be undone: Launchpad never allows a version to be used twice.
 
-`bash packaging/release.sh check` runs the tests and says what a release would do, and changes
+`bash packaging/release.sh check` runs the tests and reports what a release would do, and changes
 nothing.
 
-Without `docs/releases/<upstream version>.md` neither runs: a release is not made without
+Without `docs/releases/<upstream version>.md` neither runs: a release is not created without
 its notes.
 
 Where it uploads, which key signs and which repository gets the release are the maintainer's
@@ -95,7 +95,7 @@ packaging/release-ppa.sh check`, then the same without `check`; then the next se
 Proven on one machine: 0.6.1 and 0.7.0 were released with it, 2026-11-25. Each time it ran the
 tests, marked the changelog, tagged, built, installed the build, checked it as root, uploaded
 after the yes and pushed. Not proven: the last step as it now is. Through 0.8.1 it attached the
-packages built in step 3 to the release. It now makes the release with notes only, and that has
+packages built in step 3 to the release. It now creates the release with notes only, and that has
 not run.
 
 ## The release on the code host
@@ -109,7 +109,7 @@ it has the same name and version as the PPA's build and is a different file, and
 packages with one name and version cannot be told apart in a report.
 
 Releases through 0.8.1 attached the step 3 build and a signed checksum file, as a second source
-for when the PPA could not be reached. That is ended. When the PPA cannot be reached, an install
+for when the PPA could not be reached. That has ended. When the PPA cannot be reached, an install
 or an upgrade waits for it, or the package is built from the tag with `build-deb.sh`.
 
 By hand:
@@ -125,7 +125,7 @@ cannot be made from anything but the tag.
 ## The release notes
 
 `docs/releases/<upstream version>.md`, written with the work, as the changelog entry is. The
-changelog says every change. The notes say what a user of the release has to know, in this
+changelog lists every change. The notes state what a user of the release has to know, in this
 order, leaving out a section that has nothing in it:
 
 1. One or two sentences: what the release is for. No heading above them; the code host
@@ -136,7 +136,7 @@ order, leaving out a section that has nothing in it:
 4. Security fixes, then Fixes: what was wrong before, and what happens now.
 5. What it does not prevent, when a new feature has a limit an owner would not expect.
 6. Install, and links to the changelog at the tag and to the comparison with the release
-   before. Links are whole addresses: the code host does not resolve a relative link in a
+   before. Links are absolute URLs: the code host does not resolve a relative link in a
    release.
 
 A release of small fixes still names each fix.
@@ -146,7 +146,7 @@ A release of small fixes still names each fix.
 - Idempotent. A directory that exists keeps the owner and mode the owner gave it.
 - Purge removes what the package created and nothing an agent package owns. Users and groups
   stay, so that a reused id cannot inherit files.
-- After an upgrade the package has systemd read the unit files again (`systemctl daemon-reload`).
-  It starts and stops nothing.
+- After an upgrade the package has systemd reload the unit files (`systemctl daemon-reload`).
+  It starts and stops nothing but the telemetry proxy, which it restarts.
 - A running unit is never stopped by an upgrade. Read every maintainer script in the built
   package before a release, and compare the units that are active before and after an install.

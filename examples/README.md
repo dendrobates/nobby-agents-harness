@@ -1,7 +1,7 @@
 # Example agents
 
 Two small agents that show what the harness is for, and one example shared service. To start an
-agent of your own, `sudo nobby new NAME` makes one that already runs (`docs/new-agent.md`);
+agent of your own, `sudo nobby new NAME` creates one that already runs (`docs/new-agent.md`);
 these show what a finished one looks like.
 
 | Example | What it shows |
@@ -13,19 +13,19 @@ these show what a finished one looks like.
 
 What every example has in common:
 
-- **An agent is a unit file plus code.** The unit says who it runs as, when, with which limits,
+- **An agent is a unit file plus code.** The unit states who it runs as, when, with which limits,
   which paths the sandbox adds back, and which secrets it gets. There is no other place
   where an agent is granted anything.
-- **The sandbox starts closed.** Inside it `/run`, `/home`, `/srv` and the harness's state and
+- **The sandbox denies by default.** Inside it `/run`, `/home`, `/srv` and the harness's state and
   configuration roots are empty, and the agent sees only its own processes. The unit adds back
   what its agent needs, by path. The network is not limited: an agent reaches every localhost
-  port. `docs/design/confinement-baseline.md` says what the sandbox does and does not prevent.
+  port. `docs/design/confinement-baseline.md` lists what the sandbox does and does not prevent.
 - **Code, state and configuration are separate.** Code is read-only at run time. State is under
   `/var/lib/nobby-agents/<agent>`. What the owner edits is under `/etc/nobby-agents/<agent>`.
-  Agents find all three through `nobby_harness.paths`, never by a fixed path.
+  Agents find all three through `nobby_harness.paths`, never by a hard-coded path.
 - **Secrets are files only root reads.** One file each in `/etc/nobby-agents/private/` (root only). A
-  unit grants an item by name with `LoadCredential=`; the agent reads it through
-  `nobby_harness.settings` and cannot see an item it was not granted.
+  unit grants a secret by name with `LoadCredential=`; the agent reads it through
+  `nobby_harness.settings` and cannot see a secret it was not granted.
 - **Model calls go through the library** (`nobby_harness.claude_call`, `nobby_harness.local_call`),
   which logs usage per agent and sends one span per call. The agent writes no telemetry code.
 - **The owner's text is not code.** A prompt is a shipped template filled from a file the owner
@@ -51,4 +51,4 @@ The example service has steps of its own, in `echo-service/README.md`.
 
 An agent meant for other people would be its own package that installs under `/usr/share` and
 `/usr/lib/systemd/system`; `/usr/local` and `/etc/systemd/system` are where an owner
-puts things by hand.
+installs files by hand.

@@ -28,7 +28,7 @@ Configuration, all from the unit:
   MAIL_SORT_MODEL    the local model's name, as the local endpoint knows it (required)
   MAIL_SORT_URL      the endpoint; default is nobby_harness.local_call's
   MAIL_DRAFT_CAP     Claude drafts per calendar day; default 15
-  secrets      gmail-address (the owner's address), priority-domains (optional: sender
+  secrets            gmail-address (the owner's address), priority-domains (optional: sender
                      domains that are never ignored and alert louder, one per line)
 The owner's name and voice come from <etc>/gmail/voice.md.
 

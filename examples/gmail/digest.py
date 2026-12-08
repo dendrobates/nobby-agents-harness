@@ -35,7 +35,7 @@ def line(r):
     return f"- {name}: {r.get('summary', '')}" + (' [draft ready]' if r.get('drafted') else '')
 
 def digest(recs, show_ignored=False):
-    """The alert text, or '' when there is nothing to say."""
+    """The alert text, or '' when there is nothing to report."""
     groups = [('reply', 'Needs your reply', None), ('attention', 'Worth reading', None),
               ('calendar', 'Calendar invites', None), ('scam', 'Suspected scams, not drafted', 15)]
     if show_ignored: groups.append(('ignore', 'Ignored, check the judgment', 15))
@@ -52,7 +52,7 @@ def main():
     if text:
         # ntfy caps a message at 4096 bytes; stay under it.
         subprocess.run([NOTIFY, 'Mail digest', text.encode()[:3800].decode('utf-8', 'ignore'), '3'], timeout=30, check=True)
-    # The mark moves only after the alert went out, so a failed alert is retried by the next run.
+    # last_digest is updated only after the alert was sent, so a failed alert is retried by the next run.
     os.makedirs(os.path.dirname(MARK), exist_ok=True)
     open(MARK, 'w').write(now)
 

@@ -8,7 +8,7 @@ It has two operations, and neither does anything outside the machine:
   echo    answers with what it was sent and with the name of the agent that asked
   hello   answers with a greeting from the service's settings, and says whether a token was set
 
-A service is a program that hands its functions to service.run(). run() makes one socket for
+A service is a program that hands its functions to service.run(). run() creates one socket for
 each agent the owner listed, gives every call to the right function, and stops the program with
 one line when its settings are wrong. The agent's name comes from the socket the call arrived
 on, never from what the agent sent. It is as strong as the agents' sandbox.

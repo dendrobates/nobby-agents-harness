@@ -13,7 +13,7 @@ without alerting, unless the check cannot read its source: `unreadable` always a
 | Failed units | The set of failed system units changes | `FAILED_UNITS`, `IGNORE_UNITS` |
 | Claude calls | The newest call failed on sign-in, or the newest three all failed | `CLAUDE_CALLS` |
 
-Every limit is yours. A check with no value does not run.
+You set every limit. A check with no value does not run.
 
 ## Files
 
@@ -27,7 +27,7 @@ Every limit is yours. A check with no value does not run.
 State: `/var/lib/nobby-agents/watcher/state/` holds the last value of each check, one file per
 check, and `watch.log` beside it gets one line per run.
 
-Secret: `ntfy-url`, the address alerts are posted to (see `libexec/notify.sh`).
+Secret: `ntfy-url`, the URL alerts are posted to (see `libexec/notify.sh`).
 
 ## What the unit grants
 
@@ -35,9 +35,9 @@ Read-only: its configuration directory, the harness's usage logs and the system 
 Writable: its own state directory. Nothing under `/home` or `/srv`, no other agent's state, no
 other secret, and nothing else under `/run`.
 
-The failed-units check asks systemd over the system bus. `/run` is empty inside the sandbox, so
-the unit adds that one socket back. With the socket an agent can ask the system bus anything the
-service user is allowed to ask; leave the line out if `FAILED_UNITS` is off. Without it the
+The failed-units check queries systemd over the system bus. `/run` is empty inside the sandbox, so
+the unit adds that one socket back. With the socket an agent can make any system bus call the
+service user is allowed to make; leave the line out if `FAILED_UNITS` is off. Without it the
 check reports `unreadable` and alerts, it does not report that all is well.
 
 Run on a real machine on 2026-11-15: the socket alone is enough for `systemctl --failed` from

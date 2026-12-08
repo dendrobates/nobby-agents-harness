@@ -9,8 +9,8 @@ Group=nobby-agents
 RuntimeDirectory=nobby-agents/echo-caller
 Environment=XDG_RUNTIME_DIR=/run/nobby-agents/echo-caller
 # Everything this agent may see beyond the read-only system: its own socket directory of the echo
-# service. --ro-try, not --ro: while the service has not been started the directory is not there,
-# and the agent must still run and be told the service is unavailable.
+# service. --ro-try, not --ro: until the service has started the directory does not exist,
+# and the agent must still run and get `unavailable`.
 ExecStart=/usr/libexec/nobby-agents-harness/sandbox \
     --ro-try /run/nobby-agents-harness/services/echo/echo-caller \
     -- /usr/bin/python3 -P /usr/local/share/nobby-agents/echo-caller/call.py

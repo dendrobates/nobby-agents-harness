@@ -12,7 +12,7 @@
 #     except "unreadable", which always alerts
 # Every run also appends one summary line to watch.log.
 #
-# Every threshold is the owner's: <etc>/watcher/config, lines of NAME=value. A check whose value
+# The owner sets every threshold: <etc>/watcher/config, lines of NAME=value. A check whose value
 # is missing or empty does not run. The shipped config.default has the names.
 # WATCH_STATE, WATCH_LOG, WATCH_NOTIFY, WATCH_CONFIG and CLAUDE_USAGE override locations, for tests.
 W="${NOBBY_AGENTS_STATE:-/var/lib/nobby-agents}/watcher"
@@ -23,7 +23,7 @@ CFG="${WATCH_CONFIG:-$E/config}"
 mkdir -p "$S"
 HOST=$(uname -n)
 
-# The config is read, never executed: NAME=value lines only, the last one wins.
+# The config is read, never executed: NAME=value lines only, the last one takes precedence.
 cfg(){ [ -f "$CFG" ] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CFG" | tail -1 | sed 's/[[:space:]]*$//'; }
 num(){ case "$1" in ''|*[!0-9]*) return 1;; esac; }
 
@@ -32,7 +32,7 @@ change(){ # key new_value title message priority
   if [ "$old" != "$2" ]; then
     echo "$2" > "$S/$1"
     # A first value is a silent baseline, unless the check could not read its source: that is
-    # a fault in the setup and would otherwise never be seen.
+    # a fault in the setup and would otherwise never be reported.
     if [ -n "$old" ] || [ "$2" = unreadable ]; then "$N" "$3" "$4" "${5:-3}"; fi
   fi; }
 
@@ -73,8 +73,8 @@ fi
 # 4. Failed units. The state is the sorted list of failed system units, so a new failure and a
 #    recovery both alert. This is how a failed agent run reaches the owner when the agent's own
 #    alert did not fire. IGNORE_UNITS (space separated) never alert.
-#    Needs the system bus inside the sandbox. If systemd cannot be asked, the state is
-#    "unreadable", not "none": a check that cannot see must not report that all is well.
+#    Needs the system bus inside the sandbox. If systemd cannot be queried, the state is
+#    "unreadable", not "none": a check that cannot read its source must not report that all is well.
 f=off
 if [ "$(cfg FAILED_UNITS)" = on ]; then
   if out=$(systemctl --failed --no-legend --plain 2>/dev/null); then
