@@ -1,21 +1,103 @@
 # Nobby
 
-**Linux as a platform for autonomous agents.**
+Nobby is an open source harness for running unattended AI agents as systemd services on Linux.
+An agent here is any program that calls a model and acts on the result with no person watching:
+a scheduled job, or a long-running gateway such as OpenClaw or Hermes Agent.
 
-An agent is a daemon, and an untrusted one: part of its decisions are made by a model at run
-time, from text other people wrote. Linux already knows how to start, schedule, confine and
-observe daemons. Nobby uses those mechanisms and adds what is specific to agents.
+Its goal is to make an agent as straightforward to install, operate and inspect as any other
+service on the machine, and to treat it as what it is: an untrusted one. A model chooses the
+agent's actions at run time, and the model's input includes text the owner did not write.
 
-Nobby contains agents and gives them shared services. The owner decides what each
-agent may see, reach and hold. Agents can use shared model access, credential brokerage,
-network controls, approvals and notifications. The key and egress proxies log the requests
-they mediate outside the agent, without relying on the agent to report them. Telemetry an
-agent sends is written by the agent's own process. The proxies' journal entries are written by
-processes outside the agent's sandbox, running as other users.
+## What it does
 
-Nobby runs existing agents as ordinary Linux services. `nobby adopt` writes a systemd unit for
-the command that already starts the agent. The agent's code is not changed, it links no SDK,
-and no container image is built. Ubuntu is the first target.
+- **Runs an agent as a systemd service.** For an agent that already exists,
+  `nobby adopt NAME -- COMMAND` writes `agent-NAME.service`, whose `ExecStart=` runs the command
+  that already starts it. The agent's code is not changed and it does not require an SDK, so it
+  can be written in any language. For a new agent, `nobby new NAME` creates the code from a
+  starter, the unit and a timer, and runs it once. Both kinds are covered: a scheduled agent,
+  which a timer starts and which exits, and a long-running agent, which systemd keeps running
+  and restarts.
+- **Confines the agent's processes in a bubblewrap sandbox.** The sandbox has its own PID, IPC,
+  UTS and cgroup namespaces and an empty `/run`. The unit lists every path, socket and
+  credential the agent is granted. The owner changes a grant by editing the unit, not the agent.
+- **Holds the model API key outside the sandbox.** With the key proxy on, it holds the
+  provider's key. The agent holds a token that works only through the proxy, for one model
+  service, up to a daily request limit, until the owner revokes it. A compromised agent can
+  spend its limit. It cannot copy the key.
+- **Enforces an egress allowlist for each agent.** A limited agent's unit sets
+  `IPAddressDeny=any`, so systemd blocks its direct connections. The egress proxy forwards a
+  connection only to a host on that agent's allowlist, and it resolves DNS so that the agent
+  does not.
+- **Logs each model API request and each outbound connection from outside the sandbox.** The
+  key proxy and the egress proxy write one journald entry for each. They run as their own
+  users, and the agent cannot write an entry as either of them. The agent's own process sends
+  OpenTelemetry spans that follow the GenAI semantic conventions. The two records are kept
+  apart.
+
+## What is different
+
+- **It is not an agent framework.** A framework is a library the agent is written against.
+  Nobby requires nothing of the agent's code.
+- **It is not a container platform.** It builds no image and runs no container daemon, control
+  plane or supervisor. systemd starts, restarts and stops the agent. `systemctl` and
+  `journalctl` are the operating tools.
+- **It is for unattended agents.** Sandboxes exist for an interactive coding agent on a
+  developer's machine. Nobby covers the agent that runs on a timer or listens all day, with
+  credentials, while no one watches.
+- **Its record of an agent's activity does not depend on the agent.** Telemetry an agent sends
+  is that agent's claim. The proxies' journald entries are written by processes the agent does
+  not control.
+
+## Why use it
+
+Use it if an agent on your Linux machine holds an API key in its own configuration, can connect
+to any host, and is the only source of the record of what it did. The key proxy, the egress
+allowlist and the proxies' journald entries address each of the three, and none requires a
+change to the agent's code.
+
+Use it if you write agents. `nobby new NAME` creates one that already runs: sandboxed, with a
+timer, sending telemetry, and calling a model through a model service the owner set up.
+
+The [threat model](docs/threat-model.md) states what is enforced, what depends on the agent's
+cooperation, and what is open.
+
+## What Nobby provides
+
+| Capability | Mechanism |
+|---|---|
+| Scheduling, restart and resource limits | systemd units, timers and resource controls |
+| Filesystem and process confinement | bubblewrap and Linux namespaces |
+| An egress allowlist for each agent | `nobby network`, `IPAddressDeny=` on the agent's unit, and the egress proxy (`nobby-host-proxy.service`) |
+| Model access with no URL and no key in the agent's code | `nobby model` and a named model service |
+| The model API key held outside the sandbox | `nobby keys` and the key proxy (`nobby-key-proxy.service`), when the owner enables it |
+| Records written outside the sandbox | One journald entry for each key proxy request and each egress proxy connection |
+| Telemetry from the agent's own process | OpenTelemetry spans with the GenAI attribute names, sent by `nobby_harness.otel`, by `nobby-agent step` and `note`, and by the plugin for Hermes Agent |
+| Approval by a person before an action | `nobby approvals` and the approval service. Not enforced: the agent requests approval and is trusted to wait for the answer |
+| Notifications to a person | Channels the owner configures |
+| Shared services added by other people | A declaration, a program, and one Unix domain socket for each agent |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Owner[Owner] --> Unit[systemd unit]
+    Unit --> Agent
+    subgraph Sandbox[bubblewrap sandbox]
+        Agent[Agent]
+    end
+    Agent --> Keys[Key proxy]
+    Keys --> Model[Model service]
+    Agent --> Egress[Egress proxy]
+    Egress --> Hosts[Hosts on the agent's allowlist]
+    Agent --> Approval[Approval service]
+    Keys --> Journal[journald]
+    Egress --> Journal
+    Agent --> Telemetry[OTLP on 127.0.0.1:4318]
+```
+
+Only the agent runs inside the sandbox. The key proxy and the egress proxy run outside it, as
+their own users, and write a journald entry for each request and connection they forward. The
+agent's own process sends its spans as OTLP over HTTP to `127.0.0.1:4318`.
 
 ## Install
 
@@ -30,16 +112,18 @@ sudo apt install nobby-agents-harness
 `add-apt-repository` asks for Enter before it adds the PPA. The dated test run is in
 [docs/trials/install.md](docs/trials/install.md).
 
+Ubuntu is the first target. Nobby depends on systemd, bubblewrap and Linux namespaces, so it
+does not run on Windows or macOS.
+
 ## Run an agent you already have
 
-Use `sudo nobby adopt NAME -- COMMAND` for an agent that runs and finishes.
-Use `--long-running` for a gateway or other long-running agent.
+Use `sudo nobby adopt NAME -- COMMAND` for a scheduled agent, which runs and exits. Add
+`--long-running` for a gateway or any other agent that keeps running.
 
-Before adopting a gateway, read the command from its existing unit. Stop that unit separately
-with `systemctl --user stop UNIT` for a user service, or `sudo systemctl stop UNIT` for a
-system service. Disable its old startup entry if it would start at login or boot.
-Adoption leaves the old service in place and normally starts the new one as soon as you
-approve its unit.
+Before you adopt a gateway, read its command from its existing unit, and stop that unit:
+`systemctl --user stop UNIT` for a user service, or `sudo systemctl stop UNIT` for a system
+service. Disable it too if it starts at login or at boot. `adopt` does not touch the old unit,
+and it starts the new one as soon as you approve it.
 
 For example, to adopt an OpenClaw gateway installed under a home directory:
 
@@ -48,18 +132,18 @@ sudo nobby adopt openclaw --long-running --cgroup gateway --memory 4G --in-place
     /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
 ```
 
-Use your existing launch command and paths. This example keeps OpenClaw's own model
-configuration and leaves its network open. Review the code directory and the read-only and
-writable paths when prompted. You may need to restore environment variables, grant access to
-configuration or state, or change agent settings. See the
-[long-running agents guide](docs/long-running-agents.md) for OpenClaw and Hermes Agent,
-including OpenClaw's browser setting, and the
-[adoption guide](docs/existing-agent.md) for grants and troubleshooting.
+Use your own command and paths. This example keeps OpenClaw's own model configuration and
+leaves its network open. `adopt` asks for the code directory and for the paths the agent reads
+and writes, and shows the unit before it writes it. An agent may also need environment
+variables, or access to its configuration and state directories. The
+[long-running agents guide](docs/long-running-agents.md) covers OpenClaw and Hermes Agent,
+including OpenClaw's browser setting. The [adoption guide](docs/existing-agent.md) covers
+grants and troubleshooting.
 
-A command under `/snap/bin` does not work with `adopt` today. See
-[issue #18](https://github.com/dendrobates/nobby-agents-harness/issues/18).
+`adopt` does not work with a command under `/snap/bin`
+([issue #18](https://github.com/dendrobates/nobby-agents-harness/issues/18)).
 
-To start the adopted gateway at boot, use `sudo systemctl enable --now agent-openclaw.service`.
+To start the adopted gateway at boot: `sudo systemctl enable --now agent-openclaw.service`.
 
 ## Create a new agent
 
@@ -68,8 +152,9 @@ sudo nobby new NAME
 sudo nobby show NAME
 ```
 
-The starter runs once in its sandbox. Use `sudo nobby run NAME` to run it again.
-Use `sudo nobby model add` to configure a shared model. See the
+`new` creates the agent and runs it once in its sandbox. `sudo nobby run NAME` runs it again
+and prints its output. `sudo nobby model add` sets up a model service for it to call. A new
+agent's network is open until you run `sudo nobby network limit NAME`. See the
 [new agent guide](docs/new-agent.md).
 
 ## The commands
@@ -82,9 +167,10 @@ nobby help          # every command
 man nobby           # the manual; each group has a page, such as nobby-network
 ```
 
-Starting, stopping and the log are systemd's: `systemctl` and `journalctl` with the unit
-`agent-NAME.service`. `sudo nobby show NAME` prints the lines for one agent.
-An agent's own code calls `nobby-agent`.
+Start, stop and logs are systemd's: `systemctl` and `journalctl` with the unit
+`agent-NAME.service`. `sudo nobby show NAME` prints one agent's state, network, telemetry and
+approvals, then what its sandbox lets it read, write and connect to. An agent's own code calls
+`nobby-agent`.
 
 ## Documentation
 
@@ -92,98 +178,70 @@ All guides are in [docs/](docs/README.md): running agents, network limits, the k
 approvals, model access, telemetry and notifications. Installed, they are under
 `/usr/share/doc/nobby-agents-harness/docs/`.
 
-## What Nobby provides
-
-| Capability | Mechanism |
-|---|---|
-| Scheduling, restart and resource limits | systemd units, timers and resource controls |
-| Filesystem and process containment | Bubblewrap and Linux namespaces |
-| Per-agent network limits | `nobby network` and an egress proxy (`nobby-host-proxy.service`) |
-| Shared model access | `nobby model` and a named model service |
-| Model credentials held outside the agent | `nobby keys` and the key proxy when configured |
-| Records written outside the agent's sandbox | One journald entry for each key proxy request and each egress proxy connection |
-| Telemetry sent by the agent's own process | OpenTelemetry spans with the GenAI attribute names: the harness's library, `nobby-agent step` and `note`, and the plugin for Hermes Agent |
-| Human approval of actions | `nobby approvals` and the approval service. Agents cooperate by asking and honoring the answer |
-| Notifications | Owner-configurable notification channels |
-| Extensible shared services | Declared services and Unix sockets |
-| Installation and updates | Native packages through apt |
-
-## Design principles
-
-- Run agents as daemons. Use the mechanisms Linux already provides.
-- Add shared services for what agents need.
-- Give owners control over what each agent may do.
-- Observe mediated activity outside the agent where possible.
-- Adopt existing agents without requiring a new framework.
-- Use native packages, standard paths and ordinary service management.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    Owner[Owner] --> Unit[systemd unit]
-    Unit --> Agent
-    subgraph Sandbox[bubblewrap sandbox]
-        Agent[Agent]
-    end
-    Agent --> Model[Shared model service]
-    Agent --> Keys[Key proxy]
-    Keys --> Model
-    Agent --> Egress[Egress proxy]
-    Agent --> Approval[Cooperative approval service]
-    Keys --> Journal[journald]
-    Egress --> Journal
-    Agent --> Telemetry[OTLP spans]
-```
-
-Only the agent runs inside the sandbox. The key proxy and the egress proxy run outside it, as
-their own users, and write a journald entry for each request and connection they carry. The
-spans are sent by the agent's own process. Approval enforcement by services that hold the
-capability is planned.
-
 ## Status
 
-Early, and in use. It runs its author's own agents. Release 0.8.2 is packaged for Ubuntu.
-An agent runs from a plain systemd unit, written by `nobby` or by hand.
+Release 0.8.2 is packaged for Ubuntu 26.04. The author runs his own agents on it.
 
-Independent key and egress proxy logs are implemented. Approvals are cooperative today, and
-enforcement by a service that holds the capability is planned ([approvals](docs/approvals.md)).
-Spans from both proxies are proposed
-([issue #13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). See the
-[threat model](docs/threat-model.md) for the containment boundary and known gaps, and
-[project direction](docs/direction.md) for what is decided.
+- Tested with OpenClaw and Hermes Agent, in one virtual machine. Each guide ends with what was
+  tested and what was not.
+- 0.8.2 ships no OTLP receiver. An agent's spans are dropped unless the owner runs an
+  OpenTelemetry Collector on `127.0.0.1:4318`. A receiver that starts with the package is in
+  0.8.3 ([issue #23](https://github.com/dendrobates/nobby-agents-harness/issues/23)).
+- Approvals are not enforced. A service that holds the capability and enforces the answer is
+  planned ([approvals](docs/approvals.md)).
+- The proxies write journald entries, not spans. Spans from both proxies, in the agent's trace,
+  are proposed ([issue #13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
+- All agents run as one Unix user, `nobby-agents`. A separate Unix user for each agent is
+  required and planned. Its design is not written
+  ([issue #46](https://github.com/dendrobates/nobby-agents-harness/issues/46)).
+
+[Project direction](docs/direction.md) has what is decided and what is next.
 
 ## Contributing
 
-Nobby is open infrastructure for autonomous agents. Ubuntu is the first target. Contributions
-to other Linux distributions, agent integrations, shared services, confinement and independent
-observability are welcome.
+Contributions are welcome: ports to other Linux distributions, integrations for other agents,
+shared services, confinement, and telemetry recorded outside the agent.
 
-Read the [project direction](docs/direction.md) before proposing architectural changes.
+Read the [project direction](docs/direction.md) before you propose an architectural change.
 Open a [GitHub issue](https://github.com/dendrobates/nobby-agents-harness/issues) for a design
 discussion, an integration report, a bug or a proposal.
 
 ## Layout
 
-- `nobby_harness/` the Python library agents import
-- `libexec/` helpers that units run: `sandbox`, `sandbox-probe`, `run-agent`, `notify.sh`,
-  `approval-service`, `run-service`, `key-proxy`, `host-proxy`
-- `units/` the harness's own units: the approval service, the key proxy, the egress proxy, and one
-  template for every shared service
+- `nobby_harness/` the Python package `nobby_harness`. It contains:
+  - modules an agent imports: `otel`, `model`, `paths`, `approval`, `claude_call`, `local_call`
+  - the `nobby` command: `cli.py` implements no command and dispatches to `agent_cli.py` and
+    to one module for each command group: `hosts_cli.py` (`network`), `keys_cli.py`,
+    `model_cli.py`, `approve_cli.py` (`approvals`), `service_cli.py` (`services`),
+    `telemetry_feature.py` (`telemetry`), `notify_cli.py`
+  - the `nobby-agent` command: `agent_command.py`
+  - the programs the harness's units run: `key_proxy.py`, `host_proxy.py`,
+    `telemetry_proxy.py`, `approval_service.py`, `run_span.py`
+- `libexec/` the executables that units start: `sandbox`, `sandbox-probe`, `run-agent`,
+  `run-span`, `run-service`, `notify.sh`, `approval-service`, `key-proxy`, `host-proxy`,
+  `telemetry-proxy`
+- `units/` the harness's own systemd units: `nobby-approval-service.service`,
+  `nobby-key-proxy.service`, `nobby-host-proxy.service`, `nobby-telemetry-proxy.service`, the
+  template `nobby-service@.service` for every shared service, the templates
+  `nobby-run-span-success@.service` and `nobby-run-span-failure@.service`, and the drop-in
+  directory `agent-.service.d`
 - `bin/` two commands: `nobby` for the owner of the machine, and `nobby-agent` for an agent's
-  own code. `nobby-telemetry` is an older name for part of `nobby-agent`, removed in 0.9
-- `starters/` the agents `nobby new` begins from, one file each
-- `plugins/` what the harness puts into an adopted agent: the telemetry plugin for Hermes Agent
-- `examples/` two example agents to read and copy: a watcher with no model, and a Gmail triage
-  and digest pair; an example shared service; and example model services in `examples/models/`
-- `docs/` guides: what to type and what happens. `docs/direction.md` is what the project is for
-  and what is decided. `docs/threat-model.md` says what is enforced, what holds only by an
-  agent's good behaviour and what is open
+  own code. `nobby-telemetry` is an older name for `nobby-agent step` and `note`, to be removed
+  in 0.9
+- `starters/` the agents `nobby new` starts from, one file each
+- `plugins/` what the harness installs into an adopted agent: the telemetry plugin for Hermes
+  Agent
+- `examples/` two example agents: a watcher that calls no model, and a Gmail triage and digest
+  pair; an example shared service; and example model services in `examples/models/`
+- `docs/` the guides. `docs/direction.md` is what the project is for and what is decided.
+  `docs/threat-model.md` states what is enforced, what depends on the agent's cooperation and
+  what is open
 - `docs/design/` the decisions behind each feature, and `docs/trials/` the dated test runs.
   `docs/design/oversight.md` is a proposal, not built
-- `tests/` run each with `python3 tests/<file>`; nothing in them leaves the machine
-- `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian and
-  Ubuntu. It is not part of the source tarball; see `packaging/README.md`
+- `tests/` 31 test files, `test_*.py`. Each runs by itself: `python3 tests/test_key_proxy.py`.
+  They run offline
+- `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian
+  and Ubuntu. It is not part of the source tarball; see `packaging/README.md`
 
 ## License
 
