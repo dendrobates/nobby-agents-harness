@@ -19,22 +19,22 @@ The format is sections of `key = value` lines:
 - A section or a key may appear once. Names use a-z, 0-9, `_`, `-` and `.`.
 
 Python's configparser is not used on purpose: it folds an indented line into the value above it
-without a word, which is the wrong behavior for a file that holds secrets.
+without an error, which is the wrong behavior for a file that holds secrets.
 
-A module declares what each of its sections accepts, as key -> words:
+A module declares what each of its sections accepts, as key -> flags:
 
     ACCEPTS = {'url': 'required secret', 'timeout': 'optional'}
 
 `required` or `optional`, then `secret` for a value that must never be shown. The key `*` accepts
-any key and gives the words for keys not named. check() holds a section to its declaration.
+any key and gives the flags for keys not named. check() validates a section against its declaration.
 
 Where settings live is this module's business, not the caller's. load(name) looks in two places:
 
   1. the secret `name` granted to this run (see settings.py), for settings with secrets
-  2. `<name>.conf` in the admin's directory (paths.etc), for settings without
+  2. `<name>.conf` in the configuration root (paths.etc), for settings without
 
 Errors are ConfigError and always name the source, then the line, section or key. They never
-include a value, so a mistake in a private file cannot put a secret in a log.
+include a value, so an error in a secret cannot put its value in a log.
 """
 import os, re
 from . import paths
@@ -77,7 +77,7 @@ def _words(accepts, key, source, section):
     return w
 
 def check(values, accepts, source, section):
-    """Hold one section's values to its declaration. Returns the values, or raises ConfigError."""
+    """Validate one section's values against its declaration. Returns the values, or raises ConfigError."""
     for key in values:
         if _words(accepts, key, source, section) is None:
             raise ConfigError(f'{source} [{section}]: "{key}" is not a setting here')

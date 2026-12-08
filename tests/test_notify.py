@@ -145,7 +145,7 @@ class Failing(Base):
         self.settings('[routes]\ndefault = nocontract\n[nocontract]\n')
         self.assertFalse(self.send()); self.assertIn('does not follow the channel contract', self.log.getvalue())
 
-    def test_a_channel_name_cannot_leave_the_folder(self):
+    def test_a_channel_name_cannot_leave_the_directory(self):
         self.put(self.tmp.name, 'outside.py', RECORDS % 'outside')
         self.settings('[routes]\ndefault = ../outside\n')
         self.assertFalse(self.send()); self.assertEqual(self.delivered(), [])
@@ -285,7 +285,7 @@ class Ntfy(Base):
         for url in ('file:///etc/hunter2', 'ftp://hunter2.example', 'hunter2'):
             self.settings(f'[routes]\ndefault = ntfy\n[ntfy]\nurl = {url}\n')
             self.assertFalse(self.send())
-        self.assertIn('its URL is not an http or https address', self.log.getvalue())
+        self.assertIn('its URL is not an http or https URL', self.log.getvalue())
         self.assertNotIn('hunter2', self.log.getvalue())
 
     def test_no_answer_in_time(self):

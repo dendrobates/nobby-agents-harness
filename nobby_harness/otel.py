@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
-"""What an agent did, as spans sent to the OpenTelemetry Collector on this machine.
+"""What an agent did, as spans sent to the OTLP endpoint on this machine: the telemetry proxy, or a collector that has the port.
 
 An agent says what it is doing in one line, and writes no other telemetry code:
 
     from nobby_harness import otel
 
-    with otel.step('triage', messages=14) as s:     # how long the work took, and whether it raised
+    with otel.step('triage', messages=14) as s:     # its duration, and whether it raised
         ...
         s.set(kept=3)
-    otel.note('skipped', reason='nothing-new')      # one moment
+    otel.note('skipped', reason='nothing-new')      # one point in time
 
 A shell script, or an agent in any other language, uses the command nobby-agent for the same
 two things (telemetry_cli.py). Model calls made through the library record themselves:
@@ -20,12 +20,12 @@ service is one span in the OTLP backend, with agent, model, tokens, duration
 and outcome. One trace per agent run: each scheduled
 run is one process, so the trace id is made once at import and shared by every span in the
 process, and a root span `agent.run` is sent when the process exits normally, so the trace has
-a proper root. If the process dies by signal the root is lost; the call spans still share the
-trace id and still group.
+a proper root. If the process is killed by a signal the root is lost; the call spans still share the
+trace id and are still grouped.
 
-OTLP/JSON over HTTP, by default to a collector on 127.0.0.1:4318, with urllib only: the agent sandboxes
-cannot pip, so there is no opentelemetry package. Sending never raises and never blocks for
-more than SEND_TIMEOUT seconds; a collector that is down costs each call at most that.
+OTLP/JSON over HTTP, by default to 127.0.0.1:4318, with urllib only: the agent sandboxes
+cannot run pip, so there is no opentelemetry package. Sending never raises and never blocks for
+more than SEND_TIMEOUT seconds; an endpoint that is down costs each call at most that.
 
 Attributes: the plain names used in the usage logs (agent, model, provider, input_tokens,
 output_tokens, outcome, error, cost_usd, turns, ...) plus the OpenTelemetry GenAI names
@@ -36,14 +36,14 @@ is one conversation) and gen_ai.operation.name; call spans are named `chat {mode
 catalog matches) and `local` for llama-swap. The old span names live on in the `call` attribute
 (claude_call.run, local_call.chat, agent.run).
 
-No free text is sent. A failed call carries a fixed class in error.type (timeout, auth,
+No free text is sent. A failed call carries an enumerated value in error.type (timeout, auth,
 bad_output, exit_<code>, http_<status>, ...), taken from the record's `error_type`. The record's
 `error` text can hold a child process's output and stays in the local usage log.
 
-A step is a span named as the agent named it, under the step it is inside or else under the
+A step is a span named as the agent named it, under its enclosing step or else under the
 run's root span. A step that raises carries the exception's class name in error.type, never its
 message. The values an agent gives are sent as it gave them: what goes in them is the author's
-choice. Text longer than TEXT characters is cut. The harness's own attributes win over a value
+choice. Text longer than TEXT characters is truncated. The harness's own attributes take precedence over a value
 of the same name.
 
 One run of a unit is one trace, with nothing to set up: systemd gives every process of a run the
@@ -52,10 +52,10 @@ in the same run land in one trace, and the trace id finds the run's journal
 (journalctl _SYSTEMD_INVOCATION_ID=<id>). Outside systemd each process starts a trace of its own.
 
 Environment: NOBBY_AGENT names the agent on every step and note; a unit sets it once.
-AGENT_TRACE_ID (32 hex) joins an existing trace and wins over INVOCATION_ID. AGENT_PARENT_SPAN
+AGENT_TRACE_ID (32 hex) joins an existing trace and takes precedence over INVOCATION_ID. AGENT_PARENT_SPAN
 (16 hex) is the span this process's spans belong under; `nobby-agent step` sets both for the
 command it runs. NOBBY_OTEL=off disables sending. NOBBY_OTEL_ENDPOINT, or the standard OTEL_EXPORTER_OTLP_*
-endpoint variables, say where spans go (see _endpoint); NOBBY_OTEL_SERVICE or OTEL_SERVICE_NAME
+endpoint variables, set the endpoint (see _endpoint); NOBBY_OTEL_SERVICE or OTEL_SERVICE_NAME
 names the service (default `agents`). NOBBY_OTEL_CONTENT and NOBBY_OTEL_BODIES set what a
 `claude -p` child may export (see _content); the default is structure only.
 """
@@ -63,10 +63,10 @@ import atexit, hashlib, json, os, secrets, time, urllib.request
 from . import paths
 
 def _endpoint():
-    """Where spans go. NOBBY_OTEL_ENDPOINT wins (a full URL). Otherwise the standard variables:
+    """Where spans go. NOBBY_OTEL_ENDPOINT takes precedence (a full URL). Otherwise the standard variables:
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT as given, or OTEL_EXPORTER_OTLP_ENDPOINT plus /v1/traces.
-    The standard ones are skipped when the OTLP protocol variable names gRPC: this module speaks
-    OTLP/HTTP with JSON only, and a gRPC endpoint would not answer it."""
+    The standard ones are skipped when the OTLP protocol variable names gRPC: this module supports
+    OTLP/HTTP with JSON only, and a gRPC endpoint would not accept it."""
     e = os.environ.get('NOBBY_OTEL_ENDPOINT')
     if e:
         return e
@@ -112,7 +112,7 @@ def _model_name(value):
 
     A model server on a machine can report the path of the file it loaded, and a path names a
     user and the directories of that machine. That is not sent. Not a name: anything but text, text
-    longer than MODEL_NAME, whitespace or a character that does not print, a backslash, or a
+    longer than MODEL_NAME, whitespace or a non-printable character, a backslash, or a
     start that makes it a path (/, ~, a dot, or a drive letter). A slash inside is allowed:
     hosted services name models that way (vendor/model)."""
     if not isinstance(value, str) or not value or len(value) > MODEL_NAME: return None
@@ -123,7 +123,7 @@ def _model_name(value):
 def _operation(value):
     """What kind of work a step is, as its author named it, or None when it is not a name.
 
-    The author's word, sent as gen_ai.operation.name. The GenAI conventions name these:
+    The author's value, sent as gen_ai.operation.name. The GenAI conventions name these:
     chat, create_agent, embeddings, execute_tool, generate_content, invoke_agent,
     invoke_workflow, retrieval, text_completion; they allow others. A name here is at most 64
     lower-case letters, with _ and . between them. Nothing here chooses one for a step."""
@@ -136,7 +136,7 @@ def _hex(value, length):
     return value if len(value) == length and not value.strip('0123456789abcdef') and value.strip('0') else None
 
 _off = os.environ.get('NOBBY_OTEL') == 'off'
-# The run's trace: one the caller names, else the id systemd gave this run of the unit, else new.
+# The run's trace: one the caller names, else the systemd invocation ID of this run of the unit, else new.
 _trace_id = os.environ.get('AGENT_TRACE_ID') or _hex(os.environ.get('INVOCATION_ID'), 32) or secrets.token_hex(16)
 _run_id = _hex(os.environ.get('INVOCATION_ID'), 32)        # this run of the unit, when systemd started it
 _parent = _hex(os.environ.get('AGENT_PARENT_SPAN'), 16)    # the span this process belongs under, if any
@@ -159,7 +159,7 @@ def _attr(key, value):
 
 
 def _send(spans):
-    """POST finished spans to the collector. Returns True on 2xx, False otherwise; never raises."""
+    """POST finished spans to the OTLP endpoint. Returns True on 2xx, False otherwise; never raises."""
     if _off:
         return False
     body = {'resourceSpans': [{
@@ -209,7 +209,7 @@ def child_env(agent, span_id):
     and gen_ai.agent.name so a backend shows one conversation per agent run.
 
     It also turns on Claude Code's own telemetry for this child (events, metrics and, in beta,
-    spans) and points it at the collector this module sends to, over OTLP/HTTP, so the account
+    spans) and points it at the endpoint this module sends to, over OTLP/HTTP, so the account
     that runs the agents needs nothing in its Claude Code settings. A variable already set in
     the agent's environment is left as it is, and when any OTEL_EXPORTER_OTLP_* variable is set
     the endpoint and protocol are left to the environment entirely. A person's own Claude Code
@@ -316,23 +316,23 @@ class _Step:
         ok = kind is None or (issubclass(kind, SystemExit) and not getattr(exc, 'code', None))
         _emit('step', self.name, self.start or time.time_ns(), time.time_ns(), self.values, ok=ok,
               error=None if ok else kind.__name__, span_id=self.id, parent=self.parent)
-        return False                            # an exception goes on to the agent as it was
+        return False                            # an exception propagates to the agent unchanged
 
 
 def step(name, /, **values):
     """A piece of the agent's work: `with otel.step('triage', messages=14) as s:`. Records how long
     the block took and whether it raised, with the values given here and any added with s.set().
-    Steps may be inside steps. Never raises and never keeps an exception from the agent.
+    Steps may be inside steps. Never raises and never suppresses an exception.
 
-    A step is a plain span unless its author says what kind of work it is:
+    A step has no gen_ai.operation.name unless its author names its operation:
     `otel.step('mailbox', operation='retrieval')` also sends gen_ai.operation.name, and the span
     is named `retrieval mailbox`. A backend's view of an agent's run shows such a step beside
-    the model calls; a plain step is in the trace only. See _operation."""
+    the model calls; a step without one is in the trace only. See _operation."""
     return _Step(name, values)
 
 
 def note(name, /, **values):
-    """One moment in the agent's work: `otel.note('skipped', reason='nothing-new')`. Never raises."""
+    """One point in time in the agent's work: `otel.note('skipped', reason='nothing-new')`. Never raises."""
     now = time.time_ns()
     _emit('note', name, now, now, values, parent=_open[-1].id if _open else None)
 
@@ -352,9 +352,9 @@ def record(trace, name, start_ns, end_ns, values=None, *, ok=True, error=None, s
     of its unit, and a long-running agent's run has no end: it serves many conversations. Code
     inside such an agent (the Hermes Agent plugin) names a trace for each conversation with
     trace_for() and sends each span here. The run of the unit is then an attribute, nobby.run_id,
-    the id systemd gave it: it finds the run's journal and every span of that start of the agent.
+    the systemd invocation ID: it finds the run's journal and every span of that start of the agent.
 
-    values  the caller's attributes, cut as a step's are. The caller sets the GenAI names.
+    values  the caller's attributes, truncated as a step's are. The caller sets the GenAI names.
     error   an error code for what went wrong, when not ok.    parent  the span this one is under.
     client  True for a call to another service, such as a model call.
     No root span is sent for the process, and these spans are not counted in one."""
@@ -381,9 +381,9 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
     from new_span_id() if it was given to a child process beforehand. Never raises.
 
     The record's `error` text is never sent: it can hold a child process's output. A failure
-    carries `error_type`, a fixed class. `model` is the record's own model field;
+    carries `error_type`, an enumerated value. `model` is the record's own model field;
     gen_ai.request.model is `request_model` when the caller named one, else `model`;
-    gen_ai.response.model is `response_model` when it reads as a model's name, and is left out
+    gen_ai.response.model is `response_model` when it has the form of a model name, and is left out
     when it does not (_model_name): the service wrote it, and it can be a path on its machine."""
     try:
         ok = bool(rec.get('ok'))

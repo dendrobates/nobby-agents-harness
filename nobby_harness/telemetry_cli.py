@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """The command line of nobby-agent: an agent that is a shell script, or is written in any
-language, says what it is doing. The spans are made in otel.py; this file reads arguments and
+language, records what it is doing. The spans are created in otel.py; this file reads arguments and
 runs the command it is given.
 
     nobby-agent step NAME [KEY=VALUE...] -- COMMAND [ARGS...]   run a command and record it
-    nobby-agent note NAME [KEY=VALUE...]                        record one moment
+    nobby-agent note NAME [KEY=VALUE...]                        record one point in time
 
-step records how long the command ran and its exit status, and everything the command records
-itself goes under that step. A value that reads as a whole number, a decimal number, true or
+step records the command's duration and its exit status, and everything the command records
+itself is nested under that step. A value that parses as an integer, a decimal number, true or
 false is sent as one; anything else is sent as text.
 
 Exit status: note is 0 whether or not the record could be sent, because telemetry never stops
-an agent. step is the command's own exit status: 127 when the command is not there, 126 when it
-cannot be run, 128 plus the signal's number when a signal ended it. 2 when the command line is
+an agent. step is the command's own exit status: 127 when the command is not found, 126 when it
+cannot be run, 128 plus the signal number when a signal killed it. 2 when the command line is
 wrong.
 """
 import os, re, signal, subprocess, sys, time
@@ -32,7 +32,7 @@ def value(text):
 
 def values(words):
     """['messages=14', 'reason=nothing new'] -> {'messages': 14, 'reason': 'nothing new'}, or
-    None when a word is not KEY=VALUE."""
+    None when an argument is not KEY=VALUE."""
     out = {}
     for word in words:
         key, eq, text = word.partition('=')
@@ -50,7 +50,7 @@ def run(name, given, command):
     except FileNotFoundError: status, error = 127, 'not_found'
     except OSError: status, error = 126, 'cannot_run'
     if child:
-        # A signal sent to this command is meant for the one it runs: pass it on and keep waiting,
+        # A signal sent to this command is meant for the one it runs: forward it and keep waiting,
         # so that the step is still recorded.
         def forward(number, frame):
             try: child.send_signal(number)

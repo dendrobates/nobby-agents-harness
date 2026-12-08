@@ -99,7 +99,7 @@ class Test(Cli):
         self.assertEqual(self.run_cli('--test'), 1)
         self.assertEqual(self.out.getvalue(), 'fails: FAILED: the service said no\none: accepted\n')
 
-    def test_switched_off_is_said_and_is_not_a_pass(self):
+    def test_switched_off_is_reported_and_is_not_a_pass(self):
         self.settings(GOOD); os.environ['NOBBY_NOTIFY'] = 'off'
         self.assertEqual(self.run_cli('--test'), 1); self.assertIn('switched off', self.out.getvalue()); self.assertEqual(self.delivered(), [])
 
@@ -141,7 +141,7 @@ class Script(Base):
         r = self.sh('--check'); self.assertEqual(r.returncode, 0); self.assertIn('nothing wrong found', r.stdout); self.assertNotIn('hunter2', r.stdout)
         self.assertEqual(self.sh().returncode, 2)
 
-    def test_a_file_in_the_agents_folder_cannot_stand_in_for_pythons_own(self):
+    def test_a_file_in_the_agents_directory_cannot_mock_for_pythons_own(self):
         folder = os.path.join(self.tmp.name, 'agent'); os.mkdir(folder)
         for name in ('email.py', 'json.py', 'threading.py', 'nobby_harness.py'):
             self.put(folder, name, 'raise SystemExit("the wrong module was imported")\n')

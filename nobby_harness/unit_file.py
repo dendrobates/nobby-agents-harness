@@ -12,14 +12,14 @@ nobby adopt write:
         -- /usr/bin/python3 agent.py
 
 A command that turns a feature on for an agent (nobby approvals on, nobby telemetry on) adds a
-grant to those lines, and off takes it out again. The grant goes last, before the command: the
+grant to those lines, and off removes it. The grant goes last, before the command: the
 sandbox applies its options in order, so one that narrows a directory comes after the one that
 opens it.
 
-A unit is changed only when it reads as one the harness wrote: one ExecStart that starts the
+A unit is changed only when it has the form the harness writes: one ExecStart that starts the
 sandbox, then lines that are each one option, then the line of the command. Anything else is
-left alone, and the caller is told so (None): it then prints the line for the owner to add.
-Nothing here tells systemd; the caller has it read the unit again.
+left alone, and the caller gets None: it then prints the line for the owner to add.
+Nothing here calls systemd; the caller runs daemon-reload.
 """
 import os
 
@@ -48,7 +48,7 @@ def _read(agent, units):
 
 def grants(agent, units=None):
     """The grants of an agent's unit, in order: (option, path), or (option, None) for one that
-    takes no path. None when the unit cannot be read as one the harness wrote."""
+    takes no path. None when the unit does not have the form the harness writes."""
     got = _read(agent, units)
     if got is None: return None
     lines, first, command = got
@@ -63,7 +63,7 @@ def _write(agent, units, lines):
 
 
 def add(agent, option, value, units=None):
-    """Add one grant, last. -> 'added', 'there' when the unit has it already, None when the unit
+    """Add one grant, last. -> 'added', 'there' when the unit already has it, None when the unit
     is not one to change (see above); then nothing is written."""
     got = _read(agent, units)
     if got is None or not value or any(c.isspace() or c == '\\' for c in value): return None
@@ -75,7 +75,7 @@ def add(agent, option, value, units=None):
 
 
 def remove(agent, option, value, units=None):
-    """Take one grant out. -> 'removed', 'absent' when the unit has none such, None when the
+    """Remove one grant. -> 'removed', 'absent' when the unit has none such, None when the
     unit is not one to change; then nothing is written."""
     got = _read(agent, units)
     if got is None: return None

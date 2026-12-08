@@ -16,7 +16,7 @@ level, which repeats until someone acknowledges it. Pushover then requires `retr
 between repeats, at least 30) and `expire` (seconds until it stops, at most 10800). Neither has
 a built-in value: to use emergency_from, set both.
 
-Pushover limits a title to 250 characters and a message to 1024. Longer text is cut to fit, so
+Pushover limits a title to 250 characters and a message to 1024. Longer text is truncated, so
 that a long alert still arrives.
 """
 import urllib.parse

@@ -16,7 +16,7 @@ Stdlib only, so any agent venv can import it:
 
 Returns the parsed OpenAI-style response dict. Raises on HTTP or network errors, like
 requests.post(...).json() would; the failure is logged first. Logging never raises.
-A failed call's record also gets `error_type`, a fixed class: timeout, http_<status> or the
+A failed call's record also gets `error_type`, an enumerated value: timeout, http_<status> or the
 exception's class name. Each call is also one span (otel.py); the span carries `error_type` and
 never the `error` text. That never raises either.
 """
@@ -35,7 +35,7 @@ def _log(rec):
         pass
 
 def _error_type(e):
-    """A fixed class for telemetry: `timeout`, `http_<status>` or the exception's class name."""
+    """An enumerated value for telemetry: `timeout`, `http_<status>` or the exception's class name."""
     if isinstance(e, TimeoutError) or isinstance(getattr(e, 'reason', None), TimeoutError):
         return 'timeout'
     code = getattr(e, 'code', None)

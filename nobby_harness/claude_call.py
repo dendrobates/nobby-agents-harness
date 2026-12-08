@@ -20,7 +20,7 @@ Returns the reply text, or None on any failure (non-zero exit, timeout, bad JSON
 On failure the record's `error` holds Claude Code's own message when there is one (the `result`
 text of an is_error reply, such as an expired sign-in), else the reply subtype or the exit code.
 Logging never raises: a full disk or bad state dir must not break the agent.
-The record also gets `error_type`, a fixed class: timeout, bad_output, auth, error_reply,
+The record also gets `error_type`, an enumerated value: timeout, bad_output, auth, error_reply,
 exit_<code> or empty_reply. Each call is also one span (otel.py); the span carries `error_type`
 and never the `error` text, which can hold the child's output. That never raises either.
 """

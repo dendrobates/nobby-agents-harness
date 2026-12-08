@@ -114,15 +114,15 @@ class Load(unittest.TestCase):
     def put(self, folder, name, text):
         with open(os.path.join(folder, name), 'w') as f: f.write(text)
 
-    def test_private_item(self):
+    def test_secret(self):
         self.put(self.cred, 'notify', '[routes]\ndefault = ntfy\n')
         self.assertEqual(config.load('notify'), {'routes': {'default': 'ntfy'}})
 
-    def test_plain_file_in_the_admin_folder(self):
+    def test_plain_file_in_the_admin_directory(self):
         self.put(self.etc, 'thing.conf', '[a]\nb = c\n')
         self.assertEqual(config.load('thing'), {'a': {'b': 'c'}})
 
-    def test_private_item_wins_over_the_plain_file(self):
+    def test_secret_wins_over_the_plain_file(self):
         self.put(self.cred, 'notify', '[from]\nwhere = private\n')
         self.put(self.etc, 'notify.conf', '[from]\nwhere = plain\n')
         self.assertEqual(config.load('notify')['from']['where'], 'private')
@@ -138,13 +138,13 @@ class Load(unittest.TestCase):
         self.assertIn('no settings named "absent"', str(e.exception))
         self.assertIn(os.path.join(self.etc, 'absent.conf'), str(e.exception))
 
-    def test_error_names_the_private_item(self):
+    def test_error_names_the_secret(self):
         self.put(self.cred, 'notify', 'oops\n')
         with self.assertRaises(ConfigError) as e: config.load('notify')
         self.assertNotIsInstance(e.exception, config.Missing)
         self.assertIn('secret "notify", line 1', str(e.exception))
 
-    def test_a_name_cannot_leave_the_folder(self):
+    def test_a_name_cannot_leave_the_directory(self):
         for name in ('../x', 'a/b', '', '.hidden'):
             with self.assertRaises(ConfigError): config.load(name)
 

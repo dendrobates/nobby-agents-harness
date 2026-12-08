@@ -36,7 +36,7 @@ class Calls(unittest.TestCase):
         self.assertEqual(str(c.exception), 'chat.postMessage: channel_not_found')
 
     def test_no_connection_bad_json_and_no_token_are_errors_without_the_token(self):
-        for answer, says in ((Failed('no answer in 20 seconds'), 'no answer in 20 seconds'), (b'<html>', 'the answer was not JSON'), (b'[1]', 'refused')):
+        for answer, says in ((Failed('no answer in 20 seconds'), 'no answer in 20 seconds'), (b'<html>', 'the response was not JSON'), (b'[1]', 'refused')):
             self.answer = answer
             with self.assertRaises(slack_api.SlackError) as c: slack_api.call('chat.update', 'xoxb-secret')
             self.assertIn(says, str(c.exception)); self.assertNotIn('xoxb', str(c.exception))
@@ -152,10 +152,10 @@ class Sockets(unittest.TestCase):
         s = self.socket([HELLO, 'not json', '[1, 2]', {'type': 'something_new'}, envelope(1)])
         self.assertEqual([k for k, _ in self.run_until_stop(s)], ['connected', 'interactive'])
 
-    def test_an_answer_without_a_wss_address_is_a_failure_not_a_crash(self):
+    def test_a_response_without_a_wss_url_is_a_failure_not_a_crash(self):
         def call(method, token, **a): return {'ok': True, 'url': 'http://example.invalid'}
         s = slack_api.Socket('xapp-secret', wire=lambda url: self.fail('must not connect'), call=call, log=self.logged.append, sleep=lambda n: (_ for _ in ()).throw(Stop()))
-        self.run_until_stop(s); self.assertIn('no wss address', str(self.logged))
+        self.run_until_stop(s); self.assertIn('no wss URL', str(self.logged))
 
 try: import websocket; HAVE = True
 except ImportError: HAVE = False

@@ -5,9 +5,9 @@
     from nobby_harness.post import post, header
     post(url, body_bytes, {'Title': header(title)})
 
-post() returns when the service answered with success. Otherwise it raises notify.Failed with a
+post() returns when the service returned a success status. Otherwise it raises notify.Failed with a
 short reason that never contains the URL, since for most channels the URL is the secret.
-read() is the same call for a service whose answer has to be read: it returns the answer's bytes.
+read() is the same call for a service whose response body is needed: it returns the response body.
 """
 import urllib.error, urllib.request
 from .notify import Failed
@@ -23,8 +23,8 @@ def post(url, body, headers=None, timeout=TIMEOUT):
     read(url, body, headers, timeout)
 
 def read(url, body, headers=None, timeout=TIMEOUT, limit=1 << 20):
-    """POST and return what the service answered, up to `limit` bytes."""
-    if not str(url).lower().startswith(('https://', 'http://')): raise Failed('its URL is not an http or https address')
+    """POST and return the response body, up to `limit` bytes."""
+    if not str(url).lower().startswith(('https://', 'http://')): raise Failed('its URL is not an http or https URL')
     try:
         request = urllib.request.Request(url, data=body, method='POST', headers={'User-Agent': AGENT, **(headers or {})})
         with urllib.request.urlopen(request, timeout=timeout) as answer: return answer.read(limit)

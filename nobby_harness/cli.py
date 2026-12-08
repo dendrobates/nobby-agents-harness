@@ -5,14 +5,14 @@
 
     nobby VERB AGENT ...           the agent itself
     nobby GROUP VERB [AGENT] ...   one feature
-    nobby check                    look for what is set up wrong, in every part
+    nobby check                    check the setup of every part
     nobby help [GROUP]             every command, or one group's
     nobby --version                the version of the harness
 
-This file holds no command's work. It finds the part a command belongs to and hands it the
-rest: the agent itself is agent_cli.py, and each group is a file of its own (GROUPS). A verb
-here is the one a person types; where a part still knows it by an earlier word, the table says
-which. So a new group is a line in GROUPS and a file, and no other command changes.
+This file implements no command. It finds the module a command belongs to and passes it the
+remaining arguments: the agent itself is agent_cli.py, and each group is a file of its own (GROUPS). A verb
+here is the one a person types; where a module still uses an earlier name for it, the table gives
+it. So a new group is a line in GROUPS and a file, and no other command changes.
 
 Every command answers --help, and so does every group: the usage goes to standard output and
 the status is 0. A command line that is wrong gets the usage of its own part on standard
@@ -21,21 +21,21 @@ error and status 2. Exit status otherwise: 0 done, 1 not done.
 import os, subprocess, sys
 from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_feature, telemetry_read
 
-# The agent itself: the verb typed -> the word agent_cli knows it by.
+# The agent itself: the verb typed -> the name agent_cli uses for it.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'in', 'remove': 'remove'}
-# A group: its name -> (its file, the verb typed -> the word the file knows it by, a line that says what it is).
+# A group: its name -> (its file, the verb typed -> the name the file uses for it, a one-line summary).
 GROUPS = {
     'network': (hosts_cli, {'limit': 'limit', 'open': 'open', 'allow': 'allow', 'deny': 'deny', 'watch': 'watch', 'list': 'list', 'show': 'list'},
                 'which hosts an agent reaches'),
-    'keys': (keys_cli, {'add': 'setup', 'grant': None, 'revoke': 'revoke', 'list': 'list'}, 'keeping a model service\'s key away from an agent'),
+    'keys': (keys_cli, {'add': 'setup', 'grant': None, 'revoke': 'revoke', 'list': 'list'}, 'keeping a model service\'s key out of an agent'),
     'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
-    'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'what agents ask a person before they do'),
+    'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'requests agents file before they act'),
     'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
     'telemetry': (telemetry_feature, {'list': 'list', 'show': 'show', 'on': 'on', 'off': 'off', 'export': 'export'},
                   'what agents sent, telemetry from inside an adopted agent, and where telemetry is exported'),
 }
 NOTIFY = '    nobby notify test [PRIORITY]                             send a labeled test to every notification channel'
-WHOLE = ('    nobby check                                              look for what is set up wrong, in every part\n'
+WHOLE = ('    nobby check                                              check the setup of every part\n'
          '    nobby help [GROUP]                                       every command, or one group\'s\n'
          '    nobby --version                                          the version of the harness')
 HELP = ('-h', '--help')
@@ -59,7 +59,7 @@ def usage_of(group):
 
 
 def kind_of(agent):
-    """The kind of an agent: from its unit, or, for one limited before the kind was kept there,
+    """The kind of an agent: from its unit, or, for one limited before the kind was stored there,
     from its list of hosts. '' when the harness knows none for it."""
     kind = agents.kind_of(agent)
     if kind or not agent_cli.NAME.match(agent or ''): return kind
@@ -68,18 +68,18 @@ def kind_of(agent):
 
 
 def check(out, err):
-    """Every part's own check, one after another -> 0 when none found anything wrong, else 1."""
+    """Every module's own check, in sequence -> 0 when none found a problem, else 1."""
     worst = 0
     for title, module, argv in (('approvals', approve_cli, ['check']), ('shared services', service_cli, ['check']),
                                 ('notifications', notify_cli, ['--check'])):
         print(f'== {title}', file=out)
         if module is notify_cli:
-            # A part the owner never set up is not a part that is wrong.
+            # A feature the owner never set up is not a problem.
             try: notify.settings()
             except config.Missing:
                 print('not set up: there are no notification settings, so nothing is sent' if os.geteuid() == 0 else
                       'no notification settings that this user can read; sudo nobby check reads the owner\'s', file=out); continue
-            except config.ConfigError: pass             # settings that are there and cannot be parsed: its own check says what is wrong
+            except config.ConfigError: pass             # settings that exist and cannot be parsed: its own check reports the error
         worst = max(worst, 1 if module.main(argv, out, err) else 0)
     print('== telemetry', file=out)
     worst = max(worst, 1 if telemetry_read.check(out) else 0)
@@ -124,7 +124,7 @@ def main(argv, out=None, err=None, stdin=None):
         if not rest or rest[0] not in verbs: return wrong(module.USAGE)
         verb, words = rest[0], rest[1:]
         if cmd == 'network':
-            # list is every limited agent; show is one. The file knows both as list.
+            # list is every limited agent; show is one. The module handles both as list.
             if (verb == 'list' and words) or (verb == 'show' and len(words) != 1): return wrong(module.USAGE)
         if cmd == 'keys' and verb == 'grant':
             # Into the agent itself when the harness knows its kind; shown once with --show, and for any other agent.

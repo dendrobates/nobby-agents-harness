@@ -8,7 +8,7 @@ is no Slack SDK in the Ubuntu archive; this is the small part of one that a serv
     from nobby_harness import slack_api
     ts = slack_api.call('chat.postMessage', bot_token, channel=..., text=..., blocks=...)['ts']
     for kind, payload in slack_api.Socket(app_token).events(idle=5):
-        ...     # kind is 'interactive' for a click; 'idle' with payload None when nothing came
+        ...     # kind is 'interactive' for a click; 'idle' with payload None when nothing arrived
 
 Two tokens, never mixed up: the app-level token (xapp-) only opens the socket; the bot token
 (xoxb-) posts and updates messages. Neither ever appears in a failure reason or a log line.
@@ -21,31 +21,31 @@ from .notify import Failed
 from . import post
 
 API = 'https://slack.com/api/'
-RESPONSE_HOST = 'hooks.slack.com'     # the only place a click's response_url may point
-WAITS = (1, 2, 5, 10, 30, 60)         # seconds between attempts to connect again
+RESPONSE_HOST = 'hooks.slack.com'     # the only host a click's response_url may name
+WAITS = (1, 2, 5, 10, 30, 60)         # seconds between reconnection attempts
 
 class SlackError(Exception):
     """A call Slack refused or that did not reach it. The text is Slack's error code or a short
     reason; it never contains a token."""
 
 def call(method, token, **args):
-    """One Web API method -> Slack's answer as a dict. Raises SlackError when Slack says no."""
+    """One Web API method -> Slack's response as a dict. Raises SlackError when Slack returns an error."""
     if not str(token or '').strip(): raise SlackError(f'{method}: no token')
     try:
         raw = post.read(API + method, json.dumps(args).encode('utf-8'),
                         {'Content-Type': 'application/json; charset=utf-8', 'Authorization': 'Bearer ' + post.header(token)})
         answer = json.loads(raw)
     except Failed as e: raise SlackError(f'{method}: {e}') from None
-    except ValueError: raise SlackError(f'{method}: the answer was not JSON') from None
+    except ValueError: raise SlackError(f'{method}: the response was not JSON') from None
     if not isinstance(answer, dict) or not answer.get('ok'):
         raise SlackError(f"{method}: {str(answer.get('error', 'refused'))[:80] if isinstance(answer, dict) else 'refused'}")
     return answer
 
 def respond(response_url, **payload):
-    """Answer the person who clicked, through the address their click carried. Only Slack's own
+    """Answer the person who clicked, through the response URL their click carried. Only Slack's own
     host is ever posted to, whatever the click says."""
     u = urllib.parse.urlsplit(str(response_url or ''))
-    if u.scheme != 'https' or u.hostname != RESPONSE_HOST: raise SlackError('respond: not a Slack response address')
+    if u.scheme != 'https' or u.hostname != RESPONSE_HOST: raise SlackError('respond: not a Slack response URL')
     try: post.post(response_url, json.dumps(payload).encode('utf-8'), {'Content-Type': 'application/json; charset=utf-8'})
     except Failed as e: raise SlackError(f'respond: {e}') from None
 
@@ -79,21 +79,21 @@ class Wire:
         except (self._lib.WebSocketException, OSError) as e: raise Closed(type(e).__name__) from None
 
     def close(self):
-        """Say goodbye without waiting for an answer, then let go of the socket."""
+        """Send a close frame without waiting for the reply, then close the socket."""
         for step in (self.ws.send_close, self.ws.shutdown):
             try: step()
             except Exception: pass
 
 class Socket:
     """Socket Mode. events() never returns on its own: it connects, reconnects when Slack asks or
-    the line drops, acknowledges every envelope, and yields what arrived."""
+    the connection drops, acknowledges every envelope, and yields what arrived."""
     def __init__(self, app_token, wire=Wire, call=call, log=lambda *a: None, sleep=time.sleep):
         self.token, self._wire, self._call, self.log, self._sleep = app_token, wire, call, log, sleep
         self.connected, self.connections = False, 0
 
     def _open(self):
         url = self._call('apps.connections.open', self.token).get('url', '')
-        if not str(url).startswith('wss://'): raise SlackError('apps.connections.open: no wss address in the answer')
+        if not str(url).startswith('wss://'): raise SlackError('apps.connections.open: no wss URL in the response')
         return self._wire(url)
 
     def events(self, idle=5):
@@ -112,7 +112,7 @@ class Socket:
             if wire is None:
                 self.connected = False
                 self._sleep(WAITS[min(failures, len(WAITS) - 1)]); failures += 1
-                yield 'idle', None                      # the caller's own work goes on while Slack is away
+                yield 'idle', None                      # the caller's own work continues while Slack is unreachable
                 continue
             greeted = False
             try:

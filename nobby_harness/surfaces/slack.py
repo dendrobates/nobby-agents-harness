@@ -35,7 +35,7 @@ def mentions(people):
     return ' '.join(f'<@{p}>' for p in people or () if re.fullmatch(r'[UW][A-Z0-9]{2,}', str(p)))
 
 def pieces(text, size=BLOCK):
-    """The text in order, in pieces of at most `size` characters, cut at line ends where it can be."""
+    """The text in order, in chunks of at most `size` characters, split at line ends where possible."""
     out, text = [], str(text)
     while len(text) > size:
         cut = text.rfind('\n', 0, size + 1)
@@ -64,7 +64,7 @@ def waiting(req, people=()):
     blocks = ([{'type': 'section', 'text': _mrkdwn(f'{who} an agent asks for your answer.')}] if who else []) + _body(req)
     if fits(req):
         value = f"{req['id']}:{req['hash']}"
-        blocks.append({'type': 'context', 'elements': [_mrkdwn(f"Closes {_when(req['expires_at'])}. Nothing happens without an answer.")]})
+        blocks.append({'type': 'context', 'elements': [_mrkdwn(f"Expires {_when(req['expires_at'])}. Nothing happens without an answer.")]})
         blocks.append({'type': 'actions', 'elements': [
             {'type': 'button', 'action_id': APPROVE, 'style': 'primary', 'text': _plain('Approve'), 'value': value,
              'confirm': {'title': _plain('Approve this?'), 'text': _plain('The agent will do exactly what is shown.'),
@@ -72,7 +72,7 @@ def waiting(req, people=()):
             {'type': 'button', 'action_id': DENY, 'style': 'danger', 'text': _plain('Deny'), 'value': value}]})
     else:
         blocks.append({'type': 'context', 'elements': [_mrkdwn(
-            f"This is longer than a message can show, so it cannot be answered here. Closes {_when(req['expires_at'])}. "
+            f"This is longer than a message can show, so it cannot be answered here. Expires {_when(req['expires_at'])}. "
             f"On the machine: `nobby approvals show {_escape(str(req['id'])[:8])}`")]})
     # Slack reads this text as markup, so what the agent wrote is escaped here too.
     return f"{who} Approval needed: {_escape(str(req.get('summary') or '')[:SUMMARY])}".strip(), blocks
@@ -96,7 +96,7 @@ def settle(token, channel, ts, req, line):
 def remind(token, channel, ts, member, req):
     """One reply under the request that mentions the owner."""
     slack_api.call('chat.postMessage', token, channel=channel, thread_ts=ts,
-                   text=f"<@{_escape(member)}> this still waits for your answer. It closes {_when(req['expires_at'])}.")
+                   text=f"<@{_escape(member)}> this still waits for your answer. It expires {_when(req['expires_at'])}.")
 
 class Click:
     """What a button click says, as plain facts. Nothing here has been checked.
@@ -132,7 +132,7 @@ PLAIN = {'channel': 'required'}                                                #
 
 class Surface:
     NAME = 'slack'
-    Failed = slack_api.SlackError     # what every call below raises when Slack says no or cannot be reached
+    Failed = slack_api.SlackError     # what every call below raises when Slack returns an error or cannot be reached
 
     def __init__(self, private, plain, log=lambda *a: None):
         self.bot, self.channel, self.log = private['bot_token'], plain['channel'], log

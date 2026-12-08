@@ -17,7 +17,7 @@ Settings, the secret `notify` (read through config.py):
     url = https://ntfy.sh/topic
 
 A priority with no line of its own uses `default`. An empty route sends nothing. Every other
-section belongs to the channel of that name and is passed to it unread.
+section belongs to the channel of that name and is passed to it unparsed.
 
 A channel is one Python file named after the channel, holding two things:
 
@@ -31,7 +31,7 @@ notify.Failed('a plain reason') and puts no secret in the reason. Any other exce
 as a failure, but only its type is recorded, because its text cannot be trusted to be free of
 secrets. post.py has the one HTTPS request most channels need.
 
-Channel files are looked for in two places, in this order:
+Channel files are searched for in two places, in this order:
 
   1. the `channels` directory beside this file: channels shipped with the harness or by a package
   2. paths.CHANNELS (/usr/local/lib/nobby-agents-harness/channels): channels the owner added
@@ -83,7 +83,7 @@ def route(routes, priority, source):
     return list(dict.fromkeys(names))
 
 def channel(name):
-    """The channel called `name` -> its module. Shipped channels win over added ones."""
+    """The channel called `name` -> its module. Shipped channels take precedence over added ones."""
     if not config.NAME.match(name): raise Failed('not a channel name')
     for folder in (SHIPPED, paths.CHANNELS):
         path = os.path.join(folder, name + '.py')

@@ -4,18 +4,18 @@
 (docs/design/commands.md). The owner's command is nobby (cli.py).
 
     nobby-agent step NAME [KEY=VALUE...] -- COMMAND [ARGS...]   run a command and record it
-    nobby-agent note NAME [KEY=VALUE...]                        record one moment
+    nobby-agent note NAME [KEY=VALUE...]                        record one point in time
     nobby-agent notify TITLE [MESSAGE] [PRIORITY]               send the owner a notification
     nobby-agent ask [SERVICE] [--model ID] [--input FILE] TEXT  ask a model and print its answer
 
 An agent in Python has the library for each of these (nobby_harness.otel, notify, model). This
-is the same for a shell script and for an agent in any other language. This file holds no
-work: step and note are telemetry_cli.py, notify is notify_cli.py, ask is model_cli.py.
+is the same for a shell script and for an agent in any other language. This file implements no
+command: step and note are telemetry_cli.py, notify is notify_cli.py, ask is model_cli.py.
 
 Until 0.8.2 nobby-agent was the owner's command, and step and note were nobby-telemetry. The
-name nobby-telemetry still runs step and note, for agents written before; it goes in 0.9.
+name nobby-telemetry still runs step and note, for agents written before; it is removed in 0.9.
 
-Exit status: each part's own. step is the command's own status. --help prints this and ends
+Exit status: each part's own. step is the command's own status. --help prints this and exits
 with 0; a command line that is wrong gets it on standard error, and 2.
 """
 import sys
