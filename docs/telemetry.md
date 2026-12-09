@@ -2,27 +2,115 @@
 
 Every run of an agent is one trace. The harness sends spans in OpenTelemetry format, with
 the GenAI attribute names, so any OTLP backend can show what an agent did, which models
-it called, how many tokens it used and what failed.
+it called, how many tokens it used and what failed. Nothing has to be set up: the spans are
+stored on this machine, and one command exports them to a backend.
 
-## You need a collector
+## Where spans go
 
-Spans are sent to an OpenTelemetry Collector on this machine, at
-`http://127.0.0.1:4318/v1/traces`. The harness does not install one. With no collector,
-spans are dropped and the agent runs normally.
+The package starts one service, the telemetry proxy (`nobby-telemetry-proxy.service`). It
+listens on `127.0.0.1:4318`, the OTLP/HTTP port every agent sends to, and stores each span
+as one journal entry. Nothing leaves the machine.
 
-The harness sends no API key, so it cannot send straight to a hosted backend that needs
-one. Run a collector on the machine and let it forward to your backend with the key. The
-key then stays outside every agent (issue #23).
+    nobby telemetry list
+    nobby telemetry show AGENT
+
+`list` prints one line for each agent that sent a span today: its runs, how many failed, the
+tokens its model calls used, and when the last run ended. `show` prints one agent's runs,
+the latest first, and the spans of each run under its root span. `--since` takes what
+`journalctl --since` takes. Both read the system journal: run them as root, or as a member
+of the group `adm` or `systemd-journal`.
+
+Every span is in the journal in full, with each attribute as a field of its own. Any other
+question is a `journalctl` query:
+
+    journalctl NOBBY_TELEMETRY=span NOBBY_AGENT=NAME
+    journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=oom-kill
+    journalctl NOBBY_TRACE_ID=ID
+
+`sudo nobby check` has a line for telemetry: whether the telemetry proxy is running, how
+many spans it stored today, and where they are exported.
+
+To turn the service off: `sudo systemctl disable --now nobby-telemetry-proxy.service`.
+
+## Export to a backend
+
+    sudo nobby telemetry export honeycomb
+
+The command prompts for the backend's key and does not echo it. It stores the key as a
+secret that only the telemetry proxy's unit loads, checks that the backend accepts the key,
+and restarts the telemetry proxy. The telemetry proxy then also forwards every request it
+accepts to the backend, unchanged, with the key added. The key is in no agent's
+environment. A backend on another machine is reached through the egress proxy, which lets
+the telemetry proxy reach that backend's host and no other.
+
+The package ships one backend, `honeycomb`. For another OTLP/HTTP backend, or your own
+OpenTelemetry Collector, give it a name and a URL:
+
+    sudo nobby telemetry export NAME --address URL --header HEADER
+    sudo nobby telemetry export NAME --address http://127.0.0.1:PORT
+
+With `--header` the command prompts for a key and sends it in that header. Without it, no
+key is sent.
+
+    nobby telemetry export
+    sudo nobby telemetry export off
+
+The first prints where telemetry is exported and lists the backends. The second stops the
+export. Spans are stored in the journal either way.
 
 ## What is recorded without any code
 
+- The run span: one `invoke_agent NAME` span for every run of a unit named
+  `agent-*.service`, and for `sudo nobby run AGENT`. See the next section.
 - A model call made through the library: `model.ask`, and the older `claude_call` and
   `local_call`. One span each, with the agent, model, provider, token counts, duration
   and outcome.
-- A root span for the run, sent when the process exits normally.
 
 A call an agent makes with its own client is not recorded, unless the agent is one the
-harness has a plugin for. See the next section.
+harness has a plugin for. See "An adopted agent: the plugin for Hermes Agent".
+
+## The run span
+
+When an agent's unit stops, systemd starts a unit of the harness, and that unit sends one
+span for the run. The agent's code is not involved. So the run span is there for an agent in
+any language, and for a run that was killed by a signal, by the OOM killer or by a timeout.
+It is the root span of the run's trace.
+
+| Attribute | Value |
+|---|---|
+| `gen_ai.operation.name` | `invoke_agent` |
+| `gen_ai.agent.name` | `NOBBY_AGENT` from the unit, or the unit's name without `agent-` and `.service` |
+| `error.type` | systemd's result for the unit when it is not `success`: `exit-code`, `signal`, `oom-kill`, `timeout` |
+| `process.exit.code` | The exit status, when the process exited |
+| `nobby.source` | `harness` |
+| `nobby.version` | The harness's version |
+| `nobby.unit` | The unit's name |
+| `nobby.agent.kind` | The agent's kind, such as `hermes`, when the unit has one |
+| `nobby.agent.mode` | `scheduled` or `long-running`, for a unit that runs `libexec/sandbox` |
+| `nobby.model.service` | The model service the unit names. More than one: the names joined with commas |
+| `nobby.network.limited` | `true` when the unit has an egress allowlist |
+| `nobby.network.allowed_hosts` | The number of entries in the egress allowlist. Not sent while `nobby network watch` allows every host |
+| `nobby.memory.max` | The unit's `MemoryMax=` in bytes, when it has one |
+| `nobby.memory.peak` | The run's peak memory in bytes |
+| `nobby.cpu.time` | The run's CPU time in seconds |
+| `nobby.restarts` | The unit's count of automatic restarts |
+| `process.owner` | The Unix user the unit runs as |
+
+The span's status is `ERROR` when systemd's result is not `success`, with a message such as
+`oom-kill: signal KILL`. In a backend, a query can filter runs by these attributes, such as
+`error.type = oom-kill` with `nobby.memory.max`.
+
+The unit's settings are read when the run has ended. `nobby.memory.peak`, `nobby.cpu.time`
+and `nobby.restarts` are sent only when the unit still holds that run: a unit that has
+already restarted or is unloaded reports another run's values, and they are left out.
+
+`nobby.source` says that the harness sent the span, and not an agent. The telemetry proxy
+accepts that attribute only on a Unix domain socket where it checks that the peer is UID 0,
+and rejects it on port 4318 with HTTP 400. The span's journal entry has the field
+`NOBBY_SOURCE=harness`, and `nobby telemetry show` prints `sent by the harness`.
+
+For no run span from one unit, and no other telemetry from it, add
+`Environment=NOBBY_OTEL=off` to the unit.
 
 ## An adopted agent: the plugin for Hermes Agent
 
@@ -38,7 +126,7 @@ a stopped agent it does the same without starting it, and the agent loads the pl
 its next start. `off` reverses all of it. `nobby adopt --kind hermes` offers the same for
 a long-running agent, and `--no-telemetry` declines. `nobby remove` removes the plugin.
 
-`nobby list` and `nobby show AGENT` say how it stands: `on`, `off`, `partly`, or `-` for an
+`nobby list` and `nobby show AGENT` print its state: `on`, `off`, `partly`, or `-` for an
 agent the harness has no plugin for.
 
 What is sent: one span for each turn (`invoke_agent`), each model call (`chat`) and each
@@ -50,8 +138,9 @@ What it does not prevent:
 
 - The plugin runs inside the agent, so its spans are unverified telemetry that the agent supplies.
 - The agent cannot change the plugin's files. It can turn the plugin off in its own
-  settings. `nobby list` then says `partly`.
-- A turn interrupted by a stop sends no span (issue #33).
+  settings. `nobby list` then prints `partly`.
+- A turn interrupted by a stop sends no span
+  ([#33](https://github.com/dendrobates/nobby-agents-harness/issues/33)).
 - After a package upgrade the agent still has the old copy. Run `on` again to copy the new
   files in.
 
@@ -98,13 +187,28 @@ The harness never chooses an operation for a step. A note has none.
 
 ## One run, one trace
 
-systemd gives every process of a run the same invocation id, and the harness uses it as
-the trace id. A Python agent and every `nobby-agent` command in the same run land in
-one trace, with nothing to set up. The same id finds the run's log:
+systemd gives every process of a run the same invocation ID, and the harness uses it as
+the trace id. The run span, a Python agent's spans and every `nobby-agent` command of the
+run are in one trace, with nothing to set up. The run span is the root span: a step, a note
+or a model call that is not inside another step is directly under it. The same id finds the
+run's log:
 
     journalctl _SYSTEMD_INVOCATION_ID=<trace id>
 
-Outside systemd, each process starts its own trace.
+The harness sets `NOBBY_RUN_SPAN=1` in the environment of a run it sends a run span for: a
+unit named `agent-*.service`, and `sudo nobby run AGENT`. Without it, a Python agent sends
+its own root span, `invoke_agent NAME`, when its process exits, and no run span is sent.
+That is the case in a unit with another name, in a user unit, for
+`nobby run AGENT -- COMMAND`, and outside systemd, where each process starts its own trace.
+
+An agent that has its own OpenTelemetry SDK: for a scheduled agent, `libexec/sandbox` sets
+`TRACEPARENT` (W3C Trace Context) to the run's trace id and the run span's id. An SDK that
+reads `TRACEPARENT` from its environment puts its spans in the run's trace, under the run
+span. A `TRACEPARENT` the unit sets is kept.
+
+A long-running agent's run ends when the agent stops or restarts, and its run span is sent
+then. `TRACEPARENT` is not set for it. The Hermes Agent plugin puts each conversation in a
+trace of its own, with the attribute `nobby.run_id`, the invocation ID of the run.
 
 ## What is never sent
 
@@ -112,11 +216,12 @@ Outside systemd, each process starts its own trace.
 - A failure is an enumerated value in `error.type`, such as `timeout`, `auth` or `http_429`.
   Never a message.
 - A step that raises sends the exception's class name, never its text.
-- The model a service says answered is sent only when it has the form of a model name. A model
-  server can report the path of the file it loaded; a path is left out.
+- The model a service reports as the one that responded is sent only when it has the form of
+  a model name. A model server can report the path of the file it loaded; a path is left out.
 
-The values you pass to `step` and `note` are sent as you gave them. What goes in them is
-your choice. Text longer than 256 characters is truncated.
+The values you pass to `step` and `note` are sent as you gave them, and are stored in the
+journal as you gave them. What goes in them is your choice. Text longer than 256 characters
+is truncated.
 
 ## Settings
 
@@ -124,33 +229,79 @@ Set these in the agent's unit with `Environment=`.
 
 | Variable | What it does |
 |---|---|
-| `NOBBY_AGENT` | The agent's name on every span. `nobby new` and `nobby adopt` set it. |
-| `NOBBY_OTEL=off` | Send nothing. |
-| `NOBBY_OTEL_ENDPOINT` | A full URL to send spans to. |
+| `NOBBY_AGENT` | The agent's name on the spans of its own process. `nobby new` and `nobby adopt` write it into the unit. A unit written by hand has to set it: see "What it does not do". |
+| `NOBBY_OTEL=off` | Send nothing, and get no run span. |
+| `NOBBY_OTEL_ENDPOINT` | A full URL to send spans to, in place of `http://127.0.0.1:4318/v1/traces`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | The standard variable. `/v1/traces` is added. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The standard variable, used as given. |
 | `NOBBY_OTEL_SERVICE`, `OTEL_SERVICE_NAME` | The service name. Default `agents`. |
 
-Only OTLP over HTTP with JSON is supported. A gRPC endpoint is skipped.
+The harness sets two more. You do not set them.
 
-## Limits
+| Variable | What it is |
+|---|---|
+| `NOBBY_RUN_SPAN` | `1` where the harness sends a run span for the run. See "One run, one trace". |
+| `TRACEPARENT` | Set by `libexec/sandbox` for a scheduled agent, unless the unit sets it. |
 
-- Sending never raises and waits at most two seconds.
-- If the process is killed by a signal, the root span is lost. The other spans still
-  share the trace id.
-- The spans come from the agent's own process, so they are unverified telemetry that the agent supplies. Records
-  made outside the agent are the key proxy's and the egress proxy's logs
-  (`key-proxy.md`, `private-network.md`). Spans from both proxies are proposed (issue #13).
+`nobby_harness.otel` and `nobby-agent` send OTLP over HTTP as JSON only, and skip a gRPC
+endpoint.
+
+## What it does not do
+
+- Sending never raises and waits at most two seconds. A span that cannot be sent is dropped.
+- A unit written by hand that does not set `NOBBY_AGENT`: its run span has the agent's name,
+  from the unit's name, and the steps, notes and model calls of its process have none. Add
+  `Environment=NOBBY_AGENT=NAME` to the unit
+  ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)).
+- The run span's attributes are on the run span only. A long-running agent gets a run span
+  when it stops or restarts, so the spans of its turns, model calls and tool calls do not
+  have them.
+- The telemetry proxy stores OTLP traces sent as JSON. A request with protobuf, logs or
+  metrics is answered, counted and, with an export set, forwarded. It is not stored, so
+  `nobby telemetry list` and `show` do not have it. A `claude -p` child started through
+  `otel.child_env` sends protobuf.
+- When another program has port 4318, such as an OpenTelemetry Collector, the telemetry
+  proxy does not start. No run span is sent, and the spans of an agent's own process name a
+  parent span that is never sent. To use a collector, keep the telemetry proxy and export
+  to the collector on another port
+  ([#60](https://github.com/dendrobates/nobby-agents-harness/issues/60)).
+- When the queue to a backend is full, the oldest request is dropped, and a journal line
+  reports what was not exported. The span is still in the journal.
+- A unit with `RestartMode=direct` gets no run span on restart, and a unit stopped by
+  system shutdown may get none. The run span needs systemd 251 or later.
+- `nobby_harness.otel` and `nobby-agent` ignore `TRACEPARENT`
+  ([#59](https://github.com/dendrobates/nobby-agents-harness/issues/59)).
+
+## What it does not prevent
+
+- An agent sending a span under another agent's name. Every local port is open to every
+  agent, and the telemetry proxy does not check the name a span states
+  ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)).
+- The spans of an agent's own process are unverified telemetry that the agent supplies. The
+  run span is the one span the harness sends. The key proxy and the egress proxy record
+  each request and each connection outside the agent, as journal entries and not as spans
+  (`key-proxy.md`, `private-network.md`,
+  [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
+- With an export set, an agent with an egress allowlist can send data to the owner's backend
+  account in the values of its spans.
+- The values an agent's author sends are in the journal, which root and the members of the
+  groups `adm` and `systemd-journal` can read.
 
 ## Tested
 
-Offline tests: `tests/test_telemetry.py`. On one machine, run from a checkout as a user
-unit: one run of an agent was one trace, and the trace id found the run's journal.
+Offline tests: `tests/test_telemetry.py`, `tests/test_telemetry_proxy.py`,
+`tests/test_telemetry_export.py`, `tests/test_telemetry_read.py` and `tests/test_run_span.py`.
 
-Not tested: a system unit, a run through the sandbox, and Ubuntu 24.04.
+In one virtual machine, Ubuntu 26.04.1 with systemd 259, as root: the telemetry proxy, the
+export to a hosted backend, `list` and `show` (`trials/telemetry-proxy.md`,
+`trials/honeycomb.md`), and the run span for a Python agent, a shell agent, units written by
+hand, and runs that were killed (`trials/run-span.md`).
+
+Not tested: Ubuntu 24.04 and systemd 255, a user unit, and an OpenTelemetry SDK reading the
+`TRACEPARENT` that `libexec/sandbox` sets.
 
 The plugin: offline tests in `tests/test_hermes_plugin.py` and
-`tests/test_telemetry_feature.py`. With Hermes Agent 0.23.5 in a virtual machine, against a
-mock collector: `on`, `off`, `adopt` and `remove`, for a running and a stopped agent
-(`trials/hermes-plugin.md`). Not tested: a real collector and backend, and any other
-version of Hermes Agent.
+`tests/test_telemetry_feature.py`. With Hermes Agent 0.23.5 in a virtual machine: `on`,
+`off`, `adopt` and `remove`, for a running and a stopped agent (`trials/hermes-plugin.md`),
+and its spans in a hosted backend (`trials/honeycomb.md`). Not tested: any other version of
+Hermes Agent.

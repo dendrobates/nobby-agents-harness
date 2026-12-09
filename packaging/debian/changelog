@@ -161,6 +161,11 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     module directory for approval frontends is nobby_harness/frontends, and
     the approval service's status file has "frontend". docs/releases/0.8.3.md
     lists every old and new name.
+  * docs/telemetry.md is rewritten for the telemetry proxy, nobby telemetry
+    export and the run span, with the run span's attributes.
+    nobby-telemetry(1) has a section on the run span, nobby-agent(1) has
+    NOBBY_RUN_SPAN, and docs/threat-model.md states what the run span
+    enforces and what it does not.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 

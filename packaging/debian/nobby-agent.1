@@ -45,7 +45,9 @@ for the same things, and needs no command.
 The agent holds no address and no key, and never states which run it belongs
 to. One run of a unit is one trace: the trace id is the invocation id systemd
 gives every process of that run, so all spans of a run share one trace,
-and the same id selects the run's journal entries.
+and the same id selects the run's journal entries. The root span of that
+trace is the run span, which the harness sends when the unit stops
+.RB ( nobby-telemetry (1)).
 .TP
 .BI step " NAME " \-\- " COMMAND"
 Runs
@@ -152,6 +154,17 @@ still runs its command.
 .TP
 .B INVOCATION_ID
 Set by systemd for each run of a unit. It is the trace id.
+.TP
+.B NOBBY_RUN_SPAN
+Set by the harness to
+.B 1
+for a run it sends a run span for: a unit named
+.BR agent\-*.service ,
+and
+.B nobby run
+.I AGENT
+as root. A record with no enclosing step then has the run span as its
+parent.
 .TP
 .B AGENT_TRACE_ID
 A trace to join in place of the run's own.

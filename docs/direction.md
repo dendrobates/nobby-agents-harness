@@ -33,9 +33,10 @@ Two goals decide what is built and in what order:
   turns and tool calls, which only the agent knows. The harness's processes, outside the
   sandbox, record the traffic they proxy: the key proxy each model API request, and the egress
   proxy each connection. Those are journald entries today, and spans in the agent's trace when #13
-  is built. A span for each run, sent through `OnSuccess=` and `OnFailure=`, is #27. A span the harness sent has
+  is built. A unit of the harness sends a span for each run when the agent's unit stops (#27), and
+  it is the root span of the run's trace. A span the harness sent has
   the attribute `nobby.source` with the value `harness`, and the telemetry proxy rejects a span
-  with that attribute on port 4318, the port agents send to (`design/run-span.md`). Not built.
+  with that attribute on port 4318, the port agents send to (`design/run-span.md`).
 
 It is a platform with three parts:
 
@@ -157,8 +158,8 @@ Telemetry that works with nothing to set up, and is right for every agent:
 - A telemetry proxy of the harness's own, started by the package. It stores spans in
   journald, `nobby telemetry list` and `show` read them, and `nobby telemetry export` forwards
   them to a backend or a collector (#23, `design/telemetry-delivery.md`).
-- A span for the run of an agent written in any language (#27).
-- The agent's name on every span (#28).
+- A span for the run of an agent written in any language, as the root span of the run's
+  trace (#27).
 
 Decided to come after it: spans from the key proxy and the egress proxy, for every adopted
 agent (#13).
@@ -166,7 +167,10 @@ agent (#13).
 Required, and designed before #13 is started: each agent runs as its own Unix user, in place of
 one user for all agents (#46). Three services each have their own way to identify the calling
 agent: a socket, a token, an address. Until the design for #46 is written, nothing more is built
-that has to identify the calling agent.
+that has to identify the calling agent. The agent's name on the spans of an agent's own process
+(#28) follows that design: the telemetry proxy verifies the name against the UID of the client
+that sent the span. Until then the name is `NOBBY_AGENT`, which `nobby new` and `nobby adopt`
+write into the unit.
 
 ## Released
 
@@ -238,11 +242,17 @@ Built, in 0.8.3 (#23):
 - `nobby telemetry list` and `show AGENT` read those entries. `nobby telemetry export BACKEND`
   forwards each request to an OTLP backend, with the backend's key held outside every agent.
 
+Built, in 0.8.3 (#27, `design/run-span.md`):
+
+- The run span: one `invoke_agent` span for each run of a unit named `agent-*.service`, sent
+  by a unit of the harness that systemd starts through `OnSuccess=` or `OnFailure=`, with the
+  attribute `nobby.source=harness`. It has systemd's result for the run and the unit's
+  settings, and it is the root span of the trace of the agent's own spans.
+
 Not built:
 
-- A span for each run, sent through `OnSuccess=` and `OnFailure=` with the attribute `nobby.source=harness`
-  (#27, `design/run-span.md`). For 0.8.3.
-- The agent's name on every span (#28). For 0.8.3.
+- The agent's name, verified, on the spans of an agent's own process (#28). After #46 is
+  designed.
 - Spans from the key proxy and the egress proxy, in the agent's trace (#13). After 0.8.3, and
   after #46 is designed.
 
@@ -251,7 +261,9 @@ the name (`threat-model.md`).
 
 Shown in one virtual machine, Ubuntu 26.04.1: a Python agent started by systemd, and Hermes
 Agent with the plugin, each stored by the telemetry proxy (`trials/telemetry-proxy.md`). Honeycomb
-accepted both agents' spans unchanged (`trials/honeycomb.md`). Not shown: Ubuntu 24.04.
+accepted both agents' spans unchanged (`trials/honeycomb.md`). The run span was shown there for
+a Python agent, a shell agent, units written by hand and runs that were killed
+(`trials/run-span.md`). Not shown: Ubuntu 24.04.
 
 ### 3. An easy way to write a new agent
 

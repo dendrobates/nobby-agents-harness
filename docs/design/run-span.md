@@ -2,8 +2,8 @@
 
 Status: a proposal for
 [#27](https://github.com/dendrobates/nobby-agents-harness/issues/27), written 2026-12-07.
-Six decisions are made (see "Decided"); none is open. Steps 1 to 3 of the build order are
-built; step 4 is not. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
+Six decisions are made (see "Decided"); none is open. The four steps of the build order
+are built. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
 to `OnSuccess=` and `OnFailure=` on 2026-12-07
 ([#47](https://github.com/dendrobates/nobby-agents-harness/issues/47)).
 
@@ -364,7 +364,7 @@ Each step stops for review, and each is run in the trial virtual machine.
    `TRACEPARENT` from `libexec/sandbox`. Run with a shell agent and a Python agent, and
    checked in a backend. Built (`trials/run-span.md`).
 4. `telemetry.md` with the list of attributes, the man page, and the row in
-   `threat-model.md`.
+   `threat-model.md`. Written.
 
 ## Not proven
 

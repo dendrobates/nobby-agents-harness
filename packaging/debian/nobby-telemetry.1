@@ -125,8 +125,39 @@ journalctl, or a backend:
 .PP
 .B journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout
 .PP
-What they print is what agents sent. Any program on this machine can send a span under any
-agent's name.
+What they print is what agents sent, except the run span. Any program on this machine can send a
+span under any agent's name.
+.SH THE RUN SPAN
+For every run of a unit named
+.BR agent\-*.service ,
+and for
+.B nobby run
+.I AGENT
+as root, a unit of the harness sends one span when the agent's unit stops:
+.BR "invoke_agent NAME" .
+It is the root span of the run's trace, and
+.B show
+prints it first, marked
+.BR "sent by the harness" .
+It has systemd's result for the run in
+.B error.type
+.RB ( exit\-code ,
+.BR signal ,
+.BR oom\-kill ,
+.BR timeout ),
+the exit status, and the unit's settings and counters, such as
+.B nobby.memory.max
+and
+.BR nobby.memory.peak .
+An agent cannot send a span with the attribute
+.BR nobby.source :
+the telemetry proxy accepts it only on a Unix domain socket where the peer is UID 0, and
+rejects it on TCP port 4318.
+A unit with
+.B Environment=NOBBY_OTEL=off
+gets no run span. The guide,
+.IR /usr/share/doc/nobby\-agents\-harness/docs/telemetry.md ,
+lists the attributes.
 .SH EXPORTING TELEMETRY
 The package starts the telemetry proxy,
 .BR nobby\-telemetry\-proxy.service .

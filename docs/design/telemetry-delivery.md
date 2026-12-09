@@ -1,7 +1,9 @@
 # Telemetry delivery: where spans go
 
 Status: a proposal for issue #23, written 2026-12-07. Eight decisions are made (see
-"Decided"); the rest are open. Steps 1 to 3 of the build order are built, and step 4 is not.
+"Decided"); the rest are open. Steps 1 to 3 of the build order are built. Of step 4, the guide, the man page and the threat
+model's rows are written, and the example collector configuration is not. Decision 6 is not
+built for a `claude -p` child: `otel.child_env` still sets `http/protobuf`.
 It is a feature of 0.8.3.
 
 ## The problem
@@ -203,6 +205,7 @@ Each step stops for review, and each is demonstrated in the trial machine.
 2. `nobby telemetry export`: the backend files, the settings, the secret, the queue. Built.
 3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`. Built.
 4. The guide, the man page, the threat model's rows, and the example collector configuration.
+   The first three are written (`telemetry.md`, `nobby-telemetry(1)`, `threat-model.md`).
 
 ## Not proven
 
