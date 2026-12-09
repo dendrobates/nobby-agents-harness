@@ -84,7 +84,20 @@ mock.
 ### 9. Documents are specifications
 
 The reader is an engineer who knows Linux, systemd, HTTP and OpenTelemetry and has not read
-this repository. `docs/design/telemetry-delivery.md` is the reference example.
+this repository. `docs/design/telemetry-delivery.md` is the reference example for a design
+note.
+
+Each kind of document has its own reader:
+
+| Document | Reader | Content |
+|---|---|---|
+| `README.md` | A visitor deciding whether to use the project or contribute to it | What the project is, why it exists, how to install it and run the first command. Full sentences, with reasons stated |
+| Guide | An owner operating an agent | Commands and the behavior that results |
+| Design note | A reviewer or contributor | Specification, design decisions, test coverage |
+| Test record | A reader checking the evidence | Date, environment, commands, observed results |
+
+The points below apply to all four, except that `README.md` explains the project's
+reasoning: a visitor knows Linux and does not know this project.
 
 - **State behavior, interfaces, limits, defaults and failure modes,** with the numbers in the
   code: "at most 1,024 requests and 32 MiB", not "a bounded queue".
