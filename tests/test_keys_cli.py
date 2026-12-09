@@ -109,7 +109,9 @@ class Tokens(Base):
             made = [l.split()[1] for l in out.splitlines() if l.startswith('  token ')][0]
             self.assertTrue(made.startswith('sk-ant-api03-'), 'a key of that service whose kind is not listed: an API key\'s beginning')
             self.assertFalse(made.startswith('sk-ant-api03-R-'))
-            for piece in ('R-E', 'E-A', 'REAL'): self.assertNotIn(piece, out)
+            # Seven and eight characters of the key's secret part. A three-character piece, as this tested before, is in a
+            # random token by chance about once in 100 runs of this test.
+            for piece in ('R-E-A-L', 'REALREAL'): self.assertNotIn(piece, out)
         other = self.keys('grant', '--show', 'bot', 'anthropic', '--like', 'abc-')[1]
         self.assertIn('  token     abc-', other)
         self.write(os.path.join(ETC, 'private', 'model-anthropic'), 'sk-ant-usr-SECRETSECRETSECRET\n')

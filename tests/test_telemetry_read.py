@@ -169,6 +169,17 @@ class Show(Base):
         self.assertEqual(self.nobby('show', 'digest'), 0)
         self.assertIn('No run of "digest" sent a span. Today.', self.out.getvalue())
 
+    def test_show_reports_the_entries_journalds_rate_limit_suppressed(self):
+        self.entries = run_of('digest', 'a' * 32, 0)
+        self.suppressed = [{'MESSAGE': f'Suppressed 7 messages from {tr.UNIT}', 'N_DROPPED': '7', 'OBJECT_SYSTEMD_UNIT': tr.UNIT}]
+        self.assertEqual(self.nobby('show', 'digest'), 0)
+        line = [l for l in self.lines() if 'rate limit' in l]
+        self.assertEqual(len(line), 1); self.assertIn('suppressed 7 journal entries', line[0]); self.assertIn(tr.DROPPED_ID, line[0])
+
+    def test_show_with_no_suppressed_entry_says_nothing_about_the_rate_limit(self):
+        self.entries = run_of('digest', 'a' * 32, 0)
+        self.assertEqual(self.nobby('show', 'digest'), 0); self.assertNotIn('rate limit', self.out.getvalue())
+
     def test_a_dash_shows_the_runs_that_name_no_agent(self):
         self.entries = [span('', 'd' * 32, 'x1', 'lonely')]
         self.assertEqual(self.nobby('show', '-'), 0)
