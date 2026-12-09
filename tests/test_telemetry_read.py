@@ -4,7 +4,7 @@
 mocks that return what a test gives them, in the form journalctl -o json prints. Nothing is
 read from this machine's journal and nothing leaves the machine. So these test what the two
 commands count and print from entries of that form, not that journalctl gives that form."""
-import io, json, os, sys, unittest
+import io, json, os, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from nobby_harness import hosts_cli, telemetry_feature, telemetry_read as tr
@@ -33,9 +33,10 @@ def run_of(agent, trace, at=0, failed=False):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.entries, self.answer, self.asked, self.up, self.suppressed = [], None, [], True, []
-        was = (tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped)
-        def back(): tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped = was
+        self.entries, self.answer, self.asked, self.up, self.suppressed, self.own = [], None, [], True, [], []
+        was = (tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints)
+        def back(): tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints = was
+        self.real_own_endpoints = tr.own_endpoints; tr.own_endpoints = lambda units=None: self.own
         self.addCleanup(back)
         def journalctl(since):
             self.asked.append(since)
@@ -49,6 +50,31 @@ class Base(unittest.TestCase):
         self.out, self.err = io.StringIO(), io.StringIO()
     def nobby(self, *argv): return telemetry_feature.main(list(argv), self.out, self.err)
     def lines(self): return self.out.getvalue().splitlines()
+
+class OwnEndpoint(Base):
+    def units(self, files):
+        d = tempfile.mkdtemp(); self.addCleanup(__import__('shutil').rmtree, d)
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
+            with open(os.path.join(d, name), 'w') as f: f.write(text)
+        return d
+
+    def test_an_agent_unit_or_its_drop_in_that_sets_an_otlp_endpoint_is_found_and_the_telemetry_proxys_own_address_is_not(self):
+        d = self.units({'agent-a.service': '[Service]\nEnvironment=NOBBY_AGENT=a NOBBY_OTEL_ENDPOINT=http://192.0.2.1:4318/v1/traces\n',
+                        'agent-b.service': '[Service]\nEnvironment=NOBBY_AGENT=b\n',
+                        'agent-b.service.d/10-own.conf': '[Service]\nEnvironment="OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example.com"\n',
+                        'agent-c.service': '[Service]\nEnvironment=OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318\n',
+                        'agent-d.service': '[Service]\nEnvironment=NOBBY_OTEL=off\n# Environment=NOBBY_OTEL_ENDPOINT=http://192.0.2.9\n',
+                        'other.service': '[Service]\nEnvironment=NOBBY_OTEL_ENDPOINT=http://192.0.2.1:4318\n'})
+        self.assertEqual(self.real_own_endpoints(d), [('a', 'NOBBY_OTEL_ENDPOINT'), ('b', 'OTEL_EXPORTER_OTLP_ENDPOINT')])
+        self.assertEqual(self.real_own_endpoints(os.path.join(d, 'absent')), [])
+
+    def test_check_names_such_an_agent_and_its_status_is_unchanged(self):
+        self.own = [('mail', 'NOBBY_OTEL_ENDPOINT')]
+        self.assertEqual(tr.check(self.out), 0)
+        said = self.out.getvalue()
+        self.assertIn('agent "mail": its unit sets NOBBY_OTEL_ENDPOINT', said); self.assertIn('no root span', said); self.assertIn('nobby telemetry export NAME --address URL', said)
+        self.own, self.out = [], io.StringIO(); tr.check(self.out); self.assertNotIn('its unit sets', self.out.getvalue())
 
 class List(Base):
     def test_entries_journalds_rate_limit_suppressed_for_the_unit_are_summed_and_reported(self):

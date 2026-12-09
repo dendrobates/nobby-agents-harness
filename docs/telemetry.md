@@ -246,7 +246,7 @@ Set in the agent unit with `Environment=`:
 |---|---|
 | `NOBBY_AGENT` | `gen_ai.agent.name` on spans from the agent's own process. Written by `nobby new` and `nobby adopt` |
 | `NOBBY_OTEL=off` | No spans from `nobby_harness.otel` and `nobby-agent`, and no run span |
-| `NOBBY_OTEL_ENDPOINT` | Full URL that replaces `http://127.0.0.1:4318/v1/traces` |
+| `NOBBY_OTEL_ENDPOINT` | Full URL that replaces `http://127.0.0.1:4318/v1/traces` for spans from the agent's own process. The run span is not sent there: see "Not implemented" |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL; `/v1/traces` is appended |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full URL |
 | `NOBBY_OTEL_SERVICE`, `OTEL_SERVICE_NAME` | `service.name`. Default `agents` |
@@ -272,6 +272,12 @@ Set by the harness, not by the owner:
   ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)).
 - Run span attributes on other spans. For a long-running agent, the spans of turns, model
   calls and tool calls are in other traces than the run span.
+- The run span at an endpoint that an agent unit sets. A unit that sets `NOBBY_OTEL_ENDPOINT`,
+  `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` sends the spans of its
+  own process to that address, and `libexec/run-span` sends its run span to
+  `nobby-telemetry-proxy.service`. The trace at that address has no root span. `nobby check`
+  names each such unit. To send every span to another address, use `nobby telemetry export`
+  ([#61](https://github.com/dendrobates/nobby-agents-harness/issues/61)).
 - A run span on restart for a unit with `RestartMode=direct`, and a guaranteed run span at
   system shutdown. The run span requires systemd 251 or later.
 

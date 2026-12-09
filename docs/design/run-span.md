@@ -267,7 +267,10 @@ a finished invocation (`trials/run-span.md`):
   the agent's own process are not received by any program either.
 - `run-span` does not use a unit's `NOBBY_OTEL_ENDPOINT`. An agent whose unit sends its
   spans to another address gets its run span at the telemetry proxy, or at TCP port 4318,
-  and not at that address.
+  and not at that address. The trace at that address has no root span. `nobby check` names
+  each agent unit that sets `NOBBY_OTEL_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT` or
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. The supported route to another address is
+  `nobby telemetry export` ([#61](https://github.com/dendrobates/nobby-agents-harness/issues/61)).
 - It does not cover an agent started outside systemd, such as a script run from a shell.
   `nobby_harness.otel` sends its own root span there, as today.
 - It does not delay or fail a run. The template unit is started after the agent unit is

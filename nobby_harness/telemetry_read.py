@@ -34,7 +34,7 @@ systemd-journal. Anyone else gets an error: an empty result is never printed as 
 
 Exit status: 0 done, 1 the journal was not read, 2 the command line is wrong.
 """
-import datetime, json, os, re, subprocess, sys
+import datetime, json, os, re, shlex, subprocess, sys
 from . import hosts_cli, telemetry_proxy as tp
 
 USAGE = __doc__.split('\n\n')[1]
@@ -243,8 +243,48 @@ def _holder():
     m = re.search(r'users:\(\("([^"]+)"', r.stdout)
     return plain(m.group(1), 40) if m else 'a program whose name this user cannot see'
 
+ENDPOINTS = ('NOBBY_OTEL_ENDPOINT', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_EXPORTER_OTLP_ENDPOINT')
+LOCAL = ('http://127.0.0.1:4318', 'http://localhost:4318')     # the telemetry proxy's own address
+
+def own_endpoints(units=None):
+    """The agent units that set an OTLP endpoint of their own -> [(agent, variable)], read from the Environment= lines of
+    agent-NAME.service and of the drop-ins in agent-NAME.service.d. The spans of such an agent's own process go to that
+    address, and its run span goes to the telemetry proxy, so the trace at that address has no root span (issue #61).
+    A value that is the telemetry proxy's own address is not listed."""
+    units = units or hosts_cli._units()
+    found = []
+    try: names = sorted(f for f in os.listdir(units) if f.startswith('agent-') and f.endswith('.service'))
+    except OSError: return found
+    for f in names:
+        agent, files = f[len('agent-'):-len('.service')], [os.path.join(units, f)]
+        try: files += sorted(os.path.join(units, f + '.d', d) for d in os.listdir(os.path.join(units, f + '.d')) if d.endswith('.conf'))
+        except OSError: pass
+        for path in files:
+            try:
+                with open(path, errors='replace') as h: lines = h.read().splitlines()
+            except OSError: continue
+            for line in lines:
+                line = line.strip()
+                if not line.startswith('Environment='): continue
+                try: words = shlex.split(line[len('Environment='):])
+                except ValueError: continue
+                for word in words:
+                    key, _, value = word.partition('=')
+                    if key in ENDPOINTS and value and not value.startswith(LOCAL) and (agent, key) not in found: found.append((agent, key))
+    return found
+
 def check(out):
-    """The line of nobby check -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not."""
+    """The telemetry lines of nobby check -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not.
+    An agent unit that sets an OTLP endpoint of its own is named, and does not change the status."""
+    status = _check_proxy(out)
+    for agent, variable in own_endpoints():
+        print(f'agent "{plain(agent, 40)}": its unit sets {variable}. The spans of its own process are sent to that address and its run span '
+              f'is sent to the telemetry proxy, so the trace at that address has no root span. To send every span to another address, '
+              f'remove the variable from the unit and run: sudo nobby telemetry export NAME --address URL', file=out)
+    return status
+
+def _check_proxy(out):
+    """The line for the telemetry proxy -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not."""
     from . import telemetry_export
     if hosts_cli._active(UNIT):
         try: spans, _ = entries('today'); kept = f'{len(spans)} span{"" if len(spans) == 1 else "s"} stored today'

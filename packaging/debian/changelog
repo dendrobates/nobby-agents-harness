@@ -199,6 +199,12 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     counts them as stored because sendto() succeeded. Run as root in the
     trial virtual machine: of 50,000 spans sent in 10 requests, 42,500 were
     stored and 7,500 were reported as suppressed. (#62)
+  * nobby check names each agent unit whose Environment= lines, in the unit
+    or a drop-in, set NOBBY_OTEL_ENDPOINT, OTEL_EXPORTER_OTLP_ENDPOINT or
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to an address other than the telemetry
+    proxy's. Such an agent's own spans go to that address and its run span
+    goes to the telemetry proxy, so the trace there has no root span. The
+    exit status of nobby check is unchanged. run-span is unchanged. (#61)
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 
