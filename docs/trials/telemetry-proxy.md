@@ -216,6 +216,29 @@ until journald wrote a suppression entry.
 Not tested: the suppression count with a backend selected; a second burst in the same day;
 `nobby telemetry show`.
 
+## Test run: journald's rate limit with an export backend selected (2026-12-09)
+
+The same virtual machine and test build, with `nobby_harness` from the working tree on
+`PYTHONPATH` for the three reading commands. Commands ran as root. The backend was a mock
+HTTP server on `127.0.0.1:14999` in the virtual machine that answers each `POST` with 200 and
+counts the spans in its body, selected with
+`nobby telemetry export rl62mock --address http://127.0.0.1:14999`. Script: 10 OTLP/JSON
+`POST /v1/traces` requests of 5,000 spans each, 3 seconds apart, then a wait of 40 seconds.
+
+| Check | Result |
+|---|---|
+| Requests sent | 10, each answered 200. 50,000 spans |
+| Spans the backend received | 50,000, in 10 requests |
+| Entries with `NOBBY_TELEMETRY=span` for the agent name | 37,499 |
+| The telemetry proxy's `NOBBY_TELEMETRY=not-stored` and `not-exported` entries | None |
+| journald's entry | `Suppressed 12501 messages from nobby-telemetry-proxy.service`. journald wrote it 82 seconds after the script started, when the unit wrote its next entry: the restart that `nobby telemetry export off` causes |
+| `nobby telemetry list`, `show` and `nobby check`, 40 seconds after the last request | Each printed 7,500, the number of the run above, which the script's `--since` value included. journald's entry for this run was not yet in the journal |
+| `nobby telemetry list --since` and `nobby telemetry show AGENT --since`, after journald's entry | Each printed `journald's rate limit suppressed 12,501 journal entries of nobby-telemetry-proxy.service. ...`. `list` had one row for the agent with 37,499 traces |
+| The telemetry line of `nobby check`, after journald's entry | `the telemetry proxy is running, 80001 spans stored today; nothing is exported; journald's rate limit suppressed 20,001 of its journal entries today, and the spans in them are not stored`. 20,001 is this run's 12,501 and the 7,500 of the run above. Status 0 |
+
+Not tested: the reading commands while a backend was selected and after journald's entry. The
+export was off when they printed 12,501.
+
 ## Not tested
 
 - An install on a machine that never had the harness, and one where the port was already in

@@ -44,8 +44,9 @@ Disable: `sudo systemctl disable --now nobby-telemetry-proxy.service`.
   `systemd-journal`. Any other user gets exit status 1.
 - When journald's rate limit suppresses entries of `nobby-telemetry-proxy.service`, both
   commands print the number of suppressed entries. The spans in them are not stored.
-  journald writes that number when it next accepts an entry from the unit, so it can appear
-  up to one rate-limit interval after the burst.
+  journald writes that number with the first entry it accepts from the unit after the
+  rate-limit interval ends. Until the unit writes that entry, the number is not in the
+  journal and neither command prints it.
 
 Other queries are `journalctl` field matches:
 
@@ -326,5 +327,5 @@ Run as root in one virtual machine, Ubuntu 26.04.1, systemd 259:
 - The Hermes Agent plugin with Hermes Agent 0.23.5: `on`, `off`, `adopt`, `remove`, for a
   running and a stopped agent, and its spans in Honeycomb (`trials/hermes-plugin.md`).
 
-Not tested: Ubuntu 24.04 with systemd 255; a user unit; an OpenTelemetry SDK reading the
+Not tested: Ubuntu 26.10 with systemd 261; a user unit; an OpenTelemetry SDK reading the
 `TRACEPARENT` that `libexec/sandbox` sets; any other version of Hermes Agent.
