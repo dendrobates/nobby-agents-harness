@@ -1,10 +1,12 @@
-# Write your first agent
+# Create an agent: `nobby new`
 
-`nobby new` creates a working agent in one command. It is sandboxed, it records
-telemetry, and it calls a model if you have one set up. You start from an agent that runs
-and edit it.
+`nobby new NAME` creates a scheduled agent from a starter: its code, `agent-NAME.service`
+and `agent-NAME.timer`. It then runs the agent once in its sandbox. The agent sends
+telemetry, and calls a model when a model service exists.
 
-## Create it
+For an agent that already exists, use `nobby adopt` (`existing-agent.md`).
+
+## Command
 
     sudo nobby new my-agent
 
@@ -21,15 +23,16 @@ and edit it.
     the model answered: ready
     status 0, 5.6 seconds
 
-Options:
+| Option | Effect |
+|---|---|
+| `--shell` | Use the `shell` starter. Default: `python` |
+| `--model NAME` | The model service. Default: the first one configured |
+| `--no-run` | Do not run the agent after creating it |
 
-- `--shell` creates a shell script instead of Python.
-- `--model NAME` picks the model service. The default is the first one set up.
-- `--no-run` creates the agent without running it.
+A name already in use is rejected, and nothing is changed. The command requires root,
+because it writes system units.
 
-If the name is already in use, the command stops and changes nothing.
-
-## The code
+## The `python` starter
 
     from nobby_harness import model, otel, paths
 
@@ -44,78 +47,86 @@ If the name is already in use, the command stops and changes nothing.
             print('the model answered:', answer.strip())
         otel.note('done')
 
-- `model.ask(prompt)` calls the model service named in the unit and returns the reply.
-- `otel.step(name)` records one span: how long the block took and whether it failed.
-- `otel.note(text)` records one event.
-- You own the file, so you edit it without sudo. The agent can read it and cannot change it.
+| Call | Behavior |
+|---|---|
+| `model.ask(prompt)` | Calls the model service named in the unit. Returns the completion |
+| `otel.step(name)` | Sends one span for the block: duration and status |
+| `otel.note(name)` | Sends one zero-duration span |
 
-## Edit and run
+The file is owned by the invoking user. The agent can read it and cannot write it.
+
+## Run
 
     sudo nobby run my-agent
 
-This runs the agent now, with the same sandbox and settings as its unit, and prints its
-output, exit status and run time.
+Runs the agent with the sandbox and settings of its unit. Prints its output, exit status and
+duration.
 
-## Give it access
+## Grants
 
-The agent can read the system, read its settings directory and write its state directory. It
-cannot see `/home` or anything else until you grant it. Grants are lines in the unit's
-`ExecStart`, and the unit has a commented example of each:
+By default the agent can read the system directories and its settings directory, and write
+its state directory. `/home` is empty in the sandbox. Each grant is an argument of
+`libexec/sandbox` in the unit's `ExecStart=`. The unit has a commented example of each:
 
-    --ro PATH      a file or directory it can read
-    --rw PATH      a file or directory it can write
-    --tmp PATH     an empty writable directory, discarded when the run ends
-    --model NAME   a model service it can call (see `nobby model list`)
+| Argument | Grant |
+|---|---|
+| `--ro PATH` | Read a file or directory |
+| `--rw PATH` | Write a file or directory |
+| `--tmp PATH` | An empty writable directory, discarded when the run ends |
+| `--model NAME` | Call a model service (`nobby model list`) |
 
-A secret is a `LoadCredential=` line in the same unit. After an edit:
+A secret is a `LoadCredential=` line in the unit. After an edit:
 
     sudo systemctl daemon-reload
     sudo nobby run my-agent
 
-## Check what it can reach
+## Inspect the sandbox: `nobby show`
 
     sudo nobby show my-agent
 
-This first says what is on for the agent: its state, its network, telemetry and approvals,
-and the commands for its log. It then runs a probe inside the agent's sandbox and lists
-what the agent can read, write and connect to. Use it when a run fails on a missing file: the sandbox hides a path by making
-it absent, so a denied path and a missing one look the same from inside. `--all` prints
-every local listener and socket instead of a count.
+Prints the agent's unit state, egress allowlist, telemetry and approvals state, and the
+`journalctl` commands for its log. It then runs `sandbox-probe` in the agent's sandbox and
+prints the paths the agent can read and write and the sockets and listeners it can connect
+to. `--all` prints every local listener and socket instead of a count.
 
-## Schedule it
+A path the sandbox hides is absent inside it, so a hidden path and a nonexistent path give
+the same error to the agent. `show` distinguishes them.
+
+## Enable the timer
 
     sudo systemctl enable --now agent-my-agent.timer
 
-The timer is hourly. Its comments show the other forms.
+The timer is `OnCalendar=hourly`. Comments in the timer unit list other forms.
 
-## Remove it
+## Remove
 
     sudo nobby remove my-agent
 
-This lists what it will delete and asks first. It deletes the unit, the timer and the
-code, and revokes the agent's key proxy tokens. It keeps settings and state unless you add
-`--purge`. `--yes` skips the question.
+Lists what it deletes and prompts. Deletes the unit, the timer and the code, and revokes the
+agent's key proxy tokens. Keeps settings and state unless given `--purge`. `--yes` skips the
+prompt.
 
-## Defaults and limits
+## Defaults
 
-- **The network is open.** A new agent can reach any host until you run
-  `sudo nobby network limit my-agent` (`private-network.md`).
-- 512 MB of memory and 10 minutes per run. Both are lines in the unit.
-- It creates system units, so it needs root.
-- It does not package an agent for other people.
-- For an agent that already exists, use `nobby adopt` (`existing-agent.md`).
+| Setting | Default |
+|---|---|
+| Egress allowlist | None. The agent can connect to any host until `sudo nobby network limit my-agent` (`private-network.md`) |
+| Memory limit | 512 MB, a line in the unit |
+| Run time limit | 10 minutes, a line in the unit |
+
+Not implemented: packaging an agent for distribution to other hosts.
 
 ## Add a starter
 
-A starter is a directory with one file in `/usr/share/nobby-agents-harness/starters`. The
-package ships `python` and `shell`. `@NAME@` in the file is replaced with the agent's name.
+A starter is a directory with one file, under
+`/usr/share/nobby-agents-harness/starters`. The package ships `python` and `shell`. `@NAME@`
+in the file is replaced with the agent's name.
 
-## Tested
+## Test coverage
 
-- Offline tests: `tests/test_agent_cli.py` and `tests/test_run_agent.py`, with systemd
-  stubbed.
-- On a real machine, as root, from the installed package: `new`, `run`, `see`, and
-  `remove --purge --yes`. Every release repeats this.
+- Offline: `tests/test_agent_cli.py` and `tests/test_run_agent.py`, with systemd mocked.
+- At every release, on a physical machine, as root, from the installed package: `new`,
+  `run`, `see` and `remove --purge --yes`.
 
-Not tested: the unit started by its timer, `remove` answered at a terminal, `--shell` as
-root from the package, and an agent whose model service has a key.
+Not tested: the unit started by its timer; `remove` answered at a terminal; `--shell` as
+root from the package; an agent whose model service has an API key.
