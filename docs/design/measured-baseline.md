@@ -1,9 +1,8 @@
-# A measured baseline: Stage 0
+# Measured baseline (0.5.0): `sandbox-probe` listener lines, hidden roots, unit drop-ins, IP address filter test
 
 Status: decided by the maintainer 2026-11-23. Stage 0 is implemented and merged into `main`,
 and tagged `v0.5.0`: steps 1 to 6 of the build order are built, and each change has run on a
-real machine. "Proven" says what was shown in a container and what on a real machine; "Not
-verified" says what was not.
+real machine. "Test results" says what was shown in a container and what on a real machine; "Not tested" says what was not.
 
 Stage 0 changes what the harness can show about an agent, and closes one default that fails
 open. It adds no new control. After it, an owner can run one command per agent and see which
@@ -21,7 +20,7 @@ It has four changes and one document:
 Since this was written: the project stopped numbering its work in stages. "Stage 0" is the name
 this work had; nothing later is called a stage.
 
-## What is true before it
+## State before Stage 0
 
 Read from `main` after the shared-service contract was merged.
 
@@ -34,25 +33,25 @@ Read from `main` after the shared-service contract was merged.
 
 The agents' own units were not examined for this note. They are not in this repository.
 
-## The changes
+## Changes
 
 Each change states what it does, what it does not do, and how it is proven. None adds a file to
 the library or a new command.
 
 ### 1. `nobby-run-agent` reads the unit with its drop-ins
 
-- **Does.** It reads what `systemctl cat` prints for the unit: the unit file, then every
+- **Behavior.** It reads what `systemctl cat` prints for the unit: the unit file, then every
   drop-in, prefix drop-ins such as `agent-.service.d` included, in the order systemd applies
   them. It takes the `[Service]` lines from all of them. A later line replaces an earlier one
   where systemd would, and an empty assignment (`ExecStart=`) clears what came before it. The
   sandbox options come from the `ExecStart` that remains.
-- **Why this way.** `nobby-service check` already reads units through `systemctl cat`.
+- **Rationale.** `nobby-service check` already reads units through `systemctl cat`.
   `systemctl show` prints the merged result, but many properties are not printed in a form
   `systemd-run -p` accepts, so the text of the files is the safer source.
-- **Does not.** It does not parse `[Unit]` or `[Install]`, as today. It does not promise that
+- **Not implemented.** It does not parse `[Unit]` or `[Install]`, as today. It does not promise that
   every `[Service]` line is one a transient unit accepts. That limit exists today and is
   unchanged.
-- **Proof.** Offline: tests with mocks for `systemctl` and `systemd-run` on the path, which
+- **Tests.** Offline: tests with mocks for `systemctl` and `systemd-run` on the path, which
   show the command it would run for a unit, a drop-in that adds a grant, and a drop-in that
   replaces `ExecStart`. On a real machine: case 5 of change 4.
 
@@ -72,30 +71,30 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 | `state-directories N: NAMES` | The directories directly under the state root that the agent can read: the root the unit's variable names, and the packaged one when it names none. A directory is named when the agent can read it or anything added back below it. |
 | `approval-requests N` | How many agents' approval request directories the agent can read |
 
-- **How listeners are found.** From `/proc/net/tcp` and `/proc/net/tcp6`, the sockets in the
+- **Listener discovery.** From `/proc/net/tcp` and `/proc/net/tcp6`, the sockets in the
   listening state. A listener on the wildcard address is tried on `127.0.0.1` and on each of
   the machine's own addresses. No new dependency.
-- **What a connection attempt is.** The probe opens a TCP connection and closes it. It sends
+- **Connection attempt.** The probe opens a TCP connection and closes it. It sends
   nothing. It connects only to addresses of the machine it runs on. A service that logs
   connections will log one.
-- **Does not.** It does not test UDP. It does not test any outside host: that needs a target
+- **Not implemented.** It does not test UDP. It does not test any outside host: that needs a target
   this repository may not name, and it is a later stage. It does not report which program owns a
   port: inside its own PID namespace the agent cannot see that. A listener that starts or stops
   between two runs makes two outputs differ.
-- **The output stays on the machine.** It holds the machine's addresses and port numbers. The
+- **Output.** It holds the machine's addresses and port numbers. The
   baseline for a real machine is stored by its owner, outside this repository.
-- **For the tests.** `$NOBBY_PROBE_NET` names a directory the probe reads in place of
+- **Test input.** `$NOBBY_PROBE_NET` names a directory the probe reads in place of
   `/proc/net`. A test writes there the tables the probe is to read as the kernel's, so it does not depend
   on what happens to listen on the machine it runs on. It is not a setting for an owner. A run
   that uses it prints `NETWORK DATA SUBSTITUTED` before anything it reports from that directory,
   so its output cannot be mistaken for a measurement.
-- **Not read is not empty.** A table the probe could not read is reported as not measured, each
+- **An unreadable table.** A table the probe could not read is reported as not measured, each
   table on its own. A kernel without IPv6 has no IPv6 tables; their absence there is known to
   mean none, and is the one case in which a missing table is not reported.
 - **The probe is a diagnostic.** It runs as the agent it reports on, and an agent could print
   anything in its place. Its output is evidence when the owner runs it, as `nobby-run-agent`
   does, not when an agent reports that it ran.
-- **Proof.** Offline, against listeners the test opens itself on loopback addresses, with the
+- **Tests.** Offline, against listeners the test opens itself on loopback addresses, with the
   kernel's list written by the test: a listener is `reachable`, a listed port nothing listens
   on is `refused`, a listener listed on the wildcard address is tried on each address and
   each gets its own result, and the listener receives nothing. One test reads the kernel's own
@@ -107,24 +106,24 @@ New lines, after the ones it prints today. The lines it prints today do not chan
 
 ### 3. The sandbox hides the roots when a unit does not name them
 
-- **Does.** The sandbox always hides the packaged state root, `/var/lib/nobby-agents`, and the
+- **Behavior.** The sandbox always hides the packaged state root, `/var/lib/nobby-agents`, and the
   packaged configuration root, `/etc/nobby-agents`, when they exist. When a variable names a
   different directory, that directory is hidden as well. The probe walks the same set. A unit adds
   back what the agent needs, as units that set the variables do today.
-- **What changes for an owner.** A unit that set neither variable loses its view of both roots
+- **Effect on existing units.** A unit that set neither variable loses its view of both roots
   at its next run. The probe run before and after shows exactly what it lost. The fix is a
   grant in the unit, which the owner writes.
-- **Does not.** It does not hide the approvals root. Every agent can still read every agent's
+- **Not implemented.** It does not hide the approvals root. Every agent can still read every agent's
   pending requests. The `approval-requests` line measures that gap; closing it changes how
   requests are filed and gets its own note. It does not make the sandbox refuse to run when a
   root is missing: a root that does not exist has nothing to hide.
-- **Proof.** Two kinds of test, because the two paths are hard-coded and no test may write to the
+- **Tests.** Two kinds of test, because the two paths are hard-coded and no test may write to the
   real `/var/lib` or `/etc`. One checks the options the sandbox passes to bwrap, by running a
   copy of the sandbox script in which only bwrap's path is replaced. The other inspects the view from
   inside the real sandbox. Where a packaged root exists on the machine, both prove it is hidden
   with neither variable set; where none is, they report that and prove it only for a root a
   variable names.
-- **The threat model changes with it.** Two rows name this default as an exception: "An agent
+- **Change to `threat-model.md`.** Two rows name this default as an exception: "An agent
   reaches only the files it was granted" and "A control that fails grants nothing". The commit
   that closes the default removes those two exceptions.
 
@@ -149,17 +148,17 @@ does not.
 The test is `packaging/debian/tests/address-filter`. It prints one line for each of ten
 attempts, with the result and the result a working filter gives.
 
-- **Where it lives.** `packaging/debian/tests/`, in the form Debian's package tests use, so it
+- **Location.** `packaging/debian/tests/`, in the form Debian's package tests use, so it
   can also be run by hand as root.
-- **What it touches.** It starts transient units, opens listeners on loopback addresses, and
+- **Side effects.** It starts transient units, opens listeners on loopback addresses, and
   for case 5 writes one unit and one drop-in under `/run/systemd/system`, which it removes.
   Nothing leaves the machine.
 - **When it cannot run.** Without root, without systemd, or where the kernel does not support
   the filter, it prints that nothing was proven and reports a skip. It does not pass.
-- **If the answer is no.** The stages that need the filter use a firewall rule by cgroup
+- **If the filter does not apply to loopback traffic.** The stages that need the filter use a firewall rule by cgroup
   instead, and that decision is reopened. That is a result, not a failure of this stage.
 
-## What Stage 0 does not do
+## Not implemented in Stage 0
 
 - It restricts no network access. The probe measures what is reachable; later stages restrict
   it.
@@ -169,7 +168,7 @@ attempts, with the result and the result a working filter gives.
   as recorded.
 - It changes no agent's unit and installs nothing on any machine. Both belong to the owner.
 
-## Decided
+## Design decisions
 
 2026-11-23:
 
@@ -188,7 +187,7 @@ attempts, with the result and the result a working filter gives.
    observe something is not evidence that it is absent.
 7. A probe run on substituted data states that in its output.
 
-## Build order
+## Implementation steps
 
 Each step passes every test on its own and stops for review.
 
@@ -207,7 +206,7 @@ Each step passes every test on its own and stops for review.
 | File | Step | Change |
 |---|---|---|
 | `docs/threat-model.md` (new) | 1, 4 | The decided note; two rows updated in step 4 |
-| `docs/measured-baseline.md` (new) | 1, 5 | This note; "Proven" filled from what a real machine showed |
+| `docs/measured-baseline.md` (new) | 1, 5 | This note; "Test results" filled from what a real machine showed |
 | `bin/nobby-run-agent`, `packaging/debian/nobby-run-agent.1` | 2 | The unit with its drop-ins |
 | `tests/test_run_agent.py` (new) | 2 | With mocks for `systemctl` and `systemd-run` |
 | `libexec/sandbox-probe`, `tests/test_sandbox_probe.py` | 3, 4 | The new lines; then the same roots as the sandbox |
@@ -215,7 +214,7 @@ Each step passes every test on its own and stops for review.
 | `packaging/debian/tests/` (new) | 5 | The root test |
 | `packaging/debian/changelog`, `README.md`, `docs/direction.md` | 6 | What changed |
 
-## Proven
+## Test results
 
 In a container, Ubuntu 24.04, no systemd and no AppArmor, 2026-11-23, through the real sandbox:
 
@@ -277,7 +276,7 @@ In a container, Ubuntu 24.04, no systemd, no AppArmor and no IPv6, 2026-11-23, a
   kernel, the probe prints what it printed before. The tests on a real machine were not run
   again for this change.
 
-## Not verified
+## Not tested
 
 - The address filter on any machine but the one above, and on Ubuntu 24.04.
 - An IPv6 listener, and the address filter for IPv6 addresses.
