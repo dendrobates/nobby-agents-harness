@@ -1,15 +1,14 @@
-# Writing a shared service
+# Write a shared service: the declaration file, the program and `nobby_harness.service`
 
-For someone adding a service of their own. The design and its reasons are in `design/services.md`. A
-complete example to copy is `examples/echo-service/`.
+A shared service is a program that runs outside every agent's sandbox, as its own Unix user,
+and that agents call over a Unix domain socket. It holds a secret, or performs an action the
+owner applies approval rules to, so that no agent holds the means itself.
 
-A shared service does something for agents that an agent should not hold the means to do
-itself: it holds a secret, or it performs an action the owner wants a rule on. It runs outside
-the agents' sandbox, as a user of its own, and agents call it over a socket.
+The author writes two files: a declaration and a program. The author writes no unit and
+changes no file of the harness. Design decisions: `design/services.md`. Complete example:
+`examples/echo-service/`.
 
-You write two files. You write no unit, and you change nothing in the harness.
-
-## 1. The declaration
+## 1. Declaration file
 
 A settings file named after the service. `mail-send.conf` declares the service `mail-send`.
 
@@ -23,30 +22,28 @@ A settings file named after the service. `mail-send.conf` declares the service `
     send = reaches-outside cannot-undo
     draft = leaves-machine
 
-| Line | Meaning |
+| Key or section | Required | Meaning |
+|---|---|---|
+| `summary` | Yes | One line, printed by `nobby services list` |
+| `exec` | Yes | Absolute path of the program |
+| `private` | No | Name of the one secret the service is granted, in `/etc/nobby-agents/private/` |
+| `settings` | No | Name of the service's settings file, `/etc/nobby-agents/<name>.conf` |
+| `[ops]` | Yes | One line per operation: the operation's name and its effects |
+
+- Effects are from the fixed list in `approvals.md`: `leaves-machine`, `reaches-outside`,
+  `cannot-undo`, `spends`, `personal-data`, `deletes`. An operation with none has an empty
+  value. The owner's approval rules are evaluated against the declared effects.
+- Service name: lower-case letters, digits, `-` and `_`, at most 22 characters. The
+  service's Unix user, directories and unit instance are named after it.
+
+| Installed by | Directory |
 |---|---|
-| `summary` | One line for the person running `nobby services list`. Required |
-| `exec` | The full path of your program. Required |
-| `private` | The name of the one secret your service is granted, in `/etc/nobby-agents/private/`. Leave it out if you hold no secret |
-| `settings` | The name of your plain settings file, `/etc/nobby-agents/<name>.conf`. Leave it out if you have none |
-| `[ops]` | Each operation an agent may ask for, with what it does outside the machine |
+| A package | `/usr/share/nobby-agents-harness/services/` |
+| The owner | `/usr/local/share/nobby-agents-harness/services/` |
 
-The words after an operation are effects, from the fixed list in `approvals.md`:
-`leaves-machine`, `reaches-outside`, `cannot-undo`, `spends`, `personal-data`, `deletes`. An
-operation that does none of these lists nothing. State them truthfully: they are what an owner's
-rules are written against.
+## 2. Program
 
-The name is lower case letters, digits, `-` and `_`, at most 22 characters. Your service's user,
-its directories and its unit are all named after it and need no line.
-
-Where the file goes:
-
-- A package installs it in `/usr/share/nobby-agents-harness/services/`.
-- An owner adding one by hand puts it in `/usr/local/share/nobby-agents-harness/services/`.
-
-## 2. The program
-
-In Python, with the harness's helper:
+In Python, with `nobby_harness.service`:
 
     #!/usr/bin/python3 -P
     from nobby_harness import service
@@ -62,85 +59,91 @@ In Python, with the harness's helper:
 
     service.run({'send': send, 'draft': draft}, settings=SETTINGS)
 
-- **One function per operation**, and exactly the operations the declaration lists. The service
-  does not start if the two differ.
-- **`agent`** is the name of the agent that asked. It comes from the socket the call arrived on,
-  never from what the agent sent. It can be relied on only as far as the agents' sandbox can: all
-  agents run as one user, so an agent's unit that does not use the sandbox, or that adds back
-  more than its own socket directory, can impersonate any agent. `nobby check` reports
-  such a unit. Decide what an agent may do by this name, and say in your documentation that
-  the answer depends on it.
-- **`args`** is what the agent sent: a dictionary. Treat it as untrusted input.
-- **`settings`** is your own settings, already checked against `SETTINGS`.
-- **What you return** is sent to the agent. It must be something JSON can hold.
+The functions passed to `service.run` must be exactly the operations in `[ops]`. Otherwise
+the service does not start.
+
+| Argument | Value |
+|---|---|
+| `agent` | The calling agent's name, derived from the socket the request arrived on, not from the request body |
+| `args` | The dictionary the agent sent. Untrusted input |
+| `settings` | The service's settings, validated against `SETTINGS` |
+| Return value | Sent to the agent. Must be JSON-serializable |
+
+`agent` is only as reliable as the agents' sandbox. All agents run as one Unix user, so an
+agent unit that does not use the sandbox, or that grants more than its own socket
+directory, can call as any agent. `nobby check` reports such a unit. A service that
+authorizes by `agent` must state this dependency in its documentation.
 
 ### Settings and secrets
 
-`SETTINGS` says what you accept, in the vocabulary of `nobby_harness.config`: `required` or
-`optional`, and `secret` for a value that must never be shown. Your settings live in a section
-named after your service:
+`SETTINGS` uses the vocabulary of `nobby_harness.config`: `required` or `optional`, and
+`secret` for a value that is never printed. The settings are in a section named after the
+service:
 
     [mail-send]
     smtp_host = mail.example.com
 
-A key you declare `secret` is accepted only in the secret. The same line in the plain
-file stops the service with an error that names the key and not its value. A key you did not
-declare is an error too.
+- A key declared `secret` is accepted only in the secret file. In the settings file it
+  stops the service with an error that names the key and not its value.
+- An undeclared key is an error.
 
-### Refusing
+### Errors
 
     raise service.Error('denied')
 
-The agent receives the error code as `error`. Use lower case letters, digits and `_`. Any other
-exception reaches the agent as `failed` and nothing more.
+| Raised | The agent receives |
+|---|---|
+| `service.Error(CODE)`, CODE in lower-case letters, digits and `_` | `error` = CODE |
+| Any other exception | `error` = `failed` |
 
-No message of any exception is sent to an agent or written to the log. The log gets one line
-per refused or failed call: the service, the agent, the operation, and the error code. So a secret
-that ends up in an error message is not sent and not logged, and you find the cause of a `failed` by the
-exception's type in that line.
+No exception message is sent to an agent or logged. Each rejected or failed call writes one
+journald entry: service, agent, operation, error code. For `failed`, the entry has the
+exception's type.
 
-### Limits you should know
+### Limits
 
-- A request and a reply each hold at most 1 MiB.
-- A service answers one request at a time.
-- A function that runs longer than 60 seconds is answered `timeout` to the agent. It is not
-  stopped; it finishes on its own. Do not rely on a timeout to undo anything. Until it has
-  finished, every other call is answered `busy`, so your functions never run two at a time.
-- Listen on nothing else. A port on localhost is open to every agent on the machine, whatever
-  the owner listed.
+| Limit | Value |
+|---|---|
+| Request size, reply size | 1 MiB each |
+| Concurrency | One request at a time |
+| Function run time | 60 s. The agent then receives `timeout`. The function is not interrupted and runs to completion |
+| Calls while a function is running | Answered `busy` |
 
-### Without Python
+- A timeout cancels nothing. Do not use it to undo an action.
+- Listen on no other socket or port. Every agent can connect to every port on `127.0.0.1`,
+  regardless of which agents the owner listed for the service.
 
-The contract is the socket and the declaration, not the helper. A service in any language:
+### Without `nobby_harness.service`
 
-- reads the agents it serves from the `[<name>]` section of `/etc/nobby-agents/services.conf`,
-  the line `agents = a b c`;
-- for each, creates the directory `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0750
-  in one step, and listens on a Unix socket named `socket` in it, mode 0660. Do not change the
-  mode or the group of the directory afterwards: its group is inherited, and that is what lets
-  agents connect;
-- answers one line of JSON, `{"op": ..., "args": {...}}`, with one line,
-  `{"ok": true, "result": ...}` or `{"ok": false, "error": "<code>"}`, and closes;
-- exits with status 2 when its settings are wrong, so that systemd does not restart it.
+The interface is the socket and the declaration. A service in any language:
 
-This path has not been tested. The Python helper is the one that is tested.
+- Reads the agents it serves from `/etc/nobby-agents/services.conf`, section `[<name>]`, key
+  `agents = a b c`.
+- For each agent, creates `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0750
+  in one `mkdir()` call, and listens on a Unix domain socket named `socket` in it, mode
+  0660. It does not change the directory's mode or group afterwards: the group is inherited
+  from the parent directory, and agents connect through it.
+- Reads one line of JSON, `{"op": ..., "args": {...}}`, writes one line,
+  `{"ok": true, "result": ...}` or `{"ok": false, "error": "<code>"}`, and closes the
+  connection.
+- Exits with status 2 on invalid settings, so that systemd does not restart it.
 
-## What the owner does
+Not tested. Only the Python module is tested.
 
-Your service runs nowhere until the owner of a machine does this:
+## Enable a service: the owner
 
     sudo nobby services add mail-send
 
-It makes the service's user and its socket directory, grants its unit the secret, and prints
-the rest: the secret to create, the agents to list in `services.conf`, the line each agent's
-unit needs, and
+`add` creates the service's Unix user and socket directory and grants its unit the secret.
+It prints the remaining steps: the secret to create, the agents to list in `services.conf`,
+the line each agent unit needs, and:
 
     sudo systemctl enable --now nobby-service@mail-send.service
 
-A package that ships a service may run `nobby services add` from its install script. It must
-not enable or start the service: that is the owner's decision.
+A package that ships a service may run `nobby services add` from its `postinst`. It must
+not enable or start the service.
 
-## What an agent does
+## Call a service: the agent
 
     from nobby_harness import service
 
@@ -148,16 +151,20 @@ not enable or start the service: that is the owner's decision.
     if r.ok: use(r.result)
     else:    give_up(r.error)
 
-`call` never raises because your service is stopped, absent or not granted. The agent gets
-`unavailable` and treats it as no.
+`call` does not raise when the service is stopped, not installed or not granted. It returns
+the error `unavailable`.
 
-## What you get, and what you are trusted with
+## Confinement of a service
 
-The harness runs your program as its own user, with a read-only system, no home directory, write
-access to its own state directory (`/var/lib/nobby-agents-harness/services/<name>/`) and nothing
-else, and one secret. No agent can read your state or your secret, and no other service
-can call you as if it were an agent.
+| Property | Value |
+|---|---|
+| Unix user | The service's own |
+| Filesystem | Read-only system directories, no home directory |
+| Writable path | `/var/lib/nobby-agents-harness/services/<name>/` |
+| Secret | The one named by `private` |
 
-The harness does not read your code. An owner who turns your service on trusts you with its
-secret and with everything agents send it. Say in your own documentation what the service does
-with both.
+No agent can read the service's state or secret. No other service can call it as an agent.
+
+The harness does not review a service's code. An owner who enables a service trusts it with
+its secret and with every request agents send. The service's documentation must state what
+it does with both.
