@@ -1,4 +1,4 @@
-# Where the harness is going
+# Project direction: scope, decisions and status
 
 What this project is for, what has been decided, and what has not. Read it before proposing a
 design. Decisions are the maintainer's; a design rule that has not been signed off is marked so.
@@ -32,8 +32,8 @@ Two goals decide what is built and in what order:
   There are two sources. The agent's own process sends spans from inside the sandbox: steps,
   turns and tool calls, which only the agent knows. The harness's processes, outside the
   sandbox, record the traffic they proxy: the key proxy each model API request, and the egress
-  proxy each connection. Those are journald entries today, and spans in the agent's trace when #13
-  is built. A unit of the harness sends a span for each run when the agent's unit stops (#27), and
+  proxy each connection. Those are journald entries in 0.8.3, and spans in the agent's trace when [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)
+  is built. A unit of the harness sends a span for each run when the agent's unit stops ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27)), and
   it is the root span of the run's trace. A span the harness sent has
   the attribute `nobby.source` with the value `harness`, and the telemetry proxy rejects a span
   with that attribute on port 4318, the port agents send to (`design/run-span.md`).
@@ -45,7 +45,7 @@ It is a platform with three parts:
 - **Shared services for agents.** Model calls, settings, notifications, approvals.
 - **Telemetry.** The two sources above; the telemetry proxy, which receives OTLP on
   `127.0.0.1:4318` and writes each span to journald; and `nobby telemetry export`, which
-  forwards them to a backend the owner names (#23, in 0.8.3).
+  forwards them to a backend the owner names ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23), in 0.8.3).
 
 The rule for every shared service: an agent asks for it and never learns how it is delivered. A
 shared service that holds a secret belongs outside the containment boundary, with agents calling
@@ -54,7 +54,7 @@ in. The approval service is the first built that way.
 Scope: unattended agents. Interactive coding agents are out of scope (recommended; not yet
 confirmed by the maintainer).
 
-## Decided
+## Design decisions
 
 - Ubuntu first. Others can port it. Build so that a port stays possible.
 - The harness and any one owner's agents are separate repositories. The harness is the long-term
@@ -99,7 +99,7 @@ Raise a conflict with the maintainer; do not silently pick.
   Debian-only assumptions in harness code. Python standard library only where possible; a
   dependency must be in the distribution's archive.
 
-## What this means for decisions now
+## Constraints on current design
 
 - Keep each agent's policy (file grants, secrets, limits, schedule) in one place per agent
   and in a consistent format. A later tool has to read it. No policy hidden in wrapper scripts or
@@ -119,7 +119,7 @@ Raise a conflict with the maintainer; do not silently pick.
 
 ## Known weaknesses of the sandbox today
 
-Stated plainly so nobody relies on more than is there. `threat-model.md` is the full statement:
+`threat-model.md` is the full statement:
 for each property an owner would expect, whether it is enforced, held only by an agent's good
 behaviour, or open.
 
@@ -153,22 +153,23 @@ Still open inside the sandbox:
 
 ## The next release
 
-Telemetry that works with nothing to set up, and is right for every agent:
+Telemetry stored with no configuration, for an agent in any language:
 
 - A telemetry proxy of the harness's own, started by the package. It stores spans in
   journald, `nobby telemetry list` and `show` read them, and `nobby telemetry export` forwards
-  them to a backend or a collector (#23, `design/telemetry-delivery.md`).
+  them to a backend or a collector ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23), `design/telemetry-delivery.md`).
 - A span for the run of an agent written in any language, as the root span of the run's
-  trace (#27).
+  trace ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27)).
 
 Decided to come after it: spans from the key proxy and the egress proxy, for every adopted
-agent (#13).
+agent ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
 
-Required, and designed before #13 is started: each agent runs as its own Unix user, in place of
-one user for all agents (#46). Three services each have their own way to identify the calling
-agent: a socket, a token, an address. Until the design for #46 is written, nothing more is built
+Required, and designed before [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) is started: each agent runs as its own Unix user, in place of
+one user for all agents ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Three services each identify the calling agent
+differently: a shared service by the Unix domain socket the request arrives on, the key proxy by a
+token, and the egress proxy by the loopback address the agent connects to. Until the design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46) is written, nothing more is built
 that has to identify the calling agent. The agent's name on the spans of an agent's own process
-(#28) follows that design: the telemetry proxy verifies the name against the UID of the client
+([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)) follows that design: the telemetry proxy verifies the name against the UID of the client
 that sent the span. Until then the name is `NOBBY_AGENT`, which `nobby new` and `nobby adopt`
 write into the unit.
 
@@ -177,7 +178,7 @@ write into the unit.
 - 0.8.2: a plugin that gives an adopted Hermes Agent telemetry through Hermes Agent's own
   plugin interface (`telemetry.md`, `design/hermes-plugin.md`); and one command, `nobby`, for
   the owner, in place of eight, with `nobby-agent` for an agent's own code
-  (`design/commands.md`). Approvals through the plugin are later (#34).
+  (`design/commands.md`). Approvals through the plugin are later ([#34](https://github.com/dendrobates/nobby-agents-harness/issues/34)).
 - 0.8.1.1: what was fixed since 0.8.1, the documentation rewritten as guides, and a package
   that installs the documentation and the examples.
 - 0.8.1: an agent that manages itself (`long-running-agents.md`); the key proxy, which holds a
@@ -188,10 +189,9 @@ write into the unit.
   Agent.
 - 0.7.0: `nobby adopt` for an agent that already exists (`existing-agent.md`).
 
-## What the harness is for, and where each part stands
+## The four functions and the status of each
 
-A simple, easy to use harness. Four things it has to give its user. Work is chosen by which of
-the four it advances, not by a stage number.
+The harness has four functions. Work is prioritized by which function it advances.
 
 ### 1. Shared services an agent can rely on
 
@@ -199,8 +199,9 @@ An agent asks for a service and never learns how it is delivered.
 
 Built and released:
 
-- Telemetry. One line in Python (`otel.step`, `otel.note`), one command for anything else
-  (`nobby-agent step` and `note`). The harness records its own parts without being asked.
+- Telemetry. `otel.step` and `otel.note` in Python; `nobby-agent step` and `nobby-agent note` from
+  any other language. A model call made through `nobby_harness.model` sends a span with no code
+  in the agent.
 - Model access for any model, local or remote, with no address and no key in an agent's code
   (`model-access.md`, in 0.6.0): `nobby model add`, `list` and `ask`, `model.ask`, and
   `sandbox --model`, which lets an agent's own client work unchanged. A call made through the
@@ -216,7 +217,7 @@ To build:
 
 - A service that acts for an agent, such as sending a message, behind an approval.
 
-### 2. Knowing what an agent has done
+### 2. A record of each agent's activity
 
 There are two sources, and they are kept apart: what the agent's own process sends, and what
 the harness's processes record outside the sandbox.
@@ -235,14 +236,14 @@ Recorded outside the sandbox. Released:
 - The key proxy writes one journald entry for each model API request, and the egress proxy
   one for each connection (0.8.1). They are not spans and are in no trace.
 
-Built, in 0.8.3 (#23):
+Built, in 0.8.3 ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23)):
 
 - The telemetry proxy listens on `127.0.0.1:4318` and stores each span as one journald entry.
   Before it, a span was dropped unless the owner ran a collector.
 - `nobby telemetry list` and `show AGENT` read those entries. `nobby telemetry export BACKEND`
   forwards each request to an OTLP backend, with the backend's key held outside every agent.
 
-Built, in 0.8.3 (#27, `design/run-span.md`):
+Built, in 0.8.3 ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27), `design/run-span.md`):
 
 - The run span: one `invoke_agent` span for each run of a unit named `agent-*.service`, sent
   by a unit of the harness that systemd starts through `OnSuccess=` or `OnFailure=`, with the
@@ -251,10 +252,10 @@ Built, in 0.8.3 (#27, `design/run-span.md`):
 
 Not built:
 
-- The agent's name, verified, on the spans of an agent's own process (#28). After #46 is
+- The agent's name, verified, on the spans of an agent's own process ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)). After [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46) is
   designed.
-- Spans from the key proxy and the egress proxy, in the agent's trace (#13). After 0.8.3, and
-  after #46 is designed.
+- Spans from the key proxy and the egress proxy, in the agent's trace ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). After 0.8.3, and
+  after [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46) is designed.
 
 Open: an agent can send a span under another agent's name. The telemetry proxy does not check
 the name (`threat-model.md`).
