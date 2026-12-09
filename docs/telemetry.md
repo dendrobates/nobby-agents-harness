@@ -42,6 +42,10 @@ Disable: `sudo systemctl disable --now nobby-telemetry-proxy.service`.
 - `--since` takes a `journalctl --since` value. Default: `today`.
 - Both read the system journal. Run them as root or as a member of `adm` or
   `systemd-journal`. Any other user gets exit status 1.
+- When journald's rate limit suppresses entries of `nobby-telemetry-proxy.service`, both
+  commands print the number of suppressed entries. The spans in them are not stored.
+  journald writes that number when it next accepts an entry from the unit, so it can appear
+  up to one rate-limit interval after the burst.
 
 Other queries are `journalctl` field matches:
 
@@ -50,7 +54,8 @@ Other queries are `journalctl` field matches:
     journalctl NOBBY_TRACE_ID=ID -o json
 
 `sudo nobby check` prints one telemetry line: whether `nobby-telemetry-proxy.service` is
-active, the number of spans stored today, and the selected backend.
+active, the number of spans stored today, the selected backend, and the number of entries
+journald's rate limit suppressed today.
 
 ## Export to an OTLP/HTTP backend
 

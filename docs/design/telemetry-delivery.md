@@ -162,9 +162,11 @@ array and kvlist as compact JSON. Span events and span links are in `NOBBY_SPAN_
   `_SYSTEMD_UNIT=nobby-telemetry-proxy.service`.
 - Retention is journald's. The harness sets no `SystemMaxUse=` or `MaxRetentionSec=`.
 - Rate limiting is journald's default for the unit. The unit sets no
-  `LogRateLimitIntervalSec=` or `LogRateLimitBurst=`. An entry dropped by the rate limit is
-  counted as stored
-  ([#62](https://github.com/dendrobates/nobby-agents-harness/issues/62)).
+  `LogRateLimitIntervalSec=` or `LogRateLimitBurst=`. An entry the rate limit suppresses is not
+  stored, and the service still counts it as stored, because `sendto()` succeeded.
+  `nobby telemetry list`, `show` and `nobby check` print the sum of `N_DROPPED` over
+  journald's own entries for the unit: `MESSAGE_ID=a596d6fe7bfa4994828e72309e95d61e`,
+  `_SYSTEMD_UNIT=systemd-journald.service` ([#62](https://github.com/dendrobates/nobby-agents-harness/issues/62)).
 
 ## Export to an OTLP/HTTP backend
 
@@ -324,7 +326,8 @@ that must be replaced before first use. Supported as a backend.
 Run on one virtual machine, Ubuntu 26.04.1, systemd 259, amd64 (`trials/telemetry-proxy.md`,
 `trials/honeycomb.md`): install and start, storage from a Python agent and the Hermes Agent
 plugin, export to Honeycomb through the egress proxy, a rejected key, port 4318 in use,
-`list`, `show`.
+`list`, `show`. A burst of 50,000 spans in 10 requests: journald suppressed 7,500 entries, and
+`list` and `nobby check` reported 7,500.
 
 Covered by offline tests only (`tests/test_telemetry_proxy.py`, `tests/test_telemetry_export.py`): queue overflow, 429 and 5xx retry, redirects, truncation, a journald
 write failure.
@@ -333,7 +336,6 @@ Not tested:
 
 - Protobuf from Claude Code forwarded to a hosted backend.
 - One stored trace with the run span, the agent's spans and a `claude -p` child's spans.
-- A span rate above journald's rate limit.
 - `list` and `show` over more than one day, or over thousands of spans.
 - Agent delay when nothing listens on 4318. `nobby_harness.otel` uses a 2 s timeout.
 - Install on a machine that never had the harness; upgrade from released 0.8.2; `apt purge`

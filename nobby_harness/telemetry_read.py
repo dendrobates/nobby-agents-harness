@@ -61,6 +61,29 @@ def _journalctl(since):
     return subprocess.run(['journalctl', '--no-pager', '-o', 'json', '--output-fields=' + ','.join(FIELDS), '--since', since,
                            f'_SYSTEMD_UNIT={UNIT}', 'SYSLOG_IDENTIFIER=nobby-telemetry'], capture_output=True, text=True, errors='replace')
 
+DROPPED_ID = 'a596d6fe7bfa4994828e72309e95d61e'   # the MESSAGE_ID of journald's "Suppressed N messages from UNIT" entry
+JOURNALD = 'systemd-journald.service'
+
+def _journalctl_dropped(since):
+    return subprocess.run(['journalctl', '--no-pager', '-o', 'json', '--output-fields=MESSAGE,N_DROPPED,OBJECT_SYSTEMD_UNIT', '--since', since,
+                           f'MESSAGE_ID={DROPPED_ID}', f'_SYSTEMD_UNIT={JOURNALD}'], capture_output=True, text=True, errors='replace')
+
+def dropped(since='today'):
+    """The journal entries of the telemetry proxy that journald's rate limit suppressed since then: the sum of N_DROPPED over
+    the entries journald itself wrote (MESSAGE_ID DROPPED_ID, _SYSTEMD_UNIT systemd-journald.service) that name UNIT. The
+    telemetry proxy counts such a span as stored, because sendto() succeeded (issue #62). 0 when the journal cannot be read."""
+    try: r = _journalctl_dropped(since)
+    except OSError: return 0
+    if r.returncode != 0: return 0
+    total = 0
+    for line in r.stdout.splitlines():
+        try: e = json.loads(line)
+        except ValueError: continue
+        if not isinstance(e, dict): continue
+        if _text(e.get('OBJECT_SYSTEMD_UNIT')) != UNIT and not _text(e.get('MESSAGE')).endswith(f' from {UNIT}'): continue
+        total += max(0, _whole(_text(e.get('N_DROPPED'))) or 0)
+    return total
+
 def _may():
     """Whether this user can read the system journal. journalctl does not always report when it
     cannot: a user with a user journal gets only that one, with no error."""
@@ -161,6 +184,10 @@ def _since(since): return 'Today.' if since == 'today' else f'Since {plain(since
 def _rest(out, since, not_kept=0):
     if not_kept:
         print(f'Some requests were not stored (protobuf, logs or metrics): journalctl NOBBY_TELEMETRY=not-stored --since "{plain(since, 40)}"', file=out)
+    lost = dropped(since)
+    if lost:
+        print(f'journald\'s rate limit suppressed {lost:,} journal entries of {UNIT}. The spans in them are not stored and are not listed here: '
+              f'journalctl MESSAGE_ID={DROPPED_ID} OBJECT_SYSTEMD_UNIT={UNIT} --since "{plain(since, 40)}"', file=out)
     if not hosts_cli._active(UNIT):
         print(f'The telemetry proxy is not running, so nothing is stored now. See: systemctl status {UNIT}', file=out)
 
@@ -225,7 +252,9 @@ def check(out):
         try: name, _ = telemetry_export.named()
         except Exception as e:
             print(f'the telemetry proxy is running, {kept}; its settings cannot be parsed, so nothing is exported: {e}', file=out); return 1
-        print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is exported to "{name}"' if name else 'nothing is exported'), file=out)
+        lost = dropped('today')
+        print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is exported to "{name}"' if name else 'nothing is exported')
+              + (f'; journald\'s rate limit suppressed {lost:,} of its journal entries today, and the spans in them are not stored' if lost else ''), file=out)
         return 0
     holder = _holder()
     if holder:

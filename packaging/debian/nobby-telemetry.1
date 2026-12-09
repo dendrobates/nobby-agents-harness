@@ -100,6 +100,12 @@ run of its unit. For a long-running agent it is one conversation or task. A trac
 spans have no agent name is listed under
 .BR \- .
 .PP
+When journald's rate limit suppresses journal entries of
+.BR nobby\-telemetry\-proxy.service ,
+both commands and
+.B nobby check
+print the number of suppressed entries. The spans in them are not stored.
+.PP
 .B nobby telemetry show
 .I AGENT
 prints that agent's runs, the latest first, and under each run its spans, with how long each

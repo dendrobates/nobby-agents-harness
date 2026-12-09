@@ -194,6 +194,28 @@ That traces request was then posted with `curl` to the telemetry proxy of a test
 | `nobby telemetry list`, before the telemetry proxy read the resource's `gen_ai.agent.name` | One row for the agent `-`: 67,112 tokens in and 78 out, the sums of the two requests' `gen_ai.usage` values. Not counted twice |
 | The same, with a second capture after `otel.child_env` gave `gen_ai.agent.name` and the telemetry proxy read it | One row for the agent `trial`, with that run's tokens. `nobby telemetry show trial` prints the 6 spans as a tree, with `28,060 in, 74 out` and `39,052 in, 4 out` on the two requests |
 
+## Test run: journald's rate limit (2026-12-09)
+
+The same virtual machine, Ubuntu 26.04.1, systemd 259, with the test build
+`0.8.3-0ppa1~test202612081729` installed and `nobby_harness` from the working tree on
+`PYTHONPATH` for the two reading commands. Commands ran as root. The unit's
+`LogRateLimitIntervalUSec` and `LogRateLimitBurst` were both 0, which is journald's default
+for the unit. Script: one OTLP/JSON `POST /v1/traces` of 5,000 spans, repeated every 3 seconds
+until journald wrote a suppression entry.
+
+| Check | Result |
+|---|---|
+| Requests sent | 10, each answered 200. 50,000 spans |
+| journald's entry | `Suppressed 7500 messages from nobby-telemetry-proxy.service`, with `N_DROPPED=7500`, `_UID=0`. It appeared after the tenth request |
+| Entries with `NOBBY_TELEMETRY=span` for the agent name | 42,500 |
+| The telemetry proxy's `NOBBY_TELEMETRY=not-stored` entries | None |
+| `nobby telemetry list --since "15 minutes ago"` | One row for the agent with 42,500 traces, and the line `journald's rate limit suppressed 7,500 journal entries of nobby-telemetry-proxy.service. The spans in them are not stored and are not listed here: ...`. Status 0 |
+| The telemetry line of `nobby check` | `the telemetry proxy is running, 42502 spans stored today; nothing is exported; journald's rate limit suppressed 7,500 of its journal entries today, and the spans in them are not stored`. Status 0 |
+| `dropped()` as the user `tester`, who cannot read the system journal | 0 |
+
+Not tested: the suppression count with a backend selected; a second burst in the same day;
+`nobby telemetry show`.
+
 ## Not tested
 
 - An install on a machine that never had the harness, and one where the port was already in
@@ -205,7 +227,6 @@ That traces request was then posted with `curl` to the telemetry proxy of a test
 - The queue when it is full, a backend that is busy, and a redirect, outside the offline tests.
 - A backend on this machine, with no key.
 - A span large enough to be cut, and a journal that refuses an entry, outside the offline tests.
-- The journal's own limits under many spans.
 - `nobby telemetry list` and `show` over a journal of many days, or of many thousands of spans.
 - A `claude -p` child's spans in `nobby telemetry show`, in a trace with the agent's own
   spans and the run span.

@@ -192,6 +192,13 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     and the functions are named to match (keys_cli.add, keys_cli.grant,
     keys_cli.grant_show, model_cli.add, approve_cli.on, service_cli.add). No
     command, option or output changes.
+  * nobby telemetry list, nobby telemetry show and nobby check report the
+    journal entries of nobby-telemetry-proxy.service that journald's rate
+    limit suppressed: the sum of N_DROPPED over journald's own entries for
+    the unit. The spans in them are not stored, and the telemetry proxy
+    counts them as stored because sendto() succeeded. Run as root in the
+    trial virtual machine: of 50,000 spans sent in 10 requests, 42,500 were
+    stored and 7,500 were reported as suppressed. (#62)
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 

@@ -33,14 +33,15 @@ def run_of(agent, trace, at=0, failed=False):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.entries, self.answer, self.asked, self.up = [], None, [], True
-        was = (tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may)
-        def back(): tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may = was
+        self.entries, self.answer, self.asked, self.up, self.suppressed = [], None, [], True, []
+        was = (tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped)
+        def back(): tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped = was
         self.addCleanup(back)
         def journalctl(since):
             self.asked.append(since)
             return self.answer or Answer('\n'.join(json.dumps(e) for e in self.entries) + '\n')
         tr._journalctl = journalctl
+        tr._journalctl_dropped = lambda since: Answer('\n'.join(json.dumps(e) for e in self.suppressed) + '\n')
         hosts_cli._active = lambda name: self.up
         hosts_cli._property = lambda name, which: 'enabled'
         tr._holder = lambda: ''
@@ -50,6 +51,24 @@ class Base(unittest.TestCase):
     def lines(self): return self.out.getvalue().splitlines()
 
 class List(Base):
+    def test_entries_journalds_rate_limit_suppressed_for_the_unit_are_summed_and_reported(self):
+        self.entries = run_of('digest', 'a' * 32, 0)
+        self.suppressed = [{'MESSAGE': f'Suppressed 40 messages from {tr.UNIT}', 'N_DROPPED': '40', 'OBJECT_SYSTEMD_UNIT': tr.UNIT},
+                           {'MESSAGE': f'Suppressed 2 messages from {tr.UNIT}', 'N_DROPPED': '2'},
+                           {'MESSAGE': 'Suppressed 900 messages from other.service', 'N_DROPPED': '900', 'OBJECT_SYSTEMD_UNIT': 'other.service'},
+                           {'MESSAGE': f'Suppressed x messages from {tr.UNIT}', 'N_DROPPED': 'x'}]
+        self.assertEqual(tr.dropped(), 42)
+        self.assertEqual(self.nobby('list'), 0)
+        line = [l for l in self.lines() if 'rate limit' in l]
+        self.assertEqual(len(line), 1); self.assertIn('suppressed 42 journal entries', line[0]); self.assertIn(tr.DROPPED_ID, line[0])
+        self.out = io.StringIO(); self.assertEqual(tr.check(self.out), 0); self.assertIn('suppressed 42 of its journal entries today', self.out.getvalue())
+
+    def test_with_no_suppressed_entry_nothing_is_said_about_the_rate_limit(self):
+        self.entries = run_of('digest', 'a' * 32, 0)
+        self.assertEqual(self.nobby('list'), 0); self.assertNotIn('rate limit', self.out.getvalue())
+        self.out = io.StringIO(); tr.check(self.out); self.assertNotIn('rate limit', self.out.getvalue())
+        tr._journalctl_dropped = lambda since: Answer('', 'no', 1); self.assertEqual(tr.dropped(), 0)
+
     def test_one_row_for_each_agent_with_its_runs_failures_tokens_and_last_run(self):
         self.entries = run_of('digest', 'a' * 32, 0) + run_of('digest', 'b' * 32, 60, failed=True) + run_of('mail', 'c' * 32, 30)
         self.assertEqual(self.nobby('list'), 0)
