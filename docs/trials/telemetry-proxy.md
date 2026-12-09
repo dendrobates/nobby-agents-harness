@@ -163,6 +163,37 @@ system before it asks.
 `nobby list`, `nobby telemetry export` and `nobby help telemetry` worked as before.
 Afterwards both agents were removed, the telemetry proxy was running, and no unit had failed.
 
+## Run: what a `claude -p` child sends as JSON
+
+2026-12-08. Claude Code 2.1.332 on an owner's machine, as the owner, outside any agent. A
+capture server on a spare loopback port recorded each request. `claude -p` was run once,
+with one shell tool call, and with the variables `otel.child_env('trial', ...)` returns.
+Nothing was sent to TCP port 4318.
+
+The first three runs sent nothing to the capture server. The account's
+`~/.claude/settings.json` has an `env` block that sets `OTEL_EXPORTER_OTLP_PROTOCOL` and
+`OTEL_EXPORTER_OTLP_ENDPOINT`, and Claude Code's debug log showed it using those values and
+not the ones in the process environment. For the fourth run the variables were passed with
+`claude --settings FILE`, and the account's file was not changed.
+
+| Check | Result |
+|---|---|
+| Claude Code's debug log | `protocol=http/json`, the capture server's address, `First traces export: SUCCESS` |
+| Requests received | 1 to `/v1/traces`, 2 to `/v1/logs`, 2 to `/v1/metrics`, each `application/json` |
+| The traces request | 6 spans in one trace: `claude_code.interaction`, 2 `claude_code.llm_request`, `claude_code.tool` and 2 children of it |
+| Ids | Hex. The trace id is the one in the `TRACEPARENT` given, and `claude_code.interaction` has the given span as its parent |
+| Token attributes on each `claude_code.llm_request` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, and Claude Code's own `input_tokens` and `output_tokens` |
+| An agent's name on a span | None. The resource has `nobby.agent`, from `OTEL_RESOURCE_ATTRIBUTES` |
+
+That traces request was then posted with `curl` to the telemetry proxy of a test build of
+0.8.3 in a virtual machine.
+
+| Check | Result |
+|---|---|
+| `POST /v1/traces` | HTTP 200 |
+| `nobby telemetry list`, before the telemetry proxy read the resource's `gen_ai.agent.name` | One row for the agent `-`: 67,112 tokens in and 78 out, the sums of the two requests' `gen_ai.usage` values. Not counted twice |
+| The same, with a second capture after `otel.child_env` gave `gen_ai.agent.name` and the telemetry proxy read it | One row for the agent `trial`, with that run's tokens. `nobby telemetry show trial` prints the 6 spans as a tree, with `28,060 in, 74 out` and `39,052 in, 4 out` on the two requests |
+
 ## Not shown
 
 - An install on a machine that never had the harness, and one where the port was already in
@@ -176,6 +207,7 @@ Afterwards both agents were removed, the telemetry proxy was running, and no uni
 - A span large enough to be cut, and a journal that refuses an entry, outside the offline tests.
 - The journal's own limits under many spans.
 - `nobby telemetry list` and `show` over a journal of many days, or of many thousands of spans.
-- A `claude -p` child's spans in `show`, and whether its tokens are counted a second time.
+- A `claude -p` child's spans in `nobby telemetry show`, in a trace with the agent's own
+  spans and the run span.
 - `nobby telemetry list` with a backend set.
 - Ubuntu 24.04, arm64, and any other machine.

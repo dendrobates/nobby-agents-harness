@@ -237,6 +237,27 @@ class Run(Base):
         otel.note('x')
         self.assertNotIn('agent', attrs(self.sent[0]))
 
+class Child(Base):
+    def test_a_claude_child_is_told_to_send_otlp_as_json_to_the_address_this_process_sends_to(self):
+        self.load(INVOCATION_ID=RUN)
+        env = otel.child_env('mail', 'a' * 16)
+        self.assertEqual((env['OTEL_EXPORTER_OTLP_PROTOCOL'], env['OTEL_EXPORTER_OTLP_ENDPOINT']), ('http/json', 'http://127.0.0.1:4318'))
+
+    def test_a_claude_child_is_given_the_agents_name_as_the_resource_attribute_gen_ai_agent_name(self):
+        self.load(INVOCATION_ID=RUN)
+        self.assertEqual(otel.child_env('mail', 'a' * 16)['OTEL_RESOURCE_ATTRIBUTES'], f'nobby.run_id={RUN},nobby.agent=mail,gen_ai.agent.name=mail')
+        os.environ['OTEL_RESOURCE_ATTRIBUTES'] = 'team=ops'; self.addCleanup(os.environ.pop, 'OTEL_RESOURCE_ATTRIBUTES', None)
+        self.assertEqual(otel.child_env('mail', 'a' * 16)['OTEL_RESOURCE_ATTRIBUTES'], f'team=ops,nobby.run_id={RUN},nobby.agent=mail,gen_ai.agent.name=mail')
+
+    def test_an_otlp_exporter_setting_already_in_the_environment_leaves_the_protocol_and_the_address_to_the_owner(self):
+        self.load(INVOCATION_ID=RUN, OTEL_EXPORTER_OTLP_PROTOCOL='http/protobuf')
+        env = otel.child_env('mail', 'a' * 16)
+        self.assertNotIn('OTEL_EXPORTER_OTLP_PROTOCOL', env); self.assertNotIn('OTEL_EXPORTER_OTLP_ENDPOINT', env)
+
+    def test_nobby_otel_off_gives_the_child_nothing(self):
+        self.load(INVOCATION_ID=RUN, NOBBY_OTEL='off')
+        self.assertEqual(otel.child_env('mail', 'a' * 16), {})
+
 class Cli(Base):
     def cli(self, *argv):
         self.err = io.StringIO()

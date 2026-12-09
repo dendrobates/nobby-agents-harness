@@ -232,7 +232,7 @@ def child_env(agent, span_id):
     sessions are unchanged. Empty when NOBBY_OTEL=off."""
     if _off:
         return {}
-    res = f'nobby.run_id={_trace_id},nobby.agent={agent}'
+    res = f'nobby.run_id={_trace_id},nobby.agent={agent},gen_ai.agent.name={agent}'   # Claude Code sets no agent name on its spans
     prior = os.environ.get('OTEL_RESOURCE_ATTRIBUTES')
     env = {
         'TRACEPARENT': f'00-{_trace_id}-{span_id}-01',
@@ -246,7 +246,7 @@ def child_env(agent, span_id):
     }
     base = ENDPOINT[:-len('/v1/traces')] if ENDPOINT.endswith('/v1/traces') else None
     if base and not any(k.startswith('OTEL_EXPORTER_OTLP_') for k in os.environ):
-        defaults.update({'OTEL_EXPORTER_OTLP_PROTOCOL': 'http/protobuf', 'OTEL_EXPORTER_OTLP_ENDPOINT': base})
+        defaults.update({'OTEL_EXPORTER_OTLP_PROTOCOL': 'http/json', 'OTEL_EXPORTER_OTLP_ENDPOINT': base})   # JSON: the telemetry proxy stores it
     env.update({k: v for k, v in defaults.items() if k not in os.environ})
     level, bodies = _content()
     if level == 'full':

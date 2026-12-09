@@ -259,7 +259,13 @@ endpoint.
 - The telemetry proxy stores OTLP traces sent as JSON. A request with protobuf, logs or
   metrics is answered, counted and, with an export set, forwarded. It is not stored, so
   `nobby telemetry list` and `show` do not have it. A `claude -p` child started through
-  `otel.child_env` sends protobuf.
+  `otel.child_env` is told to send JSON, so its traces are stored, with their token counts,
+  under the agent's name. Its logs and metrics are not stored.
+- Claude Code reads the `env` block of its settings file, `~/.claude/settings.json` of the
+  user the agent runs as, and that block wins over the process environment. A setting there
+  for the exporter's protocol or address replaces what the harness gives a `claude -p`
+  child, and the child then sends where that file says. An agent that runs as
+  `nobby-agents` has no such file unless the owner wrote one.
 - When another program has port 4318, such as an OpenTelemetry Collector, the telemetry
   proxy does not start, and its unit is inactive, not failed. That program receives every
   span, the run span included, so each trace has its root span. The run span sent to it

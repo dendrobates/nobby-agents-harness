@@ -72,6 +72,12 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     agent-NAME.service.run-ID: systemd sets the MONITOR_ variables only
     when one unit names an instance as its handler. No unit file is
     edited. Needs systemd 251 or later. (#27 step 1, #47, #58)
+  * A claude -p child started through otel.child_env is told to send OTLP
+    as JSON (http/json), where it was told protobuf, so the telemetry proxy
+    stores its traces. It is also given the agent's name as the resource
+    attribute gen_ai.agent.name, and the telemetry proxy uses a resource's
+    gen_ai.agent.name for a span that has none: nobby telemetry list has the
+    child's tokens under the agent's name. (#23)
   * With another program on TCP port 4318, such as an OpenTelemetry
     Collector set up for 0.8.2, the telemetry proxy does not start and its
     unit ends inactive, not failed (SuccessExitStatus=3). run-span then

@@ -2,8 +2,8 @@
 
 Status: a proposal for issue #23, written 2026-12-07. Eight decisions are made (see
 "Decided"); the rest are open. Steps 1 to 3 of the build order are built. Of step 4, the guide, the man page and the threat
-model's rows are written, and the example collector configuration is not. Decision 6 is not
-built for a `claude -p` child: `otel.child_env` still sets `http/protobuf`.
+model's rows are written, and the example collector configuration is not. Decision 6 is
+built: `otel.child_env` sets `http/json` for a `claude -p` child.
 It is a feature of 0.8.3.
 
 ## The problem
@@ -39,7 +39,7 @@ No agent and no unit changes for either.
 | Client | Where it runs | What it sends |
 |---|---|---|
 | `nobby_harness.otel`: steps, notes, model calls, the Hermes Agent plugin | Inside the agent | Traces, OTLP as JSON |
-| A `claude -p` child, through `otel.child_env` | Inside the agent | Traces, logs and metrics, from Claude Code's own library. OTLP as protobuf today; as JSON once this is built (decision 6) |
+| A `claude -p` child, through `otel.child_env` | Inside the agent | Traces, logs and metrics, from Claude Code's own library. OTLP as JSON (decision 6) |
 | An agent's own OpenTelemetry library (#21) | Inside the agent | Whatever it is configured to send. Not inspected |
 | The key proxy and the egress proxy (#13) | Outside the sandbox | Proposed, not built |
 
@@ -211,10 +211,9 @@ Each step stops for review, and each is demonstrated in the trial machine.
 
 - That a hosted backend accepts Claude Code's OTLP as protobuf, forwarded unchanged with a key
   in a header.
-- That Claude Code sends its traces as JSON when its protocol is `http/json`, and that the
-  proxy parses them. Its documentation lists `http/json` for traces, logs and metrics. A run
-  with Claude Code 2.1.332 on 2026-12-07 sent nothing: the account's sign-in had expired.
-  If it does not, a `claude -p` child's requests are counted and forwarded like any other.
+- A whole run in which the run span, the agent's own spans and a `claude -p` child's spans
+  are stored together. Claude Code 2.1.332 was shown to send its traces as JSON, and the
+  proxy to store them (`docs/trials/telemetry-proxy.md`), from a run outside any agent.
 - How long a failed send delays an agent when nothing listens. The code allows two seconds.
 - Whether the upstream release's files are signed, and what the snap listens on.
 

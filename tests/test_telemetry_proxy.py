@@ -367,6 +367,17 @@ class Service(unittest.TestCase):
         other.close(); journal.close()
         self.assertEqual(status, tp.TAKEN); self.assertIn('is in use by another program', said.getvalue())
 
+    def test_a_span_with_no_agent_name_takes_the_one_of_its_resource_and_its_own_name_wins(self):
+        def doc(*span_attrs):
+            return {'resourceSpans': [{'resource': {'attributes': [{'key': 'gen_ai.agent.name', 'value': {'stringValue': 'mail'}}, {'key': 'service.name', 'value': {'stringValue': 'claude-code'}}]},
+                                       'scopeSpans': [{'spans': [{'traceId': 'a' * 32, 'spanId': 'b' * 16, 'name': 'claude_code.llm_request', 'attributes': list(span_attrs)}]}]}]}
+        e, = tp.entries(doc())
+        self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_SERVICE']), ('mail', 'claude-code')); self.assertTrue(e['MESSAGE'].startswith('mail: '))
+        e, = tp.entries(doc({'key': 'gen_ai.agent.name', 'value': {'stringValue': 'other'}}))
+        self.assertEqual(e['NOBBY_AGENT'], 'other')
+        e, = tp.entries({'resourceSpans': [{'scopeSpans': [{'spans': [{'traceId': 'a' * 32, 'spanId': 'b' * 16, 'name': 'x'}]}]}]})
+        self.assertEqual(e['NOBBY_AGENT'], '')
+
     def test_the_unit_does_not_restart_it_when_the_port_is_in_use_and_names_the_account_the_package_creates(self):
         with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: unit = f.read()
         self.assertIn(f'RestartPreventExitStatus={tp.TAKEN}', unit); self.assertIn('User=nobby-telemetry\n', unit)

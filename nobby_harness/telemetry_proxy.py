@@ -21,7 +21,8 @@ What it does with a request:
 An entry's fields:
 
     NOBBY_TELEMETRY=span                 every entry this writes has NOBBY_TELEMETRY
-    NOBBY_AGENT, NOBBY_SERVICE           gen_ai.agent.name, and the resource's service.name
+    NOBBY_AGENT, NOBBY_SERVICE           gen_ai.agent.name of the span, or of its resource when the
+                                         span has none; and the resource's service.name
     NOBBY_TRACE_ID, NOBBY_SPAN_ID, NOBBY_PARENT_SPAN_ID
     NOBBY_SPAN_NAME, NOBBY_SPAN_KIND
     NOBBY_START_NS, NOBBY_END_NS, NOBBY_DURATION_MS
@@ -181,7 +182,7 @@ def _entry(resource, shared, service, scope, span, source=''):
     for a in given[:FIELDS]:
         a = _dict(a); attrs.setdefault(field('SPAN_', a.get('key')), _text(_plain(a.get('value'))))
     if len(given) > FIELDS: cut.add('attributes')
-    agent = attrs.get('SPAN_GEN_AI_AGENT_NAME', '')
+    agent = attrs.get('SPAN_GEN_AI_AGENT_NAME') or shared.get('RESOURCE_GEN_AI_AGENT_NAME', '')   # the span's own, or the resource's
     start, end = _whole(span.get('startTimeUnixNano')), _whole(span.get('endTimeUnixNano'))
     ms = None if start is None or end is None else round(max(0, end - start) / 1e6, 3)
     status = _dict(span.get('status')); code = status.get('code')
