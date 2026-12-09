@@ -1,106 +1,113 @@
-# Keep model keys out of agents
+# Key proxy: `nobby-key-proxy.service` and `nobby keys`
 
-An agent granted a model service with `--model` holds that service's key
-(`model-access.md`). The key proxy holds the key instead. The agent's client is pointed at
-the proxy and given a token. The proxy adds the real key and forwards the request.
+`nobby-key-proxy.service` (the key proxy) holds the API key of a model service. An agent
+holds a per-agent token. The agent's HTTP client sends its requests to the key proxy with
+the token; the key proxy replaces the token with the API key and forwards the request to the
+model service.
 
-A key an agent holds can be copied and used anywhere. A token works only through the
-proxy, for one model service, up to a daily limit, until you revoke it.
+Without the key proxy, an agent granted a model service with `--model` has the API key in
+its environment (`model-access.md`).
 
-## Set it up
+| | API key in the agent | Token |
+|---|---|---|
+| Accepted by | The provider, from any host | `nobby-key-proxy.service` only |
+| Scope | Everything the key permits | One model service |
+| Limit | The provider's | A daily request count per agent |
+| Revoked by | Rotating the key at the provider | `sudo nobby keys revoke AGENT` |
+
+Design decisions: `design/key-proxy.md`. Test record: `trials/key-proxy.md`.
+
+## Enable the key proxy
 
     sudo nobby keys add anthropic deepseek --cap 200
     sudo systemctl enable --now nobby-key-proxy.service
 
-Each name is a model service you already set up (`nobby model list`). `--cap` is the
-number of requests each agent may make per day. `add` starts nothing itself.
+- Each argument of `add` is the name of an existing model service (`nobby model list`).
+- `--cap N`: the maximum number of requests per agent per day.
+- `add` does not start the unit.
 
-## Give an agent a token
+## Issue a token: `nobby keys grant`
 
-For OpenClaw or Hermes Agent, while the agent runs:
+| Form | For | Effect |
+|---|---|---|
+| `sudo nobby keys grant AGENT SERVICE` | A running OpenClaw or Hermes Agent | Creates the token. Writes the key proxy's address and the token into the agent's settings with the agent's own commands. Restarts the agent. Does not print the token. Revokes the agent's earlier tokens for SERVICE |
+| `sudo nobby keys grant AGENT SERVICE --show` | Any other agent | Prints the token once, and the address for the agent's client. The owner writes both into the agent's settings. Earlier tokens stay valid until revoked |
 
-    sudo nobby keys grant AGENT SERVICE
+- The agent's kind is read from its unit, where `nobby adopt --kind KIND` writes it. For an
+  agent adopted before 0.8.2, pass `--kind openclaw` or `--kind hermes` once.
+- `nobby adopt --keys SERVICE --kind KIND` issues the token at adoption.
+- The form without `--show`, and `adopt --keys`, require a long-running agent. For a
+  scheduled agent use `--show`.
+- Hermes Agent receives its token as a command-line argument. Other processes of the same
+  Unix user can read it while that command runs.
 
-The harness creates the token, sets the agent's own address and key settings with the
-agent's own commands, and restarts it. The token is never shown. The agent's older tokens
-for that service are revoked. The agent's kind is read from its unit, where
-`nobby adopt --kind KIND` wrote it. For an agent adopted before 0.8.2, add `--kind openclaw`
-or `--kind hermes` once. `nobby adopt --keys SERVICE --kind KIND` does the same at adoption.
+## Revoke tokens and list usage
 
-For any other agent:
+    sudo nobby keys revoke AGENT
+    sudo nobby keys list
 
-    sudo nobby keys grant AGENT SERVICE --show
+- `revoke` revokes every token of AGENT. Its next request is rejected.
+- `list` prints each agent's requests today, by model service and result.
+- `nobby remove` revokes an agent's tokens before it removes anything else.
 
-This prints the token once, with the address to give the agent's client. You put both in
-the agent's settings yourself. Older tokens stay valid until you revoke them.
+## Rotate the API key the agent held
 
-## Revoke, and see usage
+After a token is issued, the API key the agent held before is still in the agent's files.
+Until the owner rotates that key at the provider, the agent and any process that read its
+files can use it directly.
 
-    sudo nobby keys revoke AGENT        revoke all its tokens; the next request is refused
-    sudo nobby keys list                each agent's requests today, by service and result
+## Requests the key proxy rejects
 
-`nobby remove` revokes an agent's tokens before it removes anything.
+Nothing is forwarded for any of these:
 
-## After you give a token
-
-The key the agent held before is still in its files. Rotate that key with the provider.
-Until you do, the agent, or anything that read its files, can still use it directly.
-
-## What the proxy refuses
-
-- No token, or a token it did not issue.
-- A token used for a different model service.
-- A request past the agent's daily limit.
+- No token, or a token the key proxy did not issue.
+- A token issued for another model service.
+- A request beyond the agent's daily limit.
 - More than 16 requests in progress from one agent.
 - A body larger than 32 MB.
-- A request with `Transfer-Encoding`, or with two different `Content-Length` values.
-- A request with a header line folded over more than one line.
-- A path containing `.` or `..`, however it is encoded.
+- A `Transfer-Encoding` header, or two different `Content-Length` values.
+- A folded header line.
+- A path with a `.` or `..` segment, in any encoding.
 
-Nothing is forwarded for any of these.
+## Daily limit accounting
 
-## What counts against the daily limit
-
-Every forwarded request, except one the service answers with 404 or 405. A client that
-probes for endpoints does not consume its daily limit. Requests the service rejects for other
-reasons still count.
+Every forwarded request counts, except one the model service answers with 404 or 405.
+Requests the model service rejects with any other status count. The limit counts requests,
+not model tokens and not cost.
 
 ## Capacity
 
-- 16 requests in progress per agent, and 256 connections in total. Both are settings in
-  `/etc/nobby-agents/key-proxy.conf`: `requests` and `connections`.
-- A connection has one minute to send its request line and headers.
-- One agent cannot use up the proxy for the others.
+| Limit | Default | Setting in `/etc/nobby-agents/key-proxy.conf` |
+|---|---|---|
+| Requests in progress per agent | 16 | `requests` |
+| Connections in total | 256 | `connections` |
+| Time to send the request line and headers | 60 s | None |
 
-## What it logs
+The per-agent limit keeps one agent from using the total for all agents.
 
-One line per request, to the journal: the agent, the model service, the path, the status,
-the sizes and the time. Never a key, a token, a header or content.
+## journald entries
 
-## What it does not prevent
+One entry per request: agent, model service, path, status, sizes and time. No API key,
+token, header or body.
 
-- The agent spending the key through the proxy, up to its limit.
-- A program running as the same user as the agent reading the agent's token.
-- An agent with an open network bypassing the proxy and calling any host directly
+## Threats not mitigated
+
+- The agent using the API key through the key proxy, up to its daily limit.
+- A process running as the agent's Unix user reading the agent's token.
+- An agent with no egress allowlist connecting to any host directly, without the key proxy
   (`private-network.md`).
-- The limit counts requests. It does not count tokens or money.
-- A local program holding connections open without sending a request, up to the proxy's
-  total, one minute each.
+- A local process holding connections open without sending a request, up to the connection
+  total, for 60 s each.
 
-## Limits
+## Test coverage
 
-- `grant` without `--show`, and `adopt --keys`, are for a long-running agent. A scheduled agent gets its
-  token with `nobby keys grant --show`.
-- Hermes Agent takes its token as an argument of its own command. Other programs of the
-  same user can read it while that command runs.
+Run in one virtual machine, from the built package, against the real services: OpenClaw
+2026.11.12 with Anthropic, and Hermes Agent 0.23.5 with DeepSeek.
 
-## Tested
+- Both agents completed model calls through the key proxy.
+- A request with no token was rejected.
+- A request with the real API key in place of a token was rejected.
+- A request beyond the daily limit was rejected.
 
-With OpenClaw 2026.11.12 on Anthropic and Hermes Agent 0.23.5 on DeepSeek, in one virtual
-machine, from the built package, against the real services: both did their work through
-the proxy, a missing token and the real key offered as a token were refused, and an agent
-past its limit was refused.
-
-Not tested: any other agent or provider, and a token given by hand with `nobby keys grant --show`.
-
-Why it is built this way: `design/key-proxy.md`. The dated runs: `trials/key-proxy.md`.
+Not tested: any other agent or provider, and a token issued with
+`nobby keys grant --show`.
