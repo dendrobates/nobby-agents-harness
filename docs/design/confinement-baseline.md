@@ -1,162 +1,130 @@
-# The confinement baseline
+# Confinement baseline: empty `/run`, PID, IPC, UTS and cgroup namespaces, sandbox probe
 
-Status: decided by the maintainer 2026-11-15 (see "Decided"). Built, and run on a real machine
-the same day (see "Proven"). Released as 0.3.0 on 2026-11-15.
+Status: built, released as 0.3.0 on 2026-11-15. Decided by the maintainer 2026-11-15.
+Programs: `libexec/sandbox`, `libexec/sandbox-probe`. This note was rewritten on 2026-12-09;
+the test results are unchanged, and the original proposal is in the history of this file.
 
-It covers the roadmap item of the same name in `direction.md`: an empty `/run`, more
-namespaces, agents off the owner's model sign-in, read-only code. Everything here is a change to
-`libexec/sandbox`, `libexec/sandbox-probe`, the examples and the docs. No agent's code changes.
+The baseline applies to every agent whose unit runs `libexec/sandbox`. It requires no change
+to an agent's code. An agent that needs a removed path declares it in its unit.
 
-Written from the repository alone. `direction.md` said a fix for the first three weaknesses "has
-been tested and not yet applied". That fix is not in this repository and this note was written
-without it. Where the two differ, the tested one decides.
+## Problem statement
 
-Since this was written: the per-agent manifest and the model broker were removed from the
-project's direction on 2026-11-24. Where the text names them, read "not planned". The key proxy
-(`key-proxy.md`) now keeps a model key out of an agent. "The roadmap" it cites no longer
-exists: `direction.md` lists what is built and what is next.
+Before 0.3.0 an agent in the sandbox could:
 
-## What it is for
+- reach every socket under `/run`, including the system D-Bus socket;
+- see the host's processes;
+- connect to every port on `127.0.0.1`;
+- make any system call.
 
-Before this step `direction.md` listed what an agent could reach inside the sandbox:
+The baseline removes the first two. The last two are under "Threats not mitigated".
 
-- `/run` is visible, so every socket there is reachable.
-- The system D-Bus socket is reachable. It is one of those sockets.
-- Host processes are visible.
-- Every localhost port is open to every agent.
-- There is no seccomp filter.
+## `/run`
 
-This step closes the first three. The last two stay open and are named under "What this does
-not prevent".
+`libexec/sandbox` replaces `/run` with an empty read-only directory, as it does `/home` and
+`/srv`. It then adds back:
 
-## 1. An empty /run
+| Path | Condition |
+|---|---|
+| `$CREDENTIALS_DIRECTORY` | Always. The agent's systemd credentials |
+| The target of `/etc/resolv.conf` | When `/etc/resolv.conf` is a symlink into `/run`, as on Ubuntu (`/run/systemd/resolve/`). That one file, read-only. Not its directory, which has the resolver's sockets |
+| The user systemd manager's sockets | With `--systemd` |
+| Any other path | `--ro PATH` or `--rw PATH` in the unit. Options apply in order |
 
-`/run` joins the directories the sandbox replaces with an empty read-only directory, beside `/home` and
-`/srv`. Three things are added back:
-
-- **The agent's secrets.** The sandbox already binds `$CREDENTIALS_DIRECTORY` after the
-  empty directories. No change.
-- **The resolver configuration file.** On Ubuntu `/etc/resolv.conf` is a symlink to a file under
-  `/run/systemd/resolve`. With an empty `/run` no agent could resolve a hostname. When the symlink
-  points into `/run`, the sandbox adds back that one file, read-only. It does not add back the
-  directory, which also holds the resolver's sockets.
-- **The user systemd sockets**, only with `--systemd`, as today.
-
-Anything else under `/run` that an agent needs is added by its unit with `--ro` or `--rw`, the
-same options as for any other path. Options apply in order, so they work without change.
-
-What an agent loses that it had before:
+Removed from the agent's view:
 
 - The system D-Bus socket.
-- journald's sockets. An agent's output still reaches the journal, because the unit's output
-  pipes are passed to the process. A program that calls `syslog()` or writes to the journal
-  socket itself does not.
+- journald's sockets. The unit's standard output and standard error still reach the journal.
+  A program that calls `syslog()` or writes to the journal socket does not.
 - The sockets of every other daemon: a container runtime, a database, a print server.
-- Lookup services that answer over a socket in `/run`. Users and groups in `/etc/passwd` and
-  `/etc/group` are unaffected, and the service user is there.
+- Name service lookups that use a socket under `/run`. `/etc/passwd` and `/etc/group` are
+  unaffected.
 
-## 2. More namespaces
+## Namespaces
 
-The sandbox unshared the mount and user namespaces before. It adds:
+| Namespace | Unshared | Effect |
+|---|---|---|
+| Mount, user | Before 0.3.0 | Unchanged |
+| PID | Yes, unless `--host-pids` or `--systemd` | The agent sees its own processes. bubblewrap is PID 1 and reaps orphans |
+| IPC | Yes | No System V IPC or POSIX message queues shared with the host |
+| UTS | Yes | The agent cannot read or set the host's hostname |
+| cgroup | Yes, unless `--cgroup` | The agent sees its own cgroup as the root |
+| Network | No | Egress is limited by an egress allowlist, not a network namespace (`private-network.md`, since 0.8.1) |
 
-- **PID.** The agent sees only the processes in its own sandbox. bwrap is the first process
-  there and collects the ones the agent leaves behind.
-- **IPC.** No shared memory or message queues in common with the host.
-- **UTS and cgroup.** The agent cannot see or change the host's hostname setting from inside,
-  and sees its own cgroup as the root.
+`--systemd` keeps the host's PID namespace, because an agent that uses the user's systemd
+manager cannot have its own (`direction.md`). `--host-pids` keeps the host's PID namespace
+without `--systemd`, and changes nothing else.
 
-Not the network namespace. That is the roadmap's "network default deny" step and needs a way to
-grant a host by name first. Since 0.8.1 there is one, and it does not use a network namespace:
-`private-network.md`.
+## Model sign-in
 
-One exception. `direction.md` records that an agent that needs the user's systemd manager cannot
-have its own PID namespace. So `--systemd` keeps the host's process view, and a new option,
-`--host-pids`, does the same for an agent whose owner wants it without `--systemd`.
+- `/home` is empty in the sandbox, so the owner's Claude sign-in is not readable unless a
+  unit grants it.
+- The service user has its own sign-in under the state root. A unit that calls Claude grants
+  it with two `--rw` options (`examples/gmail`).
 
-## 3. The model sign-in
+`sandbox-probe` prints which sign-in directories the agent can read and whether each is
+under `/home`.
 
-The mechanism was already here and nothing in the sandbox changes for it:
+## Agent code
 
-- `/home` is empty inside the sandbox, so the owner's own Claude sign-in is not visible unless a
-  unit adds it back.
-- The service user has its own sign-in under the state root, and a unit that calls Claude adds
-  it with two `--rw` lines (see `examples/gmail`).
+Code under `/usr/share` or `/usr/local/share` is read-only in the sandbox. It is writable
+only when a unit grants it with `--rw`, or when it is inside a directory granted with
+`--rw`. `libexec/sandbox` does not reject that (decision 4). `sandbox-probe` reports it.
 
-What this step adds is a way to see it: the probe prints which sign-in directories the agent can
-read and whether each is under `/home`. Moving a machine's agents onto the service user's
-sign-in is done on that machine and is not part of this repository.
+## `sandbox-probe` output lines
 
-## 4. Read-only code
+| Line | Meaning |
+|---|---|
+| One line per entry under `/run`, to depth 2 | Type and access |
+| `system-bus reachable`, `system-bus not reachable` | The system D-Bus socket |
+| `processes N pid1 NAME` | Number of visible processes and the name of PID 1 |
+| `signin PATH r\|rw home\|not-home`, or `signin none` | Each readable Claude sign-in directory |
+| `code read-only PATH`, `CODE WRITABLE PATH`, `code absent PATH` | `$NOBBY_AGENTS_CODE`, and the directory `nobby_harness` is imported from |
 
-Agent code under `/usr/share` or `/usr/local/share` is inside the read-only system view. It is
-writable only when a unit adds it with `--rw`, or when the code root is inside a directory a unit
-added with `--rw`, such as code kept in the state directory.
+The order of the lines does not depend on the locale.
 
-The sandbox does not refuse that; where code lives is the owner's decision. The probe prints
-`code read-only` or `CODE WRITABLE` for `$NOBBY_AGENTS_CODE` and for the directory the
-`nobby_harness` library is imported from.
+## Threats not mitigated
 
-## The probe
+- **Loopback ports.** The network namespace is shared. Every agent can connect to every
+  listener on `127.0.0.1`: a local model server, `nobby-telemetry-proxy.service`, the stub
+  resolver, a browser with a remote debugging port.
+- **Abstract Unix sockets.** They are in the network namespace, not under `/run`.
+- **System calls.** There is no seccomp filter.
+- **The shared model sign-in.** Every agent that calls Claude can read and write the service
+  user's sign-in.
+- **Shared grants.** Two agents that are both granted `--rw` on the harness's usage logs can
+  each change the other's lines.
+- **Grants in the unit.** An agent granted the system D-Bus socket, as the watcher example
+  is, can make any system bus call the service user is permitted.
+- **A unit that does not run `libexec/sandbox`.** The baseline does not apply. `sandbox-probe`
+  shows it.
 
-The probe is the proof for every point above, so it changed first. New lines:
+## Design decisions (2026-11-15)
 
-- Every entry under `/run`, to depth 2, with type and access, in the form the probe already uses.
-- `system-bus reachable` or `system-bus not reachable`.
-- `processes N pid1 NAME`: how many processes are visible and the name of process 1.
-- `signin PATH r|rw home|not-home` for each Claude sign-in that can be read, or `signin none`.
-- `code read-only PATH`, `CODE WRITABLE PATH` or `code absent PATH`, for the two code directories of
-  section 4.
+1. The baseline is on for every agent. An agent that needs a path back declares it in its
+   unit.
+2. `--host-pids` keeps the host's PID namespace, and `--systemd` implies it.
+3. The resolver configuration file is added back without an option. Otherwise every agent
+   that uses the network would need the same line.
+4. Writable code is reported by `sandbox-probe`, not rejected by `libexec/sandbox`.
+5. No seccomp filter in this step. The system calls of a model CLI and of a browser are not
+   known.
 
-Run before and after the change, the two outputs differ in exactly what this note says is
-removed. The order of the lines does not depend on the language setting of whoever runs it.
+## Implementation steps
 
-## What this does not prevent
+1. The new lines of `sandbox-probe`, with a test for each. Built.
+2. `libexec/sandbox`: empty `/run` and the resolver configuration file. Built.
+3. `libexec/sandbox`: the namespaces and `--host-pids`. Built.
+4. The examples, `README.md`, `direction.md` and the changelog. Built. The watcher example's
+   unit grants the system D-Bus socket.
+5. On one physical machine: `sandbox-probe` for each agent before and after, and one run of
+   each agent. Done.
 
-- **Localhost ports.** The network namespace is shared, so every service that listens on
-  localhost is reachable by every agent: a local model endpoint, the telemetry collector, the
-  stub resolver, a browser that takes remote control on a port, anything else.
-- **Abstract sockets.** They belong to the network namespace, not to `/run`. A daemon that
-  listens on one is still reachable.
-- **System calls.** No seccomp filter.
-- **A shared sign-in.** Every agent that calls Claude can read and change the service user's
-  sign-in. That ends with the model broker.
-- **Agents reading each other through what both are granted.** Two agents that are both given
-  `--rw` on the harness's usage logs can each change the other's lines.
-- **What a unit adds back.** An agent given the system bus socket, as the watcher example is,
-  can make any system bus call the service user is allowed to make.
-- **An agent its owner runs outside the sandbox.** The baseline applies to units that call
-  `libexec/sandbox`. A unit that does not is unchanged, and the probe shows that.
+The tests of `sandbox-probe` run it outside a sandbox, against directories created for the
+test. The tests of `libexec/sandbox` run bubblewrap with `sandbox-probe` as the command. Where
+bubblewrap cannot create a user namespace, a test prints that it was skipped and that
+nothing was verified. It does not pass.
 
-## Decided, 2026-11-15
-
-1. The baseline is on for every agent, released as 0.3.0, with the changelog stating what an
-   agent loses. Fail safe means the default is the closed one. An agent that needs something
-   back declares it in its unit, where grants already are.
-2. `--host-pids` keeps the host's process view, and `--systemd` implies it.
-3. The resolver configuration file is added back without being asked for. Otherwise every agent that uses
-   the network would need the same line.
-4. Writable code is reported by the probe, not refused by the sandbox. Mechanism, not policy.
-5. seccomp stays out of this step. It needs its own note: which calls a model CLI and a browser
-   make is not known.
-
-## Build order
-
-Each step stops for review.
-
-1. The probe's new lines, and a test for each. Built.
-2. The sandbox: empty `/run` and the resolver configuration file. Built.
-3. The sandbox: the namespaces and `--host-pids`. Built.
-4. The examples, `README.md` and the weaknesses section of `direction.md`, and the changelog.
-   Built. The watcher example's unit adds back the system bus socket.
-5. On a real machine, outside this repository: the probe for each agent before and after, and
-   one real run of each agent. Done on one machine.
-
-The probe's tests run it outside any sandbox, against directories created for the test. The sandbox's
-tests run the real sandbox with the probe as the command. Where bwrap cannot create a user
-namespace, as on some build machines, a test prints that it was skipped and that nothing was
-proven. It does not pass.
-
-## Proven, 2026-11-15
+## Test results (2026-11-15)
 
 In a container, with bwrap 0.9.0 on Ubuntu 24.04, no AppArmor and no systemd, as root and as an
 unprivileged user:
@@ -193,7 +161,7 @@ branch installed, and eight agents:
 - The release build of 0.3.0, installed over the test build: no unit changed state, and the
   probe and the watcher gave the same results.
 
-## Not verified
+## Not tested
 
 - A real machine with Ubuntu 24.04 and its AppArmor profile for bwrap. 24.04 was a container.
 - A browser run inside the sandbox.
