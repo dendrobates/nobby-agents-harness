@@ -1,24 +1,24 @@
-# Network limits: design decisions
+# Egress allowlist (`nobby network`, `nobby-host-proxy.service`): design decisions
 
-Why the limited network is built the way it is. Decided by the maintainer 2026-12-02; built
-and released in 0.8.1. The guide is `private-network.md`.
+Decided by the maintainer 2026-12-02. Released in 0.8.1. Guide: `private-network.md`. Test
+record: `trials/private-network.md`.
 
-## Decided
+## Design decisions
 
-| Question | Decision | Why |
+| Subject | Decision | Rationale |
 |---|---|---|
-| DNS | Blocked for a limited agent; allowed for one agent with `limit --resolver`, or by its agent file | An agent can exfiltrate data in the names it resolves. The egress proxy resolves names, so most agents need no DNS access |
+| DNS | Blocked for an agent with an egress allowlist; allowed for one agent with `limit --resolver`, or by its agent file | An agent can exfiltrate data in the names it resolves. The egress proxy resolves names, so most agents need no DNS access |
 | How the egress proxy identifies the agent | An address for each agent, enforced by the agent's unit | Another agent cannot use it. A program outside the harness can connect to any of the addresses; such a program is not confined by the harness at all |
 | The first list | Empty. No list is shipped | A shipped list is policy, and becomes outdated. `watch` is how a list is built |
-| `watch` | An explicit choice, 24 hours by default, 168 at most; expires automatically | A watch left on by mistake would leave the agent unlimited |
-| `adopt` | Asks limited or open. Enter and `--yes` select limited. It reports what the limit means before it writes | The default is the limited network |
+| `watch` | An explicit choice, 24 hours by default, 168 at most; expires automatically | A watch left on by mistake would leave the agent with no egress allowlist |
+| `adopt` | Asks limited or open. Enter and `--yes` select limited. It reports what the limit means before it writes | The default is an egress allowlist |
 | One service or two | Two. The egress proxy is not the key proxy: its own unit, its own user, no keys | The service that carries every agent's traffic holds no keys |
 | The list | Exact names and `*.name` of two labels or more. No line allows everything | A line that allows everything removes the limit |
 | Ports | 443 and 80 for a listed host; another port is listed with the host | |
 | A numeric address | Allowed only when listed explicitly | |
 | A name that resolves to a private address | Refused | Otherwise a listed name could be pointed at a machine on the private network |
 
-## An agent the harness supports
+## Per-kind agent files in `nobby_harness/agents`
 
 An agent's file in `nobby_harness/agents` may define two things about the network:
 
