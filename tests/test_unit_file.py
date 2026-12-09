@@ -93,19 +93,19 @@ class Approvals(Base):
 
     def test_on_writes_the_two_grants_into_the_unit_and_has_systemd_read_it_again(self):
         self.written()
-        status, out, err = self.cli('setup', 'mail')
+        status, out, err = self.cli('on', 'mail')
         self.assertEqual((status, err), (0, ''))
         self.assertEqual(unit_file.grants('mail')[-2:], self.two)
         self.assertIn('added to its unit', out); self.assertEqual(self.reread, ['mail'])
         self.assertTrue(os.path.isdir(approval.directory('mail', 'requests')))
 
     def test_on_again_changes_nothing_and_does_not_start_the_agent_again(self):
-        self.written(); self.cli('setup', 'mail'); once = self.read(); self.reread.clear()
-        status, out, err = self.cli('setup', 'mail')
+        self.written(); self.cli('on', 'mail'); once = self.read(); self.reread.clear()
+        status, out, err = self.cli('on', 'mail')
         self.assertEqual((status, self.read(), self.reread), (0, once, [])); self.assertIn('has the two grants already', out)
 
     def test_off_takes_the_two_grants_out_and_keeps_the_requests(self):
-        self.written(); before = self.read(); self.cli('setup', 'mail'); self.reread.clear()
+        self.written(); before = self.read(); self.cli('on', 'mail'); self.reread.clear()
         status, out, err = self.cli('off', 'mail')
         self.assertEqual((status, err, self.read(), self.reread), (0, '', before, ['mail']))
         self.assertTrue(os.path.isdir(approval.directory('mail', 'requests'))); self.assertIn('are retained', out)
@@ -114,7 +114,7 @@ class Approvals(Base):
 
     def test_a_unit_the_harness_did_not_write_is_left_alone_and_the_two_lines_are_printed(self):
         self.write('[Service]\nExecStart=/usr/bin/python3 agent.py\n'); before = self.read()
-        status, out, err = self.cli('setup', 'mail')
+        status, out, err = self.cli('on', 'mail')
         self.assertEqual((status, self.read(), self.reread), (0, before, []))
         for option, path in self.two: self.assertIn(f'    {option} {path} \\', out)
         status, out, err = self.cli('off', 'mail')

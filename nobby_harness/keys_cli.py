@@ -101,7 +101,7 @@ def _write(path, text, mode):
     with os.fdopen(fd, 'w') as f: f.write(text)
     os.chmod(path + '.new', mode); os.replace(path + '.new', path)
 
-def setup(names, port, cap, out):
+def add(names, port, cap, out):
     services = [model.service(n) for n in names]         # each is checked; one that does not exist is refused
     try: given = key_proxy.settings()['given']          # lines a person added by hand are kept
     except config.ConfigError: given = {}
@@ -155,7 +155,7 @@ def _make(agent, name, like):
     os.chown(path, uid, gid)
     return made, s
 
-def token(agent, name, like, out):
+def grant_show(agent, name, like, out):
     made, s = _make(agent, name, like)
     print(f'A token for the agent "{agent}". It is shown once; only its SHA-256 is stored.', file=out)
     print(file=out)
@@ -292,16 +292,18 @@ def main(argv, out=None, err=None):
     try:
         port, cap, like = option('--port'), option('--cap'), option('--like')
         kind, program, provider = option('--kind'), option('--with'), option('--provider')
-        if cmd != 'grant' and (kind, program, provider) != (None, None, None): return usage()
+        show = cmd == 'grant' and '--show' in rest
+        if show: rest.remove('--show')
+        if (cmd != 'grant' or show) and (kind, program, provider) != (None, None, None): return usage()
         if any(w.startswith('-') for w in rest): return usage()
         if cmd == 'list' and not rest and (port, cap, like) == (None, None, None): return list_(out)
         if not _root():
             print('nobby keys: run it as root', file=err); return 1
-        if cmd == 'setup' and rest and like is None:
+        if cmd == 'add' and rest and like is None:
             for value, least in ((port, 1024), (cap, 1)):
                 if value is not None and not (value.isdigit() and least <= int(value) <= (65535 if value is port else 10 ** 9)): return usage()
-            return setup(rest, int(port or PORT), int(cap) if cap else None, out)
-        if cmd == 'token' and len(rest) == 2 and (port, cap) == (None, None): return token(rest[0], rest[1], like, out)
+            return add(rest, int(port or PORT), int(cap) if cap else None, out)
+        if show: return grant_show(rest[0], rest[1], like, out) if len(rest) == 2 and (port, cap) == (None, None) else usage()
         if cmd == 'grant' and len(rest) == 2 and kind is None: kind = agents.kind_of(rest[0], DROPINS) or None
         if cmd == 'grant' and len(rest) == 2 and kind and (port, cap, like) == (None, None, None):
             agents.remember(rest[0], kind, DROPINS, reload=lambda: _systemctl('daemon-reload'))   # grant restarts the agent: systemd must have loaded the line

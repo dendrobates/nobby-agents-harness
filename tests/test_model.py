@@ -341,7 +341,7 @@ class TheCommand(Base):
     def test_a_failure_is_one_line_on_standard_error_and_status_1_and_a_wrong_command_line_is_2(self):
         status, out, err = self.run_main('ask', 'nowhere', 'hello')
         self.assertEqual((status, out), (1, '')); self.assertIn('nobby model: No model service named "nowhere"', err)
-        for argv in ([], ['ask'], ['ask', 'a', 'b', 'c'], ['ask', '--stream', 'x'], ['list', 'x'], ['setup', 'x'], ['remove'],
+        for argv in ([], ['ask'], ['ask', 'a', 'b', 'c'], ['ask', '--stream', 'x'], ['list', 'x'], ['add', 'x'], ['remove'],
                      ['ask', '--input'], ['ask', '--model=', 'x'], ['ask', '--input', 'a', '--input', 'b', 'x']):
             self.assertEqual(self.run_main(*argv)[0], 2, argv)
 
@@ -380,7 +380,7 @@ class Setup(Base):
 
     def setup(self, *answers):
         out, err = io.StringIO(), io.StringIO()
-        status = model_cli.main(['setup'], out=out, err=err, stdin=io.StringIO(''.join(a + '\n' for a in answers)))
+        status = model_cli.main(['add'], out=out, err=err, stdin=io.StringIO(''.join(a + '\n' for a in answers)))
         return status, out.getvalue(), err.getvalue()
 
     def choice(self, word):

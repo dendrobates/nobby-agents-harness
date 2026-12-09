@@ -65,7 +65,7 @@ class WhatAnAgentWrote(Cli):
         r = self.request(); r['summary'], r['detail'] = 'Reply with three meeting times', ''      # the hash is still that of the first
         self.write(r)
         self.assertEqual(approval.all_requests(), [])
-        self.assertEqual(self.run_cli('yes', a.id), 1)
+        self.assertEqual(self.run_cli('approve', a.id), 1)
         with self.assertRaises(approval.Refused): approval.decide(r, 'approved', 'owner')
         self.assertEqual(os.listdir(approval.directory('scheduler', 'decisions')), [])
 
@@ -99,7 +99,7 @@ class WhatAnAgentWrote(Cli):
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id])
         self.assertEqual(approval.unread(), {'scheduler': 18})
         self.assertEqual(self.run_cli('list'), 0); self.assertEqual(len(self.out.getvalue().splitlines()), 1); self.assertIn('mailer', self.out.getvalue())
-        self.assertEqual(self.run_cli('yes', good.id), 0)
+        self.assertEqual(self.run_cli('approve', good.id), 0)
 
     def test_brackets_nested_deeper_than_the_parsers_recursion_limit_are_one_more_file_that_is_not_a_request(self):
         good = self.ask(agent='mailer', key='m1')
@@ -119,7 +119,7 @@ class WhatAnAgentWrote(Cli):
         d = approval.directory('scheduler', 'requests'); os.chmod(d, 0)          # the directory is removed with the temporary one it is in
         self.assertEqual([q['id'] for q in approval.all_requests()], [good.id]); self.assertEqual(approval.closed(), ['scheduler'])
         self.assertEqual(self.run_cli('list'), 0); self.assertIn('mailer', self.out.getvalue())
-        self.assertEqual(self.run_cli('yes', good.id), 0)
+        self.assertEqual(self.run_cli('approve', good.id), 0)
         self.assertEqual(self.run_cli('check'), 1); self.assertIn('scheduler: ', self.out.getvalue()); self.assertIn('cannot be listed', self.out.getvalue())
 
     def test_someone_who_may_not_answer_is_still_told_so_and_not_shown_a_part(self):
@@ -136,7 +136,7 @@ class WhatAnAgentWrote(Cli):
         self.assertEqual(self.run_cli('list'), 0); shown += self.out.getvalue()
         for c in (esc, '\r', '\u202e'): self.assertNotIn(c, shown)
         for says in ('summary  Send the note\\x1b[2K\\x1b[1A to Sam', '  | Dear Sam,', '  | all is well\\x1b[8m and the rest is hidden\\rover\\u202egnol os', '  | Über café 日本'): self.assertIn(says, shown)
-        self.assertEqual(self.run_cli('yes', a.id), 0, 'the request is as the agent wrote it; only what is printed is plain')
+        self.assertEqual(self.run_cli('approve', a.id), 0, 'the request is as the agent wrote it; only what is printed is plain')
 
     def test_check_says_how_many_files_of_an_agent_are_not_requests(self):
         self.ask(); r = self.request(); self.write({**r, 'expires_at': 'soon'}, name='wrong.json')
@@ -173,69 +173,69 @@ class Showing(Cli):
 class Answering(Cli):
     def test_yes_and_the_agent_finds_it_approved(self):
         a = self.ask()
-        self.assertEqual(self.run_cli('yes', a.id[:8]), 0)
+        self.assertEqual(self.run_cli('approve', a.id[:8]), 0)
         self.assertEqual(self.out.getvalue(), f'scheduler send-reply {a.id[:8]}: approved by owner\n')
         again = self.ask()
         self.assertEqual((again.state, again.by), ('approved', 'owner')); self.assertTrue(approval.take('scheduler', 'send-reply', 'thread-1'))
 
     def test_no_with_a_reason_and_the_agent_gets_the_reason(self):
         a = self.ask()
-        self.assertEqual(self.run_cli('no', a.id, 'wrong', 'week'), 0)
+        self.assertEqual(self.run_cli('deny', a.id, 'wrong', 'week'), 0)
         again = self.ask(); self.assertEqual((again.state, again.reason), ('denied', 'wrong week'))
 
     def test_the_decision_file_is_bound_to_what_was_shown(self):
         import json
-        a = self.ask(); self.run_cli('yes', a.id)
+        a = self.ask(); self.run_cli('approve', a.id)
         with open(os.path.join(approval.directory('scheduler', 'decisions'), a.id + '.json')) as f: d = json.load(f)
         self.assertEqual((d['hash'], d['decision'], d['by'], d['at']), (self.request()['hash'], 'approved', 'owner', self.now))
         self.assertTrue(self.ask(detail='something else').pending, 'a yes to one text is not a yes to another')
 
     def test_a_later_answer_replaces_an_earlier_one_while_the_request_is_open(self):
-        a = self.ask(); self.run_cli('yes', a.id)
-        self.assertEqual(self.run_cli('no', a.id, 'changed my mind'), 0)
+        a = self.ask(); self.run_cli('approve', a.id)
+        self.assertEqual(self.run_cli('deny', a.id, 'changed my mind'), 0)
         self.assertIn('replaces the earlier answer: approved', self.out.getvalue())
         self.assertEqual(self.ask().state, 'denied'); self.assertFalse(approval.take('scheduler', 'send-reply', 'thread-1'))
 
     def test_once_it_is_used_there_is_nothing_left_to_answer(self):
-        a = self.ask(); self.run_cli('yes', a.id); approval.take('scheduler', 'send-reply', 'thread-1')
-        self.assertEqual(self.run_cli('no', a.id), 1); self.assertIn('this request is used', self.err.getvalue())
+        a = self.ask(); self.run_cli('approve', a.id); approval.take('scheduler', 'send-reply', 'thread-1')
+        self.assertEqual(self.run_cli('deny', a.id), 1); self.assertIn('this request is used', self.err.getvalue())
 
     def test_an_expired_request_cannot_be_answered(self):
         a = self.ask(); self.now += 3 * 86400
-        self.assertEqual(self.run_cli('yes', a.id), 1); self.assertIn('this request is expired', self.err.getvalue())
+        self.assertEqual(self.run_cli('approve', a.id), 1); self.assertIn('this request is expired', self.err.getvalue())
         self.assertEqual(os.listdir(approval.directory('scheduler', 'decisions')), [])
 
     def test_a_yes_against_a_deny_in_the_rules_is_refused_and_says_which_rule(self):
         a = self.ask(); self.rules('[effects]\ncannot-undo = deny\n')
-        self.assertEqual(self.run_cli('yes', a.id), 1); self.assertIn('the rules deny this ([effects] cannot-undo = deny)', self.err.getvalue())
+        self.assertEqual(self.run_cli('approve', a.id), 1); self.assertIn('the rules deny this ([effects] cannot-undo = deny)', self.err.getvalue())
 
     def test_a_no_takes_precedence_over_a_standing_approval(self):
         self.rules('[standing]\nscheduler.send-reply = approve\n'); a = self.ask(); self.assertTrue(a.approved)
-        self.assertEqual(self.run_cli('no', a.id, 'not this one'), 0)
+        self.assertEqual(self.run_cli('deny', a.id, 'not this one'), 0)
         self.assertEqual(self.ask().state, 'denied')
 
     def test_someone_who_may_not_write_decisions_is_told_so(self):
         a = self.ask(); d = approval.directory('scheduler', 'decisions'); os.chmod(d, 0o555)
         try:
             if os.access(d, os.W_OK): self.skipTest('running as root: every directory is writable')
-            self.assertEqual(self.run_cli('yes', a.id), 1); self.assertIn('you may not write a decision', self.err.getvalue())
+            self.assertEqual(self.run_cli('approve', a.id), 1); self.assertIn('you may not write a decision', self.err.getvalue())
             self.assertTrue(self.ask().pending)
         finally: os.chmod(d, 0o755)
 
     def test_usage(self):
-        for argv in ((), ('--help',), ('list', 'x'), ('show',), ('yes',), ('yes', 'a', 'b'), ('no',), ('setup',), ('check', 'x'), ('approve', 'abcd')):
+        for argv in ((), ('--help',), ('list', 'x'), ('show',), ('approve',), ('approve', 'a', 'b'), ('deny',), ('on',), ('check', 'x'), ('yes', 'abcd')):
             self.assertEqual(self.run_cli(*argv), 2, argv); self.assertIn('nobby approvals list', self.err.getvalue())
 
 class Checking(Cli):
     def test_setup_needs_root(self):
         if os.geteuid() == 0: self.skipTest('running as root')
-        self.assertEqual(self.run_cli('setup', 'scheduler'), 1); self.assertIn('run it with sudo', self.err.getvalue())
+        self.assertEqual(self.run_cli('on', 'scheduler'), 1); self.assertIn('run it with sudo', self.err.getvalue())
 
     def test_on_creates_the_directories_with_the_required_owners_and_modes(self):
         made = []
         old = (os.geteuid, os.chown)
         os.geteuid = lambda: 0; os.chown = lambda path, uid, gid: made.append((os.path.relpath(path, paths.APPROVALS), uid, gid))
-        try: code = self.run_cli('setup', 'newcomer')
+        try: code = self.run_cli('on', 'newcomer')
         finally: os.geteuid, os.chown = old
         self.assertEqual(code, 0)
         self.assertEqual(made, [('.', 0, 0), ('newcomer', 0, 0), ('newcomer/requests', 555, 777), ('newcomer/decisions', 0, 777)])
@@ -248,7 +248,7 @@ class Checking(Cli):
     def test_setup_never_overwrites_the_rules(self):
         self.rules('[effects]\nspends = deny\n')
         old = (os.geteuid, os.chown); os.geteuid = lambda: 0; os.chown = lambda *a: None
-        try: self.assertEqual(self.run_cli('setup', 'newcomer'), 0)
+        try: self.assertEqual(self.run_cli('on', 'newcomer'), 0)
         finally: os.geteuid, os.chown = old
         self.assertEqual(approval.policy()['effects'], {'spends': 'deny'}); self.assertNotIn('created ' + paths.etc('approvals.conf'), self.out.getvalue())
 

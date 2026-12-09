@@ -32,7 +32,7 @@ class Base(unittest.TestCase):
 
 class Owner(Base):
     def test_a_verb_for_the_agent_itself_reaches_the_agents_part_with_the_word_it_knows(self):
-        for typed, known in (('new', 'new'), ('adopt', 'adopt'), ('run', 'run'), ('show', 'see'), ('exec', 'in'), ('remove', 'remove')):
+        for typed, known in (('new', 'new'), ('adopt', 'adopt'), ('run', 'run'), ('show', 'show'), ('exec', 'exec'), ('remove', 'remove')):
             self.handed.clear()
             self.assertEqual(self.nobby(typed, 'mail', '--x'), 0)
             self.assertEqual(self.handed, [('agent_cli', [known, 'mail', '--x'])], typed)
@@ -41,14 +41,14 @@ class Owner(Base):
         for typed, part, known in ((('network', 'limit', 'mail', 'example.com'), 'hosts_cli', ['limit', 'mail', 'example.com']),
                                    (('network', 'list'), 'hosts_cli', ['list']),
                                    (('network', 'show', 'mail'), 'hosts_cli', ['list', 'mail']),
-                                   (('keys', 'add', 'hosted', '--cap', '9'), 'keys_cli', ['setup', 'hosted', '--cap', '9']),
+                                   (('keys', 'add', 'hosted', '--cap', '9'), 'keys_cli', ['add', 'hosted', '--cap', '9']),
                                    (('keys', 'revoke', 'mail'), 'keys_cli', ['revoke', 'mail']),
-                                   (('model', 'add'), 'model_cli', ['setup']),
+                                   (('model', 'add'), 'model_cli', ['add']),
                                    (('model', 'ask', 'local', 'Hello'), 'model_cli', ['ask', 'local', 'Hello']),
-                                   (('approvals', 'approve', 'ab12'), 'approve_cli', ['yes', 'ab12']),
-                                   (('approvals', 'deny', 'ab12', 'not', 'now'), 'approve_cli', ['no', 'ab12', 'not', 'now']),
-                                   (('approvals', 'on', 'mail'), 'approve_cli', ['setup', 'mail']), (('approvals', 'off', 'mail'), 'approve_cli', ['off', 'mail']),
-                                   (('services', 'add', 'echo'), 'service_cli', ['setup', 'echo']), (('telemetry', 'on', 'hermes'), 'telemetry_feature', ['on', 'hermes']),
+                                   (('approvals', 'approve', 'ab12'), 'approve_cli', ['approve', 'ab12']),
+                                   (('approvals', 'deny', 'ab12', 'not', 'now'), 'approve_cli', ['deny', 'ab12', 'not', 'now']),
+                                   (('approvals', 'on', 'mail'), 'approve_cli', ['on', 'mail']), (('approvals', 'off', 'mail'), 'approve_cli', ['off', 'mail']),
+                                   (('services', 'add', 'echo'), 'service_cli', ['add', 'echo']), (('telemetry', 'on', 'hermes'), 'telemetry_feature', ['on', 'hermes']),
                                    (('telemetry', 'off', 'hermes'), 'telemetry_feature', ['off', 'hermes']),
                                    (('telemetry', 'list'), 'telemetry_feature', ['list']),
                                    (('telemetry', 'show', 'hermes', '--since', 'yesterday'), 'telemetry_feature', ['show', 'hermes', '--since', 'yesterday']),
@@ -61,8 +61,8 @@ class Owner(Base):
         self.addCleanup(setattr, cli, 'kind_of', cli.kind_of); cli.kind_of = lambda agent: {'hermes': 'hermes'}.get(agent, '')
         self.nobby('keys', 'grant', 'hermes', 'hosted'); self.nobby('keys', 'grant', 'mail', 'hosted')
         self.nobby('keys', 'grant', 'hermes', 'hosted', '--show'); self.nobby('keys', 'grant', 'old', 'hosted', '--kind', 'openclaw')
-        self.assertEqual(self.handed, [('keys_cli', ['grant', 'hermes', 'hosted', '--kind', 'hermes']), ('keys_cli', ['token', 'mail', 'hosted']),
-                                       ('keys_cli', ['token', 'hermes', 'hosted']), ('keys_cli', ['grant', 'old', 'hosted', '--kind', 'openclaw'])])
+        self.assertEqual(self.handed, [('keys_cli', ['grant', 'hermes', 'hosted', '--kind', 'hermes']), ('keys_cli', ['grant', 'mail', 'hosted', '--show']),
+                                       ('keys_cli', ['grant', 'hermes', 'hosted', '--show']), ('keys_cli', ['grant', 'old', 'hosted', '--kind', 'openclaw'])])
 
     def test_network_list_is_every_agent_and_show_is_one(self):
         self.assertEqual((self.nobby('network', 'list', 'mail'), self.nobby('network', 'show'), self.handed), (2, 2, []))
@@ -146,7 +146,7 @@ class Owner(Base):
 
     def test_help_after_the_two_dashes_belongs_to_the_agents_command(self):
         self.assertEqual(self.nobby('exec', 'mail', '--', '/bin/ls', '--help'), 0)
-        self.assertEqual(self.handed, [('agent_cli', ['in', 'mail', '--', '/bin/ls', '--help'])])
+        self.assertEqual(self.handed, [('agent_cli', ['exec', 'mail', '--', '/bin/ls', '--help'])])
 
     def test_version_says_the_harnesss_version_and_it_is_the_changelogs(self):
         self.assertEqual(self.nobby('--version'), 0)

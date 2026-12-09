@@ -141,7 +141,7 @@ def _tmpfile_text(name):
             f'# created inside inherits that group. /run is empty after a boot; systemd-tmpfiles creates the directory again.\n'
             f'd {paths.service("run", name)} 2750 {user(name)} {CALLERS} -\n')
 
-def setup(name, out):
+def add(name, out):
     """Create what the service needs before its unit can start: its user, its socket directory, and
     the drop-in that grants it the secret its declaration names. Starts and enables nothing."""
     decl = _declaration(name)
@@ -248,7 +248,7 @@ def main(argv, out=None, err=None):
     cmd, rest = argv[0], argv[1:]
     try:
         if cmd == 'list' and not rest: list_(out); return 0
-        if cmd == 'setup' and len(rest) == 1: setup(rest[0], out); return 0
+        if cmd == 'add' and len(rest) == 1: add(rest[0], out); return 0
         if cmd == 'check' and not rest: return 0 if check(out) else 1
     except (Refused, config.ConfigError) as e:
         print(f'nobby services: {e}', file=err); return 1

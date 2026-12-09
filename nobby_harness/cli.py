@@ -22,15 +22,15 @@ import os, subprocess, sys
 from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_feature, telemetry_read
 
 # The agent itself: the verb typed -> the name agent_cli uses for it.
-AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'see', 'exec': 'in', 'remove': 'remove'}
+AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'show', 'exec': 'exec', 'remove': 'remove'}
 # A group: its name -> (its file, the verb typed -> the name the file uses for it, a one-line summary).
 GROUPS = {
     'network': (hosts_cli, {'limit': 'limit', 'open': 'open', 'allow': 'allow', 'deny': 'deny', 'watch': 'watch', 'list': 'list', 'show': 'list'},
                 'the hosts an agent can reach'),
-    'keys': (keys_cli, {'add': 'setup', 'grant': None, 'revoke': 'revoke', 'list': 'list'}, 'keeping a model service\'s key out of an agent'),
-    'model': (model_cli, {'add': 'setup', 'list': 'list', 'ask': 'ask'}, 'model services'),
-    'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'yes', 'deny': 'no', 'on': 'setup', 'off': 'off'}, 'requests agents file before they act'),
-    'services': (service_cli, {'list': 'list', 'add': 'setup'}, 'shared services'),
+    'keys': (keys_cli, {'add': 'add', 'grant': 'grant', 'revoke': 'revoke', 'list': 'list'}, 'keeping a model service\'s key out of an agent'),
+    'model': (model_cli, {'add': 'add', 'list': 'list', 'ask': 'ask'}, 'model services'),
+    'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'approve', 'deny': 'deny', 'on': 'on', 'off': 'off'}, 'requests agents file before they act'),
+    'services': (service_cli, {'list': 'list', 'add': 'add'}, 'shared services'),
     'telemetry': (telemetry_feature, {'list': 'list', 'show': 'show', 'on': 'on', 'off': 'off', 'export': 'export'},
                   'what agents sent, telemetry from inside an adopted agent, and where telemetry is exported'),
 }
@@ -128,10 +128,10 @@ def main(argv, out=None, err=None, stdin=None):
             if (verb == 'list' and words) or (verb == 'show' and len(words) != 1): return wrong(module.USAGE)
         if cmd == 'keys' and verb == 'grant':
             # Into the agent itself when the harness knows its kind; shown once with --show, and for any other agent.
-            if '--show' in words: words.remove('--show'); known = 'token'
-            elif '--kind' in words: known = 'grant'
-            elif '--like' not in words and kind_of(words[0] if words else ''): known, words = 'grant', [*words, '--kind', kind_of(words[0])]
-            else: known = 'token'
+            known = 'grant'
+            if '--show' in words or '--kind' in words: pass
+            elif '--like' not in words and kind_of(words[0] if words else ''): words = [*words, '--kind', kind_of(words[0])]
+            else: words = [*words, '--show']
         else:
             known = verbs[verb]
         if module in (model_cli,): return module.main([known, *words], out, err, stdin)

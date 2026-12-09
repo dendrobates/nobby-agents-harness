@@ -58,7 +58,7 @@ def _write(path, text, mode):
     os.chmod(tmp, mode)
     os.replace(tmp, path)
 
-def setup(out, err, stdin):
+def add(out, err, stdin):
     def say(text=''): print(text, file=out)
     def ask(prompt, default=None, secret=False):
         text = f'{prompt} [{default}]: ' if default else f'{prompt}: '
@@ -216,9 +216,9 @@ def main(argv, out=None, err=None, stdin=None):
     def usage(): print(USAGE, file=err); return 2
     if not argv: return usage()
     cmd, rest = argv[0], argv[1:]
-    if cmd == 'setup':
+    if cmd == 'add':
         if rest: return usage()
-        try: return setup(out, err, stdin)
+        try: return add(out, err, stdin)
         except Stopped as e:
             print(f'nobby model: stopped ({e}).', file=err)
             return 1

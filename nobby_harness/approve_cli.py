@@ -110,7 +110,7 @@ def answer(req, decision, reason, out):
     if after.state != decision: print(f'note: its state is {after.state}, not {decision}', file=out)
     return after.state == decision
 
-def setup(agent, out):
+def on(agent, out):
     """Create <root>/<agent>/requests (the agent writes, approvers read) and decisions (approvers
     write, everyone reads). The directories above them stay owned by root, so neither can be replaced.
     Create the rules file too when there is none."""
@@ -257,9 +257,9 @@ def main(argv, out=None, err=None):
     try:
         if cmd == 'list' and rest in ([], ['--all']): list_(bool(rest), out); return 0
         if cmd == 'show' and len(rest) == 1: show(_find(rest[0]), out); return 0
-        if cmd == 'yes' and len(rest) == 1: return 0 if answer(_find(rest[0]), 'approved', None, out) else 1
-        if cmd == 'no' and rest: return 0 if answer(_find(rest[0]), 'denied', ' '.join(rest[1:]), out) else 1
-        if cmd == 'setup' and len(rest) == 1: setup(rest[0], out); return 0
+        if cmd == 'approve' and len(rest) == 1: return 0 if answer(_find(rest[0]), 'approved', None, out) else 1
+        if cmd == 'deny' and rest: return 0 if answer(_find(rest[0]), 'denied', ' '.join(rest[1:]), out) else 1
+        if cmd == 'on' and len(rest) == 1: on(rest[0], out); return 0
         if cmd == 'off' and len(rest) == 1: off(rest[0], out); return 0
         if cmd == 'check' and not rest: return 0 if check(out) else 1
     except (approval.Refused, approval.NotAllowed, approval.NotSetUp, config.ConfigError) as e:

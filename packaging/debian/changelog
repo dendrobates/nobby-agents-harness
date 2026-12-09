@@ -185,6 +185,13 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     request, an entry and the export queue, the retry schedule, and what a
     200 response does and does not mean. The open decisions are renumbered
     10 and 11; decisions 1 to 8 keep their numbers.
+  * The modules behind the nobby command take the verb a person types.
+    cli.py passed keys_cli, model_cli, approve_cli, service_cli and agent_cli
+    an older word for nine verbs: setup, give, token, yes, no, see and in.
+    It now passes add, grant, grant --show, approve, deny, on, show and exec,
+    and the functions are named to match (keys_cli.add, keys_cli.grant,
+    keys_cli.grant_show, model_cli.add, approve_cli.on, service_cli.add). No
+    command, option or output changes.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 

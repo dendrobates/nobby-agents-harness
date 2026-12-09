@@ -154,7 +154,7 @@ class Refused(Base):
 
     def test_a_name_no_unit_could_have_and_a_wrong_command_line_are_2(self):
         for argv in (['new', 'Digest'], ['new', '../x'], ['new', '-x'], ['new'], ['new', 'a', 'b'], ['new', 'a', '--model'], ['run'],
-                     ['run', 'a', 'b'], ['run', 'a', '--all'], ['see', '../x'], ['see', '--all'], ['see', 'a', '--every'], ['remove'], ['remove', 'a', '--force'], ['remove', '../x'], ['remove', 'a', 'b'], ['rename', 'a'], []):
+                     ['run', 'a', 'b'], ['run', 'a', '--all'], ['show', '../x'], ['show', '--all'], ['show', 'a', '--every'], ['remove'], ['remove', 'a', '--force'], ['remove', '../x'], ['remove', 'a', 'b'], ['rename', 'a'], []):
             self.assertEqual(self.agent(*argv)[0], 2, argv)
         self.assertEqual((os.listdir(self.units), os.listdir(self.code)), ([], []))
 
@@ -188,12 +188,12 @@ class RunAndSee(Base):
 
     def test_see_starts_the_probe_the_way_the_unit_would_run_it(self):
         self.probe(self.PROBE)
-        status, _, _ = self.agent('see', 'digest')
+        status, _, _ = self.agent('show', 'digest')
         self.assertEqual((status, self.lines(self.ran)), (0, ['digest -- /usr/libexec/nobby-agents-harness/sandbox-probe']))
 
     def test_see_prints_the_directories_and_grants_as_they_are_and_counts_the_listeners_and_sockets(self):
         self.probe(self.PROBE)
-        _, out, _ = self.agent('see', 'digest')
+        _, out, _ = self.agent('show', 'digest')
         self.assertEqual(out.splitlines(), self.PROBE[:7] + [
             'listen 3 reachable, 1 no-answer, 1 refused, on 4 ports of this machine; nobby show digest --all lists them',
             'abstract 2 sockets visible; nobby show digest --all lists them'] + self.PROBE[14:])
@@ -201,14 +201,14 @@ class RunAndSee(Base):
     def test_see_keeps_a_line_that_says_there_are_none_or_that_a_table_was_not_measured_and_any_it_does_not_know(self):
         lines = ['NETWORK DATA SUBSTITUTED: x', 'd r /run', 'listen none', 'listen not-measured tcp6', 'abstract not-measured', 'a new line']
         self.probe(lines)
-        self.assertEqual(self.agent('see', 'digest')[1].splitlines(), lines)
+        self.assertEqual(self.agent('show', 'digest')[1].splitlines(), lines)
 
     def test_see_all_prints_every_line_and_the_status_is_the_probes_either_way(self):
         self.probe(self.PROBE, status=4)
-        self.assertEqual(self.agent('see', 'digest')[0], 4)
+        self.assertEqual(self.agent('show', 'digest')[0], 4)
         env = dict(os.environ, PYTHONPATH=REPO)
         r = subprocess.run([sys.executable, '-c', 'import sys; from nobby_harness import agent_cli; agent_cli.RUN_AGENT = sys.argv[1]; sys.exit(agent_cli.main(sys.argv[2:]))',
-                            agent_cli.RUN_AGENT, 'see', '--all', 'digest'], env=env, capture_output=True, text=True, timeout=60)
+                            agent_cli.RUN_AGENT, 'show', '--all', 'digest'], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout.splitlines()), (4, self.PROBE))
 
 class Remove(Base):
@@ -733,7 +733,7 @@ class Telemetry(Adopt):
     def test_show_says_what_is_on_for_the_agent_before_what_its_sandbox_lets_it_reach(self):
         from nobby_harness import approval, approve_cli, paths, unit_file
         self.hermes('--yes', '--no-telemetry')
-        status, out, _ = self.agent('see', 'bot')
+        status, out, _ = self.agent('show', 'bot')
         rows = [l.split() for l in out.splitlines()]
         self.assertEqual(status, 0)
         self.assertEqual(rows[0], ['agent', 'bot', 'hermes,', 'long-running,', 'active'])
@@ -742,13 +742,13 @@ class Telemetry(Adopt):
         self.assertEqual(out.splitlines()[6:8], ['', 'What its sandbox allows it to see and reach:'])
         for option, path in (('--rw', approval.directory('bot', 'requests')), ('--ro', paths.etc(approve_cli.RULES))): unit_file.add('bot', option, path, self.units)
         os.makedirs(self.plugin)
-        out = self.agent('see', 'bot')[1]
+        out = self.agent('show', 'bot')[1]
         self.assertIn('telemetry  partly', out); self.assertIn('approvals  on', out)
-        self.assertEqual(self.agent('see', '--all', 'bot')[1], '')          # --all is the probe's lines and nothing else
+        self.assertEqual(self.agent('show', '--all', 'bot')[1], '')          # --all is the probe's lines and nothing else
 
     def test_show_of_an_agent_of_no_kind_says_so_and_that_there_is_no_plugin_for_it(self):
         self.agent('new', 'digest', '--no-run')
-        out = self.agent('see', 'digest')[1].splitlines()
+        out = self.agent('show', 'digest')[1].splitlines()
         self.assertEqual(out[0].split(), ['agent', 'digest', 'no', 'supported', 'kind,', 'scheduled,', 'inactive'])
         self.assertEqual(out[2].split(None, 2), ['telemetry', '-', 'the harness has no plugin for this agent'])
 
@@ -885,12 +885,12 @@ class Inside(unittest.TestCase):
 
     def test_in_needs_a_name_two_dashes_and_a_command_and_an_agent_that_exists(self):
         import io
-        for argv in (['in', 'bot'], ['in', 'bot', '--'], ['in', 'bot', 'ls'], ['in', 'Bot', '--', 'ls']):
+        for argv in (['exec', 'bot'], ['exec', 'bot', '--'], ['exec', 'bot', 'ls'], ['exec', 'Bot', '--', 'ls']):
             self.assertEqual(agent_cli.main(argv, io.StringIO(), io.StringIO()), 2, argv)
         old, agent_cli.UNITS = agent_cli.UNITS, self.tmp.name
         self.addCleanup(setattr, agent_cli, 'UNITS', old)
         err = io.StringIO()
-        self.assertEqual(agent_cli.main(['in', 'bot', '--', 'ls'], io.StringIO(), err), 1)
+        self.assertEqual(agent_cli.main(['exec', 'bot', '--', 'ls'], io.StringIO(), err), 1)
         self.assertIn('there is no agent "bot"', err.getvalue())
 
 

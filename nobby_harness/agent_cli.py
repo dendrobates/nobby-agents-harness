@@ -899,7 +899,7 @@ def main(argv, out=None, err=None, stdin=None):
         print(f'nobby: "{name}" is a name the harness uses for its own directory. Choose another.', file=err)
         return 2
     try:
-        if cmd == 'see':
+        if cmd == 'show':
             whole = '--all' in rest
             rest = [w for w in rest if w != '--all']
             if len(rest) != 1 or not NAME.match(rest[0]): return usage()
@@ -939,7 +939,7 @@ def main(argv, out=None, err=None, stdin=None):
                 return 2
             if names[0] in RESERVED: return reserved(names[0])
             return adopt(names[0], command, given, out, stdin)
-        if cmd == 'in':
+        if cmd == 'exec':
             if len(rest) < 3 or rest[1] != '--' or not NAME.match(rest[0]): return usage()
             return inside(rest[0], rest[2:])
         if cmd == 'remove':
