@@ -180,6 +180,11 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     nobby-telemetry(1) has a section on the run span, nobby-agent(1) has
     NOBBY_RUN_SPAN, and docs/threat-model.md states what the run span
     enforces and what it does not.
+  * docs/design/telemetry-delivery.md is rewritten from the code: every HTTP
+    status the telemetry proxy returns, every journal field, the limits on a
+    request, an entry and the export queue, the retry schedule, and what a
+    200 response does and does not mean. The open decisions are renumbered
+    10 and 11; decisions 1 to 8 keep their numbers.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 
