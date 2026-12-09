@@ -11,7 +11,7 @@ is specific to one distribution lives in a directory here.
 
 Another distribution gets its own directory beside it.
 
-## How code and packaging stay together
+## Source and packaging in one repository
 
 The packaging is in this repository so that one tag names both. A release is built from a tag:
 the upstream source is the tag's files without this directory, and `packaging/debian/` from the same
@@ -21,7 +21,7 @@ This directory is left out of the source tarball (`export-ignore` in `.gitattrib
 usual arrangement for a package in the `3.0 (quilt)` source format: the upstream tarball holds no
 packaging, and the packaging travels in its own tarball beside it.
 
-## Building, Debian and Ubuntu
+## Build: Debian and Ubuntu
 
 With `debhelper`, `dh-python`, `devscripts` and `lintian` installed, from a clean checkout:
 
@@ -38,7 +38,7 @@ The package installs `README.md`, `NOTICE`, the `docs/` directory and the `examp
 `/usr/share/doc/nobby-agents-harness/`, as Debian Policy specifies for additional documentation. No
 program reads anything there, so it may be deleted.
 
-## When to release
+## Release criteria
 
 Releases are by feature, and the maintainer chooses the features. Decided by the maintainer,
 2026-11-25. First the maintainer names the features of a release; `docs/direction.md`
