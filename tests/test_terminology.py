@@ -3,7 +3,7 @@
 """The terminology test. It keeps coined phrases out of the repository.
 
 What it is for
-    CLAUDE.md, "Precise writing", requires the standard technical term: directory, secret, systemd
+    CLAUDE.md, rule 9, requires the standard technical term: directory, secret, systemd
     credential, restart, retry, parse, forward, OOM kill, egress proxy. Earlier text in this
     repository replaced those terms with everyday words and invented phrases ("folder", "private
     item", "memory stop", "sent on", "the way out"). That text is being corrected one directory at
@@ -268,7 +268,7 @@ class Repository(unittest.TestCase):
 
     def test_no_file_has_more_matches_of_a_coined_phrase_than_the_baseline_allows(self):
         added, _ = compare(self.found, read_baseline())
-        if added: self.fail('\n\nA coined phrase was added. CLAUDE.md, "Precise writing": use the standard technical term.\n'
+        if added: self.fail('\n\nA coined phrase was added. CLAUDE.md, rule 9: use the standard technical term.\n'
                             'Correct the text. Do not edit the baseline.\n\n' + '\n'.join(added))
 
     def test_the_baseline_is_not_out_of_date(self):
