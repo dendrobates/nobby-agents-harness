@@ -72,6 +72,13 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     agent-NAME.service.run-ID: systemd sets the MONITOR_ variables only
     when one unit names an instance as its handler. No unit file is
     edited. Needs systemd 251 or later. (#27 step 1, #47, #58)
+  * With another program on TCP port 4318, such as an OpenTelemetry
+    Collector set up for 0.8.2, the telemetry proxy does not start and its
+    unit ends inactive, not failed (SuccessExitStatus=3). run-span then
+    sends the run span to 127.0.0.1:4318 over TCP, without the attribute
+    nobby.source, so that program receives each trace with its root span.
+    The two template units allow AF_INET and IPAddressAllow=localhost for
+    it. (#60)
   * The nobby.source attribute. run-span connects to a Unix domain socket,
     /run/nobby-telemetry/harness.sock, in the telemetry proxy's
     RuntimeDirectory= (mode 0700). The telemetry proxy reads the peer's UID

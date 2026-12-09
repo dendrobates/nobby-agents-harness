@@ -398,9 +398,53 @@ Not run on this build:
 
 - An OpenTelemetry SDK in an agent, reading the `TRACEPARENT` that `libexec/sandbox` sets.
 - A user unit (`systemctl --user`).
+- A real OpenTelemetry Collector on TCP port 4318. The run above used a mock.
+- A unit that sets `NOBBY_OTEL_ENDPOINT` to another address.
 - A long-running Python agent that uses `otel.step`, and the Hermes Agent plugin.
-- An OpenTelemetry Collector on TCP port 4318 in place of the telemetry proxy.
 - systemd 255 on Ubuntu 24.04.
+
+## Run: the upgrade from 0.8.2, and another program on TCP port 4318
+
+2026-12-08, a second virtual machine with no earlier test build: Ubuntu 26.04.1, systemd 259,
+`nobby-agents-harness` 0.8.2 installed from the PPA. Every command was run as root. On 0.8.2
+an agent was made with `nobby new` and its timer started, and a second unit was written by
+hand: Python as `nobby-agents`, two `otel.step` blocks and one `otel.note`. A test build of
+0.8.3 was then installed with `apt-get install` of the two package files.
+
+| Check | Result |
+|---|---|
+| `apt-get install` | Exit status 0. No failed unit |
+| `nobby-telemetry-proxy.service` | Enabled and active, listening on `127.0.0.1:4318` |
+| The unit file `nobby new` wrote on 0.8.2 | Unchanged (same SHA-256). Its timer still active |
+| `systemctl show` of that unit | `DropInPaths` names `10-nobby-run-span.conf`; `OnSuccess` names the template unit |
+| `systemctl start` of the agent made on 0.8.2 | 2 spans stored. The run span is the root span. No span has a parent that is not in the trace |
+| `systemctl start` of the unit written by hand, not edited | 4 spans stored. The run span is the root span. `fetch` and `write` are its children |
+| `sudo nobby run` | 2 spans stored. The run span is the root span |
+| `nobby telemetry list`, `sudo nobby check` | Both agents listed; `the telemetry proxy is running` |
+| lintian on the two package files | Two `I:` tags. No warning and no error |
+
+Then the telemetry proxy was stopped, a mock collector was started on `0.0.0.0:4318` (a
+Python HTTP server that records each span it receives), and the two package files were
+installed again. This is the machine of an owner who followed `docs/telemetry.md` of 0.8.2.
+
+| Check | Before the change for [#60](https://github.com/dendrobates/nobby-agents-harness/issues/60) | With it |
+|---|---|---|
+| `apt-get install` | Exit status 0 | Exit status 0 |
+| `nobby-telemetry-proxy.service` | `failed`, exit status 3, listed by `systemctl --failed` | `inactive`, result `success`, no failed unit |
+| Its journal line | `127.0.0.1:4318 is in use by another program. That program keeps receiving what agents send, and this service does not start.` | The same |
+| `sudo nobby check` | `the telemetry proxy is not running: port 4318 is held by python3` | The same |
+| One run of the agent made on 0.8.2 | The collector received 1 span, whose parent is not in the trace. No run span | 2 spans. The run span is the root span |
+| One run of the unit written by hand | The collector received 3 spans, 2 with a parent that is not in the trace. No run span | 4 spans. The run span is the root span |
+| Run spans in the journal | 0 | 0 |
+| Lines logged by `run-span` | 0 | 0 |
+
+Afterwards the mock collector was stopped, the telemetry proxy started and was active, and
+the agent and the unit were removed.
+
+Not shown by this run: that the run span the mock collector received had no `nobby.source`
+attribute, since the mock recorded names and ids only (the offline tests show it); and that
+the template units cannot reach an address other than loopback, which rests on systemd's
+`IPAddressDeny=any` and `IPAddressAllow=localhost`.
 
 ## Seen, and part of step 2
 

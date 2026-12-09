@@ -254,11 +254,20 @@ a finished invocation (`trials/run-span.md`):
 
 ## What it does not do
 
-- With no telemetry proxy on the machine, because the owner disabled
-  `nobby-telemetry-proxy.service` or runs an OpenTelemetry Collector on TCP port 4318, the
-  Unix domain socket does not exist and no run span is sent. A collector does not reject
-  `nobby.source` from an agent, so the attribute would prove nothing there. The
-  spans of the agent's own process then name a parent span that is never sent ([#60](https://github.com/dendrobates/nobby-agents-harness/issues/60)).
+- With another program on TCP port 4318, such as an OpenTelemetry Collector,
+  `nobby-telemetry-proxy.service` does not start and the Unix domain socket does not exist.
+  `run-span` then sends the run span to `127.0.0.1:4318` over TCP, so that program receives
+  each trace with its root span ([#60](https://github.com/dendrobates/nobby-agents-harness/issues/60)). That request has no `nobby.source`
+  attribute: no program checks who sent it, and a collector does not reject `nobby.source`
+  from an agent, so the attribute would prove nothing there. An agent can send a span with
+  the run span's name and span id to that program, and nothing distinguishes the two.
+  The machine stores no span in this arrangement.
+- With nothing on TCP port 4318, because the owner disabled
+  `nobby-telemetry-proxy.service`, no run span is sent and nothing is logged. The spans of
+  the agent's own process are not received by any program either.
+- `run-span` does not use a unit's `NOBBY_OTEL_ENDPOINT`. An agent whose unit sends its
+  spans to another address gets its run span at the telemetry proxy, or at TCP port 4318,
+  and not at that address.
 - It does not cover an agent started outside systemd, such as a script run from a shell.
   `nobby_harness.otel` sends its own root span there, as today.
 - It does not delay or fail a run. The template unit is started after the agent unit is

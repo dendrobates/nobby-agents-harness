@@ -370,6 +370,7 @@ class Service(unittest.TestCase):
     def test_the_unit_does_not_restart_it_when_the_port_is_in_use_and_names_the_account_the_package_creates(self):
         with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: unit = f.read()
         self.assertIn(f'RestartPreventExitStatus={tp.TAKEN}', unit); self.assertIn('User=nobby-telemetry\n', unit)
+        self.assertIn(f'\nSuccessExitStatus={tp.TAKEN}\n', unit)                    # and the unit is then inactive, not failed
         with open(os.path.join(REPO, 'packaging', 'debian', 'nobby-agents-harness.postinst')) as f: self.assertIn('nobby-telemetry', f.read())
 
     def test_a_journald_socket_that_does_not_exist_accepts_nothing_and_does_not_raise(self):

@@ -9,6 +9,9 @@
 # It runs as UID 0 because the telemetry proxy accepts only UID 0 on its Unix domain socket
 # (SO_PEERCRED). CAP_DAC_OVERRIDE is the one capability it keeps: the socket is in a directory
 # with mode 0700 owned by nobby-telemetry. It reads the journal and writes no file.
+# AF_INET and IPAddressAllow=localhost are for a machine where another program, such as an
+# OpenTelemetry Collector, has TCP port 4318 and the telemetry proxy does not start: run-span
+# then sends the run span to 127.0.0.1:4318. It reaches no other address.
 [Unit]
 Description=Run span for %i
 Documentation=man:nobby-telemetry(1)
@@ -30,8 +33,9 @@ CapabilityBoundingSet=CAP_DAC_OVERRIDE
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET
 IPAddressDeny=any
+IPAddressAllow=localhost
 RestrictNamespaces=yes
 LockPersonality=yes
 SystemCallArchitectures=native

@@ -8,7 +8,7 @@ real one accepts UID 0; the journal is a mock socket. Nothing leaves the machine
 prove what run-span reads, runs and sends, and what the telemetry proxy accepts and rejects.
 They do not prove that systemd starts the template units, sets the MONITOR_ variables, or gives
 a triggered unit an environment of its own: docs/trials/run-span.md has those."""
-import http.client, io, json, os, re, socket, struct, subprocess, sys, tempfile, threading, time, unittest
+import http.client, http.server, io, json, os, re, socket, struct, subprocess, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-run-span-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
@@ -223,6 +223,22 @@ class Programs(Base):
         was = (rs.SYSTEMCTL, rs.JOURNALCTL, tp.SOCKET)
         self.addCleanup(lambda: (setattr(rs, 'SYSTEMCTL', was[0]), setattr(rs, 'JOURNALCTL', was[1]), setattr(tp, 'SOCKET', was[2])))
         rs.SYSTEMCTL, rs.JOURNALCTL, tp.SOCKET = os.path.join(self.dir, 'systemctl'), os.path.join(self.dir, 'journalctl'), self.path
+        unused = socket.socket(); unused.bind(('127.0.0.1', 0)); port = unused.getsockname()[1]; unused.close()
+        self.addCleanup(setattr, rs, 'TCP', rs.TCP); rs.TCP = ('127.0.0.1', port)   # a port nothing listens on, never the machine's port 4318
+
+    def other_program(self, status=200):
+        """A program on the TCP address run-span falls back to -> the list of (path, request) it receives."""
+        got = []
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(h):
+                got.append((h.path, json.loads(h.rfile.read(int(h.headers['Content-Length'])))))
+                h.send_response(status); h.send_header('Content-Length', '2'); h.end_headers(); h.wfile.write(b'{}')
+            def log_message(h, *a): pass
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        rs.TCP = server.server_address
+        return got
 
     def unit(self, name, **properties):
         with open(os.path.join(self.dir, f'show-{name}'), 'w') as f: f.write(''.join(f'{k}={v}\n' for k, v in properties.items()))
@@ -300,9 +316,41 @@ class TheProgram(Programs):
         self.assertEqual(self.run_it(unit='agent-a.service.run-0123456789abcdef.service', environ=monitor(unit='agent-a.service.run-0123456789abcdef.service')), (0, ''))
         self.assertEqual(self.entry()['SPAN_NOBBY_UNIT'], 'agent-a.service.run-0123456789abcdef.service')
 
-    def test_no_socket_sends_nothing_logs_nothing_and_exits_0(self):
+    def test_no_socket_and_nothing_on_the_tcp_port_sends_nothing_logs_nothing_and_exits_0(self):
         self.proxy.close()
         self.assertEqual(self.run_it(), (0, ''))
+
+    def test_no_socket_and_another_program_on_the_tcp_port_sends_the_run_span_there_without_nobby_source(self):
+        got = self.other_program(); self.proxy.close()
+        self.assertEqual(self.run_it(), (0, ''))
+        self.assertEqual([path for path, _ in got], ['/v1/traces'])
+        sent = got[0][1]
+        self.assertEqual((the(sent)['name'], the(sent)['traceId'], the(sent)['spanId'], the(sent).get('parentSpanId')), ('invoke_agent mail', RUN, RUN[:16], None))
+        self.assertNotIn(tp.SOURCE, attrs(sent)); self.assertEqual(attrs(sent)['gen_ai.agent.name'], 'mail')
+        self.assertEqual(set(attrs(doc())) - set(attrs(sent)), {tp.SOURCE})          # every other attribute is sent
+
+    def test_a_socket_file_nothing_listens_on_also_sends_the_run_span_to_the_tcp_port(self):
+        got = self.other_program(); self.proxy.close()
+        left = socket.socket(socket.AF_UNIX); left.bind(self.path); left.close(); self.addCleanup(os.unlink, self.path)
+        self.assertEqual(self.run_it(), (0, '')); self.assertEqual(len(got), 1)
+
+    def test_with_the_telemetry_proxy_on_the_socket_nothing_is_sent_to_the_tcp_port(self):
+        got = self.other_program()
+        self.assertEqual(self.run_it(), (0, '')); self.assertEqual(self.entry()['NOBBY_SOURCE'], 'harness')
+        self.assertEqual(got, [])
+
+    def test_a_run_span_the_other_program_does_not_accept_is_logged_and_the_exit_status_is_0(self):
+        self.other_program(status=500); self.proxy.close()
+        status, said = self.run_it()
+        self.assertEqual(status, 0); self.assertIn(f'the program on 127.0.0.1:{rs.TCP[1]} did not accept the run span (HTTP 500)', said)
+
+    def test_the_tcp_address_is_the_one_the_telemetry_proxy_listens_on(self):
+        self.addCleanup(setattr, rs, 'TCP', rs.TCP)
+        import importlib; self.assertEqual(importlib.reload(rs).TCP, ('127.0.0.1', 4318))
+
+    def test_without_source_removes_only_nobby_source_and_leaves_the_request_it_was_given_unchanged(self):
+        d = doc(); before = json.dumps(d)
+        self.assertNotIn(tp.SOURCE, attrs(rs.without_source(d))); self.assertEqual(json.dumps(d), before)
 
     def test_a_span_the_proxy_does_not_accept_is_logged_and_the_exit_status_is_0(self):
         self.proxy.trusted = ()
@@ -540,7 +588,7 @@ class ThePackage(unittest.TestCase):
         self.assertIn('ExecStart=/usr/libexec/nobby-agents-harness/run-span %i', ok)
         self.assertFalse([l for l in ok if l.startswith(('Environment', 'PassEnvironment', 'User=', 'ExecStartPre', 'ExecStopPost'))])
         for need in ('Type=oneshot', 'StartLimitIntervalSec=0', 'CollectMode=inactive-or-failed', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
-                     'CapabilityBoundingSet=CAP_DAC_OVERRIDE', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any'):
+                     'CapabilityBoundingSet=CAP_DAC_OVERRIDE', 'RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=localhost'):
             self.assertIn(need, ok)
         self.assertLess(ok.index('CollectMode=inactive-or-failed'), ok.index('[Service]'))  # a [Unit] setting
 

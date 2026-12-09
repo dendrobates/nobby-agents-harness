@@ -261,10 +261,13 @@ endpoint.
   `nobby telemetry list` and `show` do not have it. A `claude -p` child started through
   `otel.child_env` sends protobuf.
 - When another program has port 4318, such as an OpenTelemetry Collector, the telemetry
-  proxy does not start. No run span is sent, and the spans of an agent's own process name a
-  parent span that is never sent. To use a collector, keep the telemetry proxy and export
-  to the collector on another port
-  ([#60](https://github.com/dendrobates/nobby-agents-harness/issues/60)).
+  proxy does not start, and its unit is inactive, not failed. That program receives every
+  span, the run span included, so each trace has its root span. The run span sent to it
+  has no `nobby.source` attribute, because no program there checks who sent it: an agent
+  can send a span that looks the same. The machine stores nothing, and
+  `nobby telemetry list` shows nothing; `sudo nobby check` says which program has the
+  port. To have both, move the collector to another port and export to it:
+  `sudo nobby telemetry export NAME --address URL`.
 - When the queue to a backend is full, the oldest request is dropped, and a journal line
   reports what was not exported. The span is still in the journal.
 - A unit with `RestartMode=direct` gets no run span on restart, and a unit stopped by

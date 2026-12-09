@@ -153,6 +153,9 @@ An agent cannot send a span with the attribute
 .BR nobby.source :
 the telemetry proxy accepts it only on a Unix domain socket where the peer is UID 0, and
 rejects it on TCP port 4318.
+When another program has TCP port 4318, the telemetry proxy does not start, and the run span
+is sent to that program without
+.BR nobby.source .
 A unit with
 .B Environment=NOBBY_OTEL=off
 gets no run span. The guide,

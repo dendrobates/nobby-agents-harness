@@ -22,6 +22,9 @@ ExecStart=/usr/libexec/nobby-agents-harness/telemetry-proxy
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=3
+# The same status ends the unit as inactive and not as failed: an owner who runs another
+# program on the port has no failed unit. `nobby check` says which program has the port.
+SuccessExitStatus=3
 ProtectSystem=strict
 ProtectHome=yes
 # No writable path: ProtectSystem=strict leaves /run, the temporary directories and the shared

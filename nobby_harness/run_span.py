@@ -85,9 +85,14 @@ any of these leaves the run span with the attributes above them.
 
 Transport: HTTP/1.1 over the Unix domain socket telemetry_proxy.SOCKET, not TCP port 4318.
 The telemetry proxy accepts only UID 0 there (SO_PEERCRED), writes NOBBY_SOURCE=harness to the
-journal entry, and rejects nobby.source on the TCP port. When the socket does not exist
-(ENOENT) or nothing listens on it (ECONNREFUSED), because nobby-telemetry-proxy.service is not
-running or the owner runs a collector on the port, nothing is sent and nothing is logged.
+journal entry, and rejects nobby.source on the TCP port.
+
+When the socket does not exist (ENOENT) or nothing listens on it (ECONNREFUSED), the same
+request without the attribute nobby.source is sent over TCP to 127.0.0.1:4318, where agents
+send by default: the owner runs another program there, such as an OpenTelemetry Collector, and
+nobby-telemetry-proxy.service does not start. No program checks who sent that request, so it
+does not carry an attribute that says the harness did. When nothing listens there either,
+nothing is sent and nothing is logged. The unit's NOBBY_OTEL_ENDPOINT is not used.
 
 A unit with Environment=NOBBY_OTEL=off gets no run span.
 
@@ -111,6 +116,7 @@ KIND = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}\Z')
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
 ARGV = re.compile(r'argv\[\]=(.*?) ; ignore_errors=')            # one command of the ExecStart property, as `systemctl show` prints it
 SEND = 2                           # the socket timeout, and the timeout of each program, in seconds
+TCP = (tp.HOST, tp.PORT)           # where the run span is sent when the telemetry proxy's socket has no listener
 TEXT = 200                         # the characters kept of a name or of a value systemd reports
 STATUS_ERROR, KIND_INTERNAL = 2, 1
 
@@ -236,15 +242,24 @@ def span(unit, monitor, given, start, end, more=()):
             'attributes': [attr(k, v) for k, v in attrs],
             'status': {} if ok else {'code': STATUS_ERROR, 'message': said}}]}]}]}
 
-def send(doc, path=None, wait=SEND):
-    """POST the request to the telemetry proxy over the Unix domain socket -> the HTTP status; None
-    on ENOENT or ECONNREFUSED; 0 on any other failure. Never raises."""
-    path = path or tp.SOCKET
+def without_source(doc):
+    """A copy of the request in which no span has the attribute nobby.source."""
+    doc = json.loads(json.dumps(doc))
+    for resource in doc['resourceSpans']:
+        for scope in resource['scopeSpans']:
+            for one in scope['spans']: one['attributes'] = [a for a in one['attributes'] if a['key'] != tp.SOURCE]
+    return doc
+
+def send(doc, path=None, wait=SEND, address=None):
+    """POST the request -> the HTTP status; None on ENOENT or ECONNREFUSED; 0 on any other failure.
+    Never raises. To the telemetry proxy over the Unix domain socket at path; or, given address,
+    a (host, port), to that address over TCP."""
     body = json.dumps(doc, separators=(',', ':')).encode()
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try: s = socket.socket(socket.AF_INET if address else socket.AF_UNIX, socket.SOCK_STREAM)
+    except OSError: return 0
     try:
         s.settimeout(wait)
-        try: s.connect(path)
+        try: s.connect(tuple(address) if address else path or tp.SOCKET)
         except (FileNotFoundError, ConnectionRefusedError): return None
         s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n'
                   + f'Content-Length: {len(body)}\r\nConnection: close\r\n\r\n'.encode() + body)
@@ -276,9 +291,10 @@ def main(argv, environ=None, err=None):
         except Exception: more = []                             # the run span is sent without them
         doc = span(unit, monitor, given, start, end, more)
         if doc is not None:
-            status = send(doc)
-            if status is not None and status != 200:
-                print(f'run-span: the telemetry proxy did not accept the run span' + (f' (HTTP {status})' if status else ''), file=err)
+            status, to = send(doc), 'the telemetry proxy'
+            if status is None: status, to = send(without_source(doc), address=TCP), f'the program on {TCP[0]}:{TCP[1]}'
+            if status is not None and not 200 <= status < 300:
+                print(f'run-span: {to} did not accept the run span' + (f' (HTTP {status})' if status else ''), file=err)
     except Exception as e:                                      # never a non-zero exit status
         print(f'run-span: no run span sent ({type(e).__name__})', file=err)
     return 0
