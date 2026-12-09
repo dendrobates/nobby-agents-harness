@@ -3,10 +3,10 @@
 The dated runs behind `design/telemetry-delivery.md`: what was tested, on what, and what was
 not. The text below is as it was written at the time of each run.
 
-## Shown
+## Test results
 
 2026-12-07, one virtual machine, Ubuntu 26.04.1, amd64. A test build of 0.8.3 holding step 1,
-the proxy alone, installed with `dpkg -i` over a test build of 0.8.2. The key proxy and the
+the telemetry proxy alone, installed with `dpkg -i` over a test build of 0.8.2. The key proxy and the
 egress proxy were running before the upgrade.
 
 ### With nothing set up
@@ -20,17 +20,17 @@ egress proxy were running before the upgrade.
 | `systemd-analyze security` | 3.6, beside 3.7 for the egress proxy |
 | Its memory after the runs below | Under 10 MB |
 
-### What was kept
+### What was stored
 
-| Sender | Kept |
+| Sender | Stored |
 |---|---|
 | A Python agent made by `sudo nobby new`, run once by that command | 4 entries in one trace: the model call, a step, a note, and the run's root |
 | The same agent started by systemd, `systemctl start agent-NAME.service` | 4 entries. Their trace id was the id systemd gave the run, and `journalctl _SYSTEMD_INVOCATION_ID=ID` found the run's own log |
-| Hermes Agent 0.23.5, adopted, its network limited, with the plugin, one turn with a tool call | 4 entries in one trace: `invoke_agent`, two `chat` with their token counts, one `execute_tool` with the tool's name |
+| Hermes Agent 0.23.5, adopted, with an egress allowlist, with the plugin, one turn with a tool call | 4 entries in one trace: `invoke_agent`, two `chat` with their token counts, one `execute_tool` with the tool's name |
 
 Every entry was written by `nobby-telemetry-proxy.service`, as the journal itself recorded
 it. One entry of the model call held 23 attributes, each as a field, and the span as JSON
-read back with the same 23. No entry was cut.
+read back with the same 23. No entry was truncated.
 
 `journalctl NOBBY_TRACE_ID=ID` printed one line for each span of a run, such as
 `tp2: chat claude-haiku-4-5, 401.1 ms`.
@@ -41,24 +41,24 @@ A request sent with `curl` named an agent that was not its own, and carried a va
 line breaks that read like the journal's own fields, `_SYSTEMD_UNIT=` and `_UID=`.
 
 - The entry carried the name the request claimed. Nothing checks it.
-- The unit and the user id on the entry were the proxy's, as the journal recorded them.
+- The unit and the user id on the entry were the telemetry proxy's, as the journal recorded them.
 - The value arrived whole, as one value of one field.
 
-### What is not kept
+### What is not stored
 
 A traces request as protobuf and a logs request as JSON were each answered 200. Within a
-minute the journal had one line: `not kept on this machine: 1 of logs as json, 1 of traces
+minute the journal had one line: `not stored on this machine: 1 of logs as json, 1 of traces
 as protobuf`.
 
 ### The port in use
 
-The proxy was stopped, and a stand-in listener was started on `127.0.0.1:4318` as an ordinary
+The telemetry proxy was stopped, and a mock listener was started on `127.0.0.1:4318` as an ordinary
 user. Then `systemctl start nobby-telemetry-proxy.service`:
 
 - It ended with status 3 and said that the address is in use by another program.
 - 35 seconds later it had not been started again.
-- A request to the port was received by the stand-in.
-- With the stand-in gone, `systemctl reset-failed` and a start brought it back.
+- A request to the port was received by the mock.
+- With the mock gone, `systemctl reset-failed` and a start brought it back.
 
 ### What worked before
 
@@ -66,30 +66,30 @@ user. Then `systemctl start nobby-telemetry-proxy.service`:
 `sudo nobby remove AGENT --purge --yes` worked as before. `sudo nobby telemetry on` and `off`
 for Hermes Agent left its unit and its settings as they were. No unit had failed.
 
-### Sending on to a backend, through the egress proxy
+### Forwarding to a backend, through the egress proxy
 
 2026-12-07, the same machine, a later test build of 0.8.3 holding the first part of step 2:
-the proxy sends on, and there is no command for its settings yet. The settings were written
+the telemetry proxy forwards, and there is no command for its settings yet. The settings were written
 by hand, as root: a backend file for Honeycomb, a list for the name `nobby-telemetry` at the
 egress proxy holding `api.honeycomb.io` alone, `[export]` naming both, and a drop-in giving
-the unit the ingest key as a private item. The backend is Honeycomb, the real service.
+the unit the ingest key as a systemd credential. The backend is Honeycomb, the real service.
 
 | Check | Result |
 |---|---|
-| The proxy's first line | It names the backend, its host, and the egress proxy's address |
+| The telemetry proxy's first line | It names the backend, its host, and the egress proxy's address |
 | The unit's address limit, as systemd reports it | The same as with nothing set |
-| A Python agent, run once | 4 spans kept on the machine, and the same 4 in the backend, in one trace |
+| A Python agent, run once | 4 spans stored on the machine, and the same 4 in the backend, in one trace |
 | The egress proxy's journal | 4 connections for `nobby-telemetry` to `api.honeycomb.io:443`, each allowed |
-| With `through` taken out of the settings | Nothing arrived at the backend. After a minute: `not sent on to honeycomb: it does not take requests now (no answer yet), and 4 wait`. The 4 spans were kept on the machine |
-| With a key the backend does not know | `not sent on to honeycomb: 4 requests were refused with status 401`, and none was tried again |
+| With `through` removed from the settings | Nothing arrived at the backend. After a minute: `not sent on to honeycomb: it does not take requests now (no answer yet), and 4 wait`. The 4 spans were stored on the machine |
+| With an invalid key | `not sent on to honeycomb: 4 requests were refused with status 401`, and none was retried |
 | The key, real or not, in any line of either proxy | In none |
-| Settings naming a backend that has no file | The proxy ran, kept spans, sent nothing on, and said which file is missing |
+| Settings naming a backend that has no file | The telemetry proxy ran, stored spans, forwarded nothing, and said which file is missing |
 
 The line for requests that wait was added after the first run. There, with `through` taken
 out, the journal had no line after a minute: one send is tried at each address the backend's
-name has, eight of them, ten seconds each. A send that has not come back is now said.
+name has, eight of them, ten seconds each. A send that has not returned is now reported.
 
-Afterwards every file written by hand was removed and the proxy said again that nothing is
+Afterwards every file written by hand was removed and the telemetry proxy said again that nothing is
 sent on.
 
 ### The command, `nobby telemetry export`
@@ -100,14 +100,14 @@ was run as root. The key was read from a file only root can read, and was not sh
 | Command | Result |
 |---|---|
 | `nobby telemetry export`, with nothing set | "Nothing is sent on.", and one backend listed, `honeycomb`, from the package's own file |
-| `sudo nobby telemetry export honeycomb` | It asked for the key, wrote the key's file (root, mode 600), the unit's drop-in, a list at the egress proxy holding `api.honeycomb.io` alone, and the settings. "The backend took the key (status 200)." Status 0 |
+| `sudo nobby telemetry export honeycomb` | It prompted for the key, wrote the key's file (root, mode 600), the unit's drop-in, a list at the egress proxy holding `api.honeycomb.io` alone, and the settings. "The backend took the key (status 200)." Status 0 |
 | The telemetry proxy afterwards | Its first line named the backend and the egress proxy's address. Its unit's address limit was unchanged |
-| A Python agent, run once | 4 spans kept on the machine and the same 4 in Honeycomb, through 4 connections the egress proxy allowed |
+| A Python agent, run once | 4 spans stored on the machine and the same 4 in Honeycomb, through 4 connections the egress proxy allowed |
 | `nobby telemetry export` | "Telemetry is sent on to "honeycomb", at api.honeycomb.io, through the egress proxy at ..." |
 | `sudo nobby network list` | The list is shown as the telemetry proxy's, not as an agent's |
-| The same command with a key the backend does not know | "The backend refused the key, with status 401." Status 1 |
-| `sudo nobby telemetry export mine --address http://127.0.0.1:4320`, a stand-in on the machine | No key asked for, no way out, no drop-in. "The backend took a request with no span in it (status 200)." The stand-in was then sent the agent's 4 requests |
-| `sudo nobby telemetry export off` | The settings removed, "Nothing is sent on", and the proxy's first line said the same |
+| The same command with an invalid key | "The backend refused the key, with status 401." Status 1 |
+| `sudo nobby telemetry export mine --address http://127.0.0.1:4320`, a mock on the machine | No key prompted for, no egress allowlist, no drop-in. "The backend took a request with no span in it (status 200)." The mock was then sent the agent's 4 requests |
+| `sudo nobby telemetry export off` | The settings removed, "Nothing is sent on", and the telemetry proxy's first line said the same |
 
 The key, real or not, was in no line of the journal.
 
@@ -119,7 +119,7 @@ answers whether a key is taken, and Honeycomb's does.
 Afterwards the agent and the owner's backend file were removed. Nothing of telemetry was left
 under `/etc/nobby-agents`, and no unit had failed.
 
-### Reading what was kept, `nobby telemetry list` and `show`
+### Reading what was stored, `nobby telemetry list` and `show`
 
 2026-12-07, the same machine, a later test build of 0.8.3 holding step 3. The journal held
 the spans of the day's earlier runs. Two agents were made for this run, one in Python and one
@@ -131,7 +131,7 @@ below, with the same two names, so the counts are of both.
 |---|---|
 | `sudo nobby telemetry list` | One row for each agent that sent a span that day, 9 rows: its runs, how many failed, its tokens in and out, and the time of the last. The Python agent: 4 runs, 2 failed |
 | `sudo nobby telemetry show AGENT`, the Python agent | 4 runs, the latest first. A failed run: `invoke_agent`, the step under it as failed with `TimeoutError`, the note under the step. The other: the model call with 14 tokens in and 4 out |
-| The same for the shell agent | 2 runs. In each, the `invoke_agent` span was under the step `ask`, and not at the top: the span was sent by the command the step ran (#27) |
+| The same for the shell agent | 2 runs. In each, the `invoke_agent` span was under the step `ask`, and not at the top: the span was sent by the command the step ran ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27)) |
 | `sudo nobby telemetry list --since "1 minute ago"` | Only the agents of that minute |
 | `--since soonish` | journalctl's own words for it, status 1 |
 | As a user in neither `adm` nor `systemd-journal` | "this user cannot read the journal of the system", status 1, and no table |
@@ -194,7 +194,7 @@ That traces request was then posted with `curl` to the telemetry proxy of a test
 | `nobby telemetry list`, before the telemetry proxy read the resource's `gen_ai.agent.name` | One row for the agent `-`: 67,112 tokens in and 78 out, the sums of the two requests' `gen_ai.usage` values. Not counted twice |
 | The same, with a second capture after `otel.child_env` gave `gen_ai.agent.name` and the telemetry proxy read it | One row for the agent `trial`, with that run's tokens. `nobby telemetry show trial` prints the 6 spans as a tree, with `28,060 in, 74 out` and `39,052 in, 4 out` on the two requests |
 
-## Not shown
+## Not tested
 
 - An install on a machine that never had the harness, and one where the port was already in
   use at install.

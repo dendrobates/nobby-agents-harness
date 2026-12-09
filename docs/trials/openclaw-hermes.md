@@ -4,16 +4,16 @@ The dated runs behind `long-running-agents.md`: what was tested, on what, and wh
 The text below is as it was written at the time of each run. It says "an agent that stays up"
 for a long-running agent, and "an agent that finishes" for a scheduled one.
 
-## Proven, and not
+## Test results and gaps
 
 Shown on 2026-11-26 in a trial, on Ubuntu 24.04, as an ordinary user, through a copy of
 `libexec/sandbox` with its commands unchanged and with no systemd:
 
-- OpenClaw 2026.11.10 ran with its code and Node read-only and its own folder under the home
-  folder writable, listened, and answered a health check from outside the sandbox. With no
+- OpenClaw 2026.11.10 ran with its code and Node read-only and its own directory under the home
+  directory writable, listened, and answered a health check from outside the sandbox. With no
   grants it did not start.
-- Hermes Agent 0.19.0 ran from a Python virtual environment left in place, with its own folder
-  under the home folder writable, and could not see OpenClaw's folder, which belonged to the
+- Hermes Agent 0.19.0 ran from a Python virtual environment left in place, with its own directory
+  under the home directory writable, and could not see OpenClaw's directory, which belonged to the
   same user.
 - Hermes Agent shut down uncleanly when the sandbox was signalled, alone or together with every
   other process. With `--die-with-parent` left out and every process signalled, it shut down
@@ -22,7 +22,7 @@ Shown on 2026-11-26 in a trial, on Ubuntu 24.04, as an ordinary user, through a 
 Proven by the tests, 2026-11-26. `tests/test_sandbox.py`, with real bubblewrap on Ubuntu 26.04:
 without `--stays-up` a stop kills an agent before it has shut down, and with it the agent shuts
 down and nothing is left running; every process is signalled at once, which imitates systemd
-and is not a run under it. `tests/test_agent_cli.py`, with stand-ins for systemctl and
+and is not a run under it. `tests/test_agent_cli.py`, with mocks for systemctl and
 journalctl: the unit each kind of agent gets, that the unit of one that finishes is unchanged,
 the two questions, the start and what is said after it, the options that are refused, and what
 `run` and `remove` ask of systemd. `systemd-analyze verify`, systemd 259, accepted the unit.
@@ -33,7 +33,7 @@ systemd does not start it over and over while its owner reads why.
 Shown under systemd on 2026-11-26, on one machine with Ubuntu 26.04 and systemd 259, as a user
 unit from a checkout. The unit was the one `adopt` writes for an agent that stays up, made by
 the same function, with the two lines a user unit cannot carry (`User=` and `Group=`) left out.
-The agent was a stand-in that listens on a local port and takes one second to shut down. It
+The agent was a mock that listens on a local port and takes one second to shut down. It
 started, listened and answered. A stop took 1.05 seconds and the agent finished shutting down.
 The same unit without `--stays-up` was stopped in 0.05 seconds and the agent did not finish;
 systemd reported that stop as a success all the same, so nothing would have told its owner.
@@ -41,14 +41,14 @@ Killed, the agent was started again by systemd within eight seconds. The unit an
 of the run were removed afterwards.
 
 Shown by the release of 0.8.0 on 2026-11-27, on the same machine, as root from the installed
-package: a stand-in agent that takes a second to shut down was adopted in place with
+package: a mock agent that takes a second to shut down was adopted in place with
 `--stays-up`. systemd started it as a system unit running as its owner, and it had no timer. A
 stop let it shut down. Killed, it was started again by systemd. Removed, it was not running, and
-the folder it was in was not touched. Every release repeats this (`packaging/release.sh`).
+the directory it was in was not touched. Every release repeats this (`packaging/release.sh`).
 
 Shown with the two agents themselves on 2026-11-30, on the same machine, Ubuntu 26.04 and
 systemd 259, with 0.8.0 installed from its package. OpenClaw 2026.11.11 and Hermes Agent 0.15.2
-were each installed in a folder under a home folder, started by a short script that gives the
+were each installed in a directory under a home directory, started by a short script that gives the
 agent a home of its own, and adopted in place with `--stays-up` and no model service. Each ran
 as a system unit, as its owner, and was still running 15 seconds after its start; OpenClaw
 answered on its port. A stop took 0.4 seconds for OpenClaw, whose own log then said that its
@@ -67,10 +67,10 @@ What that run found:
 - Fifteen seconds after it was killed, OpenClaw was running again and not yet answering on its
   port. It was waiting, by a mark of its own, for the run before it to end, and it was removed
   before that wait was over. That it answers again afterwards is not shown.
-- OpenClaw does not start when its home, or a folder above it, can be written by its group or
-  by everyone, which is how a new folder is made on Ubuntu unless told otherwise. It says so,
+- OpenClaw does not start when its home, or a directory above it, can be written by its group or
+  by everyone, which is how a new directory is made on Ubuntu unless told otherwise. It says so,
   and says what to change.
-- `nobby-agent see` printed the agent's code folder file by file, hundreds of lines for either
+- `nobby-agent see` printed the agent's code directory file by file, hundreds of lines for either
   agent, before anything else the agent can reach.
 
 Not shown:
@@ -92,9 +92,9 @@ each is now a part of the harness:
 | what failed | why | what the harness now has |
 |---|---|---|
 | its own commands, run from the person's shell (status, settings, installing an addition, restart) | they cannot verify an agent in another process namespace | `nobby-agent in NAME -- COMMAND` runs them inside the agent's sandbox |
-| its isolation of what it runs | it reads its control group path and writes the unit's group folder; the sandbox gave it a group namespace and a read-only folder | `adopt --groups NAME`: `DelegateSubgroup=NAME` and `sandbox --groups` |
+| its isolation of what it runs | it reads its control group path and writes the unit's group directory; the sandbox gave it a group namespace and a read-only directory | `adopt --groups NAME`: `DelegateSubgroup=NAME` and `sandbox --groups` |
 | its own restart | it ends without a failure and expects to be started again | `Restart=always` |
-| its check of itself, and any tool that writes under the home folder | the home folder was empty and read-only | an empty home it may write, in memory (`sandbox --tmp`) |
+| its check of itself, and any tool that writes under the home directory | the home directory was empty and read-only | an empty home it may write, in memory (`sandbox --tmp`) |
 
 Its browser needs a setting of OpenClaw's own, `browser.noSandbox true`: the browser's own
 sandbox cannot start inside the harness's, which refuses a gain of privilege and a nested user
@@ -115,30 +115,30 @@ its own sandbox on.
 
 Hermes Agent 0.23.5 was then installed in the same machine by its own installer, given the
 same hosted model with its own commands and its own service, and adopted as it was, with the
-command from its own unit, its code folder read-only and the folder around it writable. Its
-installer puts the code inside the folder it writes. The same five kinds of work were given to
+command from its own unit, its code directory read-only and the directory around it writable. Its
+installer puts the code inside the directory it writes. The same five kinds of work were given to
 it through its own API before and after: all five worked both times, its browser among them
 with no setting changed, and the person's files were readable before and not after. Its
 status, settings, list of additions and restart worked through `nobby-agent in`; its restart
 came back in 4 seconds, a kill in 10, and a stop took 0.5 seconds and stayed down. Memory was
 at most 598 MB of the 2 GB it gets unless told.
 
-One fault of the harness was found with it: `adopt` listed the code folder before the folder
-around it, the sandbox applies grants in order, and so the writable folder covered the
-read-only one. The agent could write its own code. `adopt` now lists a folder before the
-folders inside it; shown there again, with the code not writable and the same work done, and
+One fault of the harness was found with it: `adopt` listed the code directory before the directory
+around it, the sandbox applies grants in order, and so the writable directory covered the
+read-only one. The agent could write its own code. `adopt` now lists a directory before the
+directories inside it; shown there again, with the code not writable and the same work done, and
 with OpenClaw adopted again and its work done.
 
 Not shown for Hermes Agent: a messaging channel, an update by itself, and its check of
-itself without complaints (it misses a link in the home folder, which is empty for it).
+itself without complaints (it misses a link in the home directory, which is empty for it).
 
 ## `nobby-agent in` and `nobby-agent remove`, run as root (2026-12-03, before 0.8.1)
 
 In a virtual machine, from a built package of each change, each shown to go wrong on the build
 before it.
 
-- A stand-in agent that stays up wrote an `nsenter` of its own into its state folder and put
-  that folder first on its `PATH`. On the build before, `sudo nobby-agent in` ran the agent's
+- A mock agent that stays up wrote an `nsenter` of its own into its state directory and put
+  that directory first on its `PATH`. On the build before, `sudo nobby-agent in` ran the agent's
   `nsenter` as root, outside the sandbox, and the command asked for never ran. On the build with
   the change the agent's `nsenter` did not run, and the command ran as the agent's user with the
   agent's environment. Run by the agent's user it worked too, and text handed to the command

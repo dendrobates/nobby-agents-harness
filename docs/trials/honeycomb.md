@@ -7,11 +7,11 @@ written at the time of each run.
 The backend is Honeycomb, the real service, in an environment made for these trials. Its
 ingest key was in one file in the virtual machine, readable by root only.
 
-## Shown
+## Test results
 
 2026-12-07, one virtual machine, Ubuntu 26.04.1, amd64, a test build of 0.8.2.
 
-### The harness's own spans, sent on unchanged
+### The harness's own spans, forwarded unchanged
 
 A Python agent recorded with `nobby_harness.otel`: a step, a step inside it named with
 `operation='retrieval'`, a note, and a step that raised. A listener on `127.0.0.1:4318` kept
@@ -31,9 +31,9 @@ body was changed.
 
 ### Hermes Agent with the plugin
 
-Hermes Agent 0.23.5, adopted with `--kind hermes`, its network limited, its model calls
+Hermes Agent 0.23.5, adopted with `--kind hermes`, with an egress allowlist, its model calls
 through the key proxy to a hosted model. `sudo nobby telemetry on hermes` while it was
-stopped, then started. A stand-in forwarder on `127.0.0.1:4318` answered each request at
+stopped, then started. A mock forwarder on `127.0.0.1:4318` answered each request at
 once and sent it on to the backend unchanged, with the key added. It is not part of the
 harness. It does what `nobby telemetry export` is designed to do.
 
@@ -59,21 +59,21 @@ is Hermes Agent's own prompt.
 Afterwards `sudo nobby telemetry off hermes` was run. The agent's unit and its settings
 were as before the run.
 
-## Found
+## Defects found
 
 - The agent directory listed the agent twice, once with its model and once with none. The
-  second row matched the tool calls, which carry no model (#38).
-- Two panels for the time to first token were empty. No span carries it (#39).
-- Every span was a request of its own (#40).
-- Every agent's spans went to one dataset, `agents` (#41).
-- A turn's `invoke_agent` span has no token totals (#42).
+  second row matched the tool calls, which carry no model ([#38](https://github.com/dendrobates/nobby-agents-harness/issues/38)).
+- Two panels for the time to first token were empty. No span carries it ([#39](https://github.com/dendrobates/nobby-agents-harness/issues/39)).
+- Every span was a request of its own ([#40](https://github.com/dendrobates/nobby-agents-harness/issues/40)).
+- Every agent's spans went to one dataset, `agents` ([#41](https://github.com/dendrobates/nobby-agents-harness/issues/41)).
+- A turn's `invoke_agent` span has no token totals ([#42](https://github.com/dendrobates/nobby-agents-harness/issues/42)).
 
-## Not shown
+## Not tested
 
 - The telemetry proxy. It is not built.
 - A `claude -p` child's spans, which are protobuf.
 - Logs and metrics.
 - A conversation of several turns in one trace. Each turn here was a conversation of its own.
-- A turn cut off by a stop (#33), as the backend shows it.
+- A turn cut off by a stop ([#33](https://github.com/dendrobates/nobby-agents-harness/issues/33)), as the backend shows it.
 - An OpenTelemetry Collector between the harness and the backend.
 - Any other backend, and any other machine.

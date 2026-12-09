@@ -3,7 +3,7 @@
 The dated runs behind `design/run-span.md`: what was run, on what, and what was not. The text
 below is as it was written at the time of each run.
 
-## Run
+## Test run
 
 2026-12-07, one virtual machine, Ubuntu 26.04.1, amd64, systemd 259. A test build of 0.8.3
 with step 1, installed with `dpkg -i` over an earlier test build of 0.8.3. Every command was
@@ -452,7 +452,7 @@ A Python agent's trace has two `invoke_agent` spans, one from `nobby_harness.ote
 run span. A shell agent's spans do not have the run span as parent. Both are step 2 of the
 build order.
 
-## Not run
+## Not tested
 
 - A package install on a machine that never had the harness, and an upgrade from the
   released 0.8.2 with agents running.

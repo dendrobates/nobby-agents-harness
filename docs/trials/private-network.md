@@ -4,7 +4,7 @@ The dated runs behind `private-network.md`: what was tested, on what, and what w
 text below is as it was written at the time of each run, with the egress proxy called by that
 name.
 
-## Proven
+## Test results
 
 In a virtual machine, from the built package, with OpenClaw 2026.11.12 and Hermes Agent 0.23.5:
 
@@ -15,11 +15,11 @@ In a virtual machine, from the built package, with OpenClaw 2026.11.12 and Herme
 - `watch` lets an unlisted host through and writes it down; after `watch --stop` it is refused.
 - `adopt --yes` limits both agents before their first start. OpenClaw is given its browser's
   settings and the name service; `open` takes the settings back.
-- The egress proxy, inside its unit, may write to no folder and no file, and cannot read a key or
+- The egress proxy, inside its unit, may write to no directory and no file, and cannot read a key or
   the key proxy's tokens.
 
 On 2026-12-03, in the same virtual machine, from a built package of each change. Each was shown
-to go wrong on the build before the change and to hold on the build with it. A stand-in agent
+to go wrong on the build before the change and to hold on the build with it. A mock agent
 that tries an outside address every two seconds showed what an agent could reach.
 
 - `nobby-hosts limit` does not call an agent limited when systemd did not read its units again,
@@ -38,7 +38,7 @@ that tries an outside address every two seconds showed what an agent could reach
   no egress proxy for about 30 seconds.
 - Of 300 connections at once from one agent, 128 were held and the rest refused at once. A
   connection that sent nothing was dropped.
-- 1024 connections held at once, by one stand-in whose own number was raised for it, used about
+- 1024 connections held at once, by one mock whose own number was raised for it, used about
   80 MiB. Another agent was answered until then, and refused at 1024. On the build before, about
   500 connections used up the open files and another agent got no answer.
 - A plain request sent in pieces was answered 400.
@@ -47,7 +47,7 @@ that tries an outside address every two seconds showed what an agent could reach
 - After each change: the release's own checks as root, OpenClaw and Hermes Agent limited again
   while they ran, and Hermes Agent's five kinds of work, one of which fetches a page.
 
-## Not proven
+## Test coverage
 
 - The question `adopt` asks, typed at a terminal. The offline tests cover it.
 - A model service on another machine given with `--model`. The offline tests cover it.
@@ -61,7 +61,7 @@ that tries an outside address every two seconds showed what an agent could reach
 - That a connection is ended within about half a minute when a write is held up. The offline
   tests and the runs above cover a connection that flows and one that is silent.
 
-## Not built
+## Not implemented
 
 - A model service on the owner's own network, reached by name, is refused by the egress proxy,
   because the name leads to a private address. It has to be named and listed by its numeric

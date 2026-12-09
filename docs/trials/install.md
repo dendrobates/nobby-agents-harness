@@ -3,7 +3,7 @@
 The dated runs behind "Install" in `README.md`: what was tested, on what, and what was not.
 The text below is as it was written at the time of each run.
 
-## Shown
+## Test results
 
 2026-12-06, release 0.8.1.1, on a new Ubuntu 26.04.1 virtual machine, amd64, made from the
 distribution's cloud image. Before the run it had no package of the harness and no PPA.
@@ -22,8 +22,8 @@ the PPA, and `bubblewrap` and `python3-websocket` from the distribution's archiv
 
 After the install:
 
-- `/usr/share/doc/nobby-agents-harness/` held `README.md`, `NOTICE`, the `docs/` folder with
-  its `design/`, `trials/` and `diagrams/` folders, and the `examples/` folder with its four
+- `/usr/share/doc/nobby-agents-harness/` held `README.md`, `NOTICE`, the `docs/` directory with
+  its `design/`, `trials/` and `diagrams/` directories, and the `examples/` directory with its four
   examples.
 - Eight commands were in `/usr/bin`, each with a man page: `nobby-agent`, `nobby-approve`,
   `nobby-hosts`, `nobby-keys`, `nobby-model`, `nobby-run-agent`, `nobby-service`,
@@ -71,7 +71,7 @@ After the install:
   `example.org` with 403.
 - `sudo nobby remove trial --yes` removed it, and `nobby list` showed no agent.
 
-## Not shown
+## Not tested
 
 - arm64. The PPA publishes it; nothing installed it.
 - Any release of Ubuntu but 26.04. The PPA publishes for that one only.
