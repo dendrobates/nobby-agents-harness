@@ -12,10 +12,10 @@
 # These lines are removed as each directory is corrected.
 way-out             2  tests/test_cli.py
 
-# Records. A trial record states what was run and seen on a date. Release notes and the changelog
-# state what a released version shipped. A record of something past is not reworded, so these
-# lines stay. The entry for a release that is not out yet is in the same files and can still be
-# corrected.
+# Records. A trial record states what was run and observed on a date. Release notes and the
+# changelog state what a released version shipped. Observed results and quoted program output in
+# a record are never changed (CLAUDE.md, rule 10), so a match inside quoted output stays. The
+# prose of a trial record, and the entry for an unreleased version, are corrected like other text.
 name-server-file    1  docs/releases/0.3.0.md
 private-item        1  docs/releases/0.3.0.md
 folder              1  docs/releases/0.6.0.md
@@ -26,39 +26,20 @@ sent-on             1  docs/releases/0.8.1.1.md
 again               1  docs/releases/0.8.1.md
 folder              5  docs/releases/0.8.1.md
 folder              3  docs/releases/0.8.2.md
-folder              6  docs/trials/adopt.md
-stand-in            1  docs/trials/adopt.md
-folder              5  docs/trials/approvals.md
-stand-in            1  docs/trials/approvals.md
 again               5  docs/trials/hermes-plugin.md
 does-not-read       1  docs/trials/hermes-plugin.md
 fixed-word          1  docs/trials/hermes-plugin.md
-folder             18  docs/trials/hermes-plugin.md
-stand-in            4  docs/trials/hermes-plugin.md
-sent-on             2  docs/trials/honeycomb.md
-stand-in            1  docs/trials/honeycomb.md
-folder              3  docs/trials/install.md
+sent-on             1  docs/trials/honeycomb.md
 request-head        1  docs/trials/key-proxy.md
-sent-on             1  docs/trials/key-proxy.md
-stand-in            4  docs/trials/key-proxy.md
 stays-up            1  docs/trials/key-proxy.md
 taken-away          2  docs/trials/key-proxy.md
 again               1  docs/trials/model-access.md
-folder              3  docs/trials/model-access.md
-private-item        2  docs/trials/model-access.md
-stand-in            4  docs/trials/model-access.md
 again               4  docs/trials/openclaw-hermes.md
-folder             26  docs/trials/openclaw-hermes.md
-stand-in            4  docs/trials/openclaw-hermes.md
 stays-up            4  docs/trials/openclaw-hermes.md
 again               1  docs/trials/private-network.md
-folder              1  docs/trials/private-network.md
-stand-in            2  docs/trials/private-network.md
 taken-away          1  docs/trials/private-network.md
-again               2  docs/trials/telemetry-proxy.md
-private-item        1  docs/trials/telemetry-proxy.md
-sent-on             5  docs/trials/telemetry-proxy.md
-stand-in            5  docs/trials/telemetry-proxy.md
+again               1  docs/trials/telemetry-proxy.md
+sent-on             3  docs/trials/telemetry-proxy.md
 again               9  packaging/debian/changelog
 folder             32  packaging/debian/changelog
 name-server-file    1  packaging/debian/changelog

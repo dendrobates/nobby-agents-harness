@@ -91,10 +91,10 @@ HEADER = """\
 """
 RECORDS = ('docs/trials/', 'docs/releases/', 'packaging/debian/changelog')
 RECORDS_HEADER = """\
-# Records. A trial record states what was run and seen on a date. Release notes and the changelog
-# state what a released version shipped. A record of something past is not reworded, so these
-# lines stay. The entry for a release that is not out yet is in the same files and can still be
-# corrected.
+# Records. A trial record states what was run and observed on a date. Release notes and the
+# changelog state what a released version shipped. Observed results and quoted program output in
+# a record are never changed (CLAUDE.md, rule 10), so a match inside quoted output stays. The
+# prose of a trial record, and the entry for an unreleased version, are corrected like other text.
 """
 TEXT_HEADER = """\
 # Text to correct: documentation, man pages, comments, docstrings and the strings programs print.
@@ -259,6 +259,42 @@ class Scanner(unittest.TestCase):
         self.assertEqual(parse(written({})), {})
         for bad in ('folder docs/a.md', 'no-such-rule 1 a.md', 'folder 0 a.md', 'folder 1 a.md\nfolder 2 a.md'):
             with self.assertRaises(ValueError, msg=bad): parse(bad)
+
+BANNED_HEADINGS = ('Decided', 'Open', 'Tested', 'Design', 'Not proven', 'The problem', 'The design in short',
+                   'Decisions still to make', 'Build order', 'What it does not prevent', 'What it does not do')
+ISSUES = 'https://github.com/dendrobates/nobby-agents-harness/issues/'
+_PROTECTED = re.compile(r'(\[[^\]\n]*\]\([^)\n]*\)|`[^`\n]*`|https?://\S+)')
+_BARE_ISSUE = re.compile(r'(?<![\w/&\[])#(\d{1,3})\b')
+
+def structure(path, text):
+    """CLAUDE.md, rule 9, the two points a program can check in a Markdown document: a heading
+    that does not name its content, and a GitHub issue written as a bare number. -> [(line, what)]"""
+    out, fence = [], False
+    for number, line in enumerate(text.split('\n'), 1):
+        if line.strip().startswith('```'): fence = not fence; continue
+        if fence or line.startswith('    '): continue
+        m = re.match(r'#+\s+(.*?)\s*$', line)
+        if m and m.group(1) in BANNED_HEADINGS: out.append((number, f'heading "{m.group(1)}" does not name its content'))
+        for part in _PROTECTED.split(line)[0::2]:
+            for i in _BARE_ISSUE.findall(part): out.append((number, f'issue #{i} is not a link: [#{i}]({ISSUES}{i})'))
+    return out
+
+class Structure(unittest.TestCase):
+    """Headings and issue links in README.md and docs/, except released release notes."""
+    def test_a_banned_heading_and_a_bare_issue_number_are_found(self):
+        self.assertEqual([n for n, _ in structure('a.md', '## Decided\n\nSee #13 and [#14](x).\n\n    #15 in code\n\n`#16`\n')], [1, 3])
+        self.assertEqual(structure('a.md', '## Design decisions\n\n[#13](x)\n'), [])
+
+    def test_the_documents_have_no_banned_heading_and_no_bare_issue_number(self):
+        import glob
+        paths = ['README.md'] + sorted(glob.glob(os.path.join(REPO, 'docs', '**', '*.md'), recursive=True))
+        found = []
+        for p in paths:
+            p = p if os.path.isabs(p) else os.path.join(REPO, p)
+            rel = os.path.relpath(p, REPO)
+            if rel.startswith('docs/releases/') and rel != 'docs/releases/0.8.3.md': continue
+            with open(p, encoding='utf-8') as f: found += [f'{rel}:{n}: {what}' for n, what in structure(rel, f.read())]
+        if found: self.fail('\n\nCLAUDE.md, rule 9. Correct the text.\n\n' + '\n'.join(found))
 
 class Repository(unittest.TestCase):
     """The repository against tests/terminology_baseline.txt."""
