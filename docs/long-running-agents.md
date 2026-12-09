@@ -1,104 +1,112 @@
-# Long-running agents
+# Adopt a long-running agent: `nobby adopt --long-running`
 
-Some agents do not run and exit. They start, listen and keep running: the OpenClaw gateway
-and the Hermes Agent gateway are two. `nobby adopt --long-running` gives a long-running
-agent a systemd unit that keeps it running in the sandbox, restarts it when it exits, and lets
-it shut down cleanly. It changes nothing in the agent.
+A long-running agent is a process that does not exit: it listens and serves, as the OpenClaw
+gateway and the Hermes Agent gateway do. `nobby adopt NAME --long-running -- COMMAND` writes
+`agent-NAME.service`, which runs COMMAND in the sandbox with `Restart=`. `adopt` does not
+modify the agent's code.
 
-A scheduled agent, one that runs on a timer and exits, is covered in `existing-agent.md`.
+For a scheduled agent, which a timer starts and which exits, see `existing-agent.md`. Test
+record: `trials/openclaw-hermes.md`.
 
-## Before you adopt
+## Before `adopt`
 
-- Get the command that starts the agent from its existing unit.
-- Stop that unit: `systemctl --user stop UNIT` for a user service, `sudo systemctl stop UNIT`
-  for a system service. Disable it if it would start at login or boot.
-- `adopt` leaves the old service in place. Remove it once the new one works.
+1. Read the agent's start command from its existing unit.
+2. Stop that unit: `systemctl --user stop UNIT` for a user unit, `sudo systemctl stop UNIT`
+   for a system unit. Disable it if it starts at login or at boot.
 
-## Adopt it
+`adopt` does not modify or remove the existing unit. Remove it after the new unit works.
+
+## Command
 
     sudo nobby adopt openclaw --long-running -- /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
 
-`adopt` asks the same questions as for any existing agent (`existing-agent.md`), plus the
-memory limit. It shows the unit, asks `Write it? [y/N]`, writes it and starts the agent.
-After three seconds it reports whether the agent is still running. If it is not, `adopt`
-stops it so systemd does not restart it in a loop, and prints how to find the cause.
+`adopt` prompts as for a scheduled agent (`existing-agent.md`), and for the memory limit. It
+prints the unit, prompts `Write it? [y/N]`, writes the unit and starts it. After 3 seconds
+it reports whether the unit is active. If the unit is not active, `adopt` stops it, so that
+systemd does not restart it repeatedly, and prints the commands that show the cause.
 
-Options for a long-running agent:
-
-| Option | What it does |
+| Option | Effect |
 |---|---|
-| `--long-running` | Marks the agent as long-running. Without it, `adopt` asks. |
-| `--memory SIZE` | Memory limit, as systemd writes it. Default `2G`. |
-| `--cgroup NAME` | For an agent that manages control groups of its own. It starts in the cgroup `NAME`. |
-| `--kind KIND` | The kind of agent, for one the harness knows: `openclaw` or `hermes`. It is stored in the unit, and later commands read it there. |
-| `--keys SERVICE` | After it starts, replaces its model key with a key proxy token (`key-proxy.md`). Needs `--kind`. |
-| `--no-telemetry` | With `--kind hermes`, `adopt` offers telemetry from inside the agent (`telemetry.md`). This declines. |
-| `--network limited`, `--network open` | Limits its network to a host list, or leaves it open. Default limited (`private-network.md`). |
+| `--long-running` | Selects a long-running agent. Without it, `adopt` prompts |
+| `--memory SIZE` | `MemoryMax=`. Default `2G` |
+| `--cgroup NAME` | Starts the agent in the cgroup `NAME`, for an agent that creates its own cgroups |
+| `--kind KIND` | `openclaw` or `hermes`. Stored in the unit; later commands read it there |
+| `--keys SERVICE` | After the start, replaces the agent's model API key with a key proxy token (`key-proxy.md`). Requires `--kind` |
+| `--no-telemetry` | With `--kind hermes`: do not install the Hermes Agent plugin (`telemetry.md`) |
+| `--network limited`, `--network open` | Egress allowlist or none. Default `limited` (`private-network.md`) |
 
-## What the unit does
+## Unit behavior
 
-- Starts the agent in the sandbox and keeps it running. There is no timer.
-- Restarts it five seconds after it exits, for any reason. Only a stop keeps it down.
-- On a stop, signals the agent and gives it 90 seconds to shut down before killing it.
-- Applies the memory limit.
-- Does not start at boot until you enable it.
+| Event | Behavior |
+|---|---|
+| Start | The agent runs in the sandbox. There is no timer |
+| The main process exits, with any status | Restart after 5 seconds |
+| `systemctl stop` | The agent is signaled and has 90 seconds to exit before it is killed. No restart |
+| Memory | Limited to `--memory` |
+| Boot | Not started until the unit is enabled |
 
-## Day to day
+## Operation
 
-    sudo systemctl enable --now agent-openclaw.service     start now and at boot
-    sudo journalctl -u agent-openclaw.service -f           follow its log
-    nobby list                                             every agent, and whether it runs
-    sudo nobby run openclaw                                restart it and follow its log
-    sudo nobby exec openclaw -- COMMAND                    run a command inside its sandbox
-    sudo nobby show openclaw                               what is on for it, and what it can read, write and reach
-    sudo nobby remove openclaw                             stop it and remove the unit
+| Command | Effect |
+|---|---|
+| `sudo systemctl enable --now agent-openclaw.service` | Start now and at boot |
+| `sudo journalctl -u agent-openclaw.service -f` | Follow the log |
+| `nobby list` | Every agent and whether its unit is active |
+| `sudo nobby run openclaw` | Restart the agent and follow its log |
+| `sudo nobby exec openclaw -- COMMAND` | Run COMMAND in the agent's sandbox |
+| `sudo nobby show openclaw` | The agent's state, and the paths, sockets and hosts its sandbox allows |
+| `sudo nobby remove openclaw` | Stop the agent and remove the unit |
 
-Use `nobby exec` for the agent's own commands: status, settings, installing a plugin.
-Run from your own shell they cannot find the agent, because it is in another namespace.
-Root and the agent's own user can run it. A command run this way is not subject to the unit's
-memory limit or its network limit.
+`nobby exec` is for the agent's own commands: status, settings, plugin installation. Run
+from the owner's shell, those commands are outside the agent's namespaces and do not find
+the agent. root and the agent's Unix user can run `nobby exec`. A command run with
+`nobby exec` is not subject to the unit's `MemoryMax=` or to its egress allowlist.
 
 ## OpenClaw
 
     sudo nobby adopt openclaw --long-running --cgroup gateway --memory 4G --in-place --no-model --network open -- \
         /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
 
-- **Memory: use 4G.** The 2G default is too little. It used up to 2.7 GB in testing.
-- **`--cgroup gateway`** lets OpenClaw isolate the processes it starts. Without it OpenClaw
-  reports that isolation as unavailable.
-- **Browser:** set OpenClaw's `browser.noSandbox` to `true`. The browser's own sandbox
-  cannot start inside the harness's sandbox. The browser then runs inside the harness's
-  sandbox only, so untrusted page content that compromises the browser process can reach what the agent can reach.
-- **Home directory permissions:** OpenClaw refuses to start when its home, or a directory above
-  it, is writable by its group or by everyone. It says what to change.
-- **Limited network:** add `--kind openclaw`. The harness then points OpenClaw's browser at
-  the egress proxy and allows it DNS, which it needs.
+| Setting | Value | Reason |
+|---|---|---|
+| `--memory` | `4G` | Peak use in testing was 2.7 GB |
+| `--cgroup` | `gateway` | OpenClaw isolates the processes it starts in cgroups. Without the option it reports that isolation as unavailable |
+| OpenClaw's `browser.noSandbox` | `true` | The browser's own sandbox cannot start inside bubblewrap |
+| `--kind` | `openclaw`, with `--network limited` | `adopt` sets the browser's proxy to the egress proxy and allows DNS |
+
+- With `browser.noSandbox` set, the browser is confined by the agent's sandbox only. Page
+  content that compromises the browser process has the agent's access.
+- OpenClaw exits at start when its home directory, or a parent of it, is group-writable or
+  world-writable. Its message names the directory.
 
 ## Hermes Agent
 
-- **Memory:** the 2G default is enough. It used up to 0.6 GB in testing.
-- **Grants:** its installer puts the code inside the directory it writes to. Give the code
-  directory as read-only and the directory around it as writable.
-- **Browser:** works with no setting changed.
-- **Its self-check** reports a missing symbolic link in the home directory, which is empty in the sandbox.
-- **Telemetry:** add `--kind hermes`, and `adopt` offers to turn on telemetry from inside the
-  agent: a span for each turn, model call and tool call, and no content. `--no-telemetry`
-  declines. For an agent already adopted: `sudo nobby telemetry on AGENT` (`telemetry.md`).
+| Setting | Value | Reason |
+|---|---|---|
+| `--memory` | Default `2G` | Peak use in testing was 0.6 GB |
+| Grants | `--ro` for the code directory, `--rw` for its parent | The installer puts the code inside the directory Hermes Agent writes to |
+| `--kind` | `hermes` | `adopt` installs the Hermes Agent plugin: one span per turn, model call and tool call, with no content. `--no-telemetry` skips it. For an adopted agent: `sudo nobby telemetry on AGENT` (`telemetry.md`) |
 
-## Limits
+- The browser needs no setting.
+- Hermes Agent's self-check reports a missing symbolic link in the home directory, which is
+  empty in the sandbox.
 
-- Every port on 127.0.0.1 is reachable by every agent, limited or not. The unit does not
-  restrict the port the agent listens on.
-- A command under `/snap/bin` does not work with `adopt` (issue #18).
-- `--keys` is only for a long-running agent.
-- `nobby new` does not create a long-running agent.
-- `adopt` does not install the agent, Node or Python.
+## Not implemented
 
-## Tested
+- A restriction on the port the agent listens on. Every agent, with or without an egress
+  allowlist, can connect to every port on `127.0.0.1`.
+- A COMMAND under `/snap/bin`
+  ([#18](https://github.com/dendrobates/nobby-agents-harness/issues/18)).
+- `--keys` for a scheduled agent.
+- A long-running agent from `nobby new`.
+- Installation of the agent, Node or Python.
 
-With OpenClaw 2026.11.12 and Hermes Agent 0.23.5 on Ubuntu 26.04, in a virtual machine and
-on one real machine: adoption, five kinds of work each, restart after a kill, a clean stop,
-the agent's own commands through `nobby exec`, and removal. Not tested: a messaging
-channel, an agent updating itself, and OpenClaw's browser with its own sandbox on.
+## Test coverage
 
-The dated runs are in `trials/openclaw-hermes.md`.
+Run with OpenClaw 2026.11.12 and Hermes Agent 0.23.5 on Ubuntu 26.04, in one virtual machine
+and on one physical machine: adoption, five kinds of task for each agent, restart after a
+kill, a clean stop, the agent's own commands through `nobby exec`, and
+removal.
+
+Not tested: a messaging channel; an agent updating itself; OpenClaw's browser with its own
+sandbox enabled.
