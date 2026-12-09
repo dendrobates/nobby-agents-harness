@@ -2,12 +2,12 @@
 
 Status: a proposal for
 [#27](https://github.com/dendrobates/nobby-agents-harness/issues/27), written 2026-12-07.
-Six decisions are made (see "Decided"); none is open. The four steps of the build order
+Six decisions are made (see "Design decisions"); none is open. The four steps of the build order
 are built. It is a feature of 0.8.3. The trigger was changed from `ExecStopPost=`
 to `OnSuccess=` and `OnFailure=` on 2026-12-07
 ([#47](https://github.com/dendrobates/nobby-agents-harness/issues/47)).
 
-## The problem
+## Defect: the root span is sent from inside the agent's process
 
 The root span of a run, `invoke_agent NAME`, is sent by `nobby_harness.otel` from inside the
 agent's process, in an `atexit` handler. So:
@@ -19,7 +19,7 @@ agent's process, in an `atexit` handler. So:
 - Every attribute of the root span is the agent's own claim. Nothing on it is recorded
   outside the agent's process.
 
-## The design in short
+## Mechanism: `OnSuccess=` and `OnFailure=` template units
 
 When an agent unit becomes `inactive` or `failed`, systemd starts a template unit of the
 harness, and that unit's process sends the run span. The agent's code is not involved, and no
@@ -45,8 +45,8 @@ process is started with the agent unit's environment.
   through `OnSuccess=` or `OnFailure=` (systemd 251 and later). It sets them only when one
   unit names the triggered unit as its handler, through one dependency type
   (`systemd.exec(5)`). That is why there are two template units and not one, and why only
-  the agent's own unit names the instance `agent-NAME.service`. `$MONITOR_SERVICE_RESULT` is `success`, `exit-code`, `signal`, `oom-kill`,
-  `timeout`, and so on.
+  the agent's own unit names the instance `agent-NAME.service`. `$MONITOR_SERVICE_RESULT` has the values of
+  `$SERVICE_RESULT` in `systemd.exec(5)`: `success`, `exit-code`, `signal`, `oom-kill`, `timeout` and others.
 - **The template unit has its own environment and sandboxing.** It runs as UID 0 with
   `CapabilityBoundingSet=CAP_DAC_OVERRIDE`, `NoNewPrivileges=yes`, `ProtectSystem=strict`,
   `RestrictAddressFamilies=AF_UNIX` and `IPAddressDeny=any`. The agent unit's `Environment=`
@@ -117,7 +117,7 @@ The root span that `nobby_harness.otel` sent had three attributes, `calls`, `ste
 root they are on no span, and the root span's status is `ERROR` only when
 `$MONITOR_SERVICE_RESULT` is not `success`. A backend counts the spans of the trace.
 
-## What `run-span` reads
+## Inputs of `libexec/run-span`
 
 - Its one argument: the agent unit's name, or that name followed by `.run-ID`, where the ID
   is 16 hexadecimal digits. With any other argument it sends nothing.
@@ -232,7 +232,7 @@ a finished invocation (`trials/run-span.md`):
 - `nobby.tasks.peak`. systemd has no such property, and `TasksCurrent` is not set for a
   unit that has stopped.
 
-## What it does not prevent
+## Threats not mitigated
 
 - **An agent sending a span with the run span's span id first.** The id is computable, and
   every agent can connect to TCP port 4318. Both spans are written to the journal. The
@@ -252,7 +252,7 @@ a finished invocation (`trials/run-span.md`):
   absence of a run span does not prove the unit did not run: the unit's own journal entries
   show that it ran, and its unit file shows `NOBBY_OTEL=off`.
 
-## What it does not do
+## Not implemented
 
 - With another program on TCP port 4318, such as an OpenTelemetry Collector,
   `nobby-telemetry-proxy.service` does not start and the Unix domain socket does not exist.
@@ -272,7 +272,7 @@ a finished invocation (`trials/run-span.md`):
   `nobby_harness.otel` sends its own root span there, as today.
 - It does not delay or fail a run. The template unit is started after the agent unit is
   already `inactive` or `failed`, as a separate job, and its result does not affect the agent
-  unit. The run span is therefore written a short time after the unit stops, not before.
+  unit. The run span is sent after the unit stops, when systemd runs the template unit's job.
 - The attributes of decision 5 are on the run span only. A long-running agent gets a run span
   when it stops or restarts, and the spans of its turns, model calls and tool calls are in
   other traces. No query on those spans can filter by these attributes. Spans from the key
@@ -288,7 +288,7 @@ a finished invocation (`trials/run-span.md`):
   template unit's job before it exits.
 - It needs systemd 251 or later, for the `MONITOR_` variables. Ubuntu 24.04 has 255.
 
-## Decided
+## Design decisions
 
 2026-12-07:
 
@@ -339,10 +339,9 @@ a finished invocation (`trials/run-span.md`):
    The alternatives were the six attributes of the first table only, and all of
    [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) in 0.8.3: the same
    attributes as resource attributes on every span the agent's own process sends, and
-   `host.name`. Those stay in #43. The costs: `run-span`, a UID 0 process, reads one file that
+   `host.name`. Those stay in [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43). The costs: `run-span`, a UID 0 process, reads one file that
    is not systemd's, the agent's egress allowlist; and for a long-running agent the
-   attributes are on no span of a turn, a model call or a tool call (see "What it does not
-   do").
+   attributes are on no span of a turn, a model call or a tool call (see "Not implemented").
 6. A process uses the run span as its parent only where the harness says a run span is sent,
    with `NOBBY_RUN_SPAN=1` set by the drop-in and by `libexec/run-agent`, beside the
    `OnSuccess=` and `OnFailure=` they set. The note's first rule was a valid `$INVOCATION_ID`
@@ -353,11 +352,11 @@ a finished invocation (`trials/run-span.md`):
    root span it sends there today. The cost: one more variable in an agent's environment. An
    agent that sets it for itself changes only the parent of its own spans.
 
-## Decisions still to make
+## Unresolved design decisions
 
 None.
 
-## Build order
+## Implementation steps
 
 Each step stops for review, and each is run in the trial virtual machine.
 
@@ -375,7 +374,7 @@ Each step stops for review, and each is run in the trial virtual machine.
 4. `telemetry.md` with the list of attributes, the man page, and the row in
    `threat-model.md`. Written.
 
-## Not proven
+## Test coverage
 
 Steps 1 to 3 were run in one virtual machine, Ubuntu 26.04.1, systemd 259, and against a hosted
 backend. `trials/run-span.md` has what was run and what was not.
