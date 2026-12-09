@@ -187,7 +187,7 @@ def ready(name, kind, command, provider, program=None):
     if why: raise Refused(why)
     return recipe, cli, address, provider
 
-def give(agent, name, kind, program, provider, out, command=None):
+def grant(agent, name, kind, program, provider, out, command=None):
     """Create a token and set it in the agent, with the agent's own commands. command: the
     command that starts the agent, when the caller has it; otherwise it is read from the unit."""
     recipe, cli, address, provider = ready(name, kind, None if program else (command or _unit_command(agent)), provider, program)
@@ -292,7 +292,7 @@ def main(argv, out=None, err=None):
     try:
         port, cap, like = option('--port'), option('--cap'), option('--like')
         kind, program, provider = option('--kind'), option('--with'), option('--provider')
-        if cmd != 'give' and (kind, program, provider) != (None, None, None): return usage()
+        if cmd != 'grant' and (kind, program, provider) != (None, None, None): return usage()
         if any(w.startswith('-') for w in rest): return usage()
         if cmd == 'list' and not rest and (port, cap, like) == (None, None, None): return list_(out)
         if not _root():
@@ -302,10 +302,10 @@ def main(argv, out=None, err=None):
                 if value is not None and not (value.isdigit() and least <= int(value) <= (65535 if value is port else 10 ** 9)): return usage()
             return setup(rest, int(port or PORT), int(cap) if cap else None, out)
         if cmd == 'token' and len(rest) == 2 and (port, cap) == (None, None): return token(rest[0], rest[1], like, out)
-        if cmd == 'give' and len(rest) == 2 and kind is None: kind = agents.kind_of(rest[0], DROPINS) or None
-        if cmd == 'give' and len(rest) == 2 and kind and (port, cap, like) == (None, None, None):
+        if cmd == 'grant' and len(rest) == 2 and kind is None: kind = agents.kind_of(rest[0], DROPINS) or None
+        if cmd == 'grant' and len(rest) == 2 and kind and (port, cap, like) == (None, None, None):
             agents.remember(rest[0], kind, DROPINS, reload=lambda: _systemctl('daemon-reload'))   # grant restarts the agent: systemd must have loaded the line
-            return give(rest[0], rest[1], kind, program, provider, out)
+            return grant(rest[0], rest[1], kind, program, provider, out)
         if cmd == 'revoke' and len(rest) == 1 and (port, cap, like) == (None, None, None): return revoke(rest[0], out)
     except IndexError: return usage()
     except (Refused, config.ConfigError, model.Error) as e:

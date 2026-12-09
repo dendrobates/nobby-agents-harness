@@ -523,10 +523,10 @@ class Adopt(Base):
 
     def test_keys_for_an_agent_that_does_not_start_after_the_restart_says_it_was_given_its_token_and_one_that_was_refused_says_it_was_not(self):
         from nobby_harness import keys_cli
-        saved = (keys_cli.ready, keys_cli.give); self.addCleanup(lambda: (setattr(keys_cli, 'ready', saved[0]), setattr(keys_cli, 'give', saved[1])))
+        saved = (keys_cli.ready, keys_cli.grant); self.addCleanup(lambda: (setattr(keys_cli, 'ready', saved[0]), setattr(keys_cli, 'grant', saved[1])))
         keys_cli.ready = lambda *a, **k: None
-        def give(*a, **k): raise self.fault
-        keys_cli.give = give
+        def grant(*a, **k): raise self.fault
+        keys_cli.grant = grant
         self.fault = keys_cli.NotUp('the agent "bot" was given its own token, and did not start after the restart to load them: systemd reports it as "failed".')
         status, out, err = self.stays('--keys', 'anthropic', '--kind', 'openclaw', '--yes')
         self.assertEqual(status, 1); self.assertIn('It is adopted, and the agent "bot" was given its own token, and did not start after the restart', out)

@@ -61,8 +61,8 @@ class Owner(Base):
         self.addCleanup(setattr, cli, 'kind_of', cli.kind_of); cli.kind_of = lambda agent: {'hermes': 'hermes'}.get(agent, '')
         self.nobby('keys', 'grant', 'hermes', 'hosted'); self.nobby('keys', 'grant', 'mail', 'hosted')
         self.nobby('keys', 'grant', 'hermes', 'hosted', '--show'); self.nobby('keys', 'grant', 'old', 'hosted', '--kind', 'openclaw')
-        self.assertEqual(self.handed, [('keys_cli', ['give', 'hermes', 'hosted', '--kind', 'hermes']), ('keys_cli', ['token', 'mail', 'hosted']),
-                                       ('keys_cli', ['token', 'hermes', 'hosted']), ('keys_cli', ['give', 'old', 'hosted', '--kind', 'openclaw'])])
+        self.assertEqual(self.handed, [('keys_cli', ['grant', 'hermes', 'hosted', '--kind', 'hermes']), ('keys_cli', ['token', 'mail', 'hosted']),
+                                       ('keys_cli', ['token', 'hermes', 'hosted']), ('keys_cli', ['grant', 'old', 'hosted', '--kind', 'openclaw'])])
 
     def test_network_list_is_every_agent_and_show_is_one(self):
         self.assertEqual((self.nobby('network', 'list', 'mail'), self.nobby('network', 'show'), self.handed), (2, 2, []))

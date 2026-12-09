@@ -129,8 +129,8 @@ def main(argv, out=None, err=None, stdin=None):
         if cmd == 'keys' and verb == 'grant':
             # Into the agent itself when the harness knows its kind; shown once with --show, and for any other agent.
             if '--show' in words: words.remove('--show'); known = 'token'
-            elif '--kind' in words: known = 'give'
-            elif '--like' not in words and kind_of(words[0] if words else ''): known, words = 'give', [*words, '--kind', kind_of(words[0])]
+            elif '--kind' in words: known = 'grant'
+            elif '--like' not in words and kind_of(words[0] if words else ''): known, words = 'grant', [*words, '--kind', kind_of(words[0])]
             else: known = 'token'
         else:
             known = verbs[verb]

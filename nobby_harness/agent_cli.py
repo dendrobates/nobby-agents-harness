@@ -595,7 +595,7 @@ def adopt(name, command, given, out, stdin):
             say(f'It is still running after {WAIT} seconds.')
             if keys is not None:
                 say()
-                try: keys_cli.give(name, keys, kind, None, given.get('provider'), out, command=command)
+                try: keys_cli.grant(name, keys, kind, None, given.get('provider'), out, command=command)
                 except keys_cli.NotUp as e:
                     say(f'It is adopted, and {e}'); not_yet(); return 1
                 except (keys_cli.Refused, keys_cli.config.ConfigError, model.Error) as e:
