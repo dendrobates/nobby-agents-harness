@@ -126,7 +126,7 @@ in the file is replaced with the agent's name.
 
 - Offline: `tests/test_agent_cli.py` and `tests/test_run_agent.py`, with systemd mocked.
 - At every release, on a physical machine, as root, from the installed package: `new`,
-  `run`, `see` and `remove --purge --yes`.
+  `run`, `show` and `remove --purge --yes`.
 
 Not tested: the unit started by its timer; `remove` answered at a terminal; `--shell` as
 root from the package; an agent whose model service has an API key.

@@ -7,7 +7,7 @@ record: `trials/private-network.md`.
 
 | Subject | Decision | Rationale |
 |---|---|---|
-| DNS | Blocked for an agent with an egress allowlist; allowed for one agent with `limit --resolver`, or by its agent file | An agent can exfiltrate data in the names it resolves. The egress proxy resolves names, so most agents need no DNS access |
+| DNS | Blocked for an agent with an egress allowlist; allowed for one agent with `limit --dns`, or by its agent file | An agent can exfiltrate data in the names it resolves. The egress proxy resolves names, so most agents need no DNS access |
 | How the egress proxy identifies the agent | An address for each agent, enforced by the agent's unit | Another agent cannot use it. A program outside the harness can connect to any of the addresses; such a program is not confined by the harness at all |
 | The first list | Empty. No list is shipped | A shipped list is policy, and becomes outdated. `watch` is how a list is built |
 | `watch` | An explicit choice, 24 hours by default, 168 at most; expires automatically | A watch left on by mistake would leave the agent with no egress allowlist |
