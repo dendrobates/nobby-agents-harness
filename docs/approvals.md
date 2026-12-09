@@ -1,29 +1,34 @@
-# Approvals
+# Approvals: `nobby approvals`, `nobby_harness.approval` and `nobby-approval-service.service`
 
-An agent asks before it does something that matters, and a person answers. The owner
-writes the rules for what needs a yes. The agent's code does not change when the rules do.
+An agent files an approval request before an action. A member of the group
+`nobby-approvers` answers it. The owner's rules file decides which actions need an answer.
+A change to the rules needs no change to the agent's code.
 
-**Approvals are cooperative today.** They organize agents that ask. They do not stop an
-agent that holds the means to act and does not ask. What an agent can do is set by its
-grants. Enforcement by a service that holds the capability is planned.
+**Approvals are cooperative, not enforced.** An agent that holds a credential and network
+access can perform the action without filing a request. What an agent can do is limited by
+its grants only. A shared service that holds the credential and checks the decision itself
+is planned.
 
-## Set it up
+Design decisions: `design/approvals.md`, `design/approval-service.md`. Test record:
+`trials/approvals.md`.
+
+## Enable approvals for an agent
 
     sudo nobby approvals on AGENT
     sudo adduser YOUR-LOGIN nobby-approvers
 
-`on` creates the agent's request and decision directories, creates the rules file if there
-is none, writes the two grants the agent needs into its unit, and restarts the agent if it
-is running. For a unit the harness did not write, it prints the two lines for you to add.
-`sudo nobby approvals off AGENT` removes the grants and keeps the agent's requests.
-Members of `nobby-approvers` can answer without sudo. The agents' user is never a member, so no agent can answer.
+| Command | Effect |
+|---|---|
+| `approvals on AGENT` | Creates the agent's requests directory and decisions directory. Creates the rules file if none exists. Adds two grants to the agent unit. Restarts the agent if it is running. For a unit that `nobby` did not write, prints the two lines to add |
+| `approvals off AGENT` | Removes the grants. Keeps the agent's requests |
 
-    nobby check
+Members of `nobby-approvers` answer requests without root. The Unix user that agents run as
+is never a member, so an agent cannot answer a request.
 
-`nobby check` reports what is wrong in every part. For approvals: a missing group or directory, a decisions directory an agent
-could write, rules that do not parse, a unit without its grants.
+`nobby check` reports, for approvals: a missing group or directory, a decisions directory an
+agent can write, a rules file that does not parse, an agent unit without its grants.
 
-## Write the rules
+## Rules file
 
 `/etc/nobby-agents/approvals.conf`:
 
@@ -38,35 +43,45 @@ could write, rules that do not parse, a unit without its grants.
     [limits]
     longest = 7d
 
-- `[effects]` sets a rule for every agent at once: `ask`, `approve` or `deny`.
-- `[standing]` sets one agent's one action: `<agent>.<action>`.
-- Order: any `deny` wins. Then the action's own `[standing]` line. Then the strictest
-  of its effects.
-- Anything with no line is `ask`. Nothing is approved until this file says so.
-- There are no conditions. A rule that needs one is `ask`, and a person decides.
+| Section | Key | Value |
+|---|---|---|
+| `[effects]` | An effect | `ask`, `approve` or `deny`, for every agent |
+| `[standing]` | `<agent>.<action>` | `ask`, `approve` or `deny`, for that one action of that one agent |
 
-The effects are a fixed list:
+Evaluation order:
+
+1. Any matching `deny`.
+2. The action's `[standing]` line.
+3. The strictest rule among the action's effects.
+4. With no matching line: `ask`.
+
+Rules have no conditions.
 
 | Effect | The action |
 |---|---|
-| `leaves-machine` | sends data off this machine |
-| `reaches-outside` | reaches a person or system outside the owner's own |
-| `cannot-undo` | cannot be undone |
-| `spends` | costs money |
-| `personal-data` | reads or sends data about a person |
-| `deletes` | removes something |
+| `leaves-machine` | Sends data off the host |
+| `reaches-outside` | Reaches a person or system that is not the owner's |
+| `cannot-undo` | Is irreversible |
+| `spends` | Costs money |
+| `personal-data` | Reads or sends data about a person |
+| `deletes` | Deletes something |
+
+The list of effects is fixed.
 
 ## Answer a request
 
-    nobby approvals list              what is waiting (--all: every request)
-    nobby approvals show ID           one request in full
-    nobby approvals approve ID
-    nobby approvals deny ID [REASON]
+| Command | Effect |
+|---|---|
+| `nobby approvals list` | Pending requests. `--all`: every request |
+| `nobby approvals show ID` | One request in full |
+| `nobby approvals approve ID` | Approves |
+| `nobby approvals deny ID [REASON]` | Denies |
 
-An ID can be shortened to its first characters. A yes against a `deny` rule is refused.
-A request nobody answers ends as not approved.
+- ID can be abbreviated to a unique prefix.
+- `approve` is rejected for an action that a rule sets to `deny`.
+- A request with no answer at its expiration is not approved.
 
-## Ask from an agent
+## File a request from an agent
 
     from nobby_harness import approval
 
@@ -79,24 +94,27 @@ A request nobody answers ends as not approved.
     elif a.pending:  pass        # the next run calls ask() with the same key and gets the same request
     else:            give_up()   # denied, expired, withdrawn or already used
 
-- Asking does not wait. The agent files the request and ends its run. A later run reads
-  the answer.
-- `key` identifies one request. Asking again with the same key returns the same request.
-- `take` consumes an approval: it succeeds exactly once. Call it just before acting.
-- An approval covers exactly what was shown. If the agent changes the summary or the
-  detail, the earlier answer no longer applies.
+| Call | Behavior |
+|---|---|
+| `approval.ask(...)` | Does not block. Writes the request and returns its current state. A later run of the agent reads the decision |
+| `key` | Identifies one request. `ask` with the same key returns the same request |
+| `approval.take(...)` | Consumes an approval. Returns true exactly once. Call it immediately before the action |
 
-There is no command for this yet, so an agent in another language cannot ask (issue #21).
+A decision applies to the `summary` and `detail` that were shown. If the agent changes
+either, the decision no longer applies.
 
-## Answer from Slack
+Not implemented: a command for `ask` and `take`. An agent in another language cannot file a
+request ([#21](https://github.com/dendrobates/nobby-agents-harness/issues/21)).
 
-Optional. `nobby-approval-service.service` posts each waiting request to one Slack
-channel with Approve and Deny buttons, sends one reminder before it expires, and updates
-the message when it is answered.
+## Answer from Slack: `nobby-approval-service.service`
 
-1. Create a Slack app with Socket Mode on, the bot scope `chat:write`, and an app-level
+Optional. The service posts each pending request to one Slack channel with Approve and Deny
+buttons, posts one reminder before the request expires, and updates the message when the
+request is answered.
+
+1. Create a Slack app with Socket Mode enabled, the bot scope `chat:write`, and an app-level
    token with `connections:write`. Add the app to the channel.
-2. Put the two tokens in the secret `approval-slack`:
+2. Store the two tokens in the secret `approval-slack`:
 
         [slack]
         bot_token = ...
@@ -115,20 +133,18 @@ the message when it is answered.
 
 4. `sudo systemctl enable --now nobby-approval-service.service`
 
-The machine opens the connection outward, so no port is exposed. Buttons appear only when
-the whole request fits in the message; a longer one is answered from the terminal. The
-summary and detail of each request are sent to Slack and kept there.
+- The service opens an outbound WebSocket connection to Slack. It listens on no port.
+- Buttons are posted only when the whole request fits in one message. A longer request is
+  answered with `nobby approvals`.
+- The `summary` and `detail` of each request are sent to Slack and retained there.
+- Do not give an agent a webhook into the approvals channel, and do not grant an agent the
+  bot token.
 
-Keep agents out of the approvals channel: give them no webhook into it, and never grant
-an agent the bot token.
+## Threats not mitigated
 
-## What it does not prevent
-
-- An agent that holds a credential and the network acting without asking.
-- An agent understating its effects, or rewriting its own request file.
-- An agent reading another agent's pending requests. All agents run as one user.
-- An agent whose unit lacks the rules file sees no rules, so a `deny` meant for it
-  becomes `ask`. `nobby check` reports it.
-
-Why it is built this way: `design/approvals.md` and `design/approval-service.md`. The
-dated test runs: `trials/approvals.md`.
+- An agent that holds a credential and network access performing the action without filing
+  a request.
+- An agent declaring fewer effects than the action has, or rewriting its own request file.
+- An agent reading another agent's pending requests. All agents run as one Unix user.
+- An agent unit that does not grant the rules file: the agent reads no rules, so a `deny`
+  for its action is evaluated as `ask`. `nobby check` reports it.
