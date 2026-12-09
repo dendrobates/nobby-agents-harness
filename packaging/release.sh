@@ -132,6 +132,32 @@ sudo nobby new "$a" || { gone; fail "nobby new"; }
 sudo systemctl start "agent-$a.service" || { sudo journalctl -u "agent-$a.service" -o cat -n 15 --no-pager || true; gone; fail "systemd could not start the agent's own unit"; }
 echo "   ok systemd started agent-$a.service; its last lines:"
 sudo journalctl -u "agent-$a.service" -o cat -n 3 --no-pager | sed 's/^/     /' || true
+# Telemetry (docs/telemetry.md): the run span of that run. With the telemetry proxy running it is
+# stored in the journal. With another program on TCP port 4318, such as an OpenTelemetry
+# Collector, run-span sends it to that program, and this check cannot see that it arrived.
+bad=$(systemctl list-units --failed --no-legend --plain 'nobby-*' "agent-$a*" | awk '{print $1}' | tr '\n' ' ')
+[ -z "$bad" ] || { gone; fail "units in the failed state: $bad"; }
+ran=0; for _ in $(seq 20); do
+  if sudo journalctl -q -o cat --no-pager --since -5min -u "nobby-run-span-success@agent-$a.service.service" | grep -q "^Finished .*Run span for agent-$a.service"; then ran=1; break; fi
+  sleep 0.5
+done
+[ "$ran" = 1 ] || { gone; fail "the run span's unit did not run to its end after agent-$a.service"; }
+if [ "$(systemctl is-active nobby-telemetry-proxy.service 2>/dev/null || true)" = active ]; then
+  kept=0; for _ in $(seq 20); do
+    if [ -n "$(sudo journalctl -q -o json --no-pager --since -5min _SYSTEMD_UNIT=nobby-telemetry-proxy.service NOBBY_SOURCE=harness "NOBBY_AGENT=$a" | head -c 1)" ]; then kept=1; break; fi
+    sleep 0.5
+  done
+  [ "$kept" = 1 ] || { gone; fail "the telemetry proxy is running and the journal has no run span for $a"; }
+  sudo nobby telemetry list > "$log" 2>&1 && grep -q "^$a " "$log" || { tail -8 "$log"; gone; fail "nobby telemetry list does not name $a"; }
+  echo "   ok telemetry: the run span is in the journal, sent by the harness, and nobby telemetry list names the agent"
+else
+  held=$(sudo ss -ltnpH 'sport = :4318' | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1)
+  [ -n "$held" ] || { gone; fail "the telemetry proxy is not running and no program has TCP port 4318, so telemetry was not checked: sudo systemctl start nobby-telemetry-proxy.service"; }
+  said=$(sudo journalctl -q -o cat --no-pager --since -5min -u "nobby-run-span-success@agent-$a.service.service" | grep 'run-span:' || true)
+  [ -z "$said" ] || { gone; fail "the program on TCP port 4318 ($held) did not accept the run span: $said"; }
+  echo "   ok telemetry: TCP port 4318 belongs to $held, the telemetry proxy is inactive and not failed, and $held answered the run span with HTTP 2xx"
+  echo "      not checked: that $held stored or forwarded it. This machine stores no span."
+fi
 sudo nobby run "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby run"; }
 sudo nobby show "$a" > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby show"; }
 echo "   ok run and show; show printed $(wc -l < "$log") lines"
