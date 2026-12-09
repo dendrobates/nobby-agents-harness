@@ -1,9 +1,9 @@
 # The command line: design
 
 One command, `nobby`, for the person who owns the machine, and one, `nobby-agent`, for an
-agent's own code (issue #35). Decided by the maintainer 2026-12-06, for 0.8.2. Built in 0.8.2.
+agent's own code (issue [#35](https://github.com/dendrobates/nobby-agents-harness/issues/35)). Decided by the maintainer 2026-12-06, for 0.8.2. Built in 0.8.2.
 
-## Why
+## Motivation
 
 The harness had eight commands: `nobby-agent`, `nobby-hosts`, `nobby-keys`, `nobby-model`,
 `nobby-approve`, `nobby-service`, `nobby-telemetry` and `nobby-run-agent`. An owner had to know
@@ -11,13 +11,13 @@ which of them held what they wanted. `NAME` meant an agent in one, a host in ano
 in a third. `setup` did four different things. The command line is what an owner sees of the
 harness, and it has to be one consistent interface.
 
-## Who types it
+## Users of each command
 
 - The owner, at a terminal: `nobby`.
 - An agent's own code, inside its sandbox: `nobby-agent`, a second, small command, so that an
   owner never reads past what is meant for a script.
 
-## The rules
+## Interface rules
 
 1. One word for one thing. The agent is `AGENT` and comes first. A host is `HOST`. A model
    service is `SERVICE`.
@@ -34,9 +34,9 @@ harness, and it has to be one consistent interface.
 8. A command that changes something reports what it changed. One that removes something asks
    for confirmation first, and `--yes` skips that for a script.
 
-## Decided
+## Design decisions
 
-| Question | Decision | Why |
+| Subject | Decision | Rationale |
 |---|---|---|
 | One command or eight | One, `nobby`. The old commands are removed, with no aliases, except for the one in the row on `nobby-telemetry` | One name to remember and one `help`. A feature adds a group, not a program. Nobody outside uses the harness yet, and an alias is one more name to explain |
 | The agent's own command | `nobby-agent` | It reads as what it is: the harness's command for the agent, beside `nobby` for the owner. Until 0.8.2 the name was the owner's command |
@@ -46,7 +46,7 @@ harness, and it has to be one consistent interface.
 | Where an agent's kind is stored | In its unit, as the line `Environment=NOBBY_AGENT_KIND=KIND`, which `nobby adopt --kind` writes. For an agent adopted before, `--kind` on `nobby network limit` or `nobby keys grant` sets it once and writes the line | The unit is the only place an agent's facts are stored, and an owner who reads it sees the kind. No new file. Every command reads it through one function, so moving it later is small |
 | `nobby list` and `--json` | `nobby list` is in 0.8.2. `--json` is later | A command line built around `AGENT` needs a way to list the agents. The shape of each output for a script is a design of its own, and nothing needs it yet |
 
-## The shape
+## Command syntax
 
     nobby VERB AGENT ...           the agent itself
     nobby GROUP VERB [AGENT] ...   one feature
@@ -150,9 +150,9 @@ What an agent's code calls from inside its sandbox.
 | `nobby-agent notify TITLE [MESSAGE] [PRIORITY]` | Sends the owner a notification | `notify.sh` |
 | `nobby-agent ask [SERVICE] TEXT` | Asks a model | `nobby-model ask` |
 
-Issue #21 adds to it: requesting an approval, and calling a shared service.
+Issue [#21](https://github.com/dendrobates/nobby-agents-harness/issues/21) adds to it: requesting an approval, and calling a shared service.
 
-## What does not change
+## Unchanged interfaces
 
 The package's name, the library `nobby_harness`, the `NOBBY_*` variables, the paths under
 `/etc/nobby-agents` and `/var/lib/nobby-agents`, the names of units (`agent-AGENT.service`,
@@ -160,13 +160,13 @@ The package's name, the library `nobby_harness`, the `NOBBY_*` variables, the pa
 `/usr/libexec/nobby-agents-harness` that units call. An agent adopted before 0.8.2 keeps
 running.
 
-## Where later work goes
+## Placement of later commands
 
 | Later | Command |
 |---|---|
 | The agent store | `nobby store search`, `nobby store install AGENT` |
-| A collector for telemetry (#23) | `nobby telemetry setup` |
-| Approvals for an adopted agent (#34) | `nobby approvals ask AGENT TOOL...` |
+| A collector for telemetry ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23)) | `nobby telemetry setup` |
+| Approvals for an adopted agent ([#34](https://github.com/dendrobates/nobby-agents-harness/issues/34)) | `nobby approvals ask AGENT TOOL...` |
 | Another kind of agent | nothing new: `--kind` at `adopt` |
 | Output for scripts | `--json` on every `list` and `show` |
 | Completion in the shell | a completion file the package installs |
