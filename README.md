@@ -33,6 +33,16 @@ agent's actions at run time, and the model's input includes text the owner did n
   users, and the agent cannot write an entry as either of them. The agent's own process sends
   OpenTelemetry spans that follow the GenAI semantic conventions. The journald entries and
   the spans are separate records.
+- **Stores telemetry with no configuration, and exports it with one command.** The package
+  starts `nobby-telemetry-proxy.service`, which receives OTLP/HTTP on `127.0.0.1:4318` and
+  writes each span as one journald entry. `nobby telemetry list` and `nobby telemetry show`
+  read those entries. `sudo nobby telemetry export honeycomb` also forwards every request to a
+  backend, and the backend's API key stays outside every agent.
+- **Sends a span for each run from outside the sandbox.** When an agent's unit stops, a unit
+  of the harness sends the run span: the root span of the run's trace, with systemd's result
+  for the run, its exit status, peak memory and CPU time. It is sent for an agent in any
+  language, and for a run ended by a signal, an OOM kill or a timeout. It has the attribute
+  `nobby.source=harness`, which the telemetry proxy rejects in a request from an agent.
 
 ## Architecture
 
@@ -50,12 +60,19 @@ flowchart LR
     Agent --> Approval[Approval service]
     Keys --> Journal[journald]
     Egress --> Journal
-    Agent --> Telemetry[OTLP on 127.0.0.1:4318]
+    Agent --> Telemetry[Telemetry proxy, 127.0.0.1:4318]
+    Unit --> RunSpan[Run span unit]
+    RunSpan --> Telemetry
+    Telemetry --> Journal
+    Telemetry --> Backend[OTLP backend, when the owner sets one]
 ```
 
 Only the agent runs inside the sandbox. The key proxy and the egress proxy run outside it, as
 their own users, and write a journald entry for each request and connection they forward. The
-agent's own process sends its spans as OTLP over HTTP to `127.0.0.1:4318`.
+agent's own process sends its spans as OTLP over HTTP to `127.0.0.1:4318`, where
+`nobby-telemetry-proxy.service` writes them to journald. When the agent's unit stops, systemd
+starts a unit of the harness that sends the run span to the telemetry proxy over a Unix domain
+socket.
 
 ## Capabilities and their mechanisms
 
@@ -67,6 +84,8 @@ agent's own process sends its spans as OTLP over HTTP to `127.0.0.1:4318`.
 | Model access with no URL and no key in the agent's code | `nobby model` and a named model service |
 | The model API key held outside the sandbox | `nobby keys` and the key proxy (`nobby-key-proxy.service`), when the owner enables it |
 | Records written outside the sandbox | One journald entry for each key proxy request and each egress proxy connection |
+| Span storage and export | `nobby-telemetry-proxy.service` and `nobby telemetry` |
+| A span for each run, sent from outside the sandbox | `libexec/run-span`, started by systemd through `OnSuccess=` and `OnFailure=` |
 | Telemetry from the agent's own process | OpenTelemetry spans with the GenAI attribute names, sent by `nobby_harness.otel`, by `nobby-agent step` and `note`, and by the plugin for Hermes Agent |
 | Approval by a person before an action | `nobby approvals` and the approval service. Not enforced: the agent requests approval and is trusted to wait for the answer |
 | Notifications to a person | Channels the owner configures |
@@ -174,13 +193,12 @@ cooperation, and what is open.
 
 ## Status
 
-Release 0.8.2 is packaged for Ubuntu 26.04. The author runs his own agents on it.
+Release 0.8.3 is packaged for Ubuntu 26.04. The author runs his own agents on it.
 
 - Tested with OpenClaw and Hermes Agent, in one virtual machine. Each guide ends with what was
   tested and what was not.
-- 0.8.2 ships no OTLP receiver. An agent's spans are dropped unless the owner runs an
-  OpenTelemetry Collector on `127.0.0.1:4318`. A receiver that starts with the package is in
-  0.8.3 ([issue #23](https://github.com/dendrobates/nobby-agents-harness/issues/23)).
+- Telemetry storage, export and the run span were tested in one virtual machine, Ubuntu
+  26.04.1 with systemd 259, and with one backend, Honeycomb. Not tested: Ubuntu 26.10.
 - Approvals are not enforced. A service that holds the capability and enforces the answer is
   planned ([approvals](docs/approvals.md)).
 - The proxies write journald entries, not spans. Spans from both proxies, in the agent's trace,

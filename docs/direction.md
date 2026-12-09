@@ -57,6 +57,10 @@ confirmed by the maintainer).
 ## Design decisions
 
 - Ubuntu first. Others can port it. Build so that a port stays possible.
+- Test targets: the current Ubuntu LTS release and the current Ubuntu interim release. On
+  2026-12-09 those are Ubuntu 26.04 (systemd 259) and Ubuntu 26.10 (systemd 261). A test
+  record for another release or another distribution goes in `docs/trials/`. Decided by the
+  maintainer, 2026-12-09.
 - The harness and any one owner's agents are separate repositories. The harness is the long-term
   project; an owner's agents are theirs.
 - License: Apache 2.0.
@@ -149,20 +153,19 @@ Still open inside the sandbox:
   model CLI.
 - An egress allowlist on any machine but the one virtual machine it was tested in
   (`private-network.md`).
-- The systemd version floor across Ubuntu 24.04 and 26.04.
+- Any part of the harness on Ubuntu 26.10 (systemd 261). The telemetry proxy and the run
+  span were tested on Ubuntu 26.04.1, systemd 259, in one virtual machine
+  (`trials/telemetry-proxy.md`, `trials/run-span.md`).
+- The minimum systemd version. `libexec/run-span` reads the `MONITOR_` variables, which
+  systemd sets from version 251 (`design/run-span.md`). No version other than 259 was tested.
 
 ## The next release
 
-Telemetry stored with no configuration, for an agent in any language:
+The maintainer has not listed the features of the release after 0.8.3.
 
-- A telemetry proxy of the harness's own, started by the package. It stores spans in
-  journald, `nobby telemetry list` and `show` read them, and `nobby telemetry export` forwards
-  them to a backend or a collector ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23), `design/telemetry-delivery.md`).
-- A span for the run of an agent written in any language, as the root span of the run's
-  trace ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27)).
-
-Decided to come after it: spans from the key proxy and the egress proxy, for every adopted
-agent ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
+The first work after 0.8.3 is the design note for a UID for each agent ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Spans
+from the key proxy and the egress proxy, for every adopted agent ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)), follow that
+design.
 
 Required, and designed before [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) is started: each agent runs as its own Unix user, in place of
 one user for all agents ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Three services each identify the calling agent
@@ -175,6 +178,11 @@ write into the unit.
 
 ## Released
 
+- 0.8.3: `nobby-telemetry-proxy.service`, which stores each span in journald with no
+  configuration; `nobby telemetry list`, `show` and `export`
+  ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23), `telemetry.md`, `design/telemetry-delivery.md`); and the run span, sent from
+  outside the sandbox for an agent in any language
+  ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27), `design/run-span.md`).
 - 0.8.2: a plugin that gives an adopted Hermes Agent telemetry through Hermes Agent's own
   plugin interface (`telemetry.md`, `design/hermes-plugin.md`); and one command, `nobby`, for
   the owner, in place of eight, with `nobby-agent` for an agent's own code
@@ -264,7 +272,7 @@ Shown in one virtual machine, Ubuntu 26.04.1: a Python agent started by systemd,
 Agent with the plugin, each stored by the telemetry proxy (`trials/telemetry-proxy.md`). Honeycomb
 accepted both agents' spans unchanged (`trials/honeycomb.md`). The run span was shown there for
 a Python agent, a shell agent, units written by hand and runs that were killed
-(`trials/run-span.md`). Not shown: Ubuntu 24.04.
+(`trials/run-span.md`). Not shown: Ubuntu 26.10.
 
 ### 3. An easy way to write a new agent
 

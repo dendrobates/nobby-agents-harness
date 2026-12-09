@@ -340,4 +340,4 @@ Not tested:
 - Agent delay when nothing listens on 4318. `nobby_harness.otel` uses a 2 s timeout.
 - Install on a machine that never had the harness; upgrade from released 0.8.2; `apt purge`
   with a backend set.
-- Ubuntu 24.04 (systemd 255); arm64.
+- Ubuntu 26.10 (systemd 261); arm64.

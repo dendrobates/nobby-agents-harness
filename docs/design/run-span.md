@@ -289,7 +289,8 @@ a finished invocation (`trials/run-span.md`):
   finally stops.
 - A unit that is stopped by system shutdown may get no run span: systemd may not run the
   template unit's job before it exits.
-- It needs systemd 251 or later, for the `MONITOR_` variables. Ubuntu 24.04 has 255.
+- It needs systemd 251 or later, for the `MONITOR_` variables. Ubuntu 26.04 has 259 and
+  Ubuntu 26.10 has 261.
 
 ## Design decisions
 
@@ -388,10 +389,10 @@ Not run:
   systemd merges a start job into one that is already queued, so that run could get no run
   span.
 - An agent adopted with `--in-place`, and one with `--cgroup`.
-- The attributes of decision 5 on systemd 255. That systemd reports `MemoryPeak` and
+- The attributes of decision 5 on systemd 261. That systemd reports `MemoryPeak` and
   `CPUUsageNSec` for a unit that has stopped was shown on systemd 259 only.
 - A unit that names more than one model service, and a unit whose `watch` has ended.
-- systemd 255, on Ubuntu 24.04.
+- systemd 261, on Ubuntu 26.10.
 - Whether a given OpenTelemetry SDK reads `TRACEPARENT` from its environment. Claude Code
   does. No SDK was run in an agent with the `TRACEPARENT` that `libexec/sandbox` sets.
 - A user unit, and a long-running Python agent that uses `otel.step`.

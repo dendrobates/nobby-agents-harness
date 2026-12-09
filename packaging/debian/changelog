@@ -198,13 +198,30 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     the unit. The spans in them are not stored, and the telemetry proxy
     counts them as stored because sendto() succeeded. Run as root in the
     trial virtual machine: of 50,000 spans sent in 10 requests, 42,500 were
-    stored and 7,500 were reported as suppressed. (#62)
+    stored and 7,500 were reported as suppressed. journald writes the number
+    with the first entry it accepts from the unit after the rate-limit
+    interval ends, and no command prints it before then: with a mock backend
+    selected, the backend received 50,000 of 50,000 spans, 37,499 were
+    stored, and 12,501 were reported after the unit's next entry. (#62)
   * nobby check names each agent unit whose Environment= lines, in the unit
     or a drop-in, set NOBBY_OTEL_ENDPOINT, OTEL_EXPORTER_OTLP_ENDPOINT or
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT to an address other than the telemetry
     proxy's. Such an agent's own spans go to that address and its run span
     goes to the telemetry proxy, so the trace there has no root span. The
     exit status of nobby check is unchanged. run-span is unchanged. (#61)
+  * docs/direction.md names the test targets: the current Ubuntu LTS release
+    and the current Ubuntu interim release, which on 2026-12-09 are Ubuntu
+    26.04 (systemd 259) and Ubuntu 26.10 (systemd 261). The guides, the
+    design notes for the telemetry proxy and the run span, and README.md name
+    Ubuntu 26.10 as not tested. No test was run on Ubuntu 26.10.
+  * README.md describes 0.8.3: the telemetry proxy and the run span are in
+    its feature list, its diagram and its status. docs/direction.md lists
+    0.8.3 under "Released".
+  * tests/test_keys_cli.py no longer fails about once in 100 runs. It
+    searched the output for three-character pieces of the test key, which a
+    random token can contain by chance, and now searches for seven and eight
+    characters. tests/test_telemetry_read.py tests the rate limit line of
+    nobby telemetry show. No change to the package's programs.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
 
