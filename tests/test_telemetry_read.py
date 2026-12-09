@@ -54,7 +54,7 @@ class List(Base):
         self.entries = run_of('digest', 'a' * 32, 0) + run_of('digest', 'b' * 32, 60, failed=True) + run_of('mail', 'c' * 32, 30)
         self.assertEqual(self.nobby('list'), 0)
         rows = [l.split() for l in self.lines()]
-        self.assertEqual(rows[0], ['AGENT', 'RUNS', 'FAILED', 'TOKENS', 'IN', 'TOKENS', 'OUT', 'LAST'])
+        self.assertEqual(rows[0], ['AGENT', 'TRACES', 'FAILED', 'TOKENS', 'IN', 'TOKENS', 'OUT', 'LAST'])
         self.assertEqual(rows[1][:5], ['digest', '2', '1', '2,400', '160'])
         self.assertEqual(rows[2][:5], ['mail', '1', '0', '1,200', '80'])
         self.assertIn('Today.', self.lines()[3]); self.assertEqual(self.asked, ['today'])

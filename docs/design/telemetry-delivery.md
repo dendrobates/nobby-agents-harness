@@ -2,7 +2,8 @@
 
 Status: a proposal for issue #23, written 2026-12-07. Eight decisions are made (see
 "Decided"); the rest are open. Steps 1 to 3 of the build order are built. Of step 4, the guide, the man page and the threat
-model's rows are written, and the example collector configuration is not. Decision 6 is
+model's rows are written. The example collector configuration is not part of 0.8.3: the
+owner moved it to [#30](https://github.com/dendrobates/nobby-agents-harness/issues/30) on 2026-12-08, because 0.8.3 needs no collector. Decision 6 is
 built: `otel.child_env` sets `http/json` for a `claude -p` child.
 It is a feature of 0.8.3.
 
@@ -80,7 +81,7 @@ It is disabled with systemd: `sudo systemctl disable --now nobby-telemetry-proxy
 
 | Command | What it does |
 |---|---|
-| `nobby telemetry list [--since WHEN]` | Each agent: its runs today, how many failed, its tokens, and the last run |
+| `nobby telemetry list [--since WHEN]` | Each agent: its traces today, how many failed, its tokens, and the last one. The column is `TRACES`, not `RUNS`: a long-running agent sends many traces in one run of its unit |
 | `nobby telemetry show AGENT [--since WHEN]` | One agent's runs today, and the spans of each |
 | `sudo nobby telemetry export BACKEND` | Exports to a backend the harness or the owner has defined, such as `honeycomb`. It prompts for the key, when the backend has one, and stores it as a secret |
 | `sudo nobby telemetry export BACKEND --address URL [--header HEADER]` | Defines a backend of the owner's own and exports to it. With `--header` it prompts for a key; without, there is none |
@@ -204,8 +205,9 @@ Each step stops for review, and each is demonstrated in the trial machine.
 1. The proxy: receive, write journal entries, the unit, the package starting it, port 4318 in use. Built.
 2. `nobby telemetry export`: the backend files, the settings, the secret, the queue. Built.
 3. `nobby telemetry list` and `show AGENT`, and the line in `nobby check`. Built.
-4. The guide, the man page, the threat model's rows, and the example collector configuration.
-   The first three are written (`telemetry.md`, `nobby-telemetry(1)`, `threat-model.md`).
+4. The guide, the man page and the threat model's rows. The example collector configuration
+   is in [#30](https://github.com/dendrobates/nobby-agents-harness/issues/30), after 0.8.3.
+   The three are written (`telemetry.md`, `nobby-telemetry(1)`, `threat-model.md`).
 
 ## Not proven
 

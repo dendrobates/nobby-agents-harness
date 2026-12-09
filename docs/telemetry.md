@@ -14,8 +14,10 @@ as one journal entry. Nothing leaves the machine.
     nobby telemetry list
     nobby telemetry show AGENT
 
-`list` prints one line for each agent that sent a span today: its runs, how many failed, the
-tokens its model calls used, and when the last run ended. `show` prints one agent's runs,
+`list` prints one line for each agent that sent a span today: its traces, how many failed, the
+tokens its model calls used, and when the last one ended. The column is `TRACES`: for a
+scheduled agent a trace is one run of its unit, and for a long-running agent it is one
+conversation or task, while the unit runs once. `show` prints one agent's runs,
 the latest first, and the spans of each run under its root span. `--since` takes what
 `journalctl --since` takes. Both read the system journal: run them as root, or as a member
 of the group `adm` or `systemd-journal`.

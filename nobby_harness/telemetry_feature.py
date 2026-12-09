@@ -5,7 +5,7 @@ harness has a plugin for (docs/design/commands.md, docs/design/hermes-plugin.md)
 in the journal (list and show: telemetry_read.py), and where telemetry is exported (export:
 telemetry_export.py). The last two are docs/design/telemetry-delivery.md.
 
-    nobby telemetry list [--since WHEN]                      each agent: its runs, how many failed, tokens, the last run
+    nobby telemetry list [--since WHEN]                      each agent: its traces, how many failed, tokens, the last one
     nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each
     nobby telemetry on AGENT [--kind KIND]                   turn on telemetry from inside the agent (root)
     nobby telemetry off AGENT                                turn it off, and remove what on installed (root)

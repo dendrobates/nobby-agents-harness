@@ -94,8 +94,9 @@ for an agent the harness has no plugin for.
 Run both as root: they change the agent's unit.
 .SH WHAT IS STORED
 .B nobby telemetry list
-prints one line for each agent that sent a span today: its runs, how many of them failed, the
-tokens its model calls used, and when the last run ended. A run is one trace. A run whose
+prints one line for each agent that sent a span today: its traces, how many of them failed, the
+tokens its model calls used, and when the last one ended. For a scheduled agent a trace is one
+run of its unit. For a long-running agent it is one conversation or task. A trace whose
 spans have no agent name is listed under
 .BR \- .
 .PP

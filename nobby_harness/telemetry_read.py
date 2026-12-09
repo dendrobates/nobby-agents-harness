@@ -3,7 +3,7 @@
 """nobby telemetry list and show: what the telemetry proxy stored in the journal
 (docs/design/telemetry-delivery.md). telemetry_feature.py dispatches the two subcommands here.
 
-    nobby telemetry list [--since WHEN]                      each agent: its runs, how many failed, tokens, the last run
+    nobby telemetry list [--since WHEN]                      each agent: its traces, how many failed, tokens, the last one
     nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each
 
 list is the first check: that telemetry arrives, which agents ran and which failed. show is one
@@ -13,8 +13,10 @@ in full, with each attribute as a field, so any other question is answered with 
     journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout
     journalctl NOBBY_TRACE_ID=ID -o json
 
-A run is one trace. Its agent is the name on its spans; a run whose spans carry none is listed
-under "-". A run failed when a root span of it ended with an error status: a step that failed inside a
+list counts traces, under the heading TRACES. A run of a scheduled agent's unit is one trace. A
+long-running agent's unit runs once and sends a trace for each conversation or task, so the
+number is not a count of runs. Below, "run" is one trace. Its agent is the name on its spans; a
+run whose spans carry none is listed under "-". A run failed when a root span of it ended with an error status: a step that failed inside a
 run that continued is shown as failed in show, and does not mark the run as failed. Tokens are summed
 from the spans that are not the run span, so a total on the run span is not counted twice.
 
@@ -173,11 +175,11 @@ def listing(out, since='today'):
         print(f'No agent sent a span. {_since(since)}', file=out)
     else:
         wide = max(5, *(len(plain(n, 40)) for n in agents))
-        print(f'{"AGENT":<{wide}}  {"RUNS":>5}  {"FAILED":>6}  {"TOKENS IN":>10}  {"TOKENS OUT":>10}  LAST', file=out)
+        print(f'{"AGENT":<{wide}}  {"TRACES":>6}  {"FAILED":>6}  {"TOKENS IN":>10}  {"TOKENS OUT":>10}  LAST', file=out)
         for n in sorted(agents, key=lambda n: (n == NONE, n)):
             a = agents[n]
-            print(f'{plain(n, 40):<{wide}}  {a["runs"]:>5}  {a["failed"]:>6}  {a["in"]:>10,}  {a["out"]:>10,}  {_clock(a["last"])}', file=out)
-        print(f'{_since(since)} One agent\'s runs: nobby telemetry show AGENT', file=out)
+            print(f'{plain(n, 40):<{wide}}  {a["runs"]:>6}  {a["failed"]:>6}  {a["in"]:>10,}  {a["out"]:>10,}  {_clock(a["last"])}', file=out)
+        print(f'{_since(since)} One agent\'s traces: nobby telemetry show AGENT', file=out)
     _rest(out, since, not_kept)
     return 0
 

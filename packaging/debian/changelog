@@ -37,9 +37,10 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     proxy's name at the egress proxy.
   * nobby telemetry list and nobby telemetry show AGENT read what the
     telemetry proxy stored. list prints one line for each agent that sent a
-    span today: its runs, how many failed, the tokens its model calls used and
-    when the last run ended. show prints one agent's runs, the latest first,
-    and the spans of each. --since takes the values journalctl --since takes.
+    span today: its traces (the column TRACES), how many failed, the tokens
+    its model calls used and when the last one ended. show prints one
+    agent's runs, the latest first, and the spans of each. --since takes the
+    values journalctl --since takes.
     Both read only the entries the journal attributes to the telemetry proxy's
     unit, print a name without its control characters, and count nothing else:
     every span is in the journal in full, so any other question is answered
