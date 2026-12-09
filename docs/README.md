@@ -1,46 +1,47 @@
-# Nobby documentation
+# Documentation index
 
-Start with the guide for what you want to do. Each guide says what to type, what happens,
-and what the feature does not prevent.
+Each guide documents one feature: its commands, the resulting behavior, the threats it does
+not mitigate, and its test coverage.
 
-## Run an agent
+## Agents
 
-| Guide | Use it to |
+| Guide | Subject |
 |---|---|
-| [Write your first agent](new-agent.md) | Create a new agent that already runs |
-| [Adopt an existing agent](existing-agent.md) | Put a script or project you already have under the harness |
-| [Long-running agents](long-running-agents.md) | Adopt a gateway such as OpenClaw or Hermes Agent |
+| [new-agent.md](new-agent.md) | `nobby new`: create a scheduled agent from a starter |
+| [existing-agent.md](existing-agent.md) | `nobby adopt`: write a unit for a scheduled agent that already exists |
+| [long-running-agents.md](long-running-agents.md) | `nobby adopt --long-running`: OpenClaw, Hermes Agent and other gateways |
 
-## Control what it can do
+## Confinement and credentials
 
-| Guide | Use it to |
+| Guide | Subject |
 |---|---|
-| [Limit an agent's network](private-network.md) | Restrict an agent to a list of hosts |
-| [Keep model keys out of agents](key-proxy.md) | Give an agent a token instead of a model key |
-| [Approvals](approvals.md) | Have an agent ask before it acts |
+| [private-network.md](private-network.md) | `nobby network`: an egress allowlist per agent |
+| [key-proxy.md](key-proxy.md) | `nobby keys`: a per-agent token in place of a model API key |
+| [approvals.md](approvals.md) | `nobby approvals`: approval requests and rules. Cooperative, not enforced |
 
 ## Shared services
 
-| Guide | Use it to |
+| Guide | Subject |
 |---|---|
-| [Model access](model-access.md) | Set up a model service that any agent can use |
-| [Telemetry](telemetry.md) | See what an agent did, as traces |
-| [Notifications](notifications.md) | Send notifications to ntfy, Slack or Pushover |
-| [Writing a shared service](writing-a-service.md) | Add a service of your own |
+| [model-access.md](model-access.md) | `nobby model`: model services |
+| [telemetry.md](telemetry.md) | `nobby telemetry`: span storage, export, the run span |
+| [notifications.md](notifications.md) | `nobby-agent notify`: ntfy, Slack and Pushover channels |
+| [writing-a-service.md](writing-a-service.md) | The declaration file and program of a new shared service |
 
-## What is and is not protected
+## Security
 
-- [The threat model](threat-model.md): for each property an owner would expect, whether it
-  is enforced, held only by an agent's good behaviour, or open.
+- [threat-model.md](threat-model.md): each security property and whether it is enforced
+  outside the agent, cooperative, or open.
 
-## The project
+## Project
 
-- [Direction](direction.md): what the project is for, what is decided, and what the next
-  release holds.
-- `releases/`: what changed in each release, breaking changes first.
-- `design/`: why each feature is built the way it is.
-- `trials/`: the dated test runs behind each guide.
-- `diagrams/`: architecture diagrams.
+| Path | Content |
+|---|---|
+| [direction.md](direction.md) | Scope, final decisions, and the features of the next release |
+| `releases/` | Release notes per version, breaking changes first |
+| `design/` | Design notes: specification and design decisions per feature |
+| `trials/` | Test records: dated runs per feature |
+| `diagrams/` | Architecture diagrams |
 
-In an installed package these files are under `/usr/share/doc/nobby-agents-harness/docs/`,
-and the larger ones are compressed: read them with `zless`.
+Installed path: `/usr/share/doc/nobby-agents-harness/docs/`. Files that the package
+compresses are read with `zless`.
