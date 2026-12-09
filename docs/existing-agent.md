@@ -1,17 +1,19 @@
-# Adopt an existing agent
+# Adopt a scheduled agent: `nobby adopt`
 
-You have an agent that works: a script or a Python project, started by cron or by hand,
-with its own model client. `nobby adopt` gives it a systemd unit: the sandbox, a
-timer, a model service its client finds, and a first run. It changes nothing in the agent.
+`nobby adopt NAME -- COMMAND` writes `agent-NAME.service` and `agent-NAME.timer` for an
+agent that already runs from cron or a shell: a script or a Python project with its own
+model client. The unit runs COMMAND in the sandbox with a model service set in its
+environment. `adopt` does not modify the agent's code.
 
-For a gateway or other agent that keeps running, see `long-running-agents.md`.
+For a gateway or another agent that does not exit, see `long-running-agents.md`. Test
+record: `trials/adopt.md`.
 
-## Adopt it
+## Command
 
     sudo nobby adopt mailbot -- /home/someone/mailbot/.venv/bin/python /home/someone/mailbot/run.py
 
-After `--` is the command that starts the agent today. It must begin with a full path.
-`adopt` does not inspect the agent. It asks:
+COMMAND is the command that starts the agent today. Its first word must be an absolute
+path. `adopt` does not inspect the agent. It prompts:
 
     The directory its code is in [/home/someone/mailbot]:
     Run it as "you" or "copy" it [you]:
@@ -22,84 +24,91 @@ After `--` is the command that starts the agent today. It must begin with a full
     Its network, "limited" or "open" [limited]:
     How often its timer runs it, as systemd writes it [hourly]: Mon..Fri 08:00
 
-Then it shows the whole unit and asks `Write it? [y/N]`. On yes it writes the unit and a
-timer that is not enabled, and runs the agent once in its sandbox.
+It then prints the unit and prompts `Write it? [y/N]`. On `y` it writes the unit and the
+timer, leaves the timer disabled, and runs the agent once in its sandbox.
 
-Every question has an option:
-
-| Option | Answers |
+| Option | Prompt it answers |
 |---|---|
 | `--code DIR` | The code directory |
-| `--in-place`, `--copy` | Run as you, or as the service user from a copy |
-| `--ro PATH`, `--rw PATH` | What it reads and writes. Repeat for more. |
+| `--in-place`, `--copy` | Run in place, or from a copy |
+| `--ro PATH`, `--rw PATH` | Paths the agent reads, and paths it writes. Repeatable |
 | `--model SERVICE`, `--no-model` | The model service |
-| `--network limited`, `--network open` | The network. Default limited (`private-network.md`). |
-| `--every WHEN` | The schedule, as systemd writes it |
-| `--kind KIND` | The kind of agent, for one the harness knows: `openclaw` or `hermes`. Stored in the unit. |
-| `--yes` | Write without asking. Unanswered questions take their default. |
-| `--no-run` | Do not run it after writing |
+| `--network limited`, `--network open` | Egress allowlist or none. Default `limited` (`private-network.md`) |
+| `--every WHEN` | The timer's `OnCalendar=` value |
+| `--kind KIND` | `openclaw` or `hermes`. Stored in the unit as `NOBBY_AGENT_KIND` |
+| `--yes` | Write without the confirmation prompt. Unanswered prompts take their default |
+| `--no-run` | Do not run the agent after writing |
 
 ## In place, or from a copy
 
-- **In place** runs the agent as you, with its code where it is. Use this for a Python
-  virtual environment, which cannot be moved. Your home directory is empty and writable for
-  the agent and is discarded when it stops. It sees only the directories you granted.
-- **Copy** copies the code to `/usr/local/share/nobby-agents/NAME` and runs it as the
-  service user. You own the copy and can edit it. The agent gets a state directory. The
-  original is not touched.
+| | `--in-place` | `--copy` |
+|---|---|---|
+| Unix user | The invoking user | The service user, `nobby-agents` |
+| Code | Where it is | Copied to `/usr/local/share/nobby-agents/NAME`, owned by the invoking user |
+| Home directory in the sandbox | Empty and writable; discarded when the unit stops | Not applicable |
+| State | Paths granted with `--rw` | A state directory created for the agent |
+| Original code | Used | Not modified |
 
-## The model
+Use `--in-place` for a Python virtual environment, which cannot be relocated. In both modes
+the agent reads only the paths the unit grants.
 
-The agent's client needs no change. The unit names the model service, and the sandbox sets
-the variables the OpenAI and Anthropic clients already read (`model-access.md`). The key
-the agent kept in its own files is no longer needed for that service.
+## Model service
 
-With a limited network, a model service on another machine is added to the agent's host
-list for you.
+The unit names the model service. `libexec/sandbox` sets the environment variables that the
+OpenAI and Anthropic clients read (`model-access.md`), so the agent's client needs no
+change. The API key in the agent's own files is no longer used for that service.
+
+With `--network limited`, `adopt` adds a model service on another host to the agent's
+egress allowlist.
 
 ## When the first run fails
 
-It usually fails on a file nobody granted. Inside the sandbox `/home`, `/srv` and `/run`
-are empty except for what the unit grants.
+The usual cause is a path the unit does not grant. In the sandbox, `/home`, `/srv` and
+`/run` are empty except for granted paths.
 
-    sudo nobby show mailbot               what is on for it, and what it can read, write and reach
+    sudo nobby show mailbot
 
-Add a `--ro PATH` or `--rw PATH` line to `ExecStart` in the unit, then:
+`show` prints the agent's state and the paths, sockets and hosts its sandbox allows. Add
+`--ro PATH` or `--rw PATH` to `ExecStart=` in the unit, then:
 
     sudo systemctl daemon-reload
     sudo nobby run mailbot
 
-## Secrets and environment
+## Secrets and environment variables
 
-- A secret the agent reads from a file: grant it with a `LoadCredential=` line in the
-  unit, or grant the file read-only.
-- An environment variable the agent had under cron or your shell: add an `Environment=`
-  line to the unit. `adopt` does not carry your environment over.
+- A secret the agent reads from a file: add `LoadCredential=` to the unit, or grant the file
+  with `--ro`.
+- An environment variable the agent had under cron or a shell: add `Environment=` to the
+  unit. `adopt` copies no environment.
 
-## Schedule it, remove it
+## Enable the timer; remove the agent
 
     sudo systemctl enable --now agent-mailbot.timer
     sudo nobby remove mailbot
 
-`remove` deletes the unit, the timer and a copy. Code left in place is not touched.
+`remove` deletes the unit, the timer and the copy made by `--copy`. Code adopted in place is
+not deleted.
 
-## Limits
+## Not implemented
 
-- The cron line or unit that started the agent before is still there. Remove it once the
-  new unit works.
-- A command argument that contains a space or a quote is refused. Put the command in a small script.
-- A command under `/snap/bin` does not work (issue #18).
-- A name already in use is refused, and nothing is changed.
-- Limited is the default network. An agent that calls a hosted API with its own key gets
-  no answer until that host is on its list: `sudo nobby network allow mailbot api.example.com`.
+- Removal of the cron entry or unit that started the agent before. Remove it after the new
+  unit works.
+- A COMMAND argument that contains a space or a quote. `adopt` rejects it. Put the command
+  in a script.
+- A COMMAND under `/snap/bin`
+  ([#18](https://github.com/dendrobates/nobby-agents-harness/issues/18)).
+- Reuse of an existing name. `adopt` rejects it and changes nothing.
 
-## Tested
+With the default `--network limited`, an agent that calls a hosted API with its own key
+gets no response until the host is on its allowlist:
+`sudo nobby network allow mailbot api.example.com`.
 
-- Offline tests: `tests/test_agent_cli.py`, with systemd stubbed.
-- Every release, as root from the installed package: an agent adopted in place and as a
-  copy, run by systemd, then removed with the original untouched.
+## Test coverage
 
-Not tested: the questions typed at a terminal as root, a scheduled agent with a model
-service, and an agent whose client is an official one.
+- Offline: `tests/test_agent_cli.py`, with systemd mocked.
+- At every release, as root, from the installed package: one agent adopted with
+  `--in-place` and one with `--copy`, each started by systemd, then removed, with the
+  original code unchanged.
 
-The dated runs are in `trials/adopt.md`.
+Not tested: the prompts answered at a terminal as root; a scheduled agent with a model
+service; an agent that uses an official OpenAI or Anthropic client.
