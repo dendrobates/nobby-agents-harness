@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.3-0ppa1) resolute; urgency=medium
 
   * Telemetry is stored with no setup. The package starts a telemetry proxy,
     nobby-telemetry-proxy.service, which listens on 127.0.0.1:4318, where
@@ -223,7 +223,7 @@ nobby-agents-harness (0.8.3-0ppa1) UNRELEASED; urgency=medium
     characters. tests/test_telemetry_read.py tests the rate limit line of
     nobby telemetry show. No change to the package's programs.
 
- -- Rick Clark <dendrocloud@gmail.com>  Mon, 07 Dec 2026 14:03:59 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Wed, 09 Dec 2026 16:17:51 -0500
 
 nobby-agents-harness (0.8.2-0ppa1) resolute; urgency=medium
 
