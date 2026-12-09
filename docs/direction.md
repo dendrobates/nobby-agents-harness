@@ -57,6 +57,10 @@ confirmed by the maintainer).
 ## Design decisions
 
 - Ubuntu first. Others can port it. Build so that a port stays possible.
+- Test targets: the current Ubuntu LTS release and the current Ubuntu interim release. On
+  2026-12-09 those are Ubuntu 26.04 (systemd 259) and Ubuntu 26.10 (systemd 261). A test
+  record for another release or another distribution goes in `docs/trials/`. Decided by the
+  maintainer, 2026-12-09.
 - The harness and any one owner's agents are separate repositories. The harness is the long-term
   project; an owner's agents are theirs.
 - License: Apache 2.0.
@@ -149,7 +153,12 @@ Still open inside the sandbox:
   model CLI.
 - An egress allowlist on any machine but the one virtual machine it was tested in
   (`private-network.md`).
-- The systemd version floor across Ubuntu 24.04 and 26.04.
+- Any part of the harness on Ubuntu 26.10 (systemd 261). The telemetry proxy and the run
+  span were tested on Ubuntu 26.04.1, systemd 259, in one virtual machine
+  (`trials/telemetry-proxy.md`, `trials/run-span.md`).
+- The minimum systemd version. `nobby-run-span-success@.service` and
+  `nobby-run-span-failure@.service` read the `MONITOR_` variables, which systemd sets from
+  version 251 (`design/run-span.md`). Versions 251 to 258 are untested.
 
 ## The next release
 
@@ -264,7 +273,7 @@ Shown in one virtual machine, Ubuntu 26.04.1: a Python agent started by systemd,
 Agent with the plugin, each stored by the telemetry proxy (`trials/telemetry-proxy.md`). Honeycomb
 accepted both agents' spans unchanged (`trials/honeycomb.md`). The run span was shown there for
 a Python agent, a shell agent, units written by hand and runs that were killed
-(`trials/run-span.md`). Not shown: Ubuntu 24.04.
+(`trials/run-span.md`). Not shown: Ubuntu 26.10.
 
 ### 3. An easy way to write a new agent
 
