@@ -1,8 +1,8 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation step 1 is built; nothing else is. Decisions 1 to 20 are
-final; two are unresolved (see "Unresolved design decisions"). Test record: `trials/agent-identity.md`. This note amends
+written 2026-12-11. Implementation step 1 is built; nothing else is. Decisions 1 to 22 are
+final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
 changes it is built.
@@ -98,12 +98,37 @@ are and runs the agent as a user of its own.
   ownership is changed.
 - Unit lines, for a person `P` with home `/home/P` and directories `D1`, `D2`:
 
+      [Unit]
+      RequiresMountsFor=MOUNT1 MOUNT2
+
+      [Service]
       User=nobby-agent-NAME
       Group=nobby-agent-NAME
       TemporaryFileSystem=/home/P:mode=0755
       BindPaths=MOUNT1:D1 MOUNT2:D2
 
-  `MOUNTn` is the ID-mapped mount of `Dn` (see "Unresolved design decisions", 2).
+  `MOUNTn` is `/run/nobby-agents-harness/idmap/NAME-n`, the ID-mapped mount of `Dn`.
+- `nobby adopt` writes one systemd mount unit for each `MOUNTn`:
+
+      [Unit]
+      AssertPathIsDirectory=Dn
+
+      [Mount]
+      What=Dn
+      Where=MOUNTn
+      Type=none
+      Options=bind,X-mount.idmap=u:UID_P:UID_AGENT:1 g:GID_P:GID_AGENT:1
+
+  The mount unit has systemd's default dependencies and no ordering after
+  `systemd-tmpfiles-setup.service`: that ordering is a cycle with `local-fs.target`, and
+  systemd then deletes the mount job at boot.
+- `/run/nobby-agents-harness/idmap` is mode 0700, owned by root, set by a `tmpfiles.d` entry
+  of the package. Outside the agent's unit, only root reaches a mount.
+- Without `AssertPathIsDirectory=`, systemd creates a missing `Dn`, empty and owned by root,
+  and the agent starts with empty state. With it, the agent's start fails with the result
+  `dependency`.
+- Stopping a mount unit stops the agent's unit. `nobby remove` removes the agent's mount
+  units after it stops the agent.
 - Where the agent's user can already read the code and write the state paths, no mount is
   made.
 - Where the filesystem of a directory does not support an ID-mapped mount, `adopt` writes
@@ -329,12 +354,17 @@ and the run's trace id from the same lookup that authorizes the request.
     the unit, and writes one journal entry: the agent, the login and the program, without
     arguments. This was unresolved decision 1. The alternative, a second identity for
     commands run by the owner, would have needed its own rules in every service.
+22. A systemd mount unit for each directory creates the ID-mapped mount, written by `nobby
+    adopt`, with `AssertPathIsDirectory=` and default dependencies; the agent's unit names
+    it in `RequiresMountsFor=`; the parent directory is mode 0700. This was unresolved
+    decision 2. systemd 259 and 261 have no ID-mapping option for `BindPaths=`. The
+    alternative, a root helper that makes the mount inside the unit and then drops to the
+    agent's user, would replace systemd's `User=` with harness code that runs as root at
+    every start.
 
 ## Unresolved design decisions
 
-| # | Question | Recommendation | Alternative |
-|---|---|---|---|
-| 2 | What creates an ID-mapped mount at boot, and whether it is visible outside the agent unit | A systemd mount unit for each directory, written by `nobby adopt`, under `/run/nobby-agents-harness/idmap` | The mount made inside the unit's mount namespace only |
+None.
 
 ## Implementation steps
 
@@ -384,6 +414,9 @@ for a client inside `libexec/sandbox` on `127.0.0.1`, `::1` and a Unix domain so
 invocation ID; a socket passed between units; a client that has exited; a process moved
 between child cgroups of a unit with `Delegate=yes`; the cost with 10,000 TCP sockets open.
 
+Run on 2026-12-11 in the same two virtual machines, with the same results: the mount unit of
+decision 22 across a reboot.
+
 Not tested:
 
 - Every item of "Implementation steps", 3.
@@ -392,5 +425,9 @@ Not tested:
 - `StateDirectory=` ownership changed by systemd at a unit's start.
 - A user supplied by authd in `User=`, at boot and with the identity provider unreachable.
 - A home directory on a filesystem without ID-mapped mount support.
+- A home directory on its own filesystem, on a network filesystem, or supplied by authd,
+  with the mount unit of decision 22.
+- Hermes Agent and OpenClaw through a mount unit. They ran through a mount made by hand.
+- The run span sent for a start that failed on its dependency.
 - `nobby user set`, `nobby upgrade` and `nobby remove --purge`.
 - arm64.

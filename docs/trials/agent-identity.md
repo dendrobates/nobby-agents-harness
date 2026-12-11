@@ -345,3 +345,72 @@ Run 5, Ubuntu 26.04.1 only, in the OpenClaw gateway adopted in place, whose unit
   none looks up the peer yet.
 - A Hermes Agent or OpenClaw command that installs a plugin through `nobby exec` with an
   egress allowlist.
+
+## Test run: the ID-mapped mount made by a mount unit, across a reboot (2026-12-11)
+
+Both virtual machines: Ubuntu 26.04.1 (systemd 259.9, kernel 7.0.0-48) and Ubuntu 26.10
+(systemd 261.3, kernel 7.3.0-11). The results were the same on both. `P` is the person, UID
+1000, with a home directory on ext4. `D` is `/home/P/idt`, mode 700, with one file of mode
+600. The agent's user was a system user made for the run. The harness wrote none of these
+files; each was written by hand.
+
+### `BindPaths=` has no ID-mapping option
+
+`systemd.exec(5)` gives `BindPaths=` the options `rbind` and `norbind`. `systemd-run -p
+BindPaths=SRC:DST:OPTION` with `idmap`, `rbind,idmap` and `idmap=1000:65534` was refused
+each time with `Unknown options`. The systemd source was not read.
+
+### The mount unit
+
+    [Mount]
+    What=D
+    Where=/run/nobby-idt/idmap/idt-d
+    Type=none
+    Options=bind,X-mount.idmap=u:1000:A:1 g:1000:G:1
+
+and an agent unit, enabled for boot, with:
+
+    RequiresMountsFor=/run/nobby-idt/idmap/idt-d
+    User=nobby-agent-idt
+    Group=nobby-agent-idt
+    TemporaryFileSystem=/home/P:mode=0755
+    BindPaths=/run/nobby-idt/idmap/idt-d:D
+
+| Run | Mount unit and parent directory | At boot | Parent mode after boot |
+|---|---|---|---|
+| 1 | `After=systemd-tmpfiles-setup.service`; a `tmpfiles.d` entry for the parent at 0700 | The mount job was deleted: `local-fs.target: Found ordering cycle`. The agent did not run. `systemctl is-system-running`: `degraded` | 700 |
+| 2 | Default dependencies; `DirectoryMode=0700`; `AssertPathIsDirectory=D`; no `tmpfiles.d` entry | Mounted about 5 s after boot, the agent's unit started about 7 s after boot and succeeded; `running`, no failed unit | 755 |
+| 3 | As run 2, with the `tmpfiles.d` entry of run 1 | As run 2 | 700 |
+
+In runs 2 and 3:
+
+- systemd started the mount unit for the agent's unit. `RequiresMountsFor=` gave the agent's
+  unit `Requires=` and `After=` on it.
+- The agent's command ran as `nobby-agent-idt`, saw `D` and its file as its own, read the
+  file, created a file and changed the owner of a file to itself.
+- On disk, read by root, every file under `D` was owned by `P`, with the modes the agent
+  gave: the created file 640.
+- `findmnt` on the host showed the mount with the option `idmapped`.
+- `P` was refused at the mount point. With the parent at 755 (run 2) the agent's user,
+  outside the unit, listed the mount; with the parent at 700 (run 3) it was refused. The
+  agent's user outside the unit was refused at `D` in every run.
+- `systemctl stop` of the mount unit stopped an agent unit that was running.
+
+### The source directory missing
+
+With the mount unit stopped and `D` renamed, the agent's unit was started.
+
+| Mount unit | Result |
+|---|---|
+| Without `AssertPathIsDirectory=D` (run 1) | The mount unit became `active`: systemd created `D`, empty and owned by root. The agent's command ran |
+| With it (runs 2 and 3) | `Starting requested but asserts failed`. The agent's start failed with result `dependency`, exit status 1 of `systemctl start`. The agent's command did not run |
+
+### Not tested in this run
+
+- A home directory on its own filesystem, on a network filesystem, or supplied by authd.
+- A filesystem without ID-mapped mount support.
+- Hermes Agent and OpenClaw through a mount unit.
+- The path `/run/nobby-agents-harness/idmap` and a `tmpfiles.d` entry of the package. The
+  runs used `/run/nobby-idt/idmap` and a file in `/etc/tmpfiles.d`.
+- The run span that systemd triggered for the start that failed on its dependency.
+- More than one directory for one agent.
