@@ -7,7 +7,7 @@
 # /etc/nobby-agents/services.conf, and the model services in /etc/nobby-agents/models are files
 # the owner created, not conffiles, so purge leaves them.
 # The service users (nobby-agents, nobby-approvals, and each shared service's own) and the groups
-# nobby-approvers and nobby-callers stay: Debian practice is never to remove a system user or
+# nobby-approvers and, where release 0.8.3 or earlier created it, nobby-callers stay: Debian practice is never to remove a system user or
 # group, so that a reused id cannot inherit files.
 set -e
 

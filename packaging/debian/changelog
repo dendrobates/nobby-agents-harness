@@ -32,6 +32,25 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     OnFailure=. The run span of sudo nobby run AGENT has the new attribute
     nobby.run.trigger=manual; nobby.unit stays agent-NAME.service. nobby
     run AGENT -- COMMAND gets no run span, as before. (#46)
+  * A shared service identifies the calling agent by the systemd unit of the
+    calling process (peer.py), and answers a call only when that agent is the
+    one the socket was created for. Before, the agent was the name of the
+    socket's directory, and any process of the user nobby-agents outside the
+    sandbox could call as any agent. A caller in another unit or in no unit
+    is answered denied before its request is read, with one journal line.
+    That includes nobby exec run by the agent's user without root; with
+    sudo it is answered. Implementation step 2 of
+    docs/design/agent-identity.md. (#46)
+  * No group admits agents to a shared service. A socket directory is mode
+    0755 and a socket 0666; nobby services add writes the tmpfiles.d line
+    with the service's own group and no longer needs the group
+    nobby-callers, which a fresh install does not create. On a machine
+    upgraded from 0.8.3 the group, its member nobby-agents and each
+    service's tmpfiles.d line are left as they are, and nobby check accepts
+    both lines. nobby check no longer reports a unit of nobby-agents without
+    the sandbox, or the group. A service written without
+    nobby_harness.service makes the lookup itself:
+    docs/writing-a-service.md.
 
  -- Rick Clark <dendrocloud@gmail.com>  Fri, 11 Dec 2026 02:45:00 -0500
 

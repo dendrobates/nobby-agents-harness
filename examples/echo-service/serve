@@ -10,8 +10,8 @@ It has two operations, and neither does anything outside the machine:
 
 A service is a program that hands its functions to service.run(). run() creates one socket for
 each agent the owner listed, gives every call to the right function, and stops the program with
-one line when its settings are wrong. The agent's name comes from the socket the call arrived
-on, never from what the agent sent. It is as strong as the agents' sandbox.
+one line when its settings are wrong. The agent's name is the agent whose systemd unit the
+calling process is in, never what the agent sent and never the socket's path.
 """
 from nobby_harness import service
 

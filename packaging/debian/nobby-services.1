@@ -38,23 +38,31 @@ parsed, a service with no user, a service whose socket directory nothing creates
 at boot, a secret that is not granted or does
 not exist, an agent the owner lists whose unit lacks the socket line, a unit
 with the socket line for an agent the owner does not list, a unit that adds
-back another agent's socket directory or a directory above it, a unit that runs as
-the agents' user without the sandbox, a secret that another unit or
-service also holds, and the agents' user missing from the group
-.BR nobby-callers .
+back another agent's socket directory or a directory above it, and a secret that
+another unit or service also holds.
 A unit is read together with its drop-ins.
 .SH WHO MAY CALL A SERVICE
 An agent the owner lists for the service in
 .IR /etc/nobby-agents/services.conf ,
 and whose unit adds back that agent's own socket directory into its sandbox.
-Both are needed. A service identifies the calling agent by the socket the
-request arrived on, never by a name the agent states.
+Both are needed. A service identifies the calling agent by the systemd unit the
+calling process is in, which the kernel reports for the connection:
+.IR agent-NAME.service ,
+or a transient unit of
+.BR "sudo nobby run NAME" .
+It is never a name the agent states and never the socket's path. A caller in any
+other unit, another service among them, and a caller in no unit are answered
+.BR denied .
+So is a command run with
+.B nobby exec
+by the agent's user without root, which is not in the agent's unit.
 .PP
-The user the agents run as is a member of the group
+Any local user can connect to a service's socket. No group admits agents; a
+machine upgraded from 0.8.3 or earlier keeps the group
 .BR nobby-callers ,
-which grants one thing: connecting to these sockets. No service's own user
-is a member, so a service cannot call another service while impersonating an
-agent.
+which nothing uses once each service has been restarted and
+.B sudo nobby services add
+has been run for it again.
 .SH FILES
 .TP
 .I /usr/share/nobby-agents-harness/services/NAME.conf

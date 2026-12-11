@@ -414,3 +414,81 @@ With the mount unit stopped and `D` renamed, the agent's unit was started.
   runs used `/run/nobby-idt/idmap` and a file in `/etc/tmpfiles.d`.
 - The run span that systemd triggered for the start that failed on its dependency.
 - More than one directory for one agent.
+
+## Test run: shared services identify the caller by its unit (2026-12-11)
+
+Implementation step 2 of `design/agent-identity.md`. Both virtual machines: Ubuntu 26.04.1
+(systemd 259.9) and Ubuntu 26.10 (systemd 261.3). Each had the test build of the earlier run
+installed, whose shared-service code and `postinst` are those of 0.8.3: the group
+`nobby-callers` existed with the member `nobby-agents`.
+
+The service was `examples/echo-service`, set up with `nobby services add echo` and run by
+`nobby-service@echo.service`. Its `echo` operation returns the agent's name the service
+received. Five agent units were written by hand, each with `libexec/sandbox` and one
+`--ro-try` grant: `sa`, `sb` and the long-running `sl` as `nobby-agents`, each granting its own
+socket directory; `su` as another system user, granting its own; `sx` as `nobby-agents`,
+granting the service's whole directory and calling on the socket of `sa`. The owner's file
+listed `sa sb sl su`.
+
+### Through the upgrade
+
+The same questions were asked at five points. The results were the same on both releases
+except where the table says so.
+
+| Caller | 1. Before the upgrade | 2. Package upgraded, service not restarted | 3. Service restarted, `tmpfiles.d` line of 0.8.3 | 4. `nobby services add echo` run again | 5. Group removed, service restarted |
+|---|---|---|---|---|---|
+| `agent-sa.service` | `sa` | `sa` | `sa` | `sa` | `sa` |
+| `agent-sb.service` | `sb` | `sb` | `sb` | `sb` | `sb` |
+| `agent-su.service`, another user | Unit failed | Unit failed | Unit failed | `su` | `su` |
+| `agent-sx.service` on the socket of `sa` | `sa` | `sa` | `denied` | `denied` | `denied` |
+| `nobby-agents` in a root shell, socket of `sa` | `sa` | `sa` | `denied` | `denied` | `denied` |
+| root in a root shell, socket of `sa` | `sa` | `sa` | `denied` | `denied` | `denied` |
+| `sudo nobby run sa` | `sa` | `sa` | `sa` | `sa` | `sa` |
+| `sudo nobby run sa -- python3 call.py` | `sa` | `sa` | `sa` | `sa` | `sa` |
+| `sudo nobby exec sl -- python3 call.py` | `unavailable` | `unavailable` | `sl` | `sl` | `sl` |
+| `nobby exec sl -- python3 call.py` as `nobby-agents` | `sl` | `sl` | `denied` | `denied` | `denied` |
+
+- Columns 1 and 2 are the defect of 0.8.3: a process that reaches an agent's socket is that
+  agent. The package upgrade restarted no service, and the installed agents were answered
+  before and after it.
+- From column 3 the service's journal had one line for each refusal, such as `service echo:
+  agent-sx.service on the socket of sa: denied` and `service echo: a process in no unit on the
+  socket of sa: denied`.
+- `agent-su.service` failed in columns 1 to 3 with `bwrap: Can't find source path
+  /run/nobby-agents-harness/services/echo/su: Permission denied`: the service's directory was
+  mode 2750 for the group, and `--ro-try` binds nothing only for a path that does not exist.
+  After `nobby services add echo` wrote the line `0755 nobby-svc-echo nobby-svc-echo`, the
+  unit ran and was answered, with no restart of the service.
+- In column 3 the directory of `sa` was mode 755 and its socket 666.
+- `nobby check` reported one thing about shared services after column 3: the unit of `sx`
+  grants the whole directory. It accepted the `tmpfiles.d` line of 0.8.3.
+- In column 5, on Ubuntu 26.10 only, the two root-shell callers and `agent-sx.service` were
+  answered `unavailable` in place of `denied` in one round. The service answers a refusal and
+  closes without reading; a client that had not yet written its request then failed to write
+  it, and `service.call()` reported that as `unavailable`. `service.call()` was changed to
+  read the reply in that case.
+
+### With the change to `service.call()`, on a machine with no group
+
+A second test build with that change was installed in both virtual machines, which then had
+no group `nobby-callers`, and the service and the agents were set up again with it. The
+questions were asked three times.
+
+- Every answer was that of column 5 above, with `denied` in every round, on both releases.
+- 40 calls in a row by root in a root shell on the socket of `sa`: 40 `denied`, on both.
+- `nobby services add echo` needed no group and wrote the line `0755 nobby-svc-echo
+  nobby-svc-echo`. The directories were mode 755 and the sockets 666.
+
+`tests/` passed on the host, 33 files, with the final tree.
+
+### Not tested in this run
+
+- A package upgrade from the released 0.8.3. The build upgraded from has the shared-service
+  code and `postinst` of 0.8.3, and other code of 0.8.4.
+- A fresh install of the package on a machine that never had the harness. The group was
+  removed by hand.
+- A reboot with the new `tmpfiles.d` line.
+- A shared service that holds a real secret or performs an action, and a service written
+  without `nobby_harness.service`.
+- An agent of a kind the harness adopts (Hermes Agent, OpenClaw) calling a shared service.
+- Many refused connections at once, and their cost to the service.

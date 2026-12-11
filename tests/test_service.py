@@ -4,8 +4,11 @@ calls between an agent and a service, and starting a service's program (docs/des
 
 A service here is serve() running in a thread of this process, on sockets in a temporary directory.
 So these test the library and the launcher. They test nothing about a service's unit or the
-sandbox. Who may connect is tested with three temporary users, and only when run as root; as
-anyone else that group of tests is skipped and prints that. Nothing leaves this machine.
+sandbox. The test process is in no agent's unit, so the lookup of the caller's unit is replaced:
+a caller is taken for the agent whose socket it connected to, unless a test names another unit.
+The lookup itself is tested in tests/test_peer.py and, with real units, in docs/trials. Who may
+connect is tested with three temporary users, and only when run as root; as anyone else that
+group of tests is skipped and prints that. Nothing leaves this machine.
 Run: python3 tests/test_service.py
 """
 import contextlib, io, json, os, shutil, socket, stat, subprocess, sys, tempfile, threading, time, unittest
@@ -106,6 +109,13 @@ class Running(Base):
         super().setUp()
         self.log = io.StringIO()
         quiet = contextlib.redirect_stderr(self.log); quiet.__enter__(); self.addCleanup(quiet.__exit__, None, None, None)
+        # caller: (the agent, the unit) the service is told the peer is in. None: the agent whose socket it connected to.
+        self.caller = None
+        def stand_in(conn):
+            if self.caller is not None: return self.caller
+            agent = os.path.basename(os.path.dirname(conn.getsockname()))
+            return agent, f'agent-{agent}.service'
+        self.addCleanup(setattr, service, '_caller', service._caller); service._caller = stand_in
 
     def start(self, functions, agents='scheduler', **more):
         self.declare(more.pop('declaration', DECLARATION))
@@ -133,6 +143,90 @@ class Running(Base):
         return json.loads(out)
 
 ECHO = {'echo': lambda agent, args, settings: {'agent': agent, 'args': args}, 'quiet': lambda agent, args, settings: None}
+
+class WhoIsAnswered(Running):
+    """A call is answered only when the caller's unit is the agent the socket was created for."""
+    def ask(self, agent='scheduler'):
+        return self.raw(b'{"op": "echo", "args": {}}\n', agent)
+
+    def test_the_agent_a_function_receives_is_the_one_whose_unit_the_caller_is_in(self):
+        self.start(ECHO, agents='scheduler gmail')
+        for unit in ('agent-scheduler.service', 'agent-scheduler.run-0123456789abcdef.service', 'agent-scheduler.cmd-0123456789abcdef.service'):
+            self.caller = ('scheduler', unit)
+            self.assertEqual(self.ask(), {'ok': True, 'result': {'agent': 'scheduler', 'args': {}}}, unit)
+
+    def test_an_agent_on_another_agents_socket_is_denied_and_no_function_runs(self):
+        ran = []
+        self.start({'echo': lambda agent, args, settings: ran.append(agent), 'quiet': lambda *a: None}, agents='scheduler gmail')
+        self.caller = ('gmail', 'agent-gmail.service')
+        self.assertEqual(self.ask('scheduler'), {'ok': False, 'error': 'denied'})
+        self.assertEqual(ran, [])
+        self.assertIn('service echo: agent-gmail.service on the socket of scheduler: denied\n', self.log.getvalue())
+        self.assertEqual(self.ask('gmail'), {'ok': True, 'result': None}); self.assertEqual(ran, ['gmail'])
+
+    def test_a_process_in_a_unit_that_is_no_agents_and_one_in_no_unit_are_denied(self):
+        self.start(ECHO)
+        self.caller = (None, 'nobby-service@other.service')
+        self.assertEqual(self.ask(), {'ok': False, 'error': 'denied'})
+        self.assertIn('service echo: nobby-service@other.service on the socket of scheduler: denied\n', self.log.getvalue())
+        self.caller = (None, None)
+        self.assertEqual(self.ask(), {'ok': False, 'error': 'denied'})
+        self.assertIn('service echo: a process in no unit on the socket of scheduler: denied\n', self.log.getvalue())
+
+    def test_a_caller_that_is_denied_is_answered_before_its_request_is_read(self):
+        self.start(ECHO)
+        self.caller = (None, None)
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3); s.connect(self.sock())
+        with s:
+            began = time.monotonic()
+            self.assertEqual(json.loads(s.recv(65536)), {'ok': False, 'error': 'denied'})        # nothing was sent
+            self.assertLess(time.monotonic() - began, 2)
+        self.caller = None
+        self.assertTrue(self.ask()['ok'])                         # and the next caller is answered at once
+
+    def test_a_caller_whose_request_could_not_be_written_still_reads_denied(self):
+        # The service closes without reading. A request too long for the socket's buffer then
+        # fails to be written, every time, and the reply was sent before the close.
+        self.start(ECHO)
+        self.caller = (None, None)
+        for _ in range(5):
+            r = service.call('echo', 'echo', {'text': 'x' * 900000}, agent='scheduler')
+            self.assertEqual((r.ok, r.error), (False, 'denied'))
+        r = service.call('echo', 'echo', agent='scheduler')
+        self.assertEqual((r.ok, r.error), (False, 'denied'))
+
+    def test_a_service_that_closes_with_no_reply_is_unavailable(self):
+        self.declare(); root = self.make('run', 'echo', 'scheduler')
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); srv.bind(os.path.join(root, 'socket')); srv.listen(4)
+        def close_each():
+            for _ in range(2):
+                c, _a = srv.accept(); c.close()
+        t = threading.Thread(target=close_each, daemon=True); t.start()
+        self.addCleanup(srv.close)
+        for args in ({'text': 'x' * 900000}, {}):
+            r = service.call('echo', 'echo', args, agent='scheduler')
+            self.assertFalse(r.ok); self.assertIn(r.error, ('unavailable', 'bad_reply'))
+
+    def test_an_agent_the_owner_no_longer_lists_has_no_socket_whatever_its_unit(self):
+        self.start(ECHO, agents='scheduler')
+        self.assertFalse(os.path.exists(self.sock('gmail')))
+
+class TheLookup(unittest.TestCase):
+    """service._caller as it is, not replaced: what peer.of() reports for a connection, or nobody."""
+    def test_it_is_the_agent_and_the_unit_peer_py_reports_for_the_connection(self):
+        from nobby_harness import peer
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        with a, b:
+            try: p = peer.of(a); want = (p.agent, p.unit)
+            except peer.Unknown: want = (None, None)
+            self.assertEqual(service._caller(a), want)
+
+    def test_a_lookup_that_cannot_be_completed_is_nobody(self):
+        from nobby_harness import peer
+        def fails(conn): raise peer.Unknown('the peer has exited')
+        old = peer.of; peer.of = fails
+        try: self.assertEqual(service._caller(None), (None, None))
+        finally: peer.of = old
 
 class Calls(Running):
     def test_a_call_reaches_the_function_and_its_result_comes_back(self):
@@ -262,10 +356,10 @@ class Starting(Running):
         self.addCleanup(lambda: (stop.set(), t.join(5)))
         self.assertTrue(ready.wait(5)); self.assertTrue(service.call('echo', 'echo').ok)
 
-    def test_the_socket_and_its_directory_are_closed_to_everyone_but_the_services_own_user(self):
+    def test_the_socket_is_0666_and_its_directory_0755_so_that_an_agent_of_any_user_connects(self):
         self.start(ECHO)
-        self.assertEqual(stat.S_IMODE(os.stat(self.sock()).st_mode), 0o660)
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.sock())).st_mode), 0o750)
+        self.assertEqual(stat.S_IMODE(os.stat(self.sock()).st_mode), 0o666)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.sock())).st_mode), 0o755)
 
     def test_a_directory_left_from_the_last_run_is_reused_not_recreated(self):
         self.start(ECHO)
@@ -353,8 +447,8 @@ except OSError as e: print('refused')
 @unittest.skipUnless(os.geteuid() == 0, 'not run as root: who may connect to a socket in a directory root prepared is not proven here')
 class WhoMayConnect(unittest.TestCase):
     """The service's socket directory as its unit prepares it: made by root, owned by the service's
-    user, given to the callers group with the set-group-id bit. The service's user is not in
-    that group. The users and the group are numbers nobody on this machine has."""
+    user, mode 0755. Any user connects; who is answered is the unit check's to decide, and is not
+    tested here. The users and the group are numbers nobody on this machine has."""
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='svc'); self.addCleanup(shutil.rmtree, self.tmp)
         os.chmod(self.tmp, 0o755)
@@ -363,12 +457,12 @@ class WhoMayConnect(unittest.TestCase):
             os.chmod(d, 0o755)
             for f in files: os.chmod(os.path.join(d, f), 0o644)
         self.root = os.path.join(self.tmp, 'echo'); os.mkdir(self.root)
-        os.chown(self.root, SERVICE_USER, CALLERS); os.chmod(self.root, 0o2750)
+        os.chown(self.root, SERVICE_USER, SERVICE_USER); os.chmod(self.root, 0o755)
         self.folder = os.path.join(self.root, 'scheduler'); self.sock = os.path.join(self.folder, 'socket')
 
     def service(self, seconds=3):
         p = subprocess.Popen([sys.executable, '-c', CHILD, os.path.join(self.tmp, 'lib'), self.root, str(seconds)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, user=SERVICE_USER, group=SERVICE_USER, extra_groups=[], env={'PATH': os.environ.get('PATH', '/usr/bin:/bin')}, cwd='/')
+                             text=True, user=SERVICE_USER, group=SERVICE_USER, extra_groups=[], env={'PATH': os.environ.get('PATH', '/usr/bin:/bin')}, cwd='/', umask=0o027)
         self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close(), p.stderr.close()))
         self.assertEqual(p.stdout.readline(), 'listening\n', p.stderr.read() if p.poll() is not None else '')
         return p
@@ -377,27 +471,27 @@ class WhoMayConnect(unittest.TestCase):
         r = subprocess.run([sys.executable, '-c', CONNECT, self.sock], capture_output=True, text=True, user=user, group=user, extra_groups=groups, cwd='/', timeout=30)
         return r.stdout.strip()
 
-    def test_the_directory_and_the_socket_belong_to_the_callers_group_though_the_service_is_not_in_it(self):
-        self.service()
+    def test_the_directory_is_0755_and_the_socket_0666_whatever_the_umask_of_the_service(self):
+        self.service()                            # the unit sets UMask=0027; here the service is started with it
         f, s = os.stat(self.folder), os.stat(self.sock)
-        self.assertEqual((f.st_uid, f.st_gid, stat.S_IMODE(f.st_mode)), (SERVICE_USER, CALLERS, 0o2750))
-        self.assertEqual((s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)), (SERVICE_USER, CALLERS, 0o660))
+        self.assertEqual((f.st_uid, stat.S_IMODE(f.st_mode)), (SERVICE_USER, 0o755))
+        self.assertEqual((s.st_uid, stat.S_IMODE(s.st_mode)), (SERVICE_USER, 0o666))
 
-    def test_a_member_of_the_callers_group_connects(self):
+    def test_a_user_in_no_group_of_the_service_connects(self):
         self.service()
-        self.assertEqual(self.connect(AGENT_USER, [CALLERS]), 'connected')
+        self.assertEqual(self.connect(AGENT_USER, []), 'connected')
+        self.assertEqual(self.connect(OTHER_USER, []), 'connected')
 
-    def test_a_user_outside_the_group_is_refused_and_so_is_another_service(self):
+    def test_a_directory_an_earlier_release_made_for_a_group_is_set_to_0755_at_the_next_start(self):
+        # Release 0.8.3: root gave the service's directory to a group with the set-group-id bit, and the
+        # service made each agent's directory 0750 inside it.
+        os.chown(self.root, SERVICE_USER, CALLERS); os.chmod(self.root, 0o2750)
+        os.mkdir(self.folder); os.chown(self.folder, SERVICE_USER, CALLERS); os.chmod(self.folder, 0o2750)
         self.service()
-        self.assertEqual(self.connect(OTHER_USER, []), 'refused')
-        self.assertEqual(self.connect(AGENT_USER, []), 'refused')
-
-    def test_a_directory_left_from_the_last_run_still_gives_the_new_socket_to_the_group(self):
-        first = self.service(seconds=0.5); first.wait(10)
-        os.unlink(self.sock)                      # serve() removes a socket left behind before it listens again
-        self.service()
-        self.assertEqual(os.stat(self.sock).st_gid, CALLERS)
-        self.assertEqual(self.connect(AGENT_USER, [CALLERS]), 'connected')
+        self.assertEqual(stat.S_IMODE(os.stat(self.folder).st_mode) & 0o777, 0o755)
+        self.assertEqual(stat.S_IMODE(os.stat(self.sock).st_mode), 0o666)
+        self.assertEqual(self.connect(AGENT_USER, [CALLERS]), 'connected')        # the user of an agent of that release
+        self.assertEqual(self.connect(OTHER_USER, []), 'refused')                 # the directory above still admits the group only
 
 class Launcher(Base):
     """libexec/run-service itself, started the way its unit starts it."""

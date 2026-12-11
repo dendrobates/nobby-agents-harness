@@ -1,7 +1,7 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation step 1 is built; nothing else is. Decisions 1 to 23 are
+written 2026-12-11. Implementation steps 1 and 2 are built; nothing else is. Decisions 1 to 24 are
 final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -170,10 +170,12 @@ request.
 
 ## Changes to each service
 
-Each change is made in two steps: the unit lookup is added with the existing mechanism in
-place, and the existing mechanism is removed after the runs in "Implementation steps", 1,
-pass for that service. A service for which a run fails keeps its mechanism, and this note is
-amended with the reason.
+Each change is made in two steps. In the step for the service, the unit lookup is added and
+becomes the only thing the service trusts: the socket's path, the token or the loopback
+address then identifies nobody, and stays as the form an installed agent's unit names. In
+step 10 that form is removed, with `nobby upgrade`, which rewrites the units (decision 24).
+A service for which a run fails keeps its mechanism, and this note is amended with the
+reason.
 
 | Service | Removed | After removal |
 |---|---|---|
@@ -364,6 +366,12 @@ and the run's trace id from the same lookup that authorizes the request.
 23. Shared services are changed before an agent gets a user of its own (implementation
     step 2). The earlier order left an agent with its own user unable to connect to a
     shared service until the group `nobby-callers` was replaced.
+24. The forms an installed agent's unit names are removed in implementation step 10, not in
+    the step that adds the unit lookup to a service: one socket per agent, the key proxy's
+    tokens, and one loopback address per agent. An upgrade of the package changes no agent,
+    and `nobby upgrade` is what rewrites a unit, so an earlier removal would stop every
+    installed agent that uses the service. Each of steps 2, 7 and 8 makes the unit the only
+    thing its service trusts; the form that stays identifies nobody.
 
 ## Unresolved design decisions
 
@@ -377,10 +385,10 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
 1. `nobby_harness/peer.py`, and the runs that decide what each later step may remove. Built
    (`trials/agent-identity.md`). No run prevents the removal of a mechanism in steps 2, 7
    or 8. `nobby run` and `nobby exec` are identified as the agent (decision 21).
-2. Shared services: the unit check, then one socket. The group `nobby-callers` is removed.
-   This step precedes the user of an agent because a shared service's socket admits that
-   group, and only `nobby-agents` is a member: an agent with a user of its own could not
-   connect.
+2. Shared services: the unit check, and no group that admits agents. Built
+   (`design/services.md`, decision 11; `trials/agent-identity.md`). This step precedes the
+   user of an agent because a shared service's socket admitted the group `nobby-callers`,
+   and only `nobby-agents` is a member: an agent with a user of its own could not connect.
 3. The user of an agent: `sysusers.d`, `nobby new`, `nobby adopt --copy`, state ownership,
    `nobby user set`, `nobby user list`, `nobby remove --purge`, `nobby check`.
 4. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
@@ -390,10 +398,12 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
 5. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
    entries.
 6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.
-7. `nobby-key-proxy.service`: the unit check, then grants in place of tokens.
-8. `nobby-host-proxy.service`: the unit check, then one listener.
+7. `nobby-key-proxy.service`: the unit check; a grant is required beside the token.
+8. `nobby-host-proxy.service`: the unit check on each agent's listener.
 9. `harness.sock` admission.
-10. `nobby upgrade`; packaging, lintian, install and purge; the guides, `threat-model.md`
+10. `nobby upgrade`, and the removals of decision 24: one socket for a shared service, grants
+    in place of tokens, one listener of the egress proxy, the group `nobby-callers` on an
+    upgraded machine; packaging, lintian, install and purge; the guides, `threat-model.md`
     and the five amended design notes.
 
 ## Test coverage

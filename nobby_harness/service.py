@@ -28,9 +28,12 @@ A service:
 run() is serve() for a program: settings that are wrong end it with one line and exit status 2,
 which tells systemd that restarting it would not help.
 
-serve() creates one socket per agent the owner listed for this service, and the agent's name a
-function receives is the name of the directory the request's socket is in. It is never a name the
-agent stated. To refuse, a function raises service.Error('denied') with an error code of its own; any
+serve() creates one socket per agent the owner listed for this service. The agent's name a
+function receives is the agent whose systemd unit the calling process is in, which the kernel
+reports for the connection (peer.py): agent-NAME.service, or a transient unit of nobby run
+NAME. A call is answered only when that agent is the one the socket was created for. It is
+never a name the agent stated, and it is not the socket's path: a process that reaches another
+agent's socket is answered `denied`, before its request is read. To refuse, a function raises service.Error('denied') with an error code of its own; any
 other exception reaches the agent as `failed` and nothing else. No message of an exception is
 ever sent to an agent or written to the log: it could hold a secret.
 
@@ -62,17 +65,14 @@ Requests are answered one at a time. A function that runs longer than the limit 
 `timeout`; it is not stopped, it is left to finish on its own. Until it has finished, every
 other call is answered `busy` and nothing is run, so two calls never run together.
 
-Who can connect: a socket is created with mode 0660 in a directory with mode 0750, both owned by the
-service's user. The service never changes their group itself. For its unit
-(nobby-service@.service) systemd-tmpfiles creates the service's socket directory, with the
-group nobby-callers and the setgid bit, so every directory and socket created inside belongs to
-that group, and its members, the agents' user, can connect. The service's own user is not a
-member, so a service cannot connect to another service's sockets. Each directory is created in one
-call with its mode: a later chmod by a user outside the group would clear the setgid bit. Run any other
-way, only the service's own user can connect.
+Who can connect: any local process. A socket directory has mode 0755 and a socket 0666, so an
+agent connects whatever user its unit runs it as. Who is answered is decided by the unit of the
+caller alone, as above. A process in no agent unit, another service among them, is answered
+`denied`. A directory an earlier release created with mode 0750 for the group nobby-callers is
+set to 0755 when the service starts.
 """
 import json, os, re, selectors, socket, sys, threading
-from . import config, paths
+from . import config, paths, peer
 from .approval import EFFECTS
 
 OWNERS = 'services'            # the owner's file: which agents each service serves
@@ -173,8 +173,13 @@ def call(name, op, args=None, timeout=30, agent=None):
     s.settimeout(timeout)
     try:
         s.connect(os.path.join(root, agent, SOCKET))
-        s.sendall(line)
+        # A service that refuses the caller answers and closes without reading the request, so
+        # the request may fail to be written. Its reply is then already here to be read.
+        try: s.sendall(line); written = True
+        except socket.timeout: raise
+        except OSError: written = False
         data = _line(s)
+        if not written and not data: return Reply(False, error='unavailable')
     except socket.timeout: return Reply(False, error='timeout')
     except OSError: return Reply(False, error='unavailable')
     finally: s.close()
@@ -196,6 +201,13 @@ def _line(s):
     return data.partition(b'\n')[0]
 
 # ---- a service answers
+
+def _caller(conn):
+    """The agent whose unit the peer of an accepted connection is in -> (its name or None, the
+    peer's unit or None). Tests replace this; nothing else here asks who a caller is."""
+    try: p = peer.of(conn)
+    except peer.Unknown: return None, None
+    return p.agent, p.unit
 
 def _settings(decl, accepts):
     """The service's own settings, from its secret and its plain file, checked."""
@@ -277,7 +289,13 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
             for key, _ in sel.select(0.2):
                 try: conn, _ = key.fileobj.accept()
                 except OSError: continue
-                with conn: _one(conn, name, key.data, functions, mine, limit, late)
+                with conn:
+                    agent, unit = _caller(conn)
+                    if agent != key.data:
+                        # Refused before anything is read, so a caller that is not this agent cannot hold the service.
+                        print(f'service {name}: {unit or "a process in no unit"} on the socket of {key.data}: denied', file=sys.stderr, flush=True)
+                        _answer(conn, {'ok': False, 'error': 'denied'})
+                    else: _one(conn, name, agent, functions, mine, limit, late)
     finally:
         sel.close()
         for s, path in listening:
@@ -287,15 +305,17 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
 
 def _listen(root, agent):
     """Create one agent's directory and socket under `root` -> (the listening socket, its path).
-    The directory is created in one call with its mode and the socket is bound under a umask, with no
-    chmod and no chown after: see "Who can connect" at the top."""
+    The directory has mode 0755 and the socket 0666 from the moment each exists: see "Who can
+    connect" at the top. A directory kept from an earlier run is set to 0755."""
     folder = os.path.join(root, agent); path = os.path.join(folder, SOCKET)
     if len(path.encode()) > 100: raise config.ConfigError(f'{path} is too long for a socket: shorten the name of the service or the agent')
     old = os.umask(0)
     try:
-        try: os.mkdir(folder, 0o750)
-        except FileExistsError: pass        # kept from the last run, so a running agent still sees it
-        os.umask(0o117)                     # the socket is 0660 from the moment it exists
+        try: os.mkdir(folder, 0o755)
+        except FileExistsError:             # kept from the last run, so a running agent still sees it
+            try: os.chmod(folder, 0o755)    # one an earlier release made was 0750, for a group
+            except OSError: pass
+        os.umask(0o111)                     # the socket is 0666 from the moment it exists
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try: s.bind(path)
         except OSError: s.close(); raise

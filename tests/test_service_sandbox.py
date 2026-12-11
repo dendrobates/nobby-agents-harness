@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Tests of a shared service called from inside the sandbox: which agent the service takes a
-caller for (docs/design/services.md, "Who is asking").
+"""Tests of a shared service called from inside the sandbox: which sockets a grant shows an
+agent, and what a service answers on each (docs/design/services.md, "Caller identification").
 
 A service here is serve() in a thread of this process, on sockets in a temporary directory. The
-caller is a program run through the real libexec/sandbox, with bwrap, on this machine. So these
-test that the sandbox's mount namespace is what separates one agent from another, and what happens when a
-unit adds back more than its own socket directory. They test nothing about a service's unit, its
-user or the callers group; the service and the caller here are one user, as all agents are.
+caller is a program run through the real libexec/sandbox, with bwrap, on this machine. It is in
+no agent's unit, so the lookup of the caller's unit is replaced (tests/test_service.py says how):
+by default a caller is taken for the agent whose socket it connected to, and the tests of a
+caller on another agent's socket name the unit it is in. So these test what the sandbox shows and
+what serve() does with a unit, not the lookup. They test nothing about a service's unit or its
+user.
 Where bwrap cannot run, every test is skipped and nothing is proven. Nothing leaves this
 machine. Run: python3 tests/test_service_sandbox.py
 """
@@ -56,16 +58,24 @@ class InTheSandbox(Running):
     def test_an_agent_granted_its_own_socket_directory_cannot_impersonate_another(self):
         self.assertEqual(self.call('--ro-try', self.directory('scheduler'), claim='gmail'), 'ERROR unavailable')
 
-    def test_an_agent_granted_the_whole_directory_or_one_above_it_can_impersonate_any_agent_it_names(self):
-        # This is what nobby check reports: such a grant gives up the separation.
+    def test_an_agent_granted_the_whole_directory_or_one_above_it_is_denied_on_another_agents_socket(self):
+        # nobby check reports such a grant. The agent then sees every socket, and the service
+        # answers it only on its own.
+        self.caller = ('scheduler', 'agent-scheduler.service')
         for grant in (os.path.join(self.run_root, 'echo'), self.run_root):
-            self.assertEqual(self.call('--ro-try', grant, claim='gmail'), 'gmail', grant)
+            self.assertEqual(self.call('--ro-try', grant, claim='gmail'), 'ERROR denied', grant)
             self.assertEqual(self.call('--ro-try', grant, claim='scheduler'), 'scheduler', grant)
 
-    def test_outside_the_sandbox_the_same_user_can_impersonate_any_agent_it_names(self):
-        # All agents are one user. The separation is the sandbox, not the account.
+    def test_outside_the_sandbox_a_process_of_an_agents_unit_is_denied_on_another_agents_socket(self):
+        self.caller = ('scheduler', 'agent-scheduler.service')
         r = subprocess.run([sys.executable, '-P', '-c', CALL, 'gmail'], env={**os.environ, 'PYTHONPATH': REPO}, capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.stdout.strip(), 'gmail')
+        self.assertEqual(r.stdout.strip(), 'ERROR denied')
+
+    def test_outside_the_sandbox_a_process_in_no_agents_unit_is_denied_on_every_socket(self):
+        self.caller = (None, None)
+        for agent in ('scheduler', 'gmail'):
+            r = subprocess.run([sys.executable, '-P', '-c', CALL, agent], env={**os.environ, 'PYTHONPATH': REPO}, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.stdout.strip(), 'ERROR denied', agent)
 
 if __name__ == '__main__':
     unittest.main()

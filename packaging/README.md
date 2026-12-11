@@ -6,8 +6,8 @@ is specific to one distribution lives in a directory here.
 - `debian/` for Debian and Ubuntu. Two binary packages from one source:
   `python3-nobby-harness` (the library) and `nobby-agents-harness` (the sandbox, the helpers, the
   commands, and the units of the approval service, the key proxy, the egress proxy and the
-  telemetry proxy; it creates the agents' user, a user for each of those four services, the groups `nobby-approvers` and
-  `nobby-callers`, and the state and configuration roots).
+  telemetry proxy; it creates the agents' user, a user for each of those four services, the group `nobby-approvers`,
+  and the state and configuration roots).
 
 Another distribution gets its own directory beside it.
 

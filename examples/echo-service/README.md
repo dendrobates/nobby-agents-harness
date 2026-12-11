@@ -16,7 +16,7 @@ useful. It is here to be read and copied, and to show every part of the contract
 - **A service is a declaration and a program.** It ships no unit. The harness's one template
   unit runs it, as its own user.
 - **The service knows which agent is calling.** `echo` returns the agent's name, and the
-  agent never stated one: it is the name of the socket directory the call arrived on.
+  agent never stated one: it is the agent whose systemd unit the calling process is in.
 - **A secret reaches the service and no agent.** `hello` reports whether a token was set and never
   returns it. The token is accepted only in the service's secret.
 - **An agent is granted a service in two places that must agree.** The owner lists it in

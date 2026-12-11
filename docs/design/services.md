@@ -5,7 +5,8 @@ Status: built, released in 0.4.0. Decided by the maintainer 2026-11-15, 2026-11-
 `nobby_harness/service_cli.py`, `libexec/run-service`, `units/nobby-service@.service`.
 Guide for a service's author: `writing-a-service.md`. Example: `examples/echo-service/`.
 This note was rewritten on 2026-12-09; the test results are unchanged, and the original
-proposal is in the history of this file.
+proposal is in the history of this file. Caller identification and socket permissions were
+changed on 2026-12-11 (decision 11, `design/agent-identity.md`, implementation step 2).
 
 A shared service is a program that runs outside every agent's sandbox, as its own Unix user,
 and that agents call over a Unix domain socket. The other form of shared code, a Python
@@ -92,7 +93,7 @@ mechanisms failed on a physical machine:
 
 | Mechanism | Failure |
 |---|---|
-| `RuntimeDirectory=` | systemd resets the directory's owner and mode at each start of a process of the unit, which removed the group agents connect through. systemd also removes the directory when the unit stops, while a running agent still has it bound into its sandbox |
+| `RuntimeDirectory=` | systemd resets the directory's owner and mode at each start of a process of the unit, which removed the group agents connected through until 0.8.4. systemd also removes the directory when the unit stops, while a running agent still has it bound into its sandbox |
 | A command in the unit, run as root before the service, that creates the directory | After a reboot the directory is absent, and systemd fails to set up the unit's mount namespace, which names the path, before it runs any command of the unit |
 
 ## Call interface
@@ -121,10 +122,23 @@ An agent unit grants one service with one sandbox option:
 
 ### Caller identification
 
-All agents run as one Unix user, so `SO_PEERCRED` does not identify the calling agent. A
-service listens on one socket per agent, in a directory named for the agent:
+A service identifies the caller by the systemd unit of the calling process. For each accepted
+connection `nobby_harness/peer.py` reads the peer's PID from the kernel (`SO_PEERPIDFD`) and
+its cgroup from `/proc/PID/cgroup`; the unit is the first component of that path that ends in
+`.service` (`design/agent-identity.md`, "Identification of the calling agent by its unit").
+
+| Peer's unit | Agent |
+|---|---|
+| `agent-NAME.service`, or a descendant cgroup of it | NAME |
+| `agent-NAME.run-ID.service`, `agent-NAME.cmd-ID.service` (`sudo nobby run NAME`) | NAME |
+| A command of `sudo nobby exec NAME`, which is a process of `agent-NAME.service` | NAME |
+| Any other unit, a user unit, a login session, no unit | None |
+
+A service listens on one socket per agent, in a directory named for the agent:
 `/run/nobby-agents-harness/services/<name>/<agent>/socket`. An agent's unit grants only its
-own directory. The service takes the agent's name from the socket the request arrived on.
+own directory. A call is answered only when the peer's agent is the agent of the socket's
+directory. Any other peer is answered `denied` before its request is read, and the service
+writes one journal line: the peer's unit and the socket's agent.
 
 The agents a service serves are listed by the owner in `/etc/nobby-agents/services.conf`:
 
@@ -137,13 +151,18 @@ without the other.
 
 ### Socket permissions
 
-- Agents connect through the group `nobby-callers`. Its only member is the agents' Unix
-  user.
-- Before a service starts, root sets the group of its socket directory to `nobby-callers`
-  with the setgid bit, so that every socket created in it has that group.
-- A socket's mode permits its owner and that group.
-- No service's Unix user is a member of `nobby-callers`, so a service cannot connect to
-  another service's sockets.
+- A socket directory is mode 0755 and a socket is mode 0666, both owned by the service's
+  Unix user. Any local user can connect; the unit of the caller decides who is answered.
+- The `tmpfiles.d` line `nobby services add` writes is
+  `d /run/nobby-agents-harness/services/<name> 0755 nobby-svc-<name> nobby-svc-<name> -`.
+- Release 0.8.3 and earlier admitted agents through the group `nobby-callers`: the line was
+  `2750 nobby-svc-<name> nobby-callers`, a directory 0750 and a socket 0660. On a machine
+  upgraded from such a release the group, its member `nobby-agents` and that line stay until
+  the owner runs `sudo nobby services add NAME` again. A service started with the earlier
+  line sets each agent's directory to 0755, and agents of the user `nobby-agents` connect.
+  The unit of an agent of another user fails to start until that command is run: `bwrap`
+  cannot read the path its unit grants (`trials/agent-identity.md`). `nobby check` accepts
+  both lines.
 
 ### Wire format
 
@@ -195,9 +214,7 @@ One request and one reply per connection, each one line of JSON:
 - An agent listed in `services.conf` without the option in its unit, or the reverse.
 - A unit that grants the socket directory with `--ro`.
 - A unit that grants another agent's socket directory, the service's whole socket directory,
-  or a parent of it.
-- A unit that runs as the agents' Unix user without `libexec/sandbox`.
-- The agents' Unix user missing from `nobby-callers`.
+  or a parent of it. The service answers such a unit `denied` on another agent's socket.
 
 It reads each agent unit with its drop-ins. It does not check for a service that also
 listens on a TCP port, or the ownership of a socket directory, a service's program, or the
@@ -209,7 +226,9 @@ A package that ships a service may run `nobby services add` from its `postinst`.
 
 - A service cannot read an agent's state or another service's secret.
 - An agent cannot read a service's state or secret.
-- A service cannot connect to another service's sockets.
+- A service is answered `denied` by another service: it is in no agent's unit.
+- A process that is not in the unit of the agent a socket was created for is answered
+  `denied` on that socket, whatever its Unix user and whether or not it is in a sandbox.
 - An owner's declaration cannot replace a package's declaration of the same name.
 
 The harness does not review a service's code. An owner who enables a service trusts it with
@@ -217,9 +236,13 @@ its secret and with every request agents send it.
 
 ## Threats not mitigated
 
-- **An agent outside its sandbox.** All agents run as one Unix user. Outside the sandbox an
-  agent can connect to any agent's socket
-  ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)).
+- **A service that does not make the lookup.** A service written without
+  `nobby_harness.service` for release 0.8.3 or earlier takes the agent's name from the socket's
+  path. Any local process that reaches the path is then that agent to it.
+- **A local process that connects and is denied.** Any local user can connect. Each refusal
+  costs the service one lookup and one journal line.
+- **A socket passed from an agent to another process.** The connection stays the agent's
+  (`design/agent-identity.md`, "Not enforced").
 - **A service that also listens on a loopback TCP port.** Every agent can connect to it.
   `nobby check` does not detect it.
 - **A service that does not check approvals.** `service.run` validates declared effects at
@@ -273,6 +296,15 @@ remain files, and `nobby-approval-service.service` keeps its own unit and direct
 
 10. The socket directory is created by `systemd-tmpfiles`, not by the service's unit. A
     service added before this needs `nobby services add` run once more.
+
+2026-12-11:
+
+11. A service identifies the caller by the systemd unit of the calling process
+    (`nobby_harness/peer.py`), and answers only the agent a socket was created for. This
+    replaces decisions 2 and 7: the socket's path identifies nobody, and no group admits
+    agents. Socket directories are mode 0755 and sockets 0666. One socket per agent remains
+    until `nobby upgrade` exists, because the unit of an installed agent grants that path
+    (`design/agent-identity.md`, decision 24).
 
 ## Implementation steps
 

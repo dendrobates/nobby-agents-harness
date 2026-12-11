@@ -10,11 +10,12 @@ and prints. Design: docs/design/services.md.
 add starts nothing and enables nothing. Exit status: 0 done, 1 not done or check found
 something wrong, 2 the command line is wrong.
 """
-import grp, os, pwd, re, subprocess, sys
+import os, pwd, re, subprocess, sys
 from . import config, paths, service
 
 USAGE = __doc__.split('\n\n')[1]
-PREFIX, CALLERS, AGENTS_USER = 'nobby-svc-', 'nobby-callers', 'nobby-agents'
+PREFIX = 'nobby-svc-'
+EARLIER_GROUP = 'nobby-callers'        # the group of a socket directory that release 0.8.3 or earlier set up
 LONGEST = 32 - len(PREFIX)             # a user name holds 32 characters
 DROPINS = '/etc/systemd/system'        # where add writes a service's drop-in
 DROPIN = '10-private-item.conf'
@@ -37,13 +38,6 @@ def strict(name, agent): return '--ro ' + paths.service('run', name, agent)
 def _user(name):
     """Whether this machine has the user."""
     try: pwd.getpwnam(name); return True
-    except KeyError: return False
-
-def _in_group(login, group):
-    """Whether the user is a member of the group. None when there is no such group."""
-    try: g = grp.getgrnam(group)
-    except KeyError: return None
-    try: return login in g.gr_mem or pwd.getpwnam(login).pw_gid == g.gr_gid
     except KeyError: return False
 
 def _active(unit_name):
@@ -136,18 +130,23 @@ def _dropin_text(name, private):
             f'[Service]\nLoadCredential={private}:{item(private)}\n')
 
 def _tmpfile_text(name):
-    return (f'# Written by nobby services add {name}. The socket directory of the shared service {name}: its\n'
-            f'# own user, the group agents connect through, and the setgid bit, so that what is\n'
-            f'# created inside inherits that group. /run is empty after a boot; systemd-tmpfiles creates the directory again.\n'
-            f'd {paths.service("run", name)} 2750 {user(name)} {CALLERS} -\n')
+    return (f'# Written by nobby services add {name}. The socket directory of the shared service {name}, owned by\n'
+            f'# its own user. Every user can enter it: the service answers a caller by its systemd unit.\n'
+            f'# /run is empty after a boot; systemd-tmpfiles creates the directory again.\n'
+            f'd {paths.service("run", name)} 0755 {user(name)} {user(name)} -\n')
+
+def _tmpfile_earlier(text, name):
+    """Whether `text` is the file release 0.8.3 or earlier wrote for the service: its one line gives
+    the directory to the group nobby-callers. The service starts with it, and agents of the user
+    nobby-agents connect."""
+    lines = [l for l in (text or '').splitlines() if l.strip() and not l.startswith('#')]
+    return lines == [f'd {paths.service("run", name)} 2750 {user(name)} {EARLIER_GROUP} -']
 
 def add(name, out):
     """Create what the service needs before its unit can start: its user, its socket directory, and
     the drop-in that grants it the secret its declaration names. Starts and enables nothing."""
     decl = _declaration(name)
     if not _root(): raise Refused('add creates a user and writes a unit drop-in: run it with sudo')
-    if _in_group(AGENTS_USER, CALLERS) is None:
-        raise Refused(f'this machine has no group {CALLERS}; is nobby-agents-harness installed?')
     login = user(name)
     if _user(login): print(f'user {login} already exists', file=out)
     else:
@@ -187,10 +186,6 @@ def check(out):
     wrong = []
     def ok(text): print(f'ok     {text}', file=out)
     def bad(text): wrong.append(text); print(f'WRONG  {text}', file=out)
-    member = _in_group(AGENTS_USER, CALLERS)
-    if member is None: bad(f'there is no group {CALLERS}')
-    elif not member: bad(f'{AGENTS_USER} is not in the group {CALLERS}, so no agent can connect to a service (sudo adduser {AGENTS_USER} {CALLERS})')
-    else: ok(f'{AGENTS_USER} is in the group {CALLERS}')
     names = service.declared()
     try: owners = config.load(service.OWNERS)
     except config.Missing: owners = {}
@@ -199,9 +194,6 @@ def check(out):
         if section not in names: bad(f'{paths.etc(service.OWNERS + ".conf")}: [{section}] is a service nobody declared')
     if not names: ok('no service is declared')
     units = _units() if names else {}
-    for agent, text in sorted(units.items()):      # the sandbox is what separates one agent from another
-        if re.search(rf'^User={AGENTS_USER}\s*$', text, re.M) and not re.search(r'^ExecStart=\S*/sandbox[\s\\]', text, re.M):
-            bad(f'the unit of {agent} runs as {AGENTS_USER} without the sandbox, so it can connect to every agent\'s socket of every service and impersonate that agent')
     for name in names:
         before = len(wrong)
         try: decl = _declaration(name)
@@ -210,7 +202,7 @@ def check(out):
             with open(tmpfile(name)) as f: lines = f.read()
         except OSError: lines = None
         if not _user(user(name)): bad(f'{name}: there is no user {user(name)} (sudo nobby services add {name})')
-        elif lines != _tmpfile_text(name): bad(f'{name}: {tmpfile(name)} does not create its socket directory, so the service cannot start after a boot (sudo nobby services add {name})')
+        elif lines != _tmpfile_text(name) and not _tmpfile_earlier(lines, name): bad(f'{name}: {tmpfile(name)} does not create its socket directory, so the service cannot start after a boot (sudo nobby services add {name})')
         path = dropin(name)
         try:
             with open(path) as f: written = f.read()
@@ -231,7 +223,7 @@ def check(out):
             elif grant(name, agent) not in units[agent]: bad(f'{name}: {agent} is listed, and its unit does not have the line {grant(name, agent)}')
         for agent, text in sorted(units.items()):
             for other in sorted(set(re.findall(re.escape(root) + r'/([a-z0-9_-]+)', text))):
-                if other != agent: bad(f'{name}: the unit of {agent} adds back the socket directory of {other}; a service would identify it as {other}')
+                if other != agent: bad(f'{name}: the unit of {agent} adds back the socket directory of {other}; the service answers {agent} denied there')
                 elif agent not in agents: bad(f'{name}: the unit of {agent} has the socket line, and the owner\'s file does not list {agent}, so there is no socket')
             for added in sorted(set(p.rstrip('/') or '/' for p in re.findall(r'--(?:ro|ro-try|rw)\s+(\S+)', text))):
                 if added == root: bad(f'{name}: the unit of {agent} adds back the whole directory {root}, every agent\'s socket')

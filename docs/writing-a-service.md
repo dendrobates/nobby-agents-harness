@@ -64,15 +64,16 @@ the service does not start.
 
 | Argument | Value |
 |---|---|
-| `agent` | The calling agent's name, derived from the socket the request arrived on, not from the request body |
+| `agent` | The calling agent's name, derived from the systemd unit of the calling process, not from the request body or the socket's path |
 | `args` | The dictionary the agent sent. Untrusted input |
 | `settings` | The service's settings, validated against `SETTINGS` |
 | Return value | Sent to the agent. Must be JSON-serializable |
 
-`agent` is only as reliable as the agents' sandbox. All agents run as one Unix user, so an
-agent unit that does not use the sandbox, or that grants more than its own socket
-directory, can call as any agent. `nobby check` reports such a unit. A service that
-authorizes by `agent` must state this dependency in its documentation.
+`agent` is the agent whose unit the kernel reports for the connection: `agent-NAME.service`,
+or a transient unit of `sudo nobby run NAME` (`design/agent-identity.md`). A call on a socket
+that was created for another agent is answered `denied` before the function runs, and so is a
+call from a process in no agent's unit. It does not depend on the sandbox or on the agent's
+Unix user. Only root creates or enters an agent's unit.
 
 ### Settings and secrets
 
@@ -119,10 +120,15 @@ The interface is the socket and the declaration. A service in any language:
 
 - Reads the agents it serves from `/etc/nobby-agents/services.conf`, section `[<name>]`, key
   `agents = a b c`.
-- For each agent, creates `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0750
-  in one `mkdir()` call, and listens on a Unix domain socket named `socket` in it, mode
-  0660. It does not change the directory's mode or group afterwards: the group is inherited
-  from the parent directory, and agents connect through it.
+- For each agent, creates `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0755
+  and listens on a Unix domain socket named `socket` in it, mode 0666.
+- For each accepted connection, reads the peer's PID (`SO_PEERPIDFD`, or `SO_PEERCRED`) and
+  the peer's cgroup from `/proc/PID/cgroup`. The peer's unit is the first component of that
+  path that ends in `.service`. It answers `{"ok": false, "error": "denied"}` and reads
+  nothing unless that unit is `agent-AGENT.service`, `agent-AGENT.run-ID.service` or
+  `agent-AGENT.cmd-ID.service`, with ID 16 hex digits, for the AGENT of the socket's
+  directory. `nobby_harness/peer.py` is the reference. A client that is refused may find the
+  connection closed before it has written its request; the reply can still be read.
 - Reads one line of JSON, `{"op": ..., "args": {...}}`, writes one line,
   `{"ok": true, "result": ...}` or `{"ok": false, "error": "<code>"}`, and closes the
   connection.

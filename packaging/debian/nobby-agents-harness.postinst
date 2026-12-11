@@ -43,17 +43,12 @@ if [ "$1" = "configure" ]; then
     fi
     adduser --quiet nobby-approvals nobby-approvers
     [ -d /var/lib/nobby-agents-harness/approval-service ] || install -d -o nobby-approvals -g nobby-approvers -m 0750 /var/lib/nobby-agents-harness/approval-service
-    # Shared services (docs/design/services.md). An agent connects to a service's socket as a member of
-    # this group, and the group grants nothing else. Its only member is the agents' user. A
-    # service's own user is never added, so a service cannot connect to another service's sockets.
+    # Shared services (docs/design/services.md). A service answers a caller by its systemd unit, so
+    # no group admits agents to a service's socket and none is created here. On a machine upgraded
+    # from 0.8.3 or earlier the group nobby-callers and its member nobby-agents are left as they are:
+    # a service still running that release's code admits agents through it.
     # Each service keeps its state in a directory of its own under the root created here; systemd creates
     # that directory when the service first starts.
-    if ! getent group nobby-callers >/dev/null; then
-        addgroup --system --quiet nobby-callers
-    fi
-    if ! id -nG nobby-agents | tr ' ' '\n' | grep -qx nobby-callers; then
-        adduser --quiet nobby-agents nobby-callers
-    fi
     [ -d /var/lib/nobby-agents-harness/services ] || install -d -o root -g root -m 0755 /var/lib/nobby-agents-harness/services
     # The key proxy's own user and the directory its tokens are stored in. Only that user reads it.
     if ! getent passwd nobby-keys >/dev/null; then

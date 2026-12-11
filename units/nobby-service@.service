@@ -9,9 +9,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Its own user, created by nobby services add: never the agents' user, so no agent can read what
-# the service holds, and not a member of nobby-callers, so it cannot connect to another
-# service's sockets.
+# Its own user, created by nobby services add: never an agent's user, so no agent can read what
+# the service holds. It is in no agent's unit, so another service answers it denied.
 User=nobby-svc-%i
 Group=nobby-svc-%i
 # Its sockets, one directory per agent the owner lists, under a directory that belongs to this user and

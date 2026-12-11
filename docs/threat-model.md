@@ -116,8 +116,8 @@ checks the approval itself: the agent no longer holds the credential, so acting 
 control stops being possible for that one capability. The contract as it stands does not do the
 second half. The library checks an operation's declared effects when the service starts and
 enforces no approval when it is called. It changes no other row. A service knows which agent is
-calling by which socket directory the request came on, and that separation is again the sandbox's,
-because agents share a user.
+calling by the systemd unit of the calling process, which the kernel reports for the connection
+(`design/agent-identity.md`). That does not depend on the sandbox or on the agents' user.
 
 ## Effect of model access and the key proxy
 

@@ -121,8 +121,7 @@ Raise a conflict with the maintainer; do not silently pick.
   a model through a model service its unit names, with its own client or `model.ask`
   (`model-access.md`). `claude_call.py` and `local_call.py` remain for agents that already use
   them.
-- The service user is in no privileged group. It is a member of `nobby-callers`, which grants
-  one thing: connecting to the sockets of shared services.
+- The service user is in no privileged group.
 - Telemetry (OpenTelemetry GenAI spans, journald) stays on by default and stays in the harness,
   not in each agent.
 

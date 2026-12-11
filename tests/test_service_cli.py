@@ -18,17 +18,17 @@ WITH_ITEM = DECLARATION.replace('[ops]', 'private = echo-secret\n[ops]')
 LOADERS = service_cli._loaders      # the real one; every test below runs with a mock
 
 class Cli(Base):
-    """A machine in order: root at the keyboard, the callers group with the agents' user in it,
-    no service's user yet, nothing running, no agent units."""
+    """A machine in order: root at the keyboard, no service's user yet, nothing running, no
+    agent units."""
     def setUp(self):
         super().setUp()
-        self.users, self.member, self.running, self.units, self.did, self.fail = set(), True, set(), {}, [], None
+        self.users, self.running, self.units, self.did, self.fail = set(), set(), {}, [], None
         self.root, self.loaders = True, []
         def do(argv):
             if self.fail and argv[0] == self.fail: raise service_cli.Refused(f'{argv[0]} failed: it said no')
             self.did.append(argv)
             if argv[0] == 'adduser': self.users.add(argv[-1])
-        for name, stand_in in (('_user', lambda n: n in self.users), ('_in_group', lambda u, g: self.member), ('_active', lambda u: u in self.running),
+        for name, stand_in in (('_user', lambda n: n in self.users), ('_active', lambda u: u in self.running),
                                ('_units', lambda: dict(self.units)), ('_loaders', lambda item: list(self.loaders)), ('_do', do), ('_root', lambda: self.root), ('DROPINS', self.make('systemd')), ('TMPFILES', self.make('tmpfiles'))):
             self.addCleanup(setattr, service_cli, name, getattr(service_cli, name)); setattr(service_cli, name, stand_in)
         self.make('etc', 'private')
@@ -82,7 +82,7 @@ class Setup(Cli):
         self.assertEqual(self.run_cli('add', 'echo'), 0, self.err.getvalue())
         with open(self.tmpfile()) as f: text = f.read()
         folder = os.path.join(self.tmp.name, 'run', 'echo')
-        self.assertEqual([l for l in text.splitlines() if not l.startswith('#')], [f'd {folder} 2750 nobby-svc-echo nobby-callers -'])
+        self.assertEqual([l for l in text.splitlines() if not l.startswith('#')], [f'd {folder} 0755 nobby-svc-echo nobby-svc-echo -'])
         self.assertEqual(stat.S_IMODE(os.stat(self.tmpfile()).st_mode), 0o644)
         self.assertIn(['systemd-tmpfiles', '--create', self.tmpfile()], self.did)
         self.assertLess(self.did.index([d for d in self.did if d[0] == 'adduser'][0]), self.did.index(['systemd-tmpfiles', '--create', self.tmpfile()]),
@@ -148,8 +148,12 @@ class Setup(Cli):
         self.refused(f'is longer than 22 characters, so its user nobby-svc-{name} cannot be created', name=name)
         self.declare(name='a' * 22); self.assertEqual(self.run_cli('add', 'a' * 22), 0)
 
-    def test_a_machine_without_the_callers_group(self):
-        self.declare(); self.member = None; self.refused('this machine has no group nobby-callers')
+    def test_add_needs_no_group_and_names_none(self):
+        self.declare()
+        self.assertEqual(self.run_cli('add', 'echo'), 0, self.err.getvalue())
+        with open(self.tmpfile()) as f: self.assertNotIn('nobby-callers', f.read())
+        self.assertNotIn('nobby-callers', self.out.getvalue())
+        self.assertFalse([d for d in self.did if d[0] in ('addgroup', 'groupadd') or (d[0] == 'adduser' and len([w for w in d if not w.startswith('-')]) > 2 and '--system' not in d)])
 
     def test_when_the_user_cannot_be_created_nothing_else_is_done(self):
         self.declare(WITH_ITEM); self.fail = 'adduser'
@@ -173,16 +177,19 @@ class Check(Cli):
     def test_a_setup_in_order(self):
         self.in_order(); self.running.add('nobby-service@echo.service')
         self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
-        self.assertEqual(self.out.getvalue(), 'ok     nobby-agents is in the group nobby-callers\n'
+        self.assertEqual(self.out.getvalue(),
                          "ok     echo: running; serves scheduler; its user, its drop-in and the agents' units agree\nnothing wrong found\n")
 
     def test_no_service_declared_is_in_order(self):
         self.assertEqual(self.run_cli('check'), 0); self.assertIn('ok     no service is declared\n', self.out.getvalue())
 
-    def test_the_agents_user_outside_the_group_or_no_group(self):
-        self.in_order(); self.member = False
-        self.wrong('nobby-agents is not in the group nobby-callers, so no agent can connect to a service')
-        self.member = None; self.wrong('there is no group nobby-callers')
+    def test_the_file_release_0_8_3_wrote_for_the_socket_directory_is_in_order(self):
+        self.in_order()
+        folder = os.path.join(self.tmp.name, 'run', 'echo')
+        with open(self.tmpfile(), 'w') as f: f.write(f'# Written by nobby services add echo.\nd {folder} 2750 nobby-svc-echo nobby-callers -\n')
+        self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
+        with open(self.tmpfile(), 'w') as f: f.write(f'd {folder} 2750 nobby-svc-echo another-group -\n')
+        self.wrong(f'echo: {self.tmpfile()} does not create its socket directory, so the service cannot start after a boot (sudo nobby services add echo)')
 
     def test_a_service_with_no_user(self):
         self.in_order(); self.users.clear()
@@ -226,7 +233,7 @@ class Check(Cli):
         self.in_order(); self.owner('[echo]\nagents = scheduler gmail\n')
         self.units['gmail'] = self.unit(self.sockets('gmail'), self.sockets('scheduler'))
         self.units['watcher'] = self.unit(os.path.join(self.tmp.name, 'run', 'echo'))
-        self.wrong('echo: the unit of gmail adds back the socket directory of scheduler; a service would identify it as scheduler',
+        self.wrong('echo: the unit of gmail adds back the socket directory of scheduler; the service answers gmail denied there',
                    f"echo: the unit of watcher adds back the whole directory {os.path.join(self.tmp.name, 'run', 'echo')}, every agent's socket")
 
     def test_a_unit_that_adds_back_a_directory_above_the_services_own(self):
@@ -235,9 +242,10 @@ class Check(Cli):
             self.units['watcher'] = self.unit(above)
             self.wrong(f"echo: the unit of watcher adds back {above}, which holds every agent's socket of echo")
 
-    def test_a_unit_that_runs_as_the_agents_user_without_the_sandbox(self):
+    def test_a_unit_that_runs_as_the_agents_user_without_the_sandbox_is_in_order(self):
+        # A service answers a caller by its unit, so such a unit reaches no other agent's calls.
         self.in_order(); self.units['browser'] = '[Service]\nUser=nobby-agents\nExecStart=/usr/bin/browser --flag\n'
-        self.wrong("the unit of browser runs as nobby-agents without the sandbox, so it can connect to every agent's socket of every service and impersonate that agent")
+        self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
 
     def test_a_unit_that_runs_as_the_agents_user_in_the_sandbox_or_as_another_user_is_in_order(self):
         self.in_order(); self.units['scheduler'] = '[Service]\nUser=nobby-agents\n' + self.units['scheduler']
