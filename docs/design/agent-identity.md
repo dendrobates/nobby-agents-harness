@@ -1,7 +1,8 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation steps 1 and 2 are built; nothing else is. Decisions 1 to 24 are
+written 2026-12-11. Implementation steps 1 and 2 and the first part of step 3 are built;
+nothing else is. Decisions 1 to 25 are
 final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -65,21 +66,24 @@ Lines `nobby new`, `nobby adopt` and `nobby user set` write in the agent unit:
 
     User=nobby-agent-NAME
     Group=nobby-agent-NAME
-    StateDirectoryMode=0700
+
+The package's drop-in for every agent unit,
+`agent-.service.d/20-nobby-state-directory.conf`, sets `StateDirectoryMode=0750` (decision 25).
 
 ## Ownership of state, settings and approval requests
 
 | Path | Owner, group, mode |
 |---|---|
 | `/var/lib/nobby-agents` | `nobby-agents`, `nobby-agents`, 0751 |
-| `/var/lib/nobby-agents/NAME` | The unit's `User=` and `Group=`, 0700 |
+| `/var/lib/nobby-agents/NAME` | The unit's `User=` and `Group=`, 0750, set by systemd at every start of the unit |
 | `/etc/nobby-agents/NAME` | `root`, the unit's `Group=`, 0750 |
 | `/var/lib/nobby-agents-harness/approvals/NAME/requests` | The unit's `User=`, `nobby-approvers`, 02750 |
 
 - `postinst` creates `/var/lib/nobby-agents` at 0751 on a fresh install. It does not change an
   existing directory.
 - On a host upgraded from 0.8.3 the directory is 0750 and existing state directories are
-  0755. The first `nobby user set` or `nobby upgrade` on that host removes all access for
+  0755. The first `nobby new`, `nobby user set` or `nobby upgrade` on that host that gives an
+  agent a user other than `nobby-agents` removes all access for
   other users from every entry directly under `/var/lib/nobby-agents`, and then sets the
   directory to 0751, in that order.
 - systemd changes the ownership of an existing `StateDirectory=` recursively at the unit's
@@ -223,7 +227,7 @@ and the run's trace id from the same lookup that authorizes the request.
 |---|---|
 | `sudo nobby new NAME [--user USER]` | Creates the agent with a user of its own, or as USER |
 | `sudo nobby adopt NAME [--user USER] [--copy] -- COMMAND` | Adopts in place as the agent's own user. `--copy`: from a copy |
-| `sudo nobby user set AGENT [--user USER]` | Changes the user of one agent: stops the unit and its timer; creates `nobby-agent-AGENT` or takes USER; rewrites `User=`, `Group=` and `StateDirectoryMode=`; changes the group of `/etc/nobby-agents/AGENT` and the owner of `requests/`; sets up or removes the ID-mapped mount; starts the unit if it was running. Changes nothing else |
+| `sudo nobby user set AGENT [--user USER]` | Changes the user of one agent: stops the unit and its timer; creates `nobby-agent-AGENT` or takes USER; rewrites `User=` and `Group=`; changes the group of `/etc/nobby-agents/AGENT` and the owner of `requests/`; sets up or removes the ID-mapped mount; starts the unit if it was running. Changes nothing else |
 | `nobby user list` | Each agent, its user, and the agents that share a user |
 | `sudo nobby upgrade AGENT`, `sudo nobby upgrade --all` | Brings a unit written by an earlier release to the current one: the steps of `nobby user set AGENT`, and the unit's service grants, key-proxy grant and egress drop-in |
 | `sudo nobby remove AGENT --purge` | Also deletes the agent's `sysusers.d` file and user, unless another agent unit names the user in `User=`, or a file under one of the unit's `--rw` paths is owned by that UID. It lists those files and keeps the user |
@@ -372,6 +376,17 @@ and the run's trace id from the same lookup that authorizes the request.
     and `nobby upgrade` is what rewrites a unit, so an earlier removal would stop every
     installed agent that uses the service. Each of steps 2, 7 and 8 makes the unit the only
     thing its service trusts; the form that stays identifies nobody.
+25. The mode of every agent's state directory is 0750, set by `StateDirectoryMode=0750` in a
+    drop-in of the package for every agent unit. No unit file carries the line. This amends
+    decision 8, which had 0700 in each unit: the group of a state directory is the unit's
+    `Group=`, which for an agent with a user of its own has that one member. systemd sets
+    the mode of a `StateDirectory=` at every start, and its default is 0755: a run showed that
+    the state directory of an agent of release 0.8.3, closed to other users by `nobby new`,
+    was 0755 again after its next start, under a state root that every user then passes
+    (`trials/agent-identity.md`). A drop-in applies after the unit file, so it decides for a
+    unit an earlier release wrote, and no agent's unit file is edited. The alternative, a
+    `StateDirectoryMode=` line written into each unit, leaves every unit of an earlier
+    release open until its owner runs a command for it.
 
 ## Unresolved design decisions
 
@@ -389,8 +404,11 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    (`design/services.md`, decision 11; `trials/agent-identity.md`). This step precedes the
    user of an agent because a shared service's socket admitted the group `nobby-callers`,
    and only `nobby-agents` is a member: an agent with a user of its own could not connect.
-3. The user of an agent: `sysusers.d`, `nobby new`, `nobby adopt --copy`, state ownership,
-   `nobby user set`, `nobby user list`, `nobby remove --purge`, `nobby check`.
+3. The user of an agent, in three parts. Built: `sysusers.d`, `nobby new`, `nobby user
+   list`, the owner of an approval requests directory, the state root of a fresh install
+   (`trials/agent-identity.md`). Not built: `nobby adopt --copy` and `nobby remove --purge`;
+   then `nobby user set`, the state root of an upgraded machine in that command, and
+   `nobby check`.
 4. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
    does not support one. Runs: a turn, a model call and a tool call of OpenClaw and of Hermes
    Agent; the Hermes Agent plugin; an egress allowlist; an agent that updates its own code; a

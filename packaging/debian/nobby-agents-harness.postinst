@@ -13,7 +13,11 @@ if [ "$1" = "configure" ]; then
             nobby-agents
     fi
     # State root: the service user's home. Agents keep state under it; the usage logs are in harness/.
-    [ -d /var/lib/nobby-agents ] || install -d -o nobby-agents -g nobby-agents -m 0750 /var/lib/nobby-agents
+    # Mode 0751 on a fresh install: an agent with a user of its own passes through it to its own
+    # state directory and cannot list it (docs/design/agent-identity.md). A root that exists is
+    # not changed here: one of release 0.8.3 or earlier is 0750, and nobby new makes it passable
+    # after it has closed what is in it to other users.
+    [ -d /var/lib/nobby-agents ] || install -d -o nobby-agents -g nobby-agents -m 0751 /var/lib/nobby-agents
     [ -d /var/lib/nobby-agents/harness ] || install -d -o nobby-agents -g nobby-agents -m 0750 /var/lib/nobby-agents/harness
     # Configuration root, and the secrets store. systemd reads the store as root when a
     # unit has a LoadCredential line, so the service user never needs to read it.

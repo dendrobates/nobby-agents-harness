@@ -492,3 +492,129 @@ questions were asked three times.
   without `nobby_harness.service`.
 - An agent of a kind the harness adopts (Hermes Agent, OpenClaw) calling a shared service.
 - Many refused connections at once, and their cost to the service.
+
+## Test run: a new agent with a Unix user of its own (2026-12-11)
+
+The first part of implementation step 3 of `design/agent-identity.md`. Both virtual machines:
+Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3). The results were the same on
+both, except that the first has a model service, which the new agent called, and three
+agents adopted earlier.
+
+Before the test build was installed, each machine was put in the state release 0.8.3 leaves:
+`/var/lib/nobby-agents` at mode 0750, and two agents, `old1` and `old2`, with `User=nobby-agents`,
+no `StateDirectoryMode=` line, state directories of mode 0755 and settings directories
+`root:root` 0755. The package was then upgraded with `apt-get install`.
+
+### The state directory of an agent of release 0.8.3
+
+A first build wrote `StateDirectoryMode=0700` into the unit of a new agent only. With it:
+
+- `nobby new` set the state directories of `old1` and `old2` to 0750, then the state root to
+  0751, as the note then specified.
+- After the next start of `agent-old1.service`, and after `sudo nobby run old1`, its state
+  directory was 0755 again: systemd sets the mode of a `StateDirectory=` at every start.
+  The user of another agent, outside its sandbox, then listed that directory.
+- With `StateDirectoryMode=0750` in a drop-in for every agent unit, systemd reported 0750 for
+  a unit without the line and for a unit whose file had 0700, and both directories were 0750
+  after a start and after `sudo nobby run`. The agent of 0.8.3 read and wrote its state.
+
+The second build has that drop-in in the package and no such line in a unit
+(`design/agent-identity.md`, decision 25). Everything below is from the second build.
+
+### After the upgrade, before any new agent
+
+- The state root was still `nobby-agents:nobby-agents` 0750.
+- systemd reported `StateDirectoryMode=0750` for `agent-old1.service`. After `sudo nobby run
+  old1`, which exited 0, its state directory was 0750. That of `old2`, not started since, was
+  0755.
+
+### `sudo nobby new s3a`
+
+- It printed the user, `nobby-agent-s3a    created for it; no other agent runs as it`, and that
+  `/var/lib/nobby-agents` is now mode 0751 after 2 entries in it lost all access for other
+  users. It ran the agent once: exit status 0.
+- `getent passwd`: `nobby-agent-s3a`, home `/var/lib/nobby-agents/s3a`, shell
+  `/usr/sbin/nologin`. `/etc/sysusers.d/nobby-agent-s3a.conf`, mode 644, has the one line `u
+  nobby-agent-s3a - "Agent s3a" /var/lib/nobby-agents/s3a /usr/sbin/nologin`.
+- The unit has `User=nobby-agent-s3a` and `Group=nobby-agent-s3a`.
+
+| Path | Owner, group, mode |
+|---|---|
+| `/var/lib/nobby-agents` | `nobby-agents`, `nobby-agents`, 751 |
+| `/var/lib/nobby-agents/old1`, `old2`, `harness` | `nobby-agents`, `nobby-agents`, 750 |
+| `/var/lib/nobby-agents/s3a` | `nobby-agent-s3a`, `nobby-agent-s3a`, 750 |
+| `/etc/nobby-agents/s3a` | `root`, `nobby-agent-s3a`, 750 |
+| `/etc/nobby-agents/old1` | `root`, `root`, 755, unchanged |
+
+- `sudo nobby run s3a` and `systemctl start agent-s3a.service` exited 0. The telemetry proxy
+  stored the run span, `invoke_agent s3a` with `nobby.source=harness`, and the agent's own
+  spans with the agent `s3a`.
+- `sudo nobby run old1` exited 0 after the state root changed, and its state directory was
+  750.
+
+### What each user reaches outside the sandbox
+
+A second new agent, `s3b`, was kept running. `P` is the login with UID 1000.
+
+| Who | What | Result |
+|---|---|---|
+| `nobby-agent-s3a` | Lists `/var/lib/nobby-agents` | Permission denied |
+| `nobby-agent-s3a` | Its own state directory and its own settings directory | Reached |
+| `nobby-agent-s3a` | Reads a file in the state directory of `s3b` | Permission denied |
+| `nobby-agent-s3a` | Lists the settings directory of `s3b` | Permission denied |
+| `nobby-agent-s3a` | Lists the state directory of `old1` | Permission denied |
+| `P` | Lists the state directory of `old1` | Permission denied |
+| `nobby-agent-s3a` | `kill -0` on the main process of `s3b` | Operation not permitted |
+| `nobby-agents` | Reads a file in the state directory of `s3b` | Permission denied |
+| `nobby-agents`, the user of `old1` | The state directory of `old2` | Reached: agents of one user are not separated |
+| Inside the sandbox of `s3a` | The state directory of `s3b` | No such file or directory |
+| `sudo nobby exec s3b -- id -un` | | `nobby-agent-s3b` |
+| `nobby exec s3b -- id -un` as `nobby-agent-s3b`, without root | | `nobby-agent-s3b` |
+| `nobby exec s3b -- id -un` as `nobby-agent-s3a` | | Refused: only root and the user the agent runs as |
+
+### Harness services for an agent with a user of its own
+
+| Service | Run | Result |
+|---|---|---|
+| Egress allowlist | `sudo nobby network limit s3a`, no host listed; a TCP connection to `1.1.1.1:443` from `sudo nobby run s3a` | Timed out. After `sudo nobby network open s3a`: reached |
+| Shared service | The example echo service, set up with this build; `s3a` and `old1` listed, each unit granting its own socket directory | `answered as s3a`; `answered as old1` |
+| Approvals | `sudo nobby approvals on s3a` | `requests/` is `nobby-agent-s3a:nobby-approvers` 2750; `decisions/` `root:nobby-approvers` 2775. `s3a` created a file in its `requests/` from its sandbox |
+| Approvals | `sudo nobby approvals on old1` | `requests/` is `nobby-agents:nobby-approvers` 2750, which `nobby-agent-s3a` could not list |
+| Model service, Ubuntu 26.04.1 only | The agent's own code, `model.ask()`, with the key from `LoadCredential=` | `the model answered: ready` |
+
+### Names and `--user`
+
+- `sudo nobby new` with a name of 20 characters: exit status 1, with the reason and `Nothing
+  was changed.` No unit and no user were made.
+- A name of 19 characters: exit status 0, and the user of 31 characters exists.
+- `--user s3shared`, a system user made for the run, with a name of 38 characters: accepted.
+  The command printed `s3shared    yours; the harness does not alter it`. No file was written
+  in `/etc/sysusers.d` for it, and its `getent passwd` line was unchanged.
+- A second agent with `--user s3shared`: before `Created the agent`, the command printed that
+  the user also runs the first, and that the kernel does not separate them.
+- `--user no-such-user`: exit status 1, `there is no user "no-such-user" on this machine.
+  Nothing was changed.`
+
+### `nobby user list` and `nobby check`
+
+- `nobby user list` printed one line for each user with its UID, `the harness`, `the package`
+  or `the owner`, and its agents, and one sentence below the table for each user with more
+  than one agent.
+- `nobby check`: exit status 0, no line `WRONG`. No unit was failed.
+
+`tests/` passed on the host, 34 files, with the final tree.
+
+### Not tested in this run
+
+- A package upgrade from the released 0.8.3. The machines were put in its state by hand: the
+  mode of the state root, and units without a `StateDirectoryMode=` line.
+- A fresh install, where `postinst` creates the state root at 0751.
+- The key proxy with an agent that has a user of its own.
+- A user supplied by a directory service (authd, SSSD) with `--user`.
+- A reboot: `systemd-sysusers` at boot with the harness's files, and the agents' timers.
+- The Hermes Agent telemetry plugin and `nobby keys grant` for an agent with a user of its
+  own.
+- An agent whose owner relies on a state directory of mode 0755, which decision 25 changes
+  at the next start.
+- `nobby remove`: it removes neither the user nor its file in `/etc/sysusers.d` yet. The runs
+  removed both by hand.

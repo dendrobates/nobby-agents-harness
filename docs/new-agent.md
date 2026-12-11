@@ -14,6 +14,7 @@ For an agent that already exists, use `nobby adopt` (`existing-agent.md`).
       code      /usr/local/share/nobby-agents/my-agent/agent.py    yours to edit, no sudo
       unit      /etc/systemd/system/agent-my-agent.service
       timer     /etc/systemd/system/agent-my-agent.timer    not enabled
+      user      nobby-agent-my-agent    created for it; no other agent runs as it
       settings  /etc/nobby-agents/my-agent/
       state     /var/lib/nobby-agents/my-agent/    created when it first runs
       model     local    the service it calls
@@ -27,10 +28,37 @@ For an agent that already exists, use `nobby adopt` (`existing-agent.md`).
 |---|---|
 | `--shell` | Use the `shell` starter. Default: `python` |
 | `--model NAME` | The model service. Default: the first one configured |
+| `--user USER` | Run the agent as a Unix user that exists. Default: create `nobby-agent-NAME` |
 | `--no-run` | Do not run the agent after creating it |
 
 A name already in use is rejected, and nothing is changed. The command requires root,
 because it writes system units.
+
+## The agent's Unix user
+
+The agent runs as a Unix user of its own, `nobby-agent-NAME`, so the kernel keeps its files
+and its processes from every other agent (`design/agent-identity.md`).
+
+| Item | Value |
+|---|---|
+| Created by | `/etc/sysusers.d/nobby-agent-NAME.conf` and `systemd-sysusers`. The file is the record that the harness created the user |
+| Longest NAME | 19 characters. `systemd-sysusers` accepts a user name of 31. A longer NAME requires `--user` |
+| State directory | `/var/lib/nobby-agents/NAME`, the unit's `User=` and `Group=`, mode 0750. The package's drop-in for every agent unit sets `StateDirectoryMode=0750` |
+| Settings directory | `/etc/nobby-agents/NAME`, `root` and the unit's `Group=`, mode 0750 |
+
+- `--user USER` runs the agent as a user that exists, found with `getpwnam()`, so a user from
+  a directory service works. The harness never alters or removes that user.
+- A user may run more than one agent. `nobby new` prints the other agents of the user before
+  it writes: the kernel does not separate agents of one user from each other.
+- A user of that name that the harness did not create is not taken over: the command is
+  rejected, and `--user nobby-agent-NAME` uses it.
+- `nobby user list` prints every agent's user, who created it, and the agents that share one.
+- A harness service identifies an agent by its systemd unit, not by this user.
+
+On a machine upgraded from release 0.8.3 or earlier, `/var/lib/nobby-agents` is mode 0750,
+which only `nobby-agents` passes. The first `nobby new` there removes all access for other
+users from every entry directly under it, then sets it to 0751, and prints what it changed.
+Agents made by the earlier release keep the user `nobby-agents` and are not changed.
 
 ## The `python` starter
 
@@ -104,7 +132,7 @@ The timer is `OnCalendar=hourly`. Comments in the timer unit list other forms.
 
 Lists what it deletes and prompts. Deletes the unit, the timer and the code, and revokes the
 agent's key proxy tokens. Keeps settings and state unless given `--purge`. `--yes` skips the
-prompt.
+prompt. It does not remove the agent's Unix user or its file in `/etc/sysusers.d`.
 
 ## Defaults
 

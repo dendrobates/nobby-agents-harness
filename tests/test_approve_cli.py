@@ -16,11 +16,13 @@ class Cli(Base):
         super().setUp()
         # The machine's own accounts are stood in for: the user running the tests plays the service
         # user (it owns the temporary directories), and the approvers group has one member.
-        c = approve_cli; self.old = (c.who, c._unit, c._service_uid, c._group, c._owner)
+        c = approve_cli; self.old = (c.who, c._unit, c._service_uid, c._group, c._owner, c._user_of, c.users.every)
         c.who = lambda: 'owner'; c._unit = lambda agent: None; c._service_uid = lambda: 555; c._group = lambda: (777, ['owner'])
+        # Every agent here runs as the user of release 0.8.3 unless a test says otherwise, and no unit of this machine is read.
+        c._user_of = lambda agent: ('nobby-agents', 555); c.users.every = lambda: {}
         c._owner = lambda path: 555 if path.endswith('requests') else 0      # as setup leaves them
     def tearDown(self):
-        c = approve_cli; c.who, c._unit, c._service_uid, c._group, c._owner = self.old; super().tearDown()
+        c = approve_cli; c.who, c._unit, c._service_uid, c._group, c._owner, c._user_of, c.users.every = self.old; super().tearDown()
 
     def run_cli(self, *argv):
         self.out, self.err = io.StringIO(), io.StringIO()
@@ -281,7 +283,51 @@ class Checking(Cli):
 
     def test_check_reports_a_requests_directory_the_agent_does_not_own(self):
         approve_cli._owner = lambda path: 0
-        self.assertEqual(self.run_cli('check'), 1); self.assertIn('is not owned by nobby-agents, so the agent cannot ask', self.out.getvalue())
+        self.assertEqual(self.run_cli('check'), 1)
+        self.assertIn(f'{approval.directory("scheduler", "requests")} is not owned by nobby-agents, the user of the agent, so the agent cannot ask '
+                      '(sudo nobby approvals on scheduler)', self.out.getvalue())
+
+    def test_on_gives_the_requests_directory_to_the_user_of_the_agents_unit(self):
+        approve_cli._user_of = lambda agent: ('nobby-agent-' + agent, 600 + len(agent))
+        made = []
+        old = (os.geteuid, os.chown)
+        os.geteuid = lambda: 0; os.chown = lambda path, uid, gid: made.append((os.path.relpath(path, paths.APPROVALS), uid, gid))
+        try: code = self.run_cli('on', 'newcomer')
+        finally: os.geteuid, os.chown = old
+        self.assertEqual(code, 0)
+        self.assertEqual(made, [('.', 0, 0), ('newcomer', 0, 0), ('newcomer/requests', 608, 777), ('newcomer/decisions', 0, 777)])
+
+    def test_on_for_an_agent_whose_unit_names_a_user_the_machine_does_not_have_is_refused(self):
+        approve_cli._user_of = lambda agent: ('gone', None)
+        old = os.geteuid; os.geteuid = lambda: 0
+        try: code = self.run_cli('on', 'newcomer')
+        finally: os.geteuid = old
+        self.assertEqual(code, 1); self.assertIn('this machine has no user gone, which the unit of newcomer names', self.err.getvalue())
+        self.assertFalse(os.path.exists(paths.approvals('newcomer')))
+
+    def test_check_takes_the_owner_of_each_requests_directory_from_that_agents_unit(self):
+        # Two agents with a user each. The directories here are owned by whoever runs the tests.
+        mine = os.getuid()
+        approve_cli._owner = self.old[4]
+        approve_cli._user_of = lambda agent: ('nobby-agent-' + agent, mine if agent == 'scheduler' else mine + 1)
+        self.assertEqual(self.run_cli('check'), 1)
+        text = self.out.getvalue()
+        self.assertIn(f'{approval.directory("mailer", "requests")} is not owned by nobby-agent-mailer, the user of the agent', text)
+        self.assertNotIn(f'{approval.directory("scheduler", "requests")} is not owned', text)
+
+    def test_the_user_of_an_agent_is_the_user_of_its_unit_and_without_one_the_user_of_release_0_8_3(self):
+        import pwd
+        me = pwd.getpwuid(os.getuid()).pw_name
+        was = approve_cli.users.of; self.addCleanup(setattr, approve_cli.users, 'of', was)
+        approve_cli.users.of = lambda agent: me if agent == 'has-a-unit' else None
+        self.assertEqual(self.old[5]('has-a-unit'), (me, os.getuid()))
+        self.assertEqual(self.old[5]('no-unit')[0], 'nobby-agents')
+        approve_cli.users.of = lambda agent: 'no-such-user-here'
+        self.assertEqual(self.old[5]('x'), ('no-such-user-here', None))
+
+    def test_check_reports_a_decisions_directory_owned_by_the_user_of_any_agent(self):
+        approve_cli.users.every = lambda: {None: ['rootly'], 'no-such-user-here': ['gone']}
+        self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())           # a unit with no user, and one whose user is not there, add no uid
 
     def test_a_clean_setup_checks_clean(self):
         self.assertEqual(self.run_cli('check'), 0)

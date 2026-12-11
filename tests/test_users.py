@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""Tests of nobby_harness/users.py and of nobby user list (nobby_harness/user_cli.py).
+
+No user is created on this machine. /etc/sysusers.d and the units directory are temporary
+directories, and systemd-sysusers is a script that writes down the file it was given; a user
+then exists for these tests when a test says so. The users of this machine are read where a
+test needs one that exists: the one running the tests."""
+import io, os, pwd, grp, shutil, stat, sys, tempfile, unittest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
+from nobby_harness import user_cli, users
+
+ME = pwd.getpwuid(os.getuid()).pw_name
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.top = tempfile.mkdtemp(prefix='nobby-users-test-'); self.addCleanup(shutil.rmtree, self.top)
+        self.units, self.sys, self.bin, self.ran = (os.path.join(self.top, d) for d in ('units', 'sysusers.d', 'bin', 'ran'))
+        os.makedirs(self.units); os.makedirs(self.bin)
+        for name, value in (('UNITS', self.units), ('SYSUSERS', self.sys)):
+            self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, value)
+        path = os.environ['PATH']; os.environ['PATH'] = self.bin + os.pathsep + path; self.addCleanup(os.environ.__setitem__, 'PATH', path)
+        self.tool(f'printf "%s\\n" "$*" >> "{self.ran}"\n')
+        self.there = set()              # users that exist for a test, besides those of this machine
+        real = users.exists; self.addCleanup(setattr, users, 'exists', real)
+        users.exists = lambda user: user in self.there or real(user)
+
+    def tool(self, body):
+        with open(os.path.join(self.bin, 'systemd-sysusers'), 'w') as f: f.write('#!/bin/sh\n' + body)
+        os.chmod(os.path.join(self.bin, 'systemd-sysusers'), 0o755)
+
+    def unit(self, agent, *service, dropins=()):
+        path = os.path.join(self.units, f'agent-{agent}.service')
+        with open(path, 'w') as f: f.write('[Unit]\nDescription=x\n\n[Service]\n' + '\n'.join(service) + '\n')
+        for i, lines in enumerate(dropins):
+            os.makedirs(path + '.d', exist_ok=True)
+            with open(os.path.join(path + '.d', f'{10 + i}-x.conf'), 'w') as f: f.write(lines)
+
+    def asked(self):
+        try:
+            with open(self.ran) as f: return f.read().splitlines()
+        except FileNotFoundError: return []
+
+
+class Names(Base):
+    def test_the_user_of_an_agent_is_nobby_agent_and_its_name(self):
+        self.assertEqual(users.default('mail'), 'nobby-agent-mail')
+        self.assertEqual(users.record('nobby-agent-mail'), os.path.join(self.sys, 'nobby-agent-mail.conf'))
+
+    def test_a_name_of_19_characters_fits_and_one_of_20_does_not(self):
+        self.assertTrue(users.fits('a' * 19)); self.assertEqual(len(users.default('a' * 19)), 31)
+        self.assertFalse(users.fits('a' * 20))
+
+    def test_the_file_has_one_line_with_no_colon_in_the_comment_field(self):
+        text = users.text('nobby-agent-mail', 'mail', '/var/lib/nobby-agents/mail')
+        lines = [l for l in text.splitlines() if not l.startswith('#')]
+        self.assertEqual(lines, ['u nobby-agent-mail - "Agent mail" /var/lib/nobby-agents/mail /usr/sbin/nologin'])
+        self.assertNotIn(':', lines[0])
+
+
+class Create(Base):
+    def test_it_writes_the_file_and_gives_that_one_file_to_systemd_sysusers(self):
+        self.tool(f'printf "%s\\n" "$*" >> "{self.ran}"\n'); self.there.add('nobby-agent-mail')
+        users.exists = lambda user, real=users.exists: bool(self.asked()) and real(user)        # there once the tool has run
+        self.assertEqual(users.create('mail', '/var/lib/nobby-agents/mail'), 'nobby-agent-mail')
+        record = os.path.join(self.sys, 'nobby-agent-mail.conf')
+        self.assertEqual(self.asked(), [record]); self.assertEqual(stat.S_IMODE(os.stat(record).st_mode), 0o644)
+        self.assertTrue(users.created('nobby-agent-mail'))
+
+    def test_it_creates_the_directory_of_the_files_when_the_machine_has_none(self):
+        self.there.add('nobby-agent-mail')
+        users.exists = lambda user, real=users.exists: bool(self.asked()) and real(user)
+        self.assertFalse(os.path.exists(self.sys)); users.create('mail', '/h')
+        self.assertEqual(stat.S_IMODE(os.stat(self.sys).st_mode), 0o755)
+
+    def test_a_name_too_long_is_refused_before_anything_is_written(self):
+        with self.assertRaises(users.Refused) as c: users.create('a' * 20, '/h')
+        self.assertIn('32 characters, and systemd-sysusers accepts 31', str(c.exception)); self.assertIn('at most 19 characters', str(c.exception))
+        self.assertEqual((os.path.exists(self.sys), self.asked()), (False, []))
+
+    def test_a_user_of_that_name_the_harness_did_not_create_is_refused_and_not_touched(self):
+        self.there.add('nobby-agent-mail')
+        with self.assertRaises(users.Refused) as c: users.create('mail', '/h')
+        self.assertEqual(str(c.exception), 'there is a user "nobby-agent-mail" that the harness did not create. To run the agent as it: --user nobby-agent-mail')
+        self.assertEqual((os.path.exists(self.sys), self.asked()), (False, []))
+
+    def test_a_user_the_harness_created_earlier_is_used_again_and_nothing_is_run(self):
+        os.makedirs(self.sys)
+        with open(users.record('nobby-agent-mail'), 'w') as f: f.write(users.text('nobby-agent-mail', 'mail', '/h'))
+        self.there.add('nobby-agent-mail')
+        self.assertEqual(users.create('mail', '/h'), 'nobby-agent-mail'); self.assertEqual(self.asked(), [])
+
+    def test_systemd_sysusers_failing_removes_the_file_it_wrote_and_gives_the_tools_last_line(self):
+        self.tool('echo first >&2; echo "Failed: the reason" >&2; exit 1\n')
+        with self.assertRaises(users.Refused) as c: users.create('mail', '/h')
+        self.assertEqual(str(c.exception), 'the user "nobby-agent-mail" could not be created: systemd-sysusers: Failed: the reason')
+        self.assertEqual(os.listdir(self.sys), [])
+
+    def test_success_reported_with_no_user_made_is_a_failure(self):
+        with self.assertRaises(users.Refused) as c: users.create('mail', '/h')
+        self.assertIn('it reported success and there is no such user', str(c.exception)); self.assertEqual(os.listdir(self.sys), [])
+
+    def test_no_systemd_sysusers_on_the_machine_is_a_failure_and_leaves_no_file(self):
+        os.unlink(os.path.join(self.bin, 'systemd-sysusers'))
+        path = os.environ['PATH']; os.environ['PATH'] = self.bin
+        try:
+            with self.assertRaises(users.Refused) as c: users.create('mail', '/h')
+        finally: os.environ['PATH'] = path
+        self.assertIn('could not be created: systemd-sysusers:', str(c.exception)); self.assertEqual(os.listdir(self.sys), [])
+
+    def test_a_file_that_names_another_user_is_no_record_of_this_one(self):
+        os.makedirs(self.sys)
+        with open(users.record('nobby-agent-mail'), 'w') as f: f.write('# u nobby-agent-mail\nu another - "x" /h /usr/sbin/nologin\ng nobby-agent-mail -\n')
+        self.assertFalse(users.created('nobby-agent-mail')); self.assertFalse(users.created('nobby-agent-none'))
+
+
+class Resolve(Base):
+    def test_a_user_of_this_machine_is_its_uid_gid_and_the_name_of_its_group(self):
+        self.assertEqual(users.resolve(ME), (os.getuid(), pwd.getpwuid(os.getuid()).pw_gid, grp.getgrgid(pwd.getpwuid(os.getuid()).pw_gid).gr_name))
+
+    def test_no_such_user_is_refused(self):
+        with self.assertRaises(users.Refused) as c: users.resolve('no-such-user-here')
+        self.assertEqual(str(c.exception), 'there is no user "no-such-user-here" on this machine')
+
+    def test_passwd_is_never_opened(self):
+        with open(os.path.join(os.path.dirname(users.__file__), 'users.py')) as f: code = f.read()
+        self.assertNotIn("'/etc/passwd'", code); self.assertNotIn('"/etc/passwd"', code); self.assertNotIn('/etc/group', code)
+
+
+class TheUserOfAUnit(Base):
+    def test_it_is_the_last_user_line_of_the_service_section(self):
+        self.unit('mail', 'User=first', 'Group=g', 'User=nobby-agent-mail')
+        self.assertEqual(users.of('mail'), 'nobby-agent-mail')
+
+    def test_a_drop_in_decides_over_the_unit_file_and_a_later_drop_in_over_an_earlier(self):
+        self.unit('mail', 'User=nobby-agents', dropins=('[Service]\nUser=second\n', '[Unit]\nUser=not-this\n[Service]\n# User=nor-this\nUser=third\n'))
+        self.assertEqual(users.of('mail'), 'third')
+
+    def test_a_user_line_outside_the_service_section_and_a_comment_are_not_read(self):
+        with open(os.path.join(self.units, 'agent-mail.service'), 'w') as f: f.write('[Unit]\nUser=no\n[Service]\n#User=no\n;User=no\n[Install]\nUser=no\n')
+        self.assertIsNone(users.of('mail'))
+
+    def test_no_unit_is_none_and_an_empty_assignment_clears(self):
+        self.assertIsNone(users.of('absent'))
+        self.unit('mail', 'User=nobby-agents', dropins=('[Service]\nUser=\n',))
+        self.assertIsNone(users.of('mail'))
+
+    def test_every_groups_the_agents_by_user_and_reads_agent_units_only(self):
+        self.unit('b', 'User=shared'); self.unit('a', 'User=shared'); self.unit('own', 'User=nobby-agent-own'); self.unit('rootly')
+        for other in ('nobby-service@echo.service', 'agent-x.timer', 'agent-Upper.service', 'agent-a.service.bak'):
+            with open(os.path.join(self.units, other), 'w') as f: f.write('[Service]\nUser=other\n')
+        self.assertEqual(users.every(), {'shared': ['a', 'b'], 'nobby-agent-own': ['own'], None: ['rootly']})
+        self.assertEqual(users.agents_of('shared'), ['a', 'b']); self.assertEqual(users.agents_of('shared', but='a'), ['b'])
+        self.assertEqual(users.agents_of('nobody'), [])
+
+    def test_a_machine_without_the_units_directory_has_no_agents(self):
+        self.assertEqual(users.every(os.path.join(self.top, 'absent')), {})
+
+
+class StateRoot(Base):
+    def root(self, mode=0o750):
+        root = os.path.join(self.top, 'state'); os.makedirs(os.path.join(root, 'old')); os.makedirs(os.path.join(root, 'harness')); os.makedirs(os.path.join(root, 'closed'))
+        with open(os.path.join(root, 'file'), 'w'): pass
+        os.symlink('/etc', os.path.join(root, 'link'))
+        for name, m in (('old', 0o755), ('harness', 0o750), ('closed', 0o700), ('file', 0o644)): os.chmod(os.path.join(root, name), m)
+        os.chmod(root, mode)
+        return root
+
+    def modes(self, root): return {n: oct(stat.S_IMODE(os.lstat(os.path.join(root, n)).st_mode)) for n in ('.', 'old', 'harness', 'closed', 'file')}
+
+    def test_a_root_of_release_0_8_3_becomes_0751_after_its_entries_lost_all_access_for_other_users(self):
+        root = self.root()
+        order = []
+        real = os.chmod
+        def chmod(path, mode): order.append(os.path.relpath(path, root)); return real(path, mode)
+        os.chmod = chmod
+        try: changed = users.open_state_root(root)
+        finally: os.chmod = real
+        self.assertEqual(order, ['file', 'old', '.'])
+        self.assertEqual(changed, [os.path.join(root, 'file'), os.path.join(root, 'old'), root])
+        self.assertEqual(self.modes(root), {'.': '0o751', 'old': '0o750', 'harness': '0o750', 'closed': '0o700', 'file': '0o640'})
+
+    def test_a_symbolic_link_in_the_root_is_not_followed(self):
+        root = self.root(); before = stat.S_IMODE(os.stat('/etc').st_mode)
+        users.open_state_root(root)
+        self.assertEqual(stat.S_IMODE(os.stat('/etc').st_mode), before)
+
+    def test_a_root_that_other_users_pass_already_is_left_as_it_is_with_everything_in_it(self):
+        for mode in (0o751, 0o755, 0o711):
+            root = self.root(mode); before = self.modes(root)
+            self.assertEqual(users.open_state_root(root), []); self.assertEqual(self.modes(root), before)
+            shutil.rmtree(root)
+
+    def test_no_root_changes_nothing(self):
+        self.assertEqual(users.open_state_root(os.path.join(self.top, 'absent')), [])
+
+
+class ThePackage(unittest.TestCase):
+    """What the package ships for the state directory of every agent."""
+    REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+
+    def lines(self, *p):
+        with open(os.path.join(self.REPO, *p)) as f: return [l for l in f.read().splitlines() if l.strip() and not l.startswith('#')]
+
+    def test_the_drop_in_for_every_agent_unit_sets_the_mode_of_the_state_directory_and_nothing_else(self):
+        self.assertEqual(self.lines('units', 'agent-.service.d', '20-nobby-state-directory.conf'), ['[Service]', 'StateDirectoryMode=0750'])
+
+    def test_it_is_installed_beside_the_drop_in_of_the_run_span(self):
+        self.assertIn('units/agent-.service.d/20-nobby-state-directory.conf usr/lib/systemd/system/agent-.service.d/',
+                      self.lines('packaging', 'debian', 'nobby-agents-harness.install'))
+
+    def test_a_fresh_install_creates_the_state_root_at_0751_and_never_changes_one_that_exists(self):
+        script = self.lines('packaging', 'debian', 'nobby-agents-harness.postinst')
+        self.assertIn('    [ -d /var/lib/nobby-agents ] || install -d -o nobby-agents -g nobby-agents -m 0751 /var/lib/nobby-agents', script)
+        self.assertFalse([l for l in script if 'chmod' in l and l.rstrip().endswith('/var/lib/nobby-agents')])
+
+
+class List(Base):
+    def listed(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        return user_cli.main(list(argv), out, err), out.getvalue(), err.getvalue()
+
+    def test_no_agent(self):
+        self.assertEqual(self.listed('list'), (0, 'no agent is installed\n', ''))
+
+    def test_one_line_for_each_user_with_who_created_it_and_its_agents(self):
+        self.unit('mail', f'User={ME}'); self.unit('digest', 'User=nobby-agent-digest'); self.unit('old-a', 'User=nobby-agents'); self.unit('old-b', 'User=nobby-agents')
+        os.makedirs(self.sys)
+        with open(users.record('nobby-agent-digest'), 'w') as f: f.write(users.text('nobby-agent-digest', 'digest', '/h'))
+        self.there.update({'nobby-agent-digest', 'nobby-agents'})
+        real = users.resolve; self.addCleanup(setattr, users, 'resolve', real)
+        users.resolve = lambda user: {'nobby-agent-digest': (997, 997, 'nobby-agent-digest'), 'nobby-agents': (990, 990, 'nobby-agents')}.get(user) or real(user)
+        status, out, err = self.listed('list')
+        self.assertEqual((status, err), (0, ''))
+        rows = [l.split(None, 1) for l in out.splitlines() if l]
+        self.assertEqual(out.splitlines()[0].split(), ['USER', 'UID', 'CREATED', 'BY', 'AGENTS'])
+        table = {l.split()[0]: l for l in out.splitlines()[1:4]}
+        self.assertRegex(table['nobby-agent-digest'], r'^nobby-agent-digest +997 +the harness +digest$')
+        self.assertRegex(table['nobby-agents'], r'^nobby-agents +990 +the package +old-a old-b$')
+        self.assertRegex(table[ME], rf'^{ME} +{os.getuid()} +the owner +mail$')
+        self.assertIn("\nnobby-agents runs 2 agents. The kernel does not separate them from each other: each can read the others' files and signal their processes.\n", out)
+        self.assertEqual(out.count('The kernel does not separate'), 1)
+
+    def test_a_user_a_unit_names_that_the_machine_does_not_have_and_a_unit_with_no_user(self):
+        self.unit('gone', 'User=no-such-user-here'); self.unit('rootly')
+        status, out, err = self.listed('list')
+        self.assertEqual(status, 0)
+        self.assertRegex(out, r'no-such-user-here +no such user +the owner +gone\n')
+        self.assertRegex(out, r'root \(the unit names no user\) +0 +- +rootly\n')
+        self.assertIn('There is no user no-such-user-here: the unit of gone cannot start.\n', out)
+
+    def test_it_changes_nothing(self):
+        self.unit('mail', 'User=nobby-agent-mail')
+        before = sorted(os.listdir(self.top)); self.listed('list')
+        self.assertEqual((sorted(os.listdir(self.top)), self.asked()), (before, []))
+
+    def test_any_other_command_line_is_the_usage_and_status_2(self):
+        for argv in ((), ('list', 'x'), ('set', 'mail'), ('--all',)):
+            status, out, err = self.listed(*argv)
+            self.assertEqual((status, out), (2, ''), argv); self.assertIn('nobby user list', err)
+
+
+if __name__ == '__main__': unittest.main()

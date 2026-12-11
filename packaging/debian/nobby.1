@@ -7,6 +7,8 @@ nobby \- run AI agents as system services: create or adopt an agent, run it, sho
 .RB [ \-\-shell ]
 .RB [ \-\-model
 .IR SERVICE ]
+.RB [ \-\-user
+.IR USER ]
 .RB [ \-\-no\-run ]
 .br
 .B nobby adopt
@@ -81,6 +83,10 @@ Requests agents file before they act.
 Shared services.
 .BR nobby-services (1).
 .TP
+.B user
+The Unix user each agent runs as.
+.BR nobby-user (1).
+.TP
 .B telemetry
 Telemetry from inside an adopted agent.
 .BR nobby-telemetry (1).
@@ -112,7 +118,11 @@ its unit and a timer that is not enabled, in
 .IR /etc/systemd/system ;
 and its settings directory,
 .IR /etc/nobby-agents/ AGENT .
-The agent works unmodified: it runs as the service user, in the sandbox, with
+The agent works unmodified: it runs as a Unix user of its own,
+.BI nobby-agent- AGENT\fR,
+which
+.B new
+creates, in the sandbox, with
 its settings read-only and its state directory writable; it records telemetry;
 and it calls a model when a model service is configured. The code belongs to the
 person who ran the command through sudo, so editing it needs no root, and the
@@ -124,6 +134,14 @@ creates a shell script instead of the Python one.
 .BI \-\-model " SERVICE"
 names the model service the agent calls; without it the first configured
 one is used, and with none configured the agent is created without one.
+.BI \-\-user " USER"
+runs the agent as a user that exists, which the harness never alters or
+removes. The other agents of that user are named first: the kernel does not
+separate agents of one user from each other. Without it
+.B new
+creates the user, which needs an
+.I AGENT
+of at most 19 characters.
 .B \-\-no\-run
 starts nothing.
 .IP
@@ -375,6 +393,7 @@ sudo nobby remove my-agent
 .BR nobby-model (1),
 .BR nobby-approvals (1),
 .BR nobby-services (1),
+.BR nobby-user (1),
 .BR nobby-telemetry (1),
 .BR systemctl (1),
 .BR journalctl (1),

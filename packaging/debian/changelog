@@ -51,6 +51,33 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     the sandbox, or the group. A service written without
     nobby_harness.service makes the lookup itself:
     docs/writing-a-service.md.
+  * nobby new gives the agent a Unix user of its own, nobby-agent-NAME,
+    created by a file in /etc/sysusers.d and systemd-sysusers, in place of
+    the shared user nobby-agents. The kernel then keeps its files and
+    processes from every other agent. Its settings directory is root's and
+    its group's, mode 0750. A NAME
+    longer than 19 characters is refused unless --user is given. New option
+    --user USER: any user getpwnam() finds, which the harness never alters;
+    the other agents of that user are named first. New module
+    nobby_harness/users.py. First part of implementation step 3 of
+    docs/design/agent-identity.md. (#46)
+  * An agent made by an earlier release keeps the user nobby-agents and is
+    not changed. On a machine upgraded from 0.8.3, the first nobby new
+    removes all access for other users from every entry directly under
+    /var/lib/nobby-agents and then sets that directory to 0751, so that a
+    user other than nobby-agents reaches its own state directory. A fresh
+    install creates the directory at 0751.
+  * New drop-in for every agent unit,
+    agent-.service.d/20-nobby-state-directory.conf, with
+    StateDirectoryMode=0750: the state directory of every agent, of an
+    earlier release included, gives other users nothing from the unit's
+    next start. systemd's default is 0755, which it sets again at every
+    start. docs/design/agent-identity.md, decision 25.
+  * New command nobby user list: every agent's Unix user, who created it,
+    and the agents that share one. New manual page nobby-user(1).
+  * nobby approvals on AGENT gives the requests directory to the user of the
+    agent's unit, and nobby check compares each one with that user, in place
+    of the fixed user nobby-agents.
 
  -- Rick Clark <dendrocloud@gmail.com>  Fri, 11 Dec 2026 02:45:00 -0500
 

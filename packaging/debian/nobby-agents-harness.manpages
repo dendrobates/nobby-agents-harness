@@ -5,4 +5,5 @@ debian/nobby-keys.1
 debian/nobby-model.1
 debian/nobby-approvals.1
 debian/nobby-services.1
+debian/nobby-user.1
 debian/nobby-telemetry.1

@@ -43,6 +43,22 @@ class Base(unittest.TestCase):
         self.addCleanup(setattr, agent_cli, 'RUN_AGENT', agent_cli.RUN_AGENT); agent_cli.RUN_AGENT = os.path.join(self.bin, 'run-agent')
         self.script('systemctl', f'case "$1" in show) ;; *) printf "%s\\n" "$*" >> "{self.asked}";; esac\n' + shows(self.asked))      # what it is asked to do is written down; what it is asked about is not
         self.script('run-agent', f'printf "%s\\n" "$*" >> "{self.ran}"\nexit 0\n')
+        # Users. No user is created on this machine: systemd-sysusers is a script that writes down what
+        # it was given, and a user exists for the tests once that script was given its file.
+        from nobby_harness import users
+        self.users = users
+        self.sysusers, self.made_users = os.path.join(TOP, 'sysusers.d'), os.path.join(TOP, 'sysusers.ran')
+        self.people = {'nobby-agents': (990, 990, 'nobby-agents')}            # users this machine has: name -> (uid, gid, group)
+        self.owned = []                                                       # what was given to whom: (path, uid, gid)
+        self.script('systemd-sysusers', f'printf "%s\\n" "$*" >> "{self.made_users}"\n')
+        def exists(user): return user in self.people or users.record(user) in self.lines(self.made_users)
+        def resolve(user):
+            if user in self.people: return self.people[user]
+            if exists(user): return 700 + len(self.lines(self.made_users)), 700 + len(self.lines(self.made_users)), user
+            raise users.Refused(f'there is no user "{user}" on this machine')
+        for name, stand_in in (('SYSUSERS', self.sysusers), ('exists', exists), ('resolve', resolve)):
+            self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, stand_in)
+        self.addCleanup(setattr, agent_cli, '_chown', agent_cli._chown); agent_cli._chown = lambda path, uid, gid: self.owned.append((path, uid, gid))
 
     def tearDown(self):
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS, os.environ['PATH'] = self.was
@@ -79,15 +95,118 @@ class New(Base):
         self.assertEqual(os.stat(unit).st_mode & 0o777, 0o644)
         self.assertNotIn('@NAME@', self.read(program)); self.assertIn("paths.state('digest')", self.read(program))
 
-    def test_the_unit_runs_the_agent_as_the_service_user_in_the_sandbox_with_its_own_two_directories_and_no_more(self):
+    def test_the_unit_runs_the_agent_as_a_user_of_its_own_in_the_sandbox_with_its_own_two_directories_and_no_more(self):
         self.agent('new', 'digest')
         unit = self.read(self.units, 'agent-digest.service')
-        for line in ('User=nobby-agents', 'Environment=NOBBY_AGENT=digest', 'StateDirectory=nobby-agents/digest', 'NoNewPrivileges=yes',
+        for line in ('User=nobby-agent-digest\nGroup=nobby-agent-digest\n', 'Environment=NOBBY_AGENT=digest',
+                     'StateDirectory=nobby-agents/digest\n', 'NoNewPrivileges=yes',
                      f'ExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n    --ro {ETC}/digest \\\n    --rw {TOP}/state/digest \\\n'
                      f'    -- {self.code}/digest/agent.py'):
             self.assertIn(line, unit)
         active = [l for l in unit.splitlines() if l.startswith(('LoadCredential', '    --'))]
         self.assertEqual(len(active), 3, active)
+        self.assertNotIn('StateDirectoryMode', unit)              # the package's drop-in for every agent unit sets it
+
+    def test_its_user_is_created_by_a_sysusers_file_that_names_its_state_directory_as_its_home(self):
+        status, out, err = self.agent('new', 'digest')
+        self.assertEqual((status, err), (0, ''))
+        record = os.path.join(self.sysusers, 'nobby-agent-digest.conf')
+        self.assertEqual([l for l in self.lines(record) if not l.startswith('#')],
+                         [f'u nobby-agent-digest - "Agent digest" {TOP}/state/digest /usr/sbin/nologin'])
+        self.assertEqual(os.stat(record).st_mode & 0o777, 0o644)
+        self.assertEqual(self.lines(self.made_users), [record])                    # systemd-sysusers was given that one file
+        self.assertTrue(self.users.created('nobby-agent-digest'))
+        self.assertIn('  user      nobby-agent-digest    created for it; no other agent runs as it\n', out)
+
+    def test_its_settings_directory_is_roots_and_its_groups_to_read_and_no_one_elses(self):
+        self.agent('new', 'digest')
+        etc = os.path.join(ETC, 'digest')
+        self.assertEqual(os.stat(etc).st_mode & 0o777, 0o750)
+        uid, gid, _ = self.users.resolve('nobby-agent-digest')
+        self.assertEqual(self.owned, [(etc, 0, gid)])
+
+    def test_a_name_whose_user_would_be_longer_than_systemd_sysusers_accepts_is_refused_and_nothing_is_made(self):
+        ok, long = 'a' * 19, 'a' * 20
+        status, out, err = self.agent('new', long)
+        self.assertEqual(status, 1)
+        self.assertIn(f'the user of the agent would be "nobby-agent-{long}", 32 characters, and systemd-sysusers accepts 31. '
+                      'Choose a name of at most 19 characters, or give a user that exists with --user USER. Nothing was changed.', err)
+        self.assertEqual((os.listdir(self.units), os.listdir(self.code), self.lines(self.made_users)), ([], [], []))
+        self.assertFalse(os.path.exists(self.sysusers))
+        self.assertEqual(self.agent('new', ok)[0], 0)
+        self.people['someone'] = (1500, 1500, 'someone')
+        status, out, err = self.agent('new', 'b' * 40, '--user', 'someone')
+        self.assertEqual((status, err), (0, ''))
+
+    def test_user_names_one_that_exists_and_the_harness_creates_and_alters_nothing_of_it(self):
+        self.people['svc-mail'] = (1501, 1777, 'mailers')
+        status, out, err = self.agent('new', 'digest', '--user=svc-mail')
+        self.assertEqual((status, err), (0, ''))
+        self.assertIn('User=svc-mail\nGroup=mailers\n', self.read(self.units, 'agent-digest.service'))
+        self.assertEqual((self.lines(self.made_users), os.path.exists(self.sysusers)), ([], False))
+        self.assertEqual(self.owned, [(os.path.join(ETC, 'digest'), 0, 1777)])
+        self.assertIn('  user      svc-mail    yours; the harness does not alter it\n', out)
+        self.assertFalse(self.users.created('svc-mail'))
+
+    def test_user_that_does_not_exist_is_refused_and_nothing_is_made(self):
+        status, out, err = self.agent('new', 'digest', '--user', 'nobody-here')
+        self.assertEqual((status, err), (1, 'nobby: there is no user "nobody-here" on this machine. Nothing was changed.\n'))
+        self.assertEqual((os.listdir(self.units), os.listdir(self.code)), ([], []))
+
+    def test_a_user_named_like_an_agents_that_the_harness_did_not_create_is_refused(self):
+        self.people['nobby-agent-digest'] = (1502, 1502, 'nobby-agent-digest')
+        status, out, err = self.agent('new', 'digest')
+        self.assertEqual((status, err), (1, 'nobby: there is a user "nobby-agent-digest" that the harness did not create. '
+                                            'To run the agent as it: --user nobby-agent-digest. Nothing was changed.\n'))
+        self.assertEqual((os.listdir(self.units), self.lines(self.made_users)), ([], []))
+
+    def test_systemd_sysusers_failing_leaves_no_file_and_no_agent(self):
+        self.script('systemd-sysusers', 'echo "Failed to create the user: reason" >&2\nexit 1\n')
+        status, out, err = self.agent('new', 'digest')
+        self.assertEqual((status, err), (1, 'nobby: the user "nobby-agent-digest" could not be created: systemd-sysusers: Failed to create the user: reason. Nothing was changed.\n'))
+        self.assertEqual((os.listdir(self.units), os.listdir(self.code), os.listdir(self.sysusers)), ([], [], []))
+
+    def test_a_user_the_harness_created_for_the_name_earlier_is_used_again(self):
+        self.agent('new', 'digest'); self.agent('remove', 'digest', '--yes')
+        status, out, err = self.agent('new', 'digest')
+        self.assertEqual((status, err), (0, '')); self.assertEqual(len(self.lines(self.made_users)), 1)
+        self.assertIn('User=nobby-agent-digest\n', self.read(self.units, 'agent-digest.service'))
+
+    def test_the_other_agents_of_a_user_are_named_before_anything_is_written(self):
+        self.people['shared'] = (1503, 1503, 'shared')
+        self.agent('new', 'one', '--user', 'shared'); self.agent('new', 'two', '--user', 'shared')
+        status, out, err = self.agent('new', 'three', '--user', 'shared')
+        self.assertEqual((status, err), (0, ''))
+        self.assertTrue(out.startswith('The user shared also runs: one, two. The kernel does not separate agents of one user\n'
+                                       'from each other: each can read the other\'s files and signal its processes.\n\nCreated the agent "three":\n'), out)
+        self.assertIn('  user      shared    yours; the harness does not alter it\n', out)
+        self.assertNotIn('also runs', self.agent('new', 'alone')[1])
+
+    def test_the_user_of_release_0_8_3_can_still_be_named_and_the_state_root_is_then_left_as_it_is(self):
+        root = os.path.join(TOP, 'state'); os.makedirs(os.path.join(root, 'old')); os.chmod(root, 0o750); os.chmod(os.path.join(root, 'old'), 0o755)
+        status, out, err = self.agent('new', 'digest', '--user', 'nobby-agents')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual((os.stat(root).st_mode & 0o777, os.stat(os.path.join(root, 'old')).st_mode & 0o777), (0o750, 0o755))
+        self.assertIn('User=nobby-agents\nGroup=nobby-agents\n', self.read(self.units, 'agent-digest.service'))
+
+    def test_a_state_root_of_release_0_8_3_is_made_passable_after_what_is_in_it_is_closed_to_other_users(self):
+        root = os.path.join(TOP, 'state'); os.makedirs(os.path.join(root, 'old')); os.makedirs(os.path.join(root, 'harness'))
+        with open(os.path.join(root, 'file'), 'w'): pass
+        for path, mode in ((root, 0o750), (os.path.join(root, 'old'), 0o755), (os.path.join(root, 'harness'), 0o750), (os.path.join(root, 'file'), 0o644)): os.chmod(path, mode)
+        seen = []
+        real = os.chmod
+        def chmod(path, mode, *a, **k):
+            if str(path).startswith(root): seen.append((os.path.relpath(path, root), oct(mode)))
+            return real(path, mode, *a, **k)
+        os.chmod = chmod; self.addCleanup(setattr, os, 'chmod', real)
+        status, out, err = self.agent('new', 'digest')
+        os.chmod = real
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(seen, [('file', '0o640'), ('old', '0o750'), ('.', '0o751')])        # the root last
+        self.assertIn(f'{root} is now mode 0751, so that a user other than nobby-agents reaches its own state directory.\n'
+                      'Before that, 2 entries in it lost all access for other users.\n', out)
+        status, out, err = self.agent('new', 'second')
+        self.assertNotIn('is now mode 0751', out)
 
     def test_the_timer_is_made_and_not_enabled_and_systemd_is_told_of_the_unit(self):
         self.agent('new', 'digest')

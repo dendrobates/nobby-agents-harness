@@ -19,7 +19,7 @@ the status is 0. A command line that is wrong gets the usage of its own part on 
 error and status 2. Exit status otherwise: 0 done, 1 not done.
 """
 import os, subprocess, sys
-from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_feature, telemetry_read
+from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_feature, telemetry_read, user_cli
 
 # The agent itself: the verb typed -> the name agent_cli uses for it.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'show', 'exec': 'exec', 'remove': 'remove'}
@@ -31,6 +31,7 @@ GROUPS = {
     'model': (model_cli, {'add': 'add', 'list': 'list', 'ask': 'ask'}, 'model services'),
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'approve', 'deny': 'deny', 'on': 'on', 'off': 'off'}, 'requests agents file before they act'),
     'services': (service_cli, {'list': 'list', 'add': 'add'}, 'shared services'),
+    'user': (user_cli, {'list': 'list'}, 'the Unix user each agent runs as'),
     'telemetry': (telemetry_feature, {'list': 'list', 'show': 'show', 'on': 'on', 'off': 'off', 'export': 'export'},
                   'what agents sent, telemetry from inside an adopted agent, and where telemetry is exported'),
 }

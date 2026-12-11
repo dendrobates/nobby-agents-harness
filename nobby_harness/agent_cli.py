@@ -3,7 +3,8 @@
 """The agent commands of nobby: create a new agent that already runs, adopt an existing one,
 run it, show what it can reach, and remove it (docs/new-agent.md, docs/existing-agent.md).
 
-    nobby new AGENT [--shell] [--model SERVICE] [--no-run]   make an agent, and run it once
+    nobby new AGENT [--shell] [--model SERVICE] [--user USER] [--no-run]
+                                                             make an agent, and run it once
     nobby adopt AGENT [OPTIONS] -- COMMAND [ARGS...]         put the harness on an agent that exists
     nobby run AGENT [-- COMMAND [ARGS...]]                   run it now, the way its unit does, or another command the same way
                                                              (a long-running agent: restart it)
@@ -17,6 +18,11 @@ and runs it once. The agent it creates works as it is: confined by the sandbox, 
 telemetry, and calling a model when a model service is set up. The code is owned by the person
 who ran the command, so editing it needs no root; the agent sees it read-only. Nothing that
 exists is replaced: a name that is in use is refused.
+
+The agent runs as a Unix user of its own, nobby-agent-AGENT, which new creates (users.py), so
+the kernel keeps its files and processes from every other agent. --user USER runs it as a
+user that exists, which new never alters; other agents of that user are named first, because
+the kernel does not separate agents of one user from each other.
 
 run and show start the agent in a transient unit with the settings of its own unit, through
 libexec/run-agent: run starts its own command and shows its output, show starts the probe. A
@@ -102,7 +108,7 @@ something could not be created, there is no such agent, or the answer was not ye
 command line is wrong.
 """
 import grp, ipaddress, os, pwd, re, shutil, signal, socket, subprocess, sys, time, urllib.parse
-from . import journal, model, paths
+from . import journal, model, paths, users
 
 USAGE = __doc__.split('\n\n')[1]
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
@@ -147,7 +153,9 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     its code is and who can read it. stays: the agent is long-running (docs/long-running-agents.md), so
     its unit keeps it running and lets it shut down on a stop; memory is then its memory limit.
     groups: the cgroup such an agent starts in when it manages cgroups of its own, or None.
-    kind: the kind of agent it is, for one the harness knows, or None (agents.kind_of reads it)."""
+    kind: the kind of agent it is, for one the harness knows, or None (agents.kind_of reads it).
+    The mode of the state directory is not set here: the package's drop-in for every agent unit
+    sets it (units/agent-.service.d/20-nobby-state-directory.conf)."""
     state_folder, etc = paths.state(name), paths.etc(name)
     if grants is None: grants = [('--ro', etc), ('--rw', state_folder)]
     lines = ['[Unit]', f'Description=Agent: {name}', '', '[Service]', 'Type=exec' if stays else 'Type=oneshot', f'User={user}', f'Group={group}']
@@ -203,6 +211,8 @@ def timer_text(name, every='hourly'):
                       f'OnCalendar={every}', '# A run missed while the machine was off runs at the next boot (Persistent=).',
                       'Persistent=true', '', '[Install]', 'WantedBy=timers.target', ''])
 
+_chown = os.chown        # tests replace it: they are not run as root
+
 def _write(path, text, mode, owner=None):
     """A new file, never replacing an existing one (O_EXCL)."""
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), 'w') as f: f.write(text)
@@ -243,7 +253,7 @@ def summary(text, name):
     return '\n'.join(f'listen {counts}, on {len(ports)} ports of this machine; {more}' if line is None
                      else f'abstract {sockets} sockets visible; {more}' if line is False else line for line in out) + ('\n' if out else '')
 
-def new(name, kind, asked, run, out):
+def new(name, kind, asked, run, out, user=None):
     def say(text=''): print(text, file=out, flush=True)
     unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
     code, etc = os.path.join(CODE, name), paths.etc(name)
@@ -258,14 +268,28 @@ def new(name, kind, asked, run, out):
         if not all(os.access(d, os.W_OK) for d in (UNITS, CODE, paths.ETC)): raise PermissionError
     except OSError: raise Refused(f'new writes in {UNITS}, {CODE} and {paths.ETC}. Run it as root.') from None
 
+    # Its Unix user, before anything is written. One the owner names is only looked up.
+    try:
+        made = user is None
+        if made: user = users.create(name, paths.state(name))
+        uid, gid, group = users.resolve(user)
+    except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was changed.') from None
+    beside = users.agents_of(user, UNITS, but=name)
+    if beside:
+        say(f'The user {user} also runs: {", ".join(beside)}. The kernel does not separate agents of one user')
+        say('from each other: each can read the other\'s files and signal its processes.')
+        say()
+    opened = users.open_state_root() if user != users.SHARED else []
+
     author = _author()
     os.mkdir(code, 0o755)
     if author: os.chown(code, *author)
     with open(source) as f: text = f.read().replace('@NAME@', name)
     program = os.path.join(code, file)
     _write(program, text, 0o755, author)
-    os.makedirs(etc, 0o755, exist_ok=True)
-    _write(unit, unit_text(name, program, service), 0o644)
+    # Its settings: root writes them, and of the agents only this one's group reads them.
+    os.makedirs(etc, 0o750, exist_ok=True); _chown(etc, 0, gid); os.chmod(etc, 0o750)
+    _write(unit, unit_text(name, program, service, user=user, group=group), 0o644)
     _write(timer, timer_text(name), 0o644)
     try: reloaded = subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError): reloaded = False
@@ -274,10 +298,15 @@ def new(name, kind, asked, run, out):
     say(f'  code      {program}' + ('    yours to edit, no sudo' if author else ''))
     say(f'  unit      {unit}')
     say(f'  timer     {timer}    not enabled')
+    say(f'  user      {user}    ' + ('created for it; no other agent runs as it' if made and not beside else
+                                       'the harness created it' if made else 'yours; the harness does not alter it'))
     say(f'  settings  {etc}/')
     say(f'  state     {paths.state(name)}/    created when it first runs')
     say(f'  model     {service["name"]}    the service it calls' if service
         else '  model     none: sudo nobby model add, then add --model NAME to its unit')
+    if opened:
+        say(); say(f'{opened[-1]} is now mode 0751, so that a user other than {users.SHARED} reaches its own state directory.')
+        if len(opened) > 1: say(f'Before that, {len(opened) - 1} entr{"y" if len(opened) == 2 else "ies"} in it lost all access for other users.')
     if not reloaded:
         say(); say('systemctl daemon-reload failed, so systemd has not loaded the new unit. Run it, then: '
                    f'sudo nobby run {name}')
@@ -984,11 +1013,13 @@ def main(argv, out=None, err=None, stdin=None):
             print(f'status {status}, {seconds:.1f} seconds', file=out)
             return status
         if cmd == 'new':
-            kind, asked, run, names = 'python', None, True, []
+            kind, asked, run, names, user = 'python', None, True, [], None
             while rest:
                 word = rest.pop(0)
                 if word == '--shell': kind = 'shell'
                 elif word == '--no-run': run = False
+                elif word == '--user' and rest: user = rest.pop(0)
+                elif word.startswith('--user=') and word != '--user=': user = word.split('=', 1)[1]
                 elif word == '--model' and rest: asked = rest.pop(0)
                 elif word.startswith('--model=') and word != '--model=': asked = word.split('=', 1)[1]
                 elif word.startswith('-'): return usage()
@@ -998,7 +1029,7 @@ def main(argv, out=None, err=None, stdin=None):
                 print('nobby: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
                 return 2
             if names[0] in RESERVED: return reserved(names[0])
-            return new(names[0], kind, asked, run, out)
+            return new(names[0], kind, asked, run, out, user)
     except Refused as e:
         print(f'nobby: {e}', file=err)
         return 1

@@ -17,6 +17,7 @@ libexec/telemetry-proxy usr/libexec/nobby-agents-harness/
 units/nobby-telemetry-proxy.service usr/lib/systemd/system/
 libexec/run-span usr/libexec/nobby-agents-harness/
 units/agent-.service.d/10-nobby-run-span.conf usr/lib/systemd/system/agent-.service.d/
+units/agent-.service.d/20-nobby-state-directory.conf usr/lib/systemd/system/agent-.service.d/
 units/nobby-run-span-success@.service usr/lib/systemd/system/
 units/nobby-run-span-failure@.service usr/lib/systemd/system/
 starters/python/agent.py usr/share/nobby-agents-harness/starters/python/

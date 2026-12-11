@@ -79,11 +79,11 @@ class Approvals(Base):
         super().setUp()
         os.makedirs(paths.ETC, exist_ok=True)
         c = approve_cli
-        saved = (c._service_uid, c._group, c._reread, os.geteuid, os.chown)
-        self.addCleanup(lambda: (setattr(c, '_service_uid', saved[0]), setattr(c, '_group', saved[1]), setattr(c, '_reread', saved[2]),
+        saved = (c._user_of, c._group, c._reread, os.geteuid, os.chown)
+        self.addCleanup(lambda: (setattr(c, '_user_of', saved[0]), setattr(c, '_group', saved[1]), setattr(c, '_reread', saved[2]),
                                  setattr(os, 'geteuid', saved[3]), setattr(os, 'chown', saved[4])))
         self.reread = []
-        c._service_uid, c._group, c._reread = (lambda: os.getuid()), (lambda: (os.getgid(), ['owner'])), (lambda agent, out: self.reread.append(agent))
+        c._user_of, c._group, c._reread = (lambda agent: ('nobby-agent-' + agent, os.getuid())), (lambda: (os.getgid(), ['owner'])), (lambda agent, out: self.reread.append(agent))
         os.geteuid, os.chown = (lambda: 0), (lambda *a: None)
         self.two = [('--rw', approval.directory('mail', 'requests')), ('--ro', paths.etc('approvals.conf'))]
 

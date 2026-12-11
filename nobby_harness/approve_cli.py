@@ -14,7 +14,7 @@ ID is the id from list, or the start of it. Answering needs root or membership o
 nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
 import grp, json, os, pwd, subprocess, sys, time, unicodedata
-from . import approval, config, paths, unit_file
+from . import approval, config, paths, unit_file, users
 
 USAGE = __doc__.split('\n\n')[1]
 GROUP, SERVICE_USER = 'nobby-approvers', 'nobby-agents'
@@ -36,9 +36,17 @@ HEADER = """# The owner's rules for what agents may do without asking. Not a sec
 """
 
 def _service_uid():
-    """The uid agents run as, or None when this machine has no such user."""
+    """The uid of the user of an agent of release 0.8.3 or earlier, or None when this machine has no such user."""
     try: return pwd.getpwnam(SERVICE_USER).pw_uid
     except KeyError: return None
+
+def _user_of(agent):
+    """The Unix user an agent files its requests as -> (name, uid or None when there is no such
+    user). It is the User= of the agent's unit; an agent with no unit yet, or whose unit names
+    no user, is taken to run as the user of release 0.8.3."""
+    name = users.of(agent) or SERVICE_USER
+    try: return name, pwd.getpwnam(name).pw_uid
+    except KeyError: return name, None
 
 def _group():
     """(gid, members) of the approvers group, or None when this machine has no such group."""
@@ -116,9 +124,9 @@ def on(agent, out):
     Create the rules file too when there is none."""
     approval._names(agent, 'x', 'x')
     if os.geteuid() != 0: raise approval.NotAllowed('on creates directories owned by root: run it with sudo')
-    uid, group = _service_uid(), _group()
-    if uid is None or group is None:
-        raise approval.Refused(f'this machine has no {"user " + SERVICE_USER if uid is None else "group " + GROUP}; is nobby-agents-harness installed?')
+    (user, uid), group = _user_of(agent), _group()
+    if uid is None: raise approval.Refused(f'this machine has no user {user}, which the unit of {agent} names')
+    if group is None: raise approval.Refused(f'this machine has no group {GROUP}; is nobby-agents-harness installed?')
     gid = group[0]
     for path, owner, group, mode in ((paths.approvals(), 0, 0, 0o755), (paths.approvals(agent), 0, 0, 0o755),
                                      (approval.directory(agent, 'requests'), uid, gid, 0o2750),
@@ -211,14 +219,21 @@ def check(out):
     if os.path.isdir(root) and not agents: ok('no agent is set up to ask yet (nobby approvals on AGENT)')
     try: not_requests, shut = approval.unread(), approval.closed()
     except approval.NotAllowed: not_requests, shut = {}, []
+    # Every uid an agent runs as: the user of release 0.8.3, and the User= of every agent unit.
+    agent_uids = {service} if service is not None else set()
+    for user in users.every():
+        try: agent_uids.add(pwd.getpwnam(user).pw_uid if user else None)
+        except KeyError: pass
+    agent_uids.discard(None)
     for agent in agents:
         before = len(wrong)
         for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.directory(agent, 'decisions')):
             if not os.path.isdir(path): bad(f'{path} does not exist'); continue
-            if _owner(path) == service or os.stat(path).st_mode & 0o002: bad(f'{path} can be written by an agent: it must not be owned by {SERVICE_USER} or be world-writable')
+            if _owner(path) in agent_uids or os.stat(path).st_mode & 0o002: bad(f'{path} can be written by an agent: it must not be owned by an agent\'s user or be world-writable')
         req = approval.directory(agent, 'requests')
         if not os.path.isdir(req): bad(f'{req} does not exist')
-        elif service is not None and _owner(req) != service: bad(f'{req} is not owned by {SERVICE_USER}, so the agent cannot ask')
+        elif _user_of(agent)[1] is not None and _owner(req) != _user_of(agent)[1]:
+            bad(f'{req} is not owned by {_user_of(agent)[0]}, the user of the agent, so the agent cannot ask (sudo nobby approvals on {agent})')
         unit = _unit(agent)
         if unit is not None:
             if f'--rw {req}' not in unit: bad(f'{agent}: its unit does not grant --rw {req}, so it cannot ask')

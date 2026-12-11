@@ -13,9 +13,9 @@ import io, os, re, subprocess, sys, tempfile, unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO)
 import nobby_harness
-from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature
+from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature, user_cli
 
-PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature)
+PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature, user_cli)
 
 class Base(unittest.TestCase):
     """Each part's main is replaced by one that records what it was passed and returns 0."""

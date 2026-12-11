@@ -1,0 +1,39 @@
+.TH NOBBY-USER 1 "December 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-user \- nobby user: see the Unix user each agent runs as
+.SH SYNOPSIS
+.B nobby user list
+.SH DESCRIPTION
+An agent runs as a Unix user of its own,
+.BI nobby-agent- AGENT\fR,
+so that the kernel keeps its files and its processes from every other agent.
+.B nobby new
+creates that user with a file in
+.IR /etc/sysusers.d ,
+or runs the agent as a user the owner names with
+.BR \-\-user .
+A user identifies no agent to a service of the harness; the agent's systemd
+unit does.
+.TP
+.B list
+One line for each user that an agent's unit names: the user, its UID, who
+created it, and its agents. The harness created a user that has its file in
+.IR /etc/sysusers.d ;
+the package created
+.BR nobby-agents ,
+the user of every agent made by release 0.8.3 or earlier; any other user is the
+owner's, and the harness never alters or removes it. The kernel does not
+separate agents of one user from each other, so a user with more than one agent
+is named again below the table, and so is a user that a unit names and the
+machine does not have. It changes nothing and needs no root.
+.SH EXIT STATUS
+0 listed. 2 when the command line is invalid.
+.SH FILES
+.TP
+.IR /etc/sysusers.d/nobby-agent- AGENT .conf
+The record that the harness created the user of
+.IR AGENT .
+.SH SEE ALSO
+.BR nobby (1),
+.BR sysusers.d (5),
+.BR systemd-sysusers (8)
