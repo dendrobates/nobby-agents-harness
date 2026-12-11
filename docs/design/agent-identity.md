@@ -1,8 +1,8 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Nothing is built. Decisions 1 to 19 are final; three are unresolved (see
-"Unresolved design decisions"). Test record: `trials/agent-identity.md`. This note amends
+written 2026-12-11. Implementation step 1 is built; nothing else is. Decisions 1 to 20 are
+final; two are unresolved (see "Unresolved design decisions"). Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
 changes it is built.
@@ -121,13 +121,14 @@ request.
 | Transport | Lookup |
 |---|---|
 | Unix domain socket | `SO_PEERPIDFD`; the cgroup from `/proc/PID/cgroup` of that process, read while the pidfd is held |
-| Loopback TCP | `NETLINK_SOCK_DIAG`, `SOCK_DIAG_BY_FAMILY`, for the peer's socket by its address and port pair: the attribute `INET_DIAG_CGROUP_ID`, which is the inode number of the cgroup's directory under `/sys/fs/cgroup` |
+| Loopback TCP | `NETLINK_SOCK_DIAG`: one exact `SOCK_DIAG_BY_FAMILY` request for the peer's socket, by the connection's two addresses and ports. Its attribute `INET_DIAG_CGROUP_ID` is the inode number of the cgroup's directory under `/sys/fs/cgroup` |
 
 - The peer's unit is the first component of the cgroup path that ends in `.service`.
 - The peer is the agent NAME when that component is `agent-NAME.service`. A unit under
   `user@UID.service` is never an agent: its first such component is `user@UID.service`.
 - A descendant cgroup of the unit is the unit. An agent with `Delegate=yes` stays identified.
 - A lookup that fails, or finds no socket, is a refusal.
+- A connection is attributed to the unit that created its socket. See "Not enforced".
 - The invocation ID of the peer's unit is the extended attribute `user.invocation_id` of the
   unit's cgroup directory.
 - Each service that looks up a TCP peer adds `AF_NETLINK` to `RestrictAddressFamilies=`.
@@ -217,6 +218,11 @@ and the run's trace id from the same lookup that authorizes the request.
   the sandbox, and identified by unit.
 - **An agent whose user is a person's** (`--user P`). The person's other processes are not
   the agent to any harness service, and they own the agent's files.
+- **A socket passed from one unit to another.** A connection is attributed to the unit whose
+  process created the socket, at accept and afterwards, whichever process sends on it. An
+  agent that passes a connected socket to another process gives that process its identity
+  for that connection. Both processes must cooperate, and the first could forward the
+  request itself.
 - **A host with another program on TCP port 4318**
   ([#60](https://github.com/dendrobates/nobby-agents-harness/issues/60)). That program looks
   up no peer: no name is verified, and the run span arrives without `nobby.source`. The
@@ -295,25 +301,26 @@ and the run's trace id from the same lookup that authorizes the request.
     spans keep `nobby.source=harness`.
 19. Two commands: `nobby upgrade` for a unit of an earlier release, `nobby user set` for the
     user alone.
+20. The TCP lookup is one exact `sock_diag` request. It returns `INET_DIAG_CGROUP_ID` to an
+    unprivileged caller on systemd 259 and 261, and a lookup takes 0.010 ms with 10,000 TCP
+    sockets open, where a dump of every socket takes 5 to 7 ms. `peer.py` sends a dump only
+    when an exact reply has no cgroup attribute, which no run produced.
 
 ## Unresolved design decisions
 
 | # | Question | Recommendation | Alternative |
 |---|---|---|---|
-| 1 | How a command run by `nobby exec AGENT`, and the transient unit of `nobby run AGENT`, are identified as the agent | Not made. It depends on a run | `nobby exec` writes the process into the unit's cgroup; the transient unit gets a name the lookup maps to its agent |
+| 1 | How a command run by `nobby exec AGENT`, and the transient unit of `nobby run AGENT`, are identified as the agent. Today neither is: `nobby run` is in `run-pPID-iN.service`, and `nobby exec` is in the cgroup of the shell that ran it (`trials/agent-identity.md`) | Not made | `nobby exec` writes the process into the unit's cgroup; the transient unit gets a name the lookup maps to its agent |
 | 2 | What creates an ID-mapped mount at boot, and whether it is visible outside the agent unit | A systemd mount unit for each directory, written by `nobby adopt`, under `/run/nobby-agents-harness/idmap` | The mount made inside the unit's mount namespace only |
-| 3 | An exact `sock_diag` request in place of a dump of every TCP socket | Exact, if it returns `INET_DIAG_CGROUP_ID` to an unprivileged caller | The dump, with a measured cost |
 
 ## Implementation steps
 
 Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and Ubuntu
 26.10.
 
-1. `nobby_harness/peer.py`, and these runs, which decide what each later step may remove:
-   a socket created in one unit and used from another; a client that closes before the
-   lookup; a client on `::1`; the lookup on a host with thousands of sockets; `nobby exec`
-   and `nobby run AGENT`; an agent with `Delegate=yes` that manages child cgroups; the lookup
-   and `user.invocation_id` from a unit with `ProtectControlGroups=yes`.
+1. `nobby_harness/peer.py`, and the runs that decide what each later step may remove. Built
+   (`trials/agent-identity.md`). No run prevents the removal of a mechanism in steps 6, 7
+   or 8. Left for unresolved decision 1: `nobby exec` and `nobby run AGENT`.
 2. The user of an agent: `sysusers.d`, `nobby new`, `nobby adopt --copy`, state ownership,
    `nobby user set`, `nobby user list`, `nobby remove --purge`, `nobby check`.
 3. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
@@ -347,11 +354,20 @@ ext4, util-linux 2.41.3, harness 0.8.3 (`trials/agent-identity.md`):
 Run on 2026-12-11 on one physical machine, Ubuntu 26.04.1, systemd 259.9, as a login user:
 `user.invocation_id` of a unit's cgroup equals the unit's `InvocationID`.
 
+Run on 2026-12-11 in one virtual machine each, Ubuntu 26.04.1 (systemd 259.9, kernel
+7.0.0-48) and Ubuntu 26.10 (systemd 261.3, kernel 7.3.0-11), with the same results:
+`peer.of()` from a unit with `ProtectControlGroups=yes` and an empty `CapabilityBoundingSet=`,
+for a client inside `libexec/sandbox` on `127.0.0.1`, `::1` and a Unix domain socket; the
+invocation ID; a socket passed between units; a client that has exited; a process moved
+between child cgroups of a unit with `Delegate=yes`; the cost with 10,000 TCP sockets open.
+
 Not tested:
 
-- Every item of "Implementation steps", 1 and 3.
+- Every item of "Implementation steps", 3.
+- `nobby run` and `nobby exec` on Ubuntu 26.10.
+- A kernel without `SO_PEERPIDFD`, and an address of `127.0.0.0/8` other than `127.0.0.1`.
 - `StateDirectory=` ownership changed by systemd at a unit's start.
 - A user supplied by authd in `User=`, at boot and with the identity provider unreachable.
 - A home directory on a filesystem without ID-mapped mount support.
 - `nobby user set`, `nobby upgrade` and `nobby remove --purge`.
-- Ubuntu 26.10, systemd 261; arm64.
+- arm64.
