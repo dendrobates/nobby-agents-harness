@@ -20,7 +20,7 @@ caller by a mechanism of its own.
 | Service | Identifies the agent by | Code | Not enforced |
 |---|---|---|---|
 | Shared service, `nobby-service@.service` | The listening socket the connection arrived on | `service.py`, `serve()`, `_listen()` | A process of `nobby-agents` outside the sandbox connects to any agent's socket |
-| `nobby-key-proxy.service` | The SHA-256 of a token in the request | `key_proxy.py`, `Proxy.agent()` | The token is in the agent's files; any local process that reads it can present it ([#4](https://github.com/dendrobates/nobby-agents-harness/issues/4)) |
+| `nobby-key-proxy.service` | The SHA-256 of a token in the request | `key_proxy.py`, `Proxy.agent()` | The token is in the agent's files; any local process that reads it can present it. The key proxy cannot identify an agent before the request line and headers arrive ([#4](https://github.com/dendrobates/nobby-agents-harness/issues/4)) |
 | `nobby-host-proxy.service` | The loopback address the connection arrived at | `host_proxy.py`, `Out.scan()` | A process whose unit has no `IPAddressDeny=` connects to any agent's address |
 | Approvals | The directory a request file is in | `approval.py`, `directory()`, `_reads()` | Every `requests/` directory has one owner |
 | `nobby-telemetry-proxy.service`, TCP 4318 | Nothing | `telemetry_proxy.py`, `do_POST()` | Any local process sends any `gen_ai.agent.name` |
@@ -144,7 +144,7 @@ amended with the reason.
 | Service | Removed | After removal |
 |---|---|---|
 | Shared service | One socket and directory per agent; the group `nobby-callers` | One socket, `/run/nobby-agents-harness/services/<name>/socket`, mode 0666. A peer whose agent is not listed for the service in `/etc/nobby-agents/services.conf` receives `denied`. The unit grant is `--ro-try /run/nobby-agents-harness/services/<name>` |
-| `nobby-key-proxy.service` | The token, the file `tokens`, `nobby keys grant --show`, `nobby keys revoke` of tokens | A grant is a line of the section `[grants]` in `/etc/nobby-agents/key-proxy.conf`: `AGENT = SERVICE...`. The agent's client is given the key prefix of that model service followed by `nobby`, which is not a secret. A request from a unit with no grant for the model service is answered 403 |
+| `nobby-key-proxy.service` | The token, the file `tokens`, `nobby keys grant --show`, `nobby keys revoke` of tokens | A grant is a line of the section `[grants]` in `/etc/nobby-agents/key-proxy.conf`: `AGENT = SERVICE...`. The agent's client is given the key prefix of that model service followed by `nobby`, which is not a secret. A request from a unit with no grant for the model service is answered 403. A connection from a peer that is not an agent unit with a grant is closed when it is accepted. The limit on open connections is for each agent, counted from accept, under a total for all agents ([#4](https://github.com/dendrobates/nobby-agents-harness/issues/4)) |
 | `nobby-host-proxy.service` | One listener and one `127.0.1.N` address per agent | One listener, `127.0.0.1:PORT`. The egress allowlist of `agent-NAME.service` is `/etc/nobby-agents/hosts/NAME.conf`; that of `nobby-telemetry-proxy.service` is `nobby-telemetry.conf`. The key `address` is ignored. The drop-in of every agent with an egress allowlist has the same `IPAddressAllow=` |
 | `nobby-telemetry-proxy.service`, `harness.sock` | Mode 0700 on the directory | Directory 0755, socket 0666. Accepted: a peer with UID 0, or a peer whose unit is `nobby-key-proxy.service` or `nobby-host-proxy.service` |
 
