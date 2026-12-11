@@ -87,6 +87,11 @@ confirmed by the maintainer).
 - A shared service that runs outside the sandbox is a declaration and a program in a directory
   the harness owns. Agents call it over a socket under `/run` that their unit adds back, one
   socket per agent. See `design/services.md`.
+- Each agent runs as a Unix user of its own, and a harness service identifies the calling
+  agent by the peer's systemd unit, read from its cgroup. That replaces the socket for each
+  agent, the key-proxy token and the loopback address for each agent, which three services
+  use today. Decided by the maintainer, 2026-12-09 to 2026-12-11; not built. See
+  `design/agent-identity.md`.
 - The sandbox hides the state and configuration roots whether or not a unit names them. A unit
   adds back what its agent needs. See `design/measured-baseline.md`.
 
@@ -163,18 +168,23 @@ Still open inside the sandbox:
 
 The maintainer has not listed the features of the release after 0.8.3.
 
-The first work after 0.8.3 is the design note for a UID for each agent ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Spans
-from the key proxy and the egress proxy, for every adopted agent ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)), follow that
-design.
+The design for a Unix user for each agent
+([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)) is written:
+`design/agent-identity.md`, with the test record `trials/agent-identity.md`. Nothing of it is
+built.
 
-Required, and designed before [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) is started: each agent runs as its own Unix user, in place of
-one user for all agents ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Three services each identify the calling agent
-differently: a shared service by the Unix domain socket the request arrives on, the key proxy by a
-token, and the egress proxy by the loopback address the agent connects to. Until the design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46) is written, nothing more is built
-that has to identify the calling agent. The agent's name on the spans of an agent's own process
-([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)) follows that design: the telemetry proxy verifies the name against the UID of the client
-that sent the span. Until then the name is `NOBBY_AGENT`, which `nobby new` and `nobby adopt`
-write into the unit.
+The first work is implementation step 1 of that note: `nobby_harness/peer.py`, which reads
+the systemd unit of a connection's peer, and the runs that decide whether each service's
+present way of identifying an agent can be removed. The features of the next release are
+listed after those runs.
+
+Until a service identifies its peer by unit, nothing more is built that has to identify the
+calling agent. That covers spans from the key proxy and the egress proxy
+([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)), which take the agent's
+name and the run's trace id from that lookup, and the agent's name on the spans of an agent's
+own process ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)), which the
+telemetry proxy verifies against the peer's unit. Until then that name is `NOBBY_AGENT`, which
+`nobby new` and `nobby adopt` write into the unit.
 
 ## Released
 
@@ -260,10 +270,12 @@ Built, in 0.8.3 ([#27](https://github.com/dendrobates/nobby-agents-harness/issue
 
 Not built:
 
-- The agent's name, verified, on the spans of an agent's own process ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)). After [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46) is
-  designed.
-- Spans from the key proxy and the egress proxy, in the agent's trace ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). After 0.8.3, and
-  after [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46) is designed.
+- The agent's name, verified, on the spans of an agent's own process
+  ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)): implementation
+  steps 4 and 5 of `design/agent-identity.md`.
+- Spans from the key proxy and the egress proxy, in the agent's trace
+  ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). Its design is not
+  written. It follows implementation steps 1 and 9 of `design/agent-identity.md`.
 
 Open: an agent can send a span under another agent's name. The telemetry proxy does not check
 the name (`threat-model.md`).
