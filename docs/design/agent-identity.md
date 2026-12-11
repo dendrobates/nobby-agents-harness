@@ -1,0 +1,357 @@
+# Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
+
+Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
+written 2026-12-11. Nothing is built. Decisions 1 to 19 are final; three are unresolved (see
+"Unresolved design decisions"). Test record: `trials/agent-identity.md`. This note amends
+`design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
+`design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
+changes it is built.
+
+Terms: the owner is the person who administers the host. An agent unit is the system unit
+`agent-NAME.service`. The sandbox is the bubblewrap sandbox that `libexec/sandbox` starts an
+agent in.
+
+## Defect in 0.8.3: one UID for every agent, and a different caller identification in each service
+
+`nobby new` and `nobby adopt --copy` run every agent as `nobby-agents`. Between two agents the
+kernel's discretionary access control separates nothing, and each service identifies its
+caller by a mechanism of its own.
+
+| Service | Identifies the agent by | Code | Not enforced |
+|---|---|---|---|
+| Shared service, `nobby-service@.service` | The listening socket the connection arrived on | `service.py`, `serve()`, `_listen()` | A process of `nobby-agents` outside the sandbox connects to any agent's socket |
+| `nobby-key-proxy.service` | The SHA-256 of a token in the request | `key_proxy.py`, `Proxy.agent()` | The token is in the agent's files; any local process that reads it can present it ([#4](https://github.com/dendrobates/nobby-agents-harness/issues/4)) |
+| `nobby-host-proxy.service` | The loopback address the connection arrived at | `host_proxy.py`, `Out.scan()` | A process whose unit has no `IPAddressDeny=` connects to any agent's address |
+| Approvals | The directory a request file is in | `approval.py`, `directory()`, `_reads()` | Every `requests/` directory has one owner |
+| `nobby-telemetry-proxy.service`, TCP 4318 | Nothing | `telemetry_proxy.py`, `do_POST()` | Any local process sends any `gen_ai.agent.name` |
+| `nobby exec` | The caller's UID equals the agent's | `agent_cli.py`, `enter_argv()` | A process of `nobby-agents` enters any agent's sandbox |
+
+## Two mechanisms, with separate functions
+
+| Mechanism | Function | Enforced by |
+|---|---|---|
+| A Unix user for each agent | Separates agents: file ownership and mode, signals, `ptrace`, `nobby exec` | The kernel |
+| The peer's systemd unit, read from its cgroup | Identifies the calling agent to a harness service | The kernel, which reports the cgroup; systemd, which places a unit's processes in it |
+
+An agent's identity is its unit. The UID is not the identity and no code derives an agent's
+name from a user name. A UID may hold more than one agent, and the user may come from any NSS
+source.
+
+## The Unix user of an agent
+
+| Case | User | Created by |
+|---|---|---|
+| Default, `nobby new NAME` and `nobby adopt NAME` | `nobby-agent-NAME` | `/etc/sysusers.d/nobby-agent-NAME.conf` and `systemd-sysusers` |
+| `--user USER` | Any user `getpwnam()` resolves | Nothing. The harness never alters or removes it |
+| Agent of release 0.8.3 or earlier | `nobby-agents`, shared | `postinst`, as before |
+
+- NAME is at most 19 characters when the default user is created: `systemd-sysusers` accepts a
+  31-character name and rejects 32 (systemd 259). A longer NAME requires `--user`.
+- The `sysusers.d` file:
+
+      u nobby-agent-NAME - "Agent NAME" HOME /usr/sbin/nologin
+
+  HOME is `/var/lib/nobby-agents/NAME`, or the adopting person's home directory for an agent
+  adopted in place. The GECOS field has no colon; `systemd-sysusers` rejects one.
+- The harness creates `/etc/sysusers.d`. It is absent on an Ubuntu 26.04 cloud image.
+- A user is resolved through NSS. `/etc/passwd` is never read.
+- A `sysusers.d` file is the record that the harness created a user. A user without one is
+  the owner's.
+- A user that holds more than one agent is valid. `nobby new`, `nobby adopt` and
+  `nobby user set` print the other agents of that user, and that the kernel does not separate
+  them from each other, before they write. `nobby check` and `nobby user list` report it.
+
+Lines `nobby new`, `nobby adopt` and `nobby user set` write in the agent unit:
+
+    User=nobby-agent-NAME
+    Group=nobby-agent-NAME
+    StateDirectoryMode=0700
+
+## Ownership of state, settings and approval requests
+
+| Path | Owner, group, mode |
+|---|---|
+| `/var/lib/nobby-agents` | `nobby-agents`, `nobby-agents`, 0751 |
+| `/var/lib/nobby-agents/NAME` | The unit's `User=` and `Group=`, 0700 |
+| `/etc/nobby-agents/NAME` | `root`, the unit's `Group=`, 0750 |
+| `/var/lib/nobby-agents-harness/approvals/NAME/requests` | The unit's `User=`, `nobby-approvers`, 02750 |
+
+- `postinst` creates `/var/lib/nobby-agents` at 0751 on a fresh install. It does not change an
+  existing directory.
+- On a host upgraded from 0.8.3 the directory is 0750 and existing state directories are
+  0755. The first `nobby user set` or `nobby upgrade` on that host removes all access for
+  other users from every entry directly under `/var/lib/nobby-agents`, and then sets the
+  directory to 0751, in that order.
+- systemd changes the ownership of an existing `StateDirectory=` recursively at the unit's
+  next start (`systemd.exec(5)`).
+- `nobby approvals on AGENT` takes the owner of `requests/` from the unit's `User=`. The
+  approval system is not redesigned in this note, and its design is not written.
+
+## An agent adopted in place: ID-mapped mount
+
+`nobby adopt` asks no question about mode. It leaves the agent's code and state where they
+are and runs the agent as a user of its own.
+
+- Where that user cannot read the code or write the state paths, each such directory is bound
+  into the unit's mount namespace through an ID-mapped mount: the adopting person's UID and GID
+  are mapped to the agent's. On disk every file stays owned by the person. No ACL is set and no
+  ownership is changed.
+- Unit lines, for a person `P` with home `/home/P` and directories `D1`, `D2`:
+
+      User=nobby-agent-NAME
+      Group=nobby-agent-NAME
+      TemporaryFileSystem=/home/P:mode=0755
+      BindPaths=MOUNT1:D1 MOUNT2:D2
+
+  `MOUNTn` is the ID-mapped mount of `Dn` (see "Unresolved design decisions", 2).
+- Where the agent's user can already read the code and write the state paths, no mount is
+  made.
+- Where the filesystem of a directory does not support an ID-mapped mount, `adopt` writes
+  nothing and names two options: `--copy`, and `--user P`.
+- `--copy` copies the code under `/usr/local/share/nobby-agents`, as before, and runs it as
+  the agent's own user. `--in-place` is accepted and selects the default.
+- POSIX ACLs on the person's directories were tried and rejected: both tested agents perform
+  operations that require file ownership (`trials/agent-identity.md`).
+
+## Identification of the calling agent by its unit
+
+A harness service identifies its peer when it accepts a connection, before it reads a
+request.
+
+| Transport | Lookup |
+|---|---|
+| Unix domain socket | `SO_PEERPIDFD`; the cgroup from `/proc/PID/cgroup` of that process, read while the pidfd is held |
+| Loopback TCP | `NETLINK_SOCK_DIAG`, `SOCK_DIAG_BY_FAMILY`, for the peer's socket by its address and port pair: the attribute `INET_DIAG_CGROUP_ID`, which is the inode number of the cgroup's directory under `/sys/fs/cgroup` |
+
+- The peer's unit is the first component of the cgroup path that ends in `.service`.
+- The peer is the agent NAME when that component is `agent-NAME.service`. A unit under
+  `user@UID.service` is never an agent: its first such component is `user@UID.service`.
+- A descendant cgroup of the unit is the unit. An agent with `Delegate=yes` stays identified.
+- A lookup that fails, or finds no socket, is a refusal.
+- The invocation ID of the peer's unit is the extended attribute `user.invocation_id` of the
+  unit's cgroup directory.
+- Each service that looks up a TCP peer adds `AF_NETLINK` to `RestrictAddressFamilies=`.
+- The lookup is one module, `nobby_harness/peer.py`. A shared service written in another
+  language makes the same lookup; it is part of the socket interface in `design/services.md`.
+
+## Changes to each service
+
+Each change is made in two steps: the unit lookup is added with the existing mechanism in
+place, and the existing mechanism is removed after the runs in "Implementation steps", 1,
+pass for that service. A service for which a run fails keeps its mechanism, and this note is
+amended with the reason.
+
+| Service | Removed | After removal |
+|---|---|---|
+| Shared service | One socket and directory per agent; the group `nobby-callers` | One socket, `/run/nobby-agents-harness/services/<name>/socket`, mode 0666. A peer whose agent is not listed for the service in `/etc/nobby-agents/services.conf` receives `denied`. The unit grant is `--ro-try /run/nobby-agents-harness/services/<name>` |
+| `nobby-key-proxy.service` | The token, the file `tokens`, `nobby keys grant --show`, `nobby keys revoke` of tokens | A grant is a line of the section `[grants]` in `/etc/nobby-agents/key-proxy.conf`: `AGENT = SERVICE...`. The agent's client is given the key prefix of that model service followed by `nobby`, which is not a secret. A request from a unit with no grant for the model service is answered 403 |
+| `nobby-host-proxy.service` | One listener and one `127.0.1.N` address per agent | One listener, `127.0.0.1:PORT`. The egress allowlist of `agent-NAME.service` is `/etc/nobby-agents/hosts/NAME.conf`; that of `nobby-telemetry-proxy.service` is `nobby-telemetry.conf`. The key `address` is ignored. The drop-in of every agent with an egress allowlist has the same `IPAddressAllow=` |
+| `nobby-telemetry-proxy.service`, `harness.sock` | Mode 0700 on the directory | Directory 0755, socket 0666. Accepted: a peer with UID 0, or a peer whose unit is `nobby-key-proxy.service` or `nobby-host-proxy.service` |
+
+Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
+([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)) take the agent's name
+and the run's trace id from the same lookup that authorizes the request.
+
+## Verification of `gen_ai.agent.name` on TCP port 4318
+
+"Installed agent" means that a unit file `agent-NAME.service` exists in
+`/etc/systemd/system`, `/run/systemd/system` or `/usr/lib/systemd/system`.
+
+| Peer | `gen_ai.agent.name` in the request | Result |
+|---|---|---|
+| `agent-NAME.service` | NAME on every attribute list that has the key | 200 |
+| `agent-NAME.service` | Absent | 200. The journald entry has `NOBBY_AGENT=NAME` |
+| `agent-NAME.service` | Any other value | 400 |
+| Not an agent unit | The name of an installed agent | 400 |
+| Not an agent unit | Absent, or a name that is not an installed agent | 200. The journald entry has no `NOBBY_UNIT` |
+
+- A journald entry for a span from an agent unit has `NOBBY_UNIT=agent-NAME.service`.
+- The forwarded request body is unchanged.
+- The name on an agent's spans must be the NAME of its unit. A unit whose
+  `Environment=NOBBY_AGENT=` differs has its spans rejected.
+- Rejections are reported in journald entries with `NOBBY_TELEMETRY=rejected`,
+  `NOBBY_REJECTED_UNIT`, `NOBBY_REJECTED_NAME` and `NOBBY_REJECTED_COUNT`: one entry for each
+  distinct unit and name pair, at most every 60 s, at most 16 pairs per interval, and one
+  entry with the count of the rest.
+- The check applies to traces, logs and metrics, in OTLP/JSON and OTLP/protobuf. The check
+  for `nobby.source` (`design/run-span.md`) applies to the same requests.
+- OTLP/protobuf is read by a decoder in `telemetry_proxy.py`, standard library only. It reads
+  attribute keys and string values in every attribute list of an export request. It has no
+  encoder. It follows the fixed depth of the OTLP schema, is bounded by the 4 MiB request
+  limit, and a body it cannot read is answered 400. This amends decision 6 of
+  `design/telemetry-delivery.md`.
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `sudo nobby new NAME [--user USER]` | Creates the agent with a user of its own, or as USER |
+| `sudo nobby adopt NAME [--user USER] [--copy] -- COMMAND` | Adopts in place as the agent's own user. `--copy`: from a copy |
+| `sudo nobby user set AGENT [--user USER]` | Changes the user of one agent: stops the unit and its timer; creates `nobby-agent-AGENT` or takes USER; rewrites `User=`, `Group=` and `StateDirectoryMode=`; changes the group of `/etc/nobby-agents/AGENT` and the owner of `requests/`; sets up or removes the ID-mapped mount; starts the unit if it was running. Changes nothing else |
+| `nobby user list` | Each agent, its user, and the agents that share a user |
+| `sudo nobby upgrade AGENT`, `sudo nobby upgrade --all` | Brings a unit written by an earlier release to the current one: the steps of `nobby user set AGENT`, and the unit's service grants, key-proxy grant and egress drop-in |
+| `sudo nobby remove AGENT --purge` | Also deletes the agent's `sysusers.d` file and user, unless another agent unit names the user in `User=`, or a file under one of the unit's `--rw` paths is owned by that UID. It lists those files and keeps the user |
+| `nobby check` | Reports: an agent in a user that holds more than one; a unit that `nobby upgrade` would change; a `requests/` directory whose owner is not the unit's `User=`; a state directory with access for other users |
+
+- `nobby user set` and `nobby upgrade` change a unit the harness wrote. For a unit written by
+  hand they print the lines and change nothing.
+- Both list each `--rw` path of the unit outside its state directory with its owner, and do
+  not change it. A unit that grants `/var/lib/nobby-agents/harness` writes the usage logs of
+  `claude_call.py` or `local_call.py`; the command says that the agent loses that access with
+  a user of its own.
+- A failure before the unit is started again leaves the unit as it was.
+- An upgrade of the package changes no agent. `nobby remove AGENT` without `--purge` keeps
+  the user.
+
+## Packaging
+
+- No new dependency. `systemd-sysusers` is in `systemd`; ID-mapped mounts need `mount` from
+  `util-linux` 2.39 or later.
+- `postinst` creates no agent user and no group `nobby-callers`.
+- `postrm purge` removes each `/etc/sysusers.d/nobby-agent-*.conf`. It removes no user, no
+  agent unit and no agent state.
+
+## Not enforced
+
+- **Agents of one user.** The kernel separates nothing between them. They are separated by
+  the sandbox, and identified by unit.
+- **An agent whose user is a person's** (`--user P`). The person's other processes are not
+  the agent to any harness service, and they own the agent's files.
+- **A host with another program on TCP port 4318**
+  ([#60](https://github.com/dendrobates/nobby-agents-harness/issues/60)). That program looks
+  up no peer: no name is verified, and the run span arrives without `nobby.source`. The
+  supported arrangement is that program on another port and
+  `sudo nobby telemetry export NAME --address URL`.
+- **An agent run as a user unit.** It is not identified, and receives nothing from the key
+  proxy, the egress proxy or a shared service.
+- **A process that is not in a unit.** The key proxy and a shared service refuse it.
+- **The usage logs and the Claude Code credentials in the home of `nobby-agents`.** Agents
+  that use them stay in that user and can each read and overwrite them.
+- **Pending approval requests between agents of one user.** `libexec/sandbox` does not hide
+  the approvals root.
+
+## Not implemented
+
+- An external identifier for an agent, such as a directory's object ID: an optional
+  `Environment=NOBBY_AGENT_ID=VALUE` in the agent unit, sent as `gen_ai.agent.id` on the run
+  span.
+- Tokens for an agent's identity in an external directory: a shared service outside the
+  sandbox that holds the credential.
+- The attributes of decision 5 of `design/run-span.md` on every span of an agent
+  ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)). The peer's unit is
+  available to the telemetry proxy as of this design; [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) needs the proxy to rewrite requests.
+- A journald entry for a span received as OTLP/protobuf
+  ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)).
+- `nobby services add` creating its user from a `sysusers.d` file
+  ([#64](https://github.com/dendrobates/nobby-agents-harness/issues/64)).
+
+## Design decisions
+
+2026-12-09:
+
+1. A static Unix user for each agent, created by the harness by default; any existing NSS
+   user with `--user`. `DynamicUser=yes` was rejected: its UID does not exist while the unit
+   is stopped, so files outside `StateDirectory=` have no stable owner, and a directory cannot
+   supply it.
+2. An agent's identity is not derived from its user's name, and the harness never assumes it
+   allocated a UID. A host may take its users from an external directory.
+
+2026-12-10:
+
+3. The default user is `nobby-agent-NAME`. It is readable in `ps` and `ls -l`, at the cost of
+   a 19-character limit on NAME that `--user` lifts.
+4. The user is created from a `sysusers.d` file. It is not Debian-specific, and the file
+   records which users the harness created.
+5. A user may hold more than one agent. Agents that share credentials rewritten on refresh
+   require it, and every agent of 0.8.3 is in that case.
+6. An agent adopted in place runs as its own user through an ID-mapped mount. OpenClaw and
+   Hermes Agent are adopted in place; without this they would get no UID of their own.
+7. The calling agent is identified by the peer's unit, not by its UID. The unit is exact for
+   agents that share a user and needs no record of which agents a UID holds.
+8. The state path is unchanged; the parent is 0751 and each state directory 0700.
+9. On TCP port 4318 a name from an agent unit must match the unit, and a peer that is not an
+   agent unit may not use an installed agent's name. Development from a shell keeps working,
+   and no installed agent can be impersonated. Every rejection is reported.
+10. The telemetry proxy reads OTLP/protobuf to apply the same checks. Without it the other
+    encoding bypasses verification. The cost is a hand-written decoder of agent-supplied
+    bytes in the process that holds the backend's API key.
+11. Approvals: the owner of `requests/` follows the unit's `User=`. Nothing else changes.
+12. The package upgrade changes no agent. `postinst` cannot know which agents must share a
+    user, and must not restart agents.
+13. The usage logs and the shared Claude Code credentials are out of scope.
+
+2026-12-11:
+
+14. The unit is the only identification. The socket per agent, the key-proxy token and the
+    loopback address per agent are removed, each after its runs pass. This supersedes a
+    decision of 2026-12-10 that kept them beside the unit lookup: four mechanisms where one
+    is sufficient, and a credential in the agent's files with no function.
+15. `nobby adopt` asks no question about mode; `--copy` remains as an option and is the first
+    fallback where an ID-mapped mount is not supported.
+16. `postinst` creates `/var/lib/nobby-agents` at 0751 on a fresh install.
+17. `nobby remove --purge` deletes a user the harness created, under two conditions, so that
+    a reused UID has no file to inherit. Package purge deletes no user.
+18. `harness.sock` accepts UID 0 or the units of the key proxy and the egress proxy. Their
+    spans keep `nobby.source=harness`.
+19. Two commands: `nobby upgrade` for a unit of an earlier release, `nobby user set` for the
+    user alone.
+
+## Unresolved design decisions
+
+| # | Question | Recommendation | Alternative |
+|---|---|---|---|
+| 1 | How a command run by `nobby exec AGENT`, and the transient unit of `nobby run AGENT`, are identified as the agent | Not made. It depends on a run | `nobby exec` writes the process into the unit's cgroup; the transient unit gets a name the lookup maps to its agent |
+| 2 | What creates an ID-mapped mount at boot, and whether it is visible outside the agent unit | A systemd mount unit for each directory, written by `nobby adopt`, under `/run/nobby-agents-harness/idmap` | The mount made inside the unit's mount namespace only |
+| 3 | An exact `sock_diag` request in place of a dump of every TCP socket | Exact, if it returns `INET_DIAG_CGROUP_ID` to an unprivileged caller | The dump, with a measured cost |
+
+## Implementation steps
+
+Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and Ubuntu
+26.10.
+
+1. `nobby_harness/peer.py`, and these runs, which decide what each later step may remove:
+   a socket created in one unit and used from another; a client that closes before the
+   lookup; a client on `::1`; the lookup on a host with thousands of sockets; `nobby exec`
+   and `nobby run AGENT`; an agent with `Delegate=yes` that manages child cgroups; the lookup
+   and `user.invocation_id` from a unit with `ProtectControlGroups=yes`.
+2. The user of an agent: `sysusers.d`, `nobby new`, `nobby adopt --copy`, state ownership,
+   `nobby user set`, `nobby user list`, `nobby remove --purge`, `nobby check`.
+3. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
+   does not support one. Runs: a turn, a model call and a tool call of OpenClaw and of Hermes
+   Agent; the Hermes Agent plugin; an egress allowlist; an agent that updates its own code; a
+   user supplied by authd.
+4. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
+   entries.
+5. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.
+6. Shared services: the unit check, then one socket.
+7. `nobby-key-proxy.service`: the unit check, then grants in place of tokens.
+8. `nobby-host-proxy.service`: the unit check, then one listener.
+9. `harness.sock` admission.
+10. `nobby upgrade`; packaging, lintian, install and purge; the guides, `threat-model.md`
+    and the five amended design notes.
+
+## Test coverage
+
+Run on 2026-12-10 in one virtual machine, Ubuntu 26.04.1, systemd 259.9, kernel 7.0.0-44,
+ext4, util-linux 2.41.3, harness 0.8.3 (`trials/agent-identity.md`):
+
+- `systemd-sysusers`: a 31-character name accepted and a 32-character name rejected.
+- Hermes Agent and OpenClaw, each adopted in place, started as `nobby-agent-NAME`: with POSIX
+  ACLs both failed; with an ID-mapped mount both were `active` with no restart for 35 s, and
+  every file they created was owned by the person on disk.
+- From a transient unit with `User=nobby-telemetry`, `ProtectSystem=strict` and an empty
+  `CapabilityBoundingSet=`: the UID and the cgroup of a peer inside `libexec/sandbox`, on
+  loopback TCP and on a Unix domain socket; two units of one user told apart; a client in a
+  child cgroup of a unit with `Delegate=yes`; a client in no unit.
+
+Run on 2026-12-11 on one physical machine, Ubuntu 26.04.1, systemd 259.9, as a login user:
+`user.invocation_id` of a unit's cgroup equals the unit's `InvocationID`.
+
+Not tested:
+
+- Every item of "Implementation steps", 1 and 3.
+- `StateDirectory=` ownership changed by systemd at a unit's start.
+- A user supplied by authd in `User=`, at boot and with the identity provider unreachable.
+- A home directory on a filesystem without ID-mapped mount support.
+- `nobby user set`, `nobby upgrade` and `nobby remove --purge`.
+- Ubuntu 26.10, systemd 261; arm64.
