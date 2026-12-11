@@ -199,7 +199,7 @@ and the run's trace id from the same lookup that authorizes the request.
   not change it. A unit that grants `/var/lib/nobby-agents/harness` writes the usage logs of
   `claude_call.py` or `local_call.py`; the command says that the agent loses that access with
   a user of its own.
-- A failure before the unit is started again leaves the unit as it was.
+- A failure before the unit is restarted leaves the unit as it was.
 - An upgrade of the package changes no agent. `nobby remove AGENT` without `--purge` keeps
   the user.
 
