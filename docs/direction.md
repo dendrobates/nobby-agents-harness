@@ -272,7 +272,7 @@ Not built:
 
 - The agent's name, verified, on the spans of an agent's own process
   ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)): implementation
-  steps 4 and 5 of `design/agent-identity.md`.
+  steps 5 and 6 of `design/agent-identity.md`.
 - Spans from the key proxy and the egress proxy, in the agent's trace
   ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). Its design is not
   written. It follows implementation steps 1 and 9 of `design/agent-identity.md`.

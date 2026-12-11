@@ -1,7 +1,7 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation step 1 is built; nothing else is. Decisions 1 to 22 are
+written 2026-12-11. Implementation step 1 is built; nothing else is. Decisions 1 to 23 are
 final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -361,6 +361,9 @@ and the run's trace id from the same lookup that authorizes the request.
     alternative, a root helper that makes the mount inside the unit and then drops to the
     agent's user, would replace systemd's `User=` with harness code that runs as root at
     every start.
+23. Shared services are changed before an agent gets a user of its own (implementation
+    step 2). The earlier order left an agent with its own user unable to connect to a
+    shared service until the group `nobby-callers` was replaced.
 
 ## Unresolved design decisions
 
@@ -372,18 +375,21 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
 26.10.
 
 1. `nobby_harness/peer.py`, and the runs that decide what each later step may remove. Built
-   (`trials/agent-identity.md`). No run prevents the removal of a mechanism in steps 6, 7
+   (`trials/agent-identity.md`). No run prevents the removal of a mechanism in steps 2, 7
    or 8. `nobby run` and `nobby exec` are identified as the agent (decision 21).
-2. The user of an agent: `sysusers.d`, `nobby new`, `nobby adopt --copy`, state ownership,
+2. Shared services: the unit check, then one socket. The group `nobby-callers` is removed.
+   This step precedes the user of an agent because a shared service's socket admits that
+   group, and only `nobby-agents` is a member: an agent with a user of its own could not
+   connect.
+3. The user of an agent: `sysusers.d`, `nobby new`, `nobby adopt --copy`, state ownership,
    `nobby user set`, `nobby user list`, `nobby remove --purge`, `nobby check`.
-3. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
+4. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
    does not support one. Runs: a turn, a model call and a tool call of OpenClaw and of Hermes
    Agent; the Hermes Agent plugin; an egress allowlist; an agent that updates its own code; a
    user supplied by authd.
-4. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
+5. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
    entries.
-5. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.
-6. Shared services: the unit check, then one socket.
+6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.
 7. `nobby-key-proxy.service`: the unit check, then grants in place of tokens.
 8. `nobby-host-proxy.service`: the unit check, then one listener.
 9. `harness.sock` admission.
@@ -419,7 +425,7 @@ decision 22 across a reboot.
 
 Not tested:
 
-- Every item of "Implementation steps", 3.
+- Every item of "Implementation steps", 4.
 - `nobby exec` in an agent with `Delegate=yes` on Ubuntu 26.10.
 - A kernel without `SO_PEERPIDFD`, and an address of `127.0.0.0/8` other than `127.0.0.1`.
 - `StateDirectory=` ownership changed by systemd at a unit's start.
