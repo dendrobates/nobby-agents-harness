@@ -51,8 +51,7 @@ requests are cooperative.
 
 - The agent can disable the plugin in its own settings. Its spans then stop, and
   `nobby show AGENT` reports that it is not enabled.
-- A command run with `nobby exec` is outside the read-only mount, as it is outside the
-  egress allowlist.
+- A command run with `nobby exec` is outside the read-only mount.
 - A package upgrade does not update the copy. `nobby telemetry on AGENT` is run again after
   one, and `nobby show AGENT` reports when the copy is older than the package's.
 

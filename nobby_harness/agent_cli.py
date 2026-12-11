@@ -102,7 +102,7 @@ something could not be created, there is no such agent, or the answer was not ye
 command line is wrong.
 """
 import grp, ipaddress, os, pwd, re, shutil, signal, socket, subprocess, sys, time, urllib.parse
-from . import model, paths
+from . import journal, model, paths
 
 USAGE = __doc__.split('\n\n')[1]
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
@@ -119,6 +119,7 @@ RUN_AGENT = os.path.join(LIBEXEC, 'run-agent')    # starts a command the way the
 USER = 'nobby-agents'
 WAIT = 3                                        # seconds between starting a long-running agent and checking that it is active
 NSENTER = '/usr/bin/nsenter'                    # by absolute path: it is never resolved through PATH
+CGROUP = '/sys/fs/cgroup'                       # the cgroup v2 hierarchy
 # exec: what runs first inside the sandbox, as the agent's user. It reads the agent's environment
 # from the file descriptor whose number it is given, and executes the command with it.
 START = ('import os, sys\n'
@@ -689,12 +690,20 @@ def enter_argv(pid, spaces, uid, gid, caller):
     raise Refused('only root and the user the agent runs as can run a command inside it')
 
 def _of_unit(pid, unit, proc='/proc'):
-    """Whether a process is one of a unit's: its cgroup is the unit's, or a descendant of it."""
+    """The cgroup path of a process when it is one of a unit's: its cgroup is the unit's, or a
+    descendant of it. None when it is not, or when that cannot be read."""
     try:
         group = subprocess.run(['systemctl', 'show', unit, '-p', 'ControlGroup', '--value'], capture_output=True, text=True).stdout.strip()
         with open(f'{proc}/{pid}/cgroup') as f: mine = [line.strip().split(':', 2)[2] for line in f if line.startswith('0::')]
-    except (OSError, IndexError): return False
-    return bool(group) and bool(mine) and (mine[0] == group or mine[0].startswith(group.rstrip('/') + '/'))
+    except (OSError, IndexError): return None
+    return mine[0] if group and mine and (mine[0] == group or mine[0].startswith(group.rstrip('/') + '/')) else None
+
+def _login():
+    """The login of the person who ran this command: the one sudo was run by, for root."""
+    name = os.environ.get('SUDO_USER') if os.geteuid() == 0 else None
+    if name: return name
+    try: return pwd.getpwuid(os.getuid()).pw_name
+    except KeyError: return str(os.getuid())
 
 def inside(name, command, input=None, capture=False):
     """exec: run a command inside the sandbox of a running agent, as its user, with its environment
@@ -705,7 +714,17 @@ def inside(name, command, input=None, capture=False):
     before it. nsenter runs with the caller's own environment, by its full path: run with the
     agent's, root would resolve nsenter through the agent's PATH and load what the agent's
     LD_PRELOAD names. The environment goes in as an open file that is in memory only, never as
-    command-line arguments, where a key in it could be read by other users."""
+    command-line arguments, where a key in it could be read by other users.
+
+    Run by root, the command's process is written into the cgroup of the agent's process before
+    nsenter starts, so that it is one of the unit's: a harness service takes it for the agent
+    (nobby_harness/peer.py), the unit's MemoryMax= and IPAddressDeny= apply to it, and it is
+    stopped with the unit. When that write fails, nothing is run. Run by the agent's user, who
+    cannot write there, the command stays in the caller's cgroup.
+
+    One journald entry is written before the command is run: the agent, the login that ran it
+    and the program, without its arguments (NOBBY_EXEC_AGENT, NOBBY_EXEC_LOGIN,
+    NOBBY_EXEC_PROGRAM). A journal that cannot be written does not stop the command."""
     unit = f'agent-{name}.service'
     if not os.path.lexists(os.path.join(UNITS, unit)): raise Refused(f'there is no agent "{name}"')
     main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
@@ -720,7 +739,8 @@ def inside(name, command, input=None, capture=False):
     try:
         try: process = os.pidfd_open(pid); opened.append(process)
         except OSError: raise Refused(f'the agent "{name}" is not running: its process ended') from None
-        if not _of_unit(pid, unit): raise Refused(f'the process found for the agent "{name}" is not one of its unit\'s. Nothing was run.')
+        group = _of_unit(pid, unit)
+        if not group: raise Refused(f'the process found for the agent "{name}" is not one of its unit\'s. Nothing was run.')
         try:
             st = os.stat(f'/proc/{pid}')
             caller = os.geteuid()
@@ -736,9 +756,18 @@ def inside(name, command, input=None, capture=False):
         argv = enter_argv(pid, spaces, st.st_uid, st.st_gid, caller)
         held = os.memfd_create('agent-environment'); opened.append(held)
         os.write(held, environment); os.lseek(held, 0, os.SEEK_SET)
+        place = None
+        if caller == 0:
+            procs = os.path.join(CGROUP + group, 'cgroup.procs')
+            def place():                # in the new process, before it becomes nsenter
+                with open(procs, 'w') as f: f.write(str(os.getpid()))
+        program = (command[0] if command else '')[:200]
+        journal.send({'MESSAGE': f'nobby exec: {_login()} ran {program} in the agent {name}', 'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby',
+                      'NOBBY_EXEC_AGENT': name, 'NOBBY_EXEC_LOGIN': _login(), 'NOBBY_EXEC_PROGRAM': program})
         try:
             r = subprocess.run(argv + [f'--wdns={folder}', '--', '/usr/bin/python3', '-I', '-c', START, str(held)] + command, pass_fds=[held] + list(spaces.values()),
-                               input=input, capture_output=capture, text=True if capture or input is not None else None)
+                               input=input, capture_output=capture, text=True if capture or input is not None else None, preexec_fn=place)
+        except subprocess.SubprocessError: raise Refused(f'the command could not be written into the cgroup of the agent "{name}" ({procs}). Nothing was run.') from None
         except OSError as e: raise Refused(f'{NSENTER} could not be run ({e.strerror})') from None
     finally:
         for fd in opened: os.close(fd)

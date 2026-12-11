@@ -153,7 +153,8 @@ it runs that command in place of the agent's own, in a transient systemd unit
 with the settings of the agent's unit: the same user, working directory,
 systemd credentials, environment, limits and sandbox. A command run by hand then
 sees what the agent sees. The settings are read from the unit file together
-with its drop-ins, in the order systemd applies them.
+with its drop-ins, in the order systemd applies them. Run by root, both forms are
+identified as the agent by the harness services.
 .TP
 .B list
 Every agent on the machine, one line each: its name, its kind when the harness
@@ -176,8 +177,12 @@ user, with the agent's environment and in its working directory. An agent's own 
 such as the one that shows its status or installs an addition, then see the
 agent they manage, which they do not from outside its sandbox. Root may run
 it, and so may the user the agent runs as. The command sees what the agent
-sees and no more. It is not subject to the unit's limits, and it ends when the
-agent exits.
+sees and no more. Run by root, it is a process of the agent's unit: the unit's
+memory limit and egress allowlist apply to it, it stops when the unit stops, and
+the harness services take it for the agent. Run by the agent's user, it is not,
+and it ends when the agent exits. Each use writes one journal entry with the
+agent, the login and the program, without its arguments:
+.B journalctl SYSLOG_IDENTIFIER=nobby
 .TP
 .BI remove " AGENT"
 Removes the agent. It lists what it will remove and asks for confirmation. It

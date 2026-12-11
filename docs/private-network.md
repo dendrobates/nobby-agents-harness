@@ -97,7 +97,8 @@ with the reason. No path, header or body.
   accepts a `Host` header that differs from the TLS server name, the agent reaches those
   hosts. For a plain HTTP request the egress proxy sets `Host` from the request target, so
   this does not apply.
-- A command run with `nobby exec`. It is not a process of the agent unit.
+- A command run with `nobby exec` by the agent's Unix user, without `sudo`. It is not a
+  process of the agent unit. Run with `sudo`, it is, and the allowlist applies.
 - An agent with DNS allowed exfiltrating data in DNS queries.
 - An agent with an egress allowlist connecting to any listener on `127.0.0.1`.
 - A local process that is not an agent connecting to the egress proxy at an agent's

@@ -284,3 +284,64 @@ Neither is identified as its agent.
 - An `AF_INET6` listener that accepts an IPv4 connection.
 - A kernel without `SO_PEERPIDFD`.
 - arm64.
+
+## Test run: `nobby run` and `nobby exec` identified as the agent (2026-12-11)
+
+A test build of the working tree, `0.8.4-0ppa1~test202612110309`, installed with `apt-get
+install` in both virtual machines: an upgrade from the 0.8.3 test build on Ubuntu 26.04.1
+(systemd 259.9), a first install on Ubuntu 26.10 (systemd 261.3). No unit failed after
+either install.
+
+A listener run by root in its own unit accepted on `127.0.0.1:47046`, called `peer.of()`
+for each connection and recorded the result. The agent `s1b` was made by `nobby new s1b`;
+its `agent.py` opened one connection and sent one `nobby_harness.otel` step. A second client,
+given to `python3 -c`, opened one connection. P is the login that ran `sudo`.
+
+The results were the same on both releases, apart from the IDs and the UID of `nobby-agents`.
+
+| # | Command | `unit` from `peer.of()` | `agent` | Spans stored by the telemetry proxy |
+|---|---|---|---|---|
+| 1 | `sudo nobby run s1b` | `agent-s1b.run-ID.service` | `s1b` | `invoke_agent s1b`, `nobby.source=harness`, `nobby.unit=agent-s1b.service`, `nobby.run.trigger=manual`; and the step, with the run span as its parent |
+| 2 | `sudo nobby run s1b -- python3 -c CLIENT` | `agent-s1b.cmd-ID.service` | `s1b` | None. `NOBBY_RUN_SPAN` was `0` in the command |
+| 3 | `systemctl start agent-s1b.service`, directly after 2 | `agent-s1b.service` | `s1b` | `invoke_agent s1b` with no `nobby.run.trigger`; and the step, with the run span as its parent |
+| 4 | `sudo nobby exec s1b -- python3 -c CLIENT`, with the unit running | `agent-s1b.service` | `s1b` | Not applicable |
+| 6 | `nobby exec s1b -- python3 -c CLIENT` as `nobby-agents`, without root | None | None | Not applicable |
+
+After run 3 no unit was failed and no transient unit or `nobby-run-span-*` instance was
+loaded.
+
+Run 4, with `sudo nobby network limit s1b` and no host on the allowlist
+(`IPAddressDeny=0.0.0.0/0 ::/0`):
+
+- A TCP connection to `1.1.1.1:443` succeeded from a root shell, and timed out after 5
+  seconds from `sudo nobby exec s1b`.
+- `sudo nobby exec s1b -- sleep 471` was in the cgroup `/system.slice/agent-s1b.service`.
+  After `systemctl stop agent-s1b.service` no such process remained.
+- The journal had one entry for each of the three uses, with `SYSLOG_IDENTIFIER=nobby`:
+  `NOBBY_EXEC_AGENT=s1b`, `NOBBY_EXEC_LOGIN` the login, `NOBBY_EXEC_PROGRAM` `python3` or
+  `sleep`, and no argument in any field.
+
+Run 5, Ubuntu 26.04.1 only, in the OpenClaw gateway adopted in place, whose unit has
+`Delegate=yes` and the child cgroups `gateway`, `agent-exec` and `agent-exec/unscoped`:
+
+- `sudo nobby exec openclaw -- python3 -c CLIENT`: `unit=agent-openclaw.service`,
+  `agent=openclaw`, exit status 0.
+- `sudo nobby exec openclaw -- sleep 472` was in
+  `/system.slice/agent-openclaw.service/gateway`, the cgroup of the agent's process. The
+  unit stayed `active` with 0 restarts. After `systemctl stop` no such process remained.
+
+`tests/` passed on the host, 33 files, before the build.
+
+### Not tested in this run
+
+- Run 5 on Ubuntu 26.10: no agent with `Delegate=yes` is installed there.
+- `packaging/release.sh`. Its as-root checks run `nobby run` and read the run span, which
+  runs 1 and 3 cover; none runs `nobby exec`.
+- A run started by a timer. Run 3 was started by `systemctl start`.
+- `MemoryMax=` reached by a command of `nobby exec`. Only its cgroup was read.
+- `nobby exec` in an agent whose process is in a cgroup with child cgroups and enabled
+  controllers, where the kernel refuses the write.
+- A command of `nobby exec` calling the key proxy, the egress proxy or a shared service:
+  none looks up the peer yet.
+- A Hermes Agent or OpenClaw command that installs a plugin through `nobby exec` with an
+  egress allowlist.

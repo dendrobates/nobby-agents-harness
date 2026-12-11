@@ -11,6 +11,27 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     agent. Implementation step 1 of docs/design/agent-identity.md. Tested on
     Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), one
     virtual machine each: docs/trials/agent-identity.md.
+  * sudo nobby exec AGENT -- COMMAND runs the command as a process of the
+    agent's unit: nobby exec writes it into the cgroup of the agent's process
+    before nsenter starts. The unit's MemoryMax= and egress allowlist now
+    apply to the command, it stops when the unit stops, and peer.of() returns
+    the agent for it. Before, it was in the cgroup of the shell that ran it,
+    with no limit. A command that needs a host outside the allowlist is now
+    refused: sudo nobby network watch AGENT allows every host for a limited
+    time. When the cgroup cannot be written, nothing is run. Run by the
+    agent's user without root, nothing changes. (#46)
+  * nobby exec writes one journal entry for each use: the agent, the login
+    that ran it and the program, without its arguments (NOBBY_EXEC_AGENT,
+    NOBBY_EXEC_LOGIN, NOBBY_EXEC_PROGRAM, SYSLOG_IDENTIFIER=nobby). New
+    module nobby_harness/journal.py.
+  * sudo nobby run AGENT runs in a transient unit named
+    agent-NAME.run-ID.service, and sudo nobby run AGENT -- COMMAND in
+    agent-NAME.cmd-ID.service, in place of run-pPID-iN.service. peer.of()
+    returns the agent for both. The package's drop-in for agent-*.service
+    applies to both, so libexec/run-agent passes no OnSuccess= or
+    OnFailure=. The run span of sudo nobby run AGENT has the new attribute
+    nobby.run.trigger=manual; nobby.unit stays agent-NAME.service. nobby
+    run AGENT -- COMMAND gets no run span, as before. (#46)
 
  -- Rick Clark <dendrocloud@gmail.com>  Fri, 11 Dec 2026 02:45:00 -0500
 

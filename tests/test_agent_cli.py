@@ -8,7 +8,7 @@ written and what systemd would be asked. They do not prove that systemd accepts 
 that the agent runs under it: no systemd runs here. Nothing leaves this machine.
 Run: python3 tests/test_agent_cli.py
 """
-import io, os, shutil, stat, subprocess, sys, tempfile, time, unittest
+import io, os, shutil, stat, subprocess, sys, tempfile, time, unittest, socket
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 TOP = tempfile.mkdtemp(prefix='nobby-agent-test-')
@@ -829,7 +829,7 @@ class Inside(unittest.TestCase):
             with open(path, 'w') as f: f.write('#!/bin/sh\n' + text)
             os.chmod(path, 0o755)
         program(os.path.join(own, 'nsenter'), f'echo ran > {top}/own-ran\n')
-        program(os.path.join(top, 'nsenter'), f'env > {top}/had\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n')
+        program(os.path.join(top, 'nsenter'), f'env > {top}/had\necho $$ > {top}/pid\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n')
         agent = subprocess.Popen(['/bin/sleep', '60'], env={'PATH': f'{own}:/usr/bin:/bin', 'LD_PRELOAD': f'{own}/own.so', 'MARK': 'the agent\'s own'}, stderr=subprocess.DEVNULL)
         self.addCleanup(agent.wait); self.addCleanup(agent.kill)
         for _ in range(200):          # the kernel sets a new program's environment a moment after it starts it
@@ -843,14 +843,75 @@ class Inside(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, stdout=(self.group or its_group) + '\n' if 'ControlGroup' in argv else f'{agent.pid}\n')
             self.words = argv
             return real(argv, *a, **k)
-        was = (agent_cli.UNITS, agent_cli.NSENTER)
-        self.addCleanup(lambda: (setattr(agent_cli, 'UNITS', was[0]), setattr(agent_cli, 'NSENTER', was[1]), setattr(subprocess, 'run', real)))
-        agent_cli.UNITS, agent_cli.NSENTER, subprocess.run = units, os.path.join(top, 'nsenter'), run
+        # The cgroup tree and journald's socket are mocks: no test writes into a real cgroup or the machine's journal.
+        self.tree = os.path.join(top, 'cgroup'); self.procs = os.path.join(self.tree + its_group, 'cgroup.procs')
+        if self.has_group: os.makedirs(os.path.dirname(self.procs))
+        self.journald = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); self.addCleanup(self.journald.close)
+        if self.has_journal: self.journald.bind(os.path.join(top, 'journal')); self.journald.settimeout(5)
+        was = (agent_cli.UNITS, agent_cli.NSENTER, agent_cli.CGROUP, agent_cli.journal.SOCKET)
+        self.addCleanup(lambda: (setattr(agent_cli, 'UNITS', was[0]), setattr(agent_cli, 'NSENTER', was[1]), setattr(agent_cli, 'CGROUP', was[2]),
+                                 setattr(agent_cli.journal, 'SOCKET', was[3]), setattr(subprocess, 'run', real)))
+        agent_cli.UNITS, agent_cli.NSENTER, agent_cli.CGROUP, subprocess.run = units, os.path.join(top, 'nsenter'), self.tree, run
+        agent_cli.journal.SOCKET = os.path.join(top, 'journal')
         got = agent_cli.inside('bot', command, **more)
         with open(os.path.join(top, 'had')) as f: had = dict(l.rstrip('\n').split('=', 1) for l in f if '=' in l)
         return got, had, os.path.exists(os.path.join(top, 'own-ran'))
 
     group = None          # the cgroup systemd reports for the unit; None: the mock agent's own
+    has_group = True      # whether the mock cgroup tree has the directory of the agent's cgroup
+    has_journal = True    # whether the mock of journald's socket is there
+
+    def entry(self):
+        """The one entry the mock of journald's socket received -> its fields."""
+        data = self.journald.recv(1 << 16).decode()
+        self.journald.settimeout(0.2)
+        with self.assertRaises(OSError): self.journald.recv(1 << 16)                  # one entry and no second
+        return dict(line.split('=', 1) for line in data.splitlines())
+
+    def test_run_by_root_the_command_is_written_into_the_cgroup_of_the_agents_process_before_nsenter_starts(self):
+        if os.geteuid() != 0: self.skipTest('only root can write into the cgroup of a unit')
+        self.entered(['/bin/true'], capture=True)
+        with open(self.procs) as f: written = f.read()
+        with open(os.path.join(self.tmp.name, 'pid')) as f: nsenter = f.read().strip()
+        self.assertEqual(written, nsenter); self.assertNotEqual(written, str(os.getpid()))
+
+    def test_run_by_root_a_cgroup_that_cannot_be_written_runs_nothing(self):
+        if os.geteuid() != 0: self.skipTest('only root can write into the cgroup of a unit')
+        self.has_group = False
+        with self.assertRaises(agent_cli.Refused) as c: self.entered(['/bin/true'], capture=True)
+        self.assertIn('could not be written into the cgroup of the agent "bot"', str(c.exception)); self.assertIn('Nothing was run.', str(c.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, 'had')), 'nsenter was not run')
+
+    def test_run_by_the_agents_user_the_command_is_written_into_no_cgroup(self):
+        if os.geteuid() == 0: self.skipTest('root writes the command into the cgroup of the agent')
+        (status, _), _, _ = self.entered(['/bin/true'], capture=True)
+        self.assertEqual(status, 0); self.assertFalse(os.path.exists(self.procs))
+
+    def test_one_journald_entry_names_the_agent_the_login_and_the_program_without_its_arguments(self):
+        os.environ['SUDO_USER'] = 'the-login'; self.addCleanup(os.environ.pop, 'SUDO_USER', None)
+        self.entered(['/bin/sh', '-c', 'exit 0', 'the-argument'], capture=True)
+        e = self.entry()
+        login = 'the-login' if os.geteuid() == 0 else agent_cli._login()
+        self.assertEqual((e['NOBBY_EXEC_AGENT'], e['NOBBY_EXEC_LOGIN'], e['NOBBY_EXEC_PROGRAM']), ('bot', login, '/bin/sh'))
+        self.assertEqual((e['SYSLOG_IDENTIFIER'], e['PRIORITY']), ('nobby', '5'))
+        self.assertEqual(e['MESSAGE'], f'nobby exec: {login} ran /bin/sh in the agent bot')
+        self.assertFalse([v for v in e.values() if 'the-argument' in v or 'exit 0' in v], e)
+
+    def test_the_login_is_the_one_sudo_was_run_by_only_for_root(self):
+        os.environ['SUDO_USER'] = 'another'; self.addCleanup(os.environ.pop, 'SUDO_USER', None)
+        import pwd
+        self.assertEqual(agent_cli._login(), 'another' if os.geteuid() == 0 else pwd.getpwuid(os.getuid()).pw_name)
+
+    def test_a_journal_that_cannot_be_written_does_not_stop_the_command(self):
+        self.has_journal = False
+        (status, _), _, _ = self.entered(['/bin/sh', '-c', 'exit 3'], capture=True)
+        self.assertEqual(status, 3)
+
+    def test_a_command_that_is_refused_writes_no_journald_entry(self):
+        self.group = '/system.slice/agent-another.service'
+        with self.assertRaises(agent_cli.Refused): self.entered(['/bin/true'], capture=True)
+        self.journald.settimeout(0.2)
+        with self.assertRaises(OSError): self.journald.recv(1 << 16)
 
     def test_a_process_that_is_not_one_of_the_units_is_not_entered(self):
         self.group = '/system.slice/agent-another.service'

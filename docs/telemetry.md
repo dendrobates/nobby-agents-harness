@@ -115,6 +115,7 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
 | `nobby.source` | `harness` |
 | `nobby.version` | The package version |
 | `nobby.unit` | The agent unit's name |
+| `nobby.run.trigger` | `manual` on the run span of `sudo nobby run AGENT`. Omitted from every other run span |
 | `nobby.agent.kind` | `NOBBY_AGENT_KIND` from the unit, such as `hermes`. Omitted when unset |
 | `nobby.agent.mode` | `scheduled` or `long-running`. Omitted when `ExecStart=` does not run `libexec/sandbox` |
 | `nobby.model.service` | The `--model NAME` arguments of `libexec/sandbox`, comma-separated. Omitted when none |
@@ -218,7 +219,7 @@ A backend view that selects on `gen_ai.operation.name` omits a step that has non
 | Case | Trace ID | Parent of a top-level step, note or model call |
 |---|---|---|
 | Agent unit, or `sudo nobby run AGENT` (`NOBBY_RUN_SPAN=1`) | The systemd invocation ID | The run span. Its span ID is the first 16 hex digits of the invocation ID |
-| A unit with another name, a user unit, `nobby run AGENT -- COMMAND` | The systemd invocation ID | A root span `invoke_agent NAME` that `nobby_harness.otel` sends at process exit. No run span is sent |
+| A unit with another name, a user unit, `nobby run AGENT -- COMMAND` (`NOBBY_RUN_SPAN=0`) | The systemd invocation ID | A root span `invoke_agent NAME` that `nobby_harness.otel` sends at process exit. No run span is sent |
 | Outside systemd | One new trace ID per process | The same root span |
 
 - `journalctl _SYSTEMD_INVOCATION_ID=<trace id>` prints the run's log.
@@ -256,7 +257,7 @@ Set by the harness, not by the owner:
 
 | Variable | Set by | Value |
 |---|---|---|
-| `NOBBY_RUN_SPAN` | The drop-in `agent-.service.d/10-nobby-run-span.conf`, and `libexec/run-agent` | `1` when a run span is sent for the run |
+| `NOBBY_RUN_SPAN` | The drop-in `agent-.service.d/10-nobby-run-span.conf`, and `libexec/run-agent` | `1` when a run span is sent for the run. `0` in the command of `nobby run AGENT -- COMMAND` |
 | `TRACEPARENT` | `libexec/sandbox`, for a scheduled agent | See "Trace ID and parent span" |
 
 ## Not implemented

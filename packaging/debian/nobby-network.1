@@ -119,7 +119,7 @@ or refused and why. Never a path, a header or any content.
 .SH WHAT IT DOES NOT PREVENT
 A command run inside the agent with
 .B nobby exec
-is not one of the unit's processes and is not limited. An agent sending what it holds to a host
+by the agent's user, without root, is not one of the unit's processes and is not limited. An agent sending what it holds to a host
 on its own list. A program on this machine that is not a limited agent connecting to an agent's
 address. A program that ignores the proxy variables has no other route: it reaches
 no other machine.

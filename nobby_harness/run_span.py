@@ -19,15 +19,17 @@ in a unit of the harness, with that unit's environment and sandboxing. No proces
 with the agent unit's Environment= or EnvironmentFile= (issue #47). There are two template
 units because systemd sets the MONITOR_ variables only when one dependency type leads to the
 triggered unit. `nobby run AGENT`, as root, runs the unit's ExecStart= command in a transient
-unit and passes it the two properties with an instance name of its own: the agent's unit name
-followed by `.run-ID` (libexec/run-agent). systemd sets the MONITOR_ variables only when one
-unit names a template unit instance as its handler, and the agent's unit names the instance
-that is its own unit name (issue #58).
+unit named agent-NAME.run-ID.service (libexec/run-agent). The drop-in applies to that unit too,
+so its handler is the instance named for the transient unit, and no other unit names that
+instance: systemd sets the MONITOR_ variables only when one unit names a template unit
+instance as its handler (issue #58). The run span of such a run has nobby.run.trigger =
+manual. The transient unit of `nobby run AGENT -- COMMAND` is named agent-NAME.cmd-ID.service;
+it is not a run of the agent, and nothing is sent for it.
 
 Inputs, and no others:
 
-    argv[1]                                the template's %i: the agent's unit name, or that name followed
-                                           by `.run-ID` for a run by `nobby run AGENT`
+    argv[1]                                the template's %i: the agent's unit name, or the name of the
+                                           transient unit of `nobby run AGENT`, agent-NAME.run-ID.service
     $MONITOR_UNIT                          set by systemd: the unit that triggered this one, which is
                                            the agent's unit or the transient unit of `nobby run AGENT`
     $MONITOR_INVOCATION_ID                 set by systemd: that unit's invocation ID, the trace id
@@ -66,6 +68,8 @@ And what the harness and systemd know about the run (decision 5 of the design no
 
     nobby.version                 the harness's version
     nobby.unit                    the agent's unit name
+    nobby.run.trigger             `manual` for a run by `nobby run AGENT`. Omitted for every other run: systemd
+                                  does not report what started a unit
     nobby.agent.kind              NOBBY_AGENT_KIND from Environment=, when set
     nobby.agent.mode              `long-running` when the unit's ExecStart= gives libexec/sandbox the option
                                   --long-running, else `scheduled`. Omitted when ExecStart= does not run libexec/sandbox
@@ -100,11 +104,10 @@ It always exits 0. connect(), send() and recv() share a timeout of SEND seconds,
 the two programs has the same timeout.
 """
 import json, os, re, shlex, socket, subprocess, sys, time
-from . import __version__, telemetry_proxy as tp
+from . import __version__, peer, telemetry_proxy as tp
 
 SYSTEMCTL, JOURNALCTL = '/usr/bin/systemctl', '/usr/bin/journalctl'
 UNIT = re.compile(r'agent-([A-Za-z0-9][A-Za-z0-9_.@:-]{0,200})\.service\Z')
-INSTANCE = re.compile(r'(agent-.+\.service)\.run-[0-9a-f]{16}\Z')  # the instance name libexec/run-agent gives a run by `nobby run AGENT`
 SERVICE = re.compile(r'[A-Za-z0-9_.@:\\-]{1,250}\.service\Z')     # any .service unit name: $MONITOR_UNIT
 MONITOR = ('MONITOR_UNIT', 'MONITOR_INVOCATION_ID', 'MONITOR_SERVICE_RESULT', 'MONITOR_EXIT_CODE', 'MONITOR_EXIT_STATUS')
 SETTINGS = ('NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_SERVICE', 'NOBBY_AGENT_KIND')    # read from the unit's Environment= property, never from the process environment
@@ -173,10 +176,12 @@ def allowed_hosts(agent, now=None):
         return None if got['watch'] > (time.time() if now is None else now) else len(got['rules'].lines)
     except Exception: return None
 
-def about(unit, given, described, held):
+def about(unit, given, described, held, manual=False):
     """The attributes of decision 5 -> [(key, value)]. given: settings(unit). described: the
-    DESCRIBED properties of the agent's unit. held: shown($MONITOR_UNIT, invocation)."""
+    DESCRIBED properties of the agent's unit. held: shown($MONITOR_UNIT, invocation). manual:
+    the run was made by `nobby run AGENT`."""
     out = [('nobby.version', __version__), ('nobby.unit', unit)]
+    if manual: out.append(('nobby.run.trigger', 'manual'))
     if KIND.match(given.get('NOBBY_AGENT_KIND') or ''): out.append(('nobby.agent.kind', given['NOBBY_AGENT_KIND']))
     options = sandbox_options(described.get('ExecStart'))
     if options is not None:
@@ -277,8 +282,10 @@ def main(argv, environ=None, err=None):
     environ, err = os.environ if environ is None else environ, err or sys.stderr
     try:
         unit = argv[0] if len(argv) == 1 else ''
-        named = INSTANCE.match(unit)
-        if named: unit = named.group(1)                         # a run by `nobby run AGENT`
+        named, manual = peer.manual(unit), False
+        if named:                                               # the transient unit of a manual run
+            if named[1] != 'run': return 0                      # `nobby run AGENT -- COMMAND`: not a run of the agent
+            unit, manual = named[0], True                       # `nobby run AGENT`
         monitor = {k: environ.get(k) or '' for k in MONITOR}    # the only variables read from the process environment
         ran_as, invocation = monitor['MONITOR_UNIT'], _hex(monitor['MONITOR_INVOCATION_ID'], 32)
         if not UNIT.match(unit) or not SERVICE.match(ran_as) or not invocation: return 0
@@ -287,7 +294,7 @@ def main(argv, environ=None, err=None):
         held = shown(ran_as, invocation)
         stamps = {k: v for k, v in held.items() if k.endswith('Monotonic')}
         start, end = times(stamps) if stamps else (logged(invocation) or times({}))
-        try: more = about(unit, given, _show(unit, *DESCRIBED), held)
+        try: more = about(unit, given, _show(unit, *DESCRIBED), held, manual)
         except Exception: more = []                             # the run span is sent without them
         doc = span(unit, monitor, given, start, end, more)
         if doc is not None:

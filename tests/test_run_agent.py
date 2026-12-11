@@ -10,7 +10,7 @@ in the order it applies them, or that a transient unit accepts every setting: no
 here. Nothing leaves this machine.
 Run: python3 tests/test_run_agent.py
 """
-import os, stat, subprocess, tempfile, unittest
+import os, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.path.abspath(os.path.join(HERE, '..', 'libexec', 'run-agent'))
@@ -70,8 +70,8 @@ class Base(unittest.TestCase):
         cut = words.index('--')
         head, after = words[:cut], words[cut + 1:]
         props = [head[i + 1] for i, w in enumerate(head) if w == '-p']
-        self.assertEqual(props.pop(), 'Environment=NOBBY_RUN_SPAN=0')       # another command than the unit's own: no run span is sent for it
-        self.assertEqual(after[:4], ['/bin/sh', '-c', 'exec "$@"', 'sh'])
+        # another command than the unit's own: no run span is sent for it, and the shell sets NOBBY_RUN_SPAN to 0
+        self.assertEqual(after[:4], ['/bin/sh', '-c', 'export NOBBY_RUN_SPAN="$0"; exec "$@"', '0'])
         return props, after[4:]
 
 class TheUnitAlone(Base):
@@ -172,30 +172,42 @@ class TheUnitsOwnCommand(Base):
         unit = UNIT + f'\n# /etc/systemd/system/agent-mail.service.d/x.conf\n[Service]\nExecStart=\nExecStart={SANDBOX} --ro /srv/x -- /bin/other now\n'
         self.assertEqual(self.own(unit), [SANDBOX, '--ro', '/srv/x', '--', '/bin/other', 'now'])
 
-    def test_only_the_units_own_command_run_by_root_gets_onsuccess_and_onfailure_for_the_run_span(self):
-        def passed():
-            with open(self.ran) as f: lines = f.read().splitlines()
-            said.append([l for l in lines if l.startswith('Environment=NOBBY_RUN_SPAN=')])
-            return [l for l in lines if l.startswith(('OnSuccess=', 'OnFailure=', 'ExecStopPost='))]
-        said = []
-        self.run_agent('mail', unit=UNIT); own = passed()
-        self.run_agent('mail', '--', '/bin/true', unit=UNIT); other = passed()
-        self.run_agent('mail', unit=UNIT); again = passed()
-        self.assertEqual(other, [])
-        # NOBBY_RUN_SPAN is 1 exactly where OnSuccess= and OnFailure= are passed
-        self.assertEqual(said, [['Environment=NOBBY_RUN_SPAN=1' if ROOT else 'Environment=NOBBY_RUN_SPAN=0'], ['Environment=NOBBY_RUN_SPAN=0'],
-                                ['Environment=NOBBY_RUN_SPAN=1' if ROOT else 'Environment=NOBBY_RUN_SPAN=0']])
-        if ROOT:                                                  # an instance name for this run, never the one the agent's unit names (issue #58)
-            import re
-            ids = [re.fullmatch(r'On(Success|Failure)=nobby-run-span-(success|failure)@agent-mail\.service\.run-([0-9a-f]{16})\.service', p) for p in own + again]
-            self.assertTrue(all(ids), own + again)
-            self.assertEqual([(m.group(1).lower(), m.group(2)) for m in ids], [('success', 'success'), ('failure', 'failure')] * 2)
-            self.assertEqual(ids[0].group(3), ids[1].group(3)); self.assertNotEqual(ids[0].group(3), ids[2].group(3))
-        else: self.assertEqual(own, [])
-        with open(RUN) as f: text = f.read()
-        self.assertIn('props+=(-p "OnSuccess=nobby-run-span-success@$name.run-$run.service" -p "OnFailure=nobby-run-span-failure@$name.run-$run.service")', text)
-        self.assertNotIn('@$name.service"', text)
-        self.assertNotIn('ExecStopPost', text)                    # no command is started in the transient unit's environment as root (issue #47)
+    def named(self, *argv):
+        """One run -> (the name given to systemd-run with --unit, or None; the value the shell gives NOBBY_RUN_SPAN; every word)."""
+        self.run_agent(*argv, unit=UNIT)
+        with open(self.ran) as f: words = f.read().split('\n')[:-1]
+        cut = words.index('--')
+        unit = words[words.index('--unit') + 1] if '--unit' in words[:cut] else None
+        self.assertEqual(words[cut + 1:cut + 4], ['/bin/sh', '-c', 'export NOBBY_RUN_SPAN="$0"; exec "$@"'])
+        return unit, words[cut + 4], words
+
+    def test_run_by_root_the_units_own_command_is_in_a_unit_named_for_a_run_of_the_agent(self):
+        unit, span, _ = self.named('mail')
+        if not ROOT: return self.assertEqual((unit, span), (None, '0'))
+        self.assertRegex(unit, r'\Aagent-mail\.run-[0-9a-f]{16}\.service\Z'); self.assertEqual(span, '1')
+        again, _, _ = self.named('mail')
+        self.assertNotEqual(unit, again)                          # an ID for each run
+
+    def test_run_by_root_another_command_is_in_a_unit_named_for_the_agent_and_not_for_a_run_of_it(self):
+        unit, span, _ = self.named('mail', '--', '/bin/true')
+        if not ROOT: return self.assertEqual((unit, span), (None, '0'))
+        self.assertRegex(unit, r'\Aagent-mail\.cmd-[0-9a-f]{16}\.service\Z'); self.assertEqual(span, '0')
+
+    def test_the_names_of_both_transient_units_are_the_agent_to_a_harness_service(self):
+        if not ROOT: self.skipTest('a transient unit is named for the agent only when root runs it')
+        sys.path.insert(0, os.path.abspath(os.path.join(HERE, '..')))
+        from nobby_harness import peer
+        own, _, _ = self.named('mail'); other, _, _ = self.named('mail', '--', '/bin/true')
+        self.assertEqual((peer.agent_of(own), peer.manual(own)), ('mail', ('agent-mail.service', 'run')))
+        self.assertEqual((peer.agent_of(other), peer.manual(other)), ('mail', ('agent-mail.service', 'cmd')))
+
+    def test_no_handler_is_passed_and_no_command_is_started_in_the_transient_units_environment_as_root(self):
+        for argv in (('mail',), ('mail', '--', '/bin/true')):
+            _, _, words = self.named(*argv)
+            self.assertFalse([w for w in words if w.startswith(('OnSuccess=', 'OnFailure=', 'ExecStopPost=', 'Environment=NOBBY_RUN_SPAN='))], words)
+        with open(RUN) as f: code = '\n'.join(l for l in f.read().splitlines() if not l.lstrip().startswith('#'))
+        self.assertNotIn('nobby-run-span-', code)                 # the package's drop-in names the handler (issue #58)
+        self.assertNotIn('ExecStopPost', code)                    # issue #47
 
     def test_a_unit_with_no_command_is_exit_2_and_nothing_is_run(self):
         r = self.run_agent('mail', unit='[Service]\nUser=nobby-agents\n')

@@ -11,8 +11,12 @@ request. The answer comes from the kernel: the peer's cgroup, and from it the un
                     the cgroup's directory under /sys/fs/cgroup
 
 The peer's unit is the first component of the cgroup path that ends in ".service". The peer is
-the agent NAME when that component is agent-NAME.service. A unit under user@UID.service is
-never an agent: its first such component is user@UID.service.
+the agent NAME when that component is agent-NAME.service, or the transient unit of a manual
+run of that agent: agent-NAME.run-ID.service for `nobby run NAME`, agent-NAME.cmd-ID.service for
+`nobby run NAME -- COMMAND` (libexec/run-agent), with ID 16 hexadecimal digits. NAME is what
+nobby_harness/run_span.py accepts of a unit name, so that a unit written by hand is an agent to
+both. A unit under user@UID.service is never an agent: its first such component is
+user@UID.service.
 
 A lookup that cannot be completed raises Unknown, and the caller refuses the connection.
 Nothing here returns a default. A service that calls of() for a TCP connection needs AF_NETLINK
@@ -33,7 +37,9 @@ NOCOOKIE = 0xffffffff                   # INET_DIAG_NOCOOKIE: the request names 
 WAIT = 2                                # seconds for the kernel's reply to one sock_diag request
 DIRECTORIES = 65536                     # the most cgroup directories read to find one by its inode number
 KEPT = 4096                             # the most cgroup paths remembered by inode number
-AGENT = re.compile(r'agent-([a-z0-9][a-z0-9-]*)\.service\Z')
+NAME = r'[A-Za-z0-9][A-Za-z0-9_.@:-]{0,200}'
+AGENT = re.compile(rf'agent-({NAME})\.service\Z')
+MANUAL = re.compile(rf'(agent-{NAME})\.(run|cmd)-[0-9a-f]{{16}}\.service\Z')
 INVOCATION = re.compile(r'[0-9a-f]{32}\Z')
 
 Peer = collections.namedtuple('Peer', 'unit agent uid cgroup invocation_id')
@@ -47,9 +53,16 @@ def unit_of(cgroup):
         if part.endswith('.service'): return part
     return None
 
+def manual(unit):
+    """The transient unit of a manual run -> (the agent's unit name, 'run' or 'cmd'), or None for
+    any other unit name. 'run': `nobby run NAME`. 'cmd': `nobby run NAME -- COMMAND`."""
+    m = MANUAL.match(unit or '')
+    return (m.group(1) + '.service', m.group(2)) if m else None
+
 def agent_of(unit):
-    """A unit name -> NAME when it is agent-NAME.service, or None."""
-    m = AGENT.match(unit or '')
+    """A unit name -> NAME when it is agent-NAME.service or the transient unit of a manual run
+    of that agent, or None."""
+    m = AGENT.match((manual(unit) or (unit or '',))[0])
     return m.group(1) if m else None
 
 def invocation(cgroup, unit):

@@ -59,8 +59,15 @@ systemd does not restart it repeatedly, and prints the commands that show the ca
 
 `nobby exec` is for the agent's own commands: status, settings, plugin installation. Run
 from the owner's shell, those commands are outside the agent's namespaces and do not find
-the agent. root and the agent's Unix user can run `nobby exec`. A command run with
-`nobby exec` is not subject to the unit's `MemoryMax=` or to its egress allowlist.
+the agent. root and the agent's Unix user can run `nobby exec`.
+
+Run with `sudo`, the command is a process of the agent's unit: the unit's `MemoryMax=` and
+egress allowlist apply to it, it stops when the unit stops, and harness services identify
+it as the agent. A command that needs a host outside the allowlist is refused; `sudo nobby
+network watch AGENT` allows every host for a limited time. Each `nobby exec` writes one
+journal entry with the agent, the login and the program, without arguments:
+`journalctl SYSLOG_IDENTIFIER=nobby`. Run by the agent's Unix user without `sudo`, the
+command is not a process of the unit and none of this applies.
 
 ## OpenClaw
 

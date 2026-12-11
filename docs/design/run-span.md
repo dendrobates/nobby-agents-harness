@@ -60,14 +60,16 @@ process is started with the agent unit's environment.
 - **No unit file is edited.** An agent created or adopted before the upgrade, and a unit
   written by hand, get the run span at their next run.
 - **`nobby run AGENT`, as root, gets one too.** It runs the unit's `ExecStart=` command in a
-  transient unit (`systemd-run`), which the drop-in does not apply to, so `libexec/run-agent`
-  passes `OnSuccess=` and `OnFailure=` to that transient unit, with the template unit
-  instance name `agent-NAME.service.run-ID` and a random ID for each run. `run-span` takes
-  the agent's unit name from the instance name. A transient unit that named the instance
-  `agent-NAME.service` was a second unit with that handler: systemd then set no `MONITOR_`
-  variable, for that run and for the agent's later runs while the instance stayed loaded
+  transient unit (`systemd-run`) named `agent-NAME.run-ID.service`, with a random ID for
+  each run. The drop-in applies to that name, so `libexec/run-agent` passes no `OnSuccess=`
+  or `OnFailure=`. `run-span` takes the agent's unit name from the instance name, and adds
+  `nobby.run.trigger` with the value `manual`. The transient unit is the only unit that
+  names its template unit instance as a handler, which systemd requires before it sets the
+  `MONITOR_` variables
   ([#58](https://github.com/dendrobates/nobby-agents-harness/issues/58)). `nobby run
-  AGENT -- COMMAND` runs another command, is not a run of the agent, and gets no run span.
+  AGENT -- COMMAND` runs another command in `agent-NAME.cmd-ID.service`, is not a run of
+  the agent, and gets no run span: `run-span` sends nothing for that name
+  (`design/agent-identity.md`, decision 21).
 
 ## Start and end times
 
@@ -90,8 +92,9 @@ as the trace id. The run span's span id is the first 16 hex characters of the in
 Any process of the run can compute the run span's id before the span exists, with no IPC.
 
 The harness sets `NOBBY_RUN_SPAN=1` in the environment of a run for which it tells systemd to
-start `run-span`: the drop-in sets it for every unit named `agent-*.service`, and
-`libexec/run-agent` sets it in the transient unit of `sudo nobby run AGENT`. A process uses
+start `run-span`: the drop-in sets it for every unit named `agent-*.service`, which includes
+the transient unit of `sudo nobby run AGENT`. In the transient unit of `nobby run AGENT --
+COMMAND`, `libexec/run-agent` sets it to `0` in the command's environment. A process uses
 the run span as its parent only with that variable and a valid `$INVOCATION_ID` (decision 6).
 
 | Sender | With `NOBBY_RUN_SPAN=1` and `$INVOCATION_ID` | Without |
@@ -223,8 +226,10 @@ Decision 5 adds what the harness and systemd know about the run
 - A failure to read any of these leaves the run span with the six attributes of the first
   table.
 
-Two attributes of decision 5 are not sent, because systemd 259 does not report the value for
-a finished invocation (`trials/run-span.md`):
+Two attributes of decision 5 are not sent as decided, because systemd 259 does not report the
+value for a finished invocation (`trials/run-span.md`). `nobby.run.trigger` is sent with one
+value, `manual`, on the run span of `sudo nobby run AGENT`, which the harness knows from the
+transient unit's name. It is omitted from every other run span.
 
 - `nobby.run.trigger`. The unit's `ActivationDetails` property has the timer that started
   a run, and it is not cleared: after a start by `systemctl start` it still names the timer

@@ -51,10 +51,27 @@ class AgentOfAUnit(unittest.TestCase):
     def test_agent_name_service_is_the_agent_name(self):
         self.assertEqual(peer.agent_of('agent-mail.service'), 'mail')
         self.assertEqual(peer.agent_of('agent-gmail-digest.service'), 'gmail-digest')
+    def test_a_unit_written_by_hand_is_an_agent_by_the_names_run_span_accepts(self):
+        from nobby_harness import run_span
+        for unit in ('agent-Mail.service', 'agent-a.b.service', 'agent-x_y.service', 'agent-web@1.service'):
+            self.assertTrue(run_span.UNIT.match(unit), unit)
+            self.assertEqual(peer.agent_of(unit), unit[len('agent-'):-len('.service')])
     def test_another_unit_is_no_agent(self):
-        for unit in ('nobby-key-proxy.service', 'agent-.service', 'agent-Mail.service', 'xagent-mail.service',
-                     'agent-mail.service.run-0123456789abcdef', 'agent-mail.timer', 'agent-a.b.service', None, ''):
+        for unit in ('nobby-key-proxy.service', 'agent-.service', 'xagent-mail.service', 'agent--.service.d', 'agent-mail.timer',
+                     'agent-mail.service.run-0123456789abcdef', 'agent-mail', None, ''):
             self.assertIsNone(peer.agent_of(unit), unit)
+    def test_the_transient_unit_of_nobby_run_is_the_agent_and_a_run_of_it(self):
+        unit = 'agent-mail.run-0123456789abcdef.service'
+        self.assertEqual(peer.agent_of(unit), 'mail'); self.assertEqual(peer.manual(unit), ('agent-mail.service', 'run'))
+    def test_the_transient_unit_of_nobby_run_with_another_command_is_the_agent_and_not_a_run_of_it(self):
+        unit = 'agent-mail.cmd-0123456789abcdef.service'
+        self.assertEqual(peer.agent_of(unit), 'mail'); self.assertEqual(peer.manual(unit), ('agent-mail.service', 'cmd'))
+    def test_a_name_that_only_resembles_a_manual_run_is_an_agent_unit_of_that_whole_name(self):
+        for unit in ('agent-mail.run-0123.service', 'agent-mail.run-0123456789ABCDEF.service', 'agent-mail.job-0123456789abcdef.service',
+                     'agent-mail.run-0123456789abcdef0.service'):
+            self.assertIsNone(peer.manual(unit), unit); self.assertEqual(peer.agent_of(unit), unit[len('agent-'):-len('.service')])
+    def test_an_agent_unit_is_not_a_manual_run(self):
+        self.assertIsNone(peer.manual('agent-mail.service')); self.assertIsNone(peer.manual(None))
 
 class SockDiagReplies(unittest.TestCase):
     def test_the_socket_asked_for_gives_its_uid_and_cgroup_inode_number(self):

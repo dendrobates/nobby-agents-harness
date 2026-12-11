@@ -295,26 +295,38 @@ class TheProgram(Programs):
     def test_a_transient_unit_of_nobby_run_is_asked_for_the_times_and_the_agents_unit_for_the_name(self):
         self.unit('agent-mail.service', Environment='NOBBY_AGENT=mail-from-its-unit', InvocationID='e' * 32)
         mono = time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000
-        self.unit('run-p77-i78.service', InvocationID=RUN, ExecMainStartTimestampMonotonic=mono - 3_000_000, ExecMainExitTimestampMonotonic=mono - 1_000_000)
-        self.assertEqual(self.run_it(environ=monitor(unit='run-p77-i78.service')), (0, ''))
+        self.unit('agent-mail.run-0123456789abcdef.service', InvocationID=RUN, ExecMainStartTimestampMonotonic=mono - 3_000_000, ExecMainExitTimestampMonotonic=mono - 1_000_000)
+        self.assertEqual(self.run_it(unit='agent-mail.run-0123456789abcdef.service', environ=monitor(unit='agent-mail.run-0123456789abcdef.service')), (0, ''))
         e = self.entry()
         self.assertEqual(e['NOBBY_AGENT'], 'mail-from-its-unit'); self.assertAlmostEqual(float(e['NOBBY_DURATION_MS']), 2000, delta=50)
 
-    def test_the_instance_name_of_nobby_run_gives_the_agents_unit_name(self):
+    def test_the_name_of_the_transient_unit_of_nobby_run_gives_the_agents_unit_name_and_the_trigger_manual(self):
         self.unit('agent-mail.service', Environment='NOBBY_AGENT=mail-from-its-unit', InvocationID='e' * 32)
-        self.assertEqual(self.run_it(unit='agent-mail.service.run-0123456789abcdef', environ=monitor(unit='run-p77-i78.service')), (0, ''))
+        self.assertEqual(self.run_it(unit='agent-mail.run-0123456789abcdef.service', environ=monitor(unit='agent-mail.run-0123456789abcdef.service')), (0, ''))
         e = self.entry()
-        self.assertEqual((e['NOBBY_AGENT'], e['SPAN_NOBBY_UNIT'], e['NOBBY_TRACE_ID']), ('mail-from-its-unit', 'agent-mail.service', RUN))
+        self.assertEqual((e['NOBBY_AGENT'], e['SPAN_NOBBY_UNIT'], e['NOBBY_TRACE_ID'], e['SPAN_NOBBY_RUN_TRIGGER']),
+                         ('mail-from-its-unit', 'agent-mail.service', RUN, 'manual'))
 
-    def test_an_instance_name_with_any_other_suffix_sends_no_span(self):
-        for unit in ('agent-mail.service.run-', 'agent-mail.service.run-0123', 'agent-mail.service.run-0123456789ABCDEF', 'agent-mail.service.other',
-                     'agent-mail.service.run-0123456789abcdef.run-0123456789abcdef', 'mail.service.run-0123456789abcdef'):
+    def test_a_run_of_the_agents_own_unit_has_no_trigger_attribute(self):
+        self.assertEqual(self.run_it(), (0, ''))
+        self.assertNotIn('SPAN_NOBBY_RUN_TRIGGER', self.entry())
+
+    def test_the_transient_unit_of_nobby_run_with_another_command_sends_no_span(self):
+        unit = 'agent-mail.cmd-0123456789abcdef.service'
+        self.assertEqual(self.run_it(unit=unit, environ=monitor(unit=unit)), (0, ''))
+        self.nothing_written()
+
+    def test_an_instance_name_that_is_no_unit_name_sends_no_span(self):
+        for unit in ('agent-mail.service.run-', 'agent-mail.service.run-0123456789abcdef', 'agent-mail.service.other',
+                     'mail.run-0123456789abcdef.service', 'agent-mail.run-0123456789abcdef'):
             self.assertEqual(self.run_it(unit=unit, environ=monitor(unit='run-p77-i78.service')), (0, ''), unit)
         self.nothing_written()
 
-    def test_an_agent_unit_whose_own_name_has_run_and_an_id_in_it_is_taken_whole(self):
-        self.assertEqual(self.run_it(unit='agent-a.service.run-0123456789abcdef.service', environ=monitor(unit='agent-a.service.run-0123456789abcdef.service')), (0, ''))
-        self.assertEqual(self.entry()['SPAN_NOBBY_UNIT'], 'agent-a.service.run-0123456789abcdef.service')
+    def test_a_unit_whose_name_only_resembles_a_manual_run_is_an_agent_unit_of_that_whole_name(self):
+        unit = 'agent-a.run-0123.service'
+        self.assertEqual(self.run_it(unit=unit, environ=monitor(unit=unit)), (0, ''))
+        e = self.entry()
+        self.assertEqual(e['SPAN_NOBBY_UNIT'], unit); self.assertNotIn('SPAN_NOBBY_RUN_TRIGGER', e)
 
     def test_no_socket_and_nothing_on_the_tcp_port_sends_nothing_logs_nothing_and_exits_0(self):
         self.proxy.close()
@@ -495,8 +507,8 @@ class Decision5(Programs):
 
     def test_a_transient_unit_of_nobby_run_gives_the_counters_and_the_agents_unit_gives_the_settings(self):
         self.unit('agent-mail.service', InvocationID='e' * 32, MemoryPeak='1', NRestarts='9', MemoryMax='209715200', User='nobby-agents')
-        self.unit('run-p77-i78.service', InvocationID=RUN, MemoryPeak='8192', NRestarts='0', MemoryMax='1', User='other')
-        self.assertEqual(self.run_it(environ=monitor(unit='run-p77-i78.service')), (0, ''))
+        self.unit('agent-mail.run-0123456789abcdef.service', InvocationID=RUN, MemoryPeak='8192', NRestarts='0', MemoryMax='1', User='other')
+        self.assertEqual(self.run_it(unit='agent-mail.run-0123456789abcdef.service', environ=monitor(unit='agent-mail.run-0123456789abcdef.service')), (0, ''))
         e = self.entry()
         self.assertEqual((e['SPAN_NOBBY_MEMORY_PEAK'], e['SPAN_NOBBY_RESTARTS'], e['SPAN_NOBBY_MEMORY_MAX'], e['SPAN_PROCESS_OWNER'], e['SPAN_NOBBY_UNIT']),
                          ('8192', '0', '209715200', 'nobby-agents', 'agent-mail.service'))
@@ -574,13 +586,14 @@ class ThePackage(unittest.TestCase):
                 if name.startswith('agent-') or os.path.basename(d).startswith('agent-'):
                     self.assertFalse([l for l in self.lines(d, name) if l.startswith('Exec')], name)
         self.assertNotIn('ExecStopPost', '\n'.join(self.lines('libexec', 'run-agent')))
-        self.assertIn('props+=(-p "OnSuccess=nobby-run-span-success@$name.run-$run.service" -p "OnFailure=nobby-run-span-failure@$name.run-$run.service")',
-                      '\n'.join(self.lines('libexec', 'run-agent')))
 
-    def test_nobby_run_never_names_the_template_unit_instance_that_the_agents_unit_names(self):
-        code = '\n'.join(self.lines('libexec', 'run-agent'))                         # issue #58
-        self.assertNotIn('@$name.service', code)
-        self.assertEqual(code.count('nobby-run-span-'), 2)
+    def test_nobby_run_names_no_handler_itself_and_gives_its_transient_unit_a_name_of_its_own(self):
+        # Issue #58: systemd sets the MONITOR_ variables only when one unit names a template unit
+        # instance as its handler. The drop-in names it for the transient unit, by that unit's own name.
+        code = '\n'.join(l for l in self.lines('libexec', 'run-agent') if not l.lstrip().startswith('#'))
+        self.assertNotIn('OnSuccess', code); self.assertNotIn('OnFailure', code); self.assertNotIn('nobby-run-span-', code)
+        self.assertIn('unit=(--unit "${name%.service}.run-$run.service"); span=1', code)
+        self.assertIn('unit=(--unit "${name%.service}.cmd-$run.service")', code)
 
     def test_the_two_template_units_differ_only_in_comments_and_run_run_span_with_the_instance_name(self):
         ok, failed = self.lines('units', 'nobby-run-span-success@.service'), self.lines('units', 'nobby-run-span-failure@.service')

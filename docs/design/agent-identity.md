@@ -127,6 +127,14 @@ request.
 - The peer is the agent NAME when that component is `agent-NAME.service`. A unit under
   `user@UID.service` is never an agent: its first such component is `user@UID.service`.
 - A descendant cgroup of the unit is the unit. An agent with `Delegate=yes` stays identified.
+- The peer is also the agent NAME in the two transient units of `sudo nobby run NAME`:
+  `agent-NAME.run-ID.service`, which runs the unit's own command, and
+  `agent-NAME.cmd-ID.service`, which runs `-- COMMAND`. ID is 16 hex digits, new for each
+  run. `peer.manual()` separates the two from a unit file named that way. Only root
+  creates a system unit, so the name is not forgeable by an agent.
+- A command of `sudo nobby exec NAME` is a process of `agent-NAME.service`: `nobby exec`
+  writes the command's PID into `cgroup.procs` of the cgroup of the agent's process before
+  it starts `nsenter`. When the write fails, nothing is run.
 - A lookup that fails, or finds no socket, is a refusal.
 - A connection is attributed to the unit that created its socket. See "Not enforced".
 - The invocation ID of the peer's unit is the extended attribute `user.invocation_id` of the
@@ -231,6 +239,11 @@ and the run's trace id from the same lookup that authorizes the request.
 - **An agent run as a user unit.** It is not identified, and receives nothing from the key
   proxy, the egress proxy or a shared service.
 - **A process that is not in a unit.** The key proxy and a shared service refuse it.
+- **`nobby exec` run by the agent's user without root.** That user cannot write into the
+  unit's cgroup. The command stays in the caller's cgroup: it is not identified as the
+  agent, and the unit's `MemoryMax=` and `IPAddressDeny=` do not apply to it.
+- **A command of `sudo nobby exec` is the agent to every harness service.** It receives
+  what the agent receives. The journal entry of `nobby exec` records who ran it.
 - **The usage logs and the Claude Code credentials in the home of `nobby-agents`.** Agents
   that use them stay in that user and can each read and overwrite them.
 - **Pending approval requests between agents of one user.** `libexec/sandbox` does not hide
@@ -305,12 +318,22 @@ and the run's trace id from the same lookup that authorizes the request.
     unprivileged caller on systemd 259 and 261, and a lookup takes 0.010 ms with 10,000 TCP
     sockets open, where a dump of every socket takes 5 to 7 ms. `peer.py` sends a dump only
     when an exact reply has no cgroup attribute, which no run produced.
+21. `sudo nobby run AGENT` and `sudo nobby exec AGENT` are identified as the agent. The
+    transient units of `nobby run` are named `agent-NAME.run-ID.service` and
+    `agent-NAME.cmd-ID.service`, and the package's drop-in for `agent-*.service` applies to
+    both: `libexec/run-agent` passes no `OnSuccess=` or `OnFailure=`. The run span of
+    `nobby run AGENT` has `nobby.unit` set to `agent-NAME.service` and
+    `nobby.run.trigger` set to `manual`. `nobby run AGENT -- COMMAND` gets no run span.
+    `nobby exec`, run by root, writes the command into the cgroup of the agent's process,
+    so that the unit's `MemoryMax=` and `IPAddressDeny=` apply and the command stops with
+    the unit, and writes one journal entry: the agent, the login and the program, without
+    arguments. This was unresolved decision 1. The alternative, a second identity for
+    commands run by the owner, would have needed its own rules in every service.
 
 ## Unresolved design decisions
 
 | # | Question | Recommendation | Alternative |
 |---|---|---|---|
-| 1 | How a command run by `nobby exec AGENT`, and the transient unit of `nobby run AGENT`, are identified as the agent. Today neither is: `nobby run` is in `run-pPID-iN.service`, and `nobby exec` is in the cgroup of the shell that ran it (`trials/agent-identity.md`) | Not made | `nobby exec` writes the process into the unit's cgroup; the transient unit gets a name the lookup maps to its agent |
 | 2 | What creates an ID-mapped mount at boot, and whether it is visible outside the agent unit | A systemd mount unit for each directory, written by `nobby adopt`, under `/run/nobby-agents-harness/idmap` | The mount made inside the unit's mount namespace only |
 
 ## Implementation steps
@@ -320,7 +343,7 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
 
 1. `nobby_harness/peer.py`, and the runs that decide what each later step may remove. Built
    (`trials/agent-identity.md`). No run prevents the removal of a mechanism in steps 6, 7
-   or 8. Left for unresolved decision 1: `nobby exec` and `nobby run AGENT`.
+   or 8. `nobby run` and `nobby exec` are identified as the agent (decision 21).
 2. The user of an agent: `sysusers.d`, `nobby new`, `nobby adopt --copy`, state ownership,
    `nobby user set`, `nobby user list`, `nobby remove --purge`, `nobby check`.
 3. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
@@ -364,7 +387,7 @@ between child cgroups of a unit with `Delegate=yes`; the cost with 10,000 TCP so
 Not tested:
 
 - Every item of "Implementation steps", 3.
-- `nobby run` and `nobby exec` on Ubuntu 26.10.
+- `nobby exec` in an agent with `Delegate=yes` on Ubuntu 26.10.
 - A kernel without `SO_PEERPIDFD`, and an address of `127.0.0.0/8` other than `127.0.0.1`.
 - `StateDirectory=` ownership changed by systemd at a unit's start.
 - A user supplied by authd in `User=`, at boot and with the identity provider unreachable.
