@@ -167,3 +167,120 @@ in a confined unit. For `cron.service`:
 - A socket created in one unit and used from another.
 - `user.invocation_id` read from a unit with `ProtectControlGroups=yes`.
 - Ubuntu 26.10, systemd 261; arm64.
+
+## Test run: `nobby_harness/peer.py` on Ubuntu 26.04 and Ubuntu 26.10 (2026-12-11)
+
+Implementation step 1 of `design/agent-identity.md`. Two virtual machines, amd64, every
+command run as root:
+
+| | Ubuntu 26.04.1 | Ubuntu 26.10 |
+|---|---|---|
+| systemd | 259.9 | 261.3 |
+| Kernel | 7.0.0-48 | 7.3.0-11 |
+| Python | 3.14.4 | 3.14.8 |
+| Harness | A test build of 0.8.3, installed | Not installed. `libexec/sandbox` copied from the source, `bubblewrap` installed from the archive |
+| User of the listener | `nobby-telemetry` | `nobody` |
+
+The listener was a transient unit that called `peer.of()` for each accepted connection and
+printed the result:
+
+    systemd-run --unit peer-trial -p User=USER -p RuntimeDirectory=peer-trial \
+      -p RuntimeDirectoryMode=0755 -p ProtectSystem=strict -p ProtectControlGroups=yes \
+      -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes -p CapabilityBoundingSet= \
+      -p "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK" python3 -u listen.py
+
+It listened on `127.0.0.1:4399`, `[::1]:4399` and `/run/peer-trial/sock`. Each client was a
+transient unit named `agent-*.service`, started with `systemd-run --wait --collect`.
+
+`tests/test_peer.py` passed on Ubuntu 26.10 as `P` and as root (23 tests), and on a physical
+machine with Ubuntu 26.04.1 as a login user.
+
+### The peer of a client in `libexec/sandbox`
+
+The client ran in `libexec/sandbox --ro /run/peer-trial`, opened one connection of each kind
+and printed its `$INVOCATION_ID`. The results were the same on both releases.
+
+| Client unit | Connection | `unit` | `agent` | `uid` | `cgroup` | `invocation_id` |
+|---|---|---|---|---|---|---|
+| `agent-peera.service`, `User=P` | `127.0.0.1`, `::1`, Unix domain socket | `agent-peera.service` | `peera` | 1000 | `/system.slice/agent-peera.service` | Equal to the client's `$INVOCATION_ID` |
+| `agent-peerc.service`, `User=daemon` | The same three | `agent-peerc.service` | `peerc` | 1 | `/system.slice/agent-peerc.service` | Equal to the client's `$INVOCATION_ID` |
+
+Inside the sandbox the client read `0::/` from `/proc/self/cgroup`: it is in a cgroup
+namespace of its own. The listener's result is not affected.
+
+### A socket created in one unit and used from another
+
+`agent-passa.service` (`User=P`) opened a TCP connection and a Unix domain socket connection
+to the listener, sent nothing, and passed both sockets with `SCM_RIGHTS` to a process of
+`agent-passb.service` (`User=daemon`), which wrote one byte on each. The listener called
+`peer.of()` when it accepted each connection and again when the byte arrived.
+
+| Lookup | TCP | Unix domain socket |
+|---|---|---|
+| At accept | `agent-passa.service` | `agent-passa.service` |
+| When the byte from `agent-passb.service` arrived | `agent-passa.service` | `agent-passa.service` |
+
+The same on both releases. A connection is attributed to the unit that created the socket,
+whichever process then uses it.
+
+### A client that has exited before the lookup
+
+`agent-peerx.service` connected to a second port and exited. Its unit was `inactive` and its
+cgroup directory removed. The listener called `peer.of()` 1 s after accept. On both
+releases: `Unknown: the peer's socket was not found, or the kernel reported no cgroup for
+it`.
+
+On the physical machine, a client in the test's own process that closed its socket and did
+not exit was still found, with its own cgroup, immediately after the close.
+
+### The cost of one lookup with 5,000 other loopback TCP connections open
+
+Run in a transient unit as the listener's user, with `ProtectControlGroups=yes` and an empty
+`CapabilityBoundingSet=`. Milliseconds, median and maximum.
+
+| Measurement | Ubuntu 26.04.1 | Ubuntu 26.10 |
+|---|---|---|
+| TCP sockets in a dump; cgroup directories | 10,017; 69 | 10,014; 55 |
+| The exact `sock_diag` request `peer.of()` sends, 200 lookups | 0.004, 0.034 | 0.005, 0.033 |
+| A dump of every TCP socket, 20 lookups | 6.790, 8.740 | 4.845, 7.799 |
+| The cgroup path from its inode number, nothing remembered, 20 lookups | 0.034, 0.164 | 0.033, 0.150 |
+| The same, remembered, 200 lookups | 0.001, 0.004 | 0.001, 0.021 |
+| `peer.of()` whole, 200 lookups | 0.010, 0.129 | 0.010, 0.128 |
+
+The exact request returned `INET_DIAG_CGROUP_ID` to an unprivileged caller on both releases.
+`peer.of()` did not fall back to the dump in any run.
+
+### A unit with `Delegate=yes` whose process moves between child cgroups
+
+`agent-peerd.service`, `User=P`, `Delegate=yes`, no sandbox. A Python process created the
+cgroups `a` and `b` under the unit's cgroup, wrote its PID to `a/cgroup.procs`, connected,
+wrote its PID to `b/cgroup.procs`, and connected again.
+
+| Client in | `unit` | `cgroup`, TCP and Unix domain socket |
+|---|---|---|
+| `/system.slice/agent-peerd.service/a` | `agent-peerd.service` | `/system.slice/agent-peerd.service/a` |
+| `/system.slice/agent-peerd.service/b` | `agent-peerd.service` | `/system.slice/agent-peerd.service/b` |
+
+The same on both releases, with the unit's invocation ID in each result. The same steps
+written for `/bin/sh` failed on both releases at `echo $$ > a/cgroup.procs` with `echo: I/O
+error`, and that client never connected. Why was not examined. It is the step that did not
+take effect in the run of 2026-12-10.
+
+### `nobby run` and `nobby exec`, Ubuntu 26.04.1 only
+
+The client opened one TCP connection to `127.0.0.1:4399`.
+
+| Command | `unit` | `agent` | `uid` | `cgroup` |
+|---|---|---|---|---|
+| `nobby run peert -- python3 -c CLIENT`, for an agent made by `nobby new peert --no-run` | `run-p2008-i8673.service` | None | 103 | `/system.slice/run-p2008-i8673.service` |
+| `nobby exec hermes -- python3 -c CLIENT`, with `agent-hermes.service` active | None | None | 1000 | `/user.slice/user-1000.slice/session-7.scope`, the cgroup of the shell that ran the command |
+
+Neither is identified as its agent.
+
+### Not tested in this run
+
+- `nobby run` and `nobby exec` on Ubuntu 26.10: the harness is not installed there.
+- A client on an address of `127.0.0.0/8` other than `127.0.0.1`.
+- An `AF_INET6` listener that accepts an IPv4 connection.
+- A kernel without `SO_PEERPIDFD`.
+- arm64.

@@ -1,3 +1,19 @@
+nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
+
+  * nobby_harness/peer.py: the systemd unit of the peer of an accepted
+    connection, read from the kernel. For a Unix domain socket: SO_PEERPIDFD
+    and /proc/PID/cgroup. For a loopback TCP connection: an exact
+    NETLINK_SOCK_DIAG request for the peer's socket and its attribute
+    INET_DIAG_CGROUP_ID. peer.of() returns the unit, the agent's name when
+    the unit is agent-NAME.service, the UID, the cgroup path and the unit's
+    invocation ID, and raises peer.Unknown when the lookup cannot be
+    completed. No service calls it yet, and nothing changes for an installed
+    agent. Implementation step 1 of docs/design/agent-identity.md. Tested on
+    Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), one
+    virtual machine each: docs/trials/agent-identity.md.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Fri, 11 Dec 2026 02:45:00 -0500
+
 nobby-agents-harness (0.8.3-0ppa1) resolute; urgency=medium
 
   * Telemetry is stored with no setup. The package starts a telemetry proxy,
