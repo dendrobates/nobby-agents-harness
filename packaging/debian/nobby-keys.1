@@ -64,7 +64,10 @@ is the most requests one agent may have in progress at once, 16 unless set;
 is the most connections one agent may have at once, 32 unless set; and
 .B connections
 is the most connections the proxy holds at once, 256 unless set. One more of any is refused
-at once.
+at once. A request in progress holds two open files and about 90 KB of memory: the unit's
+LimitNOFILE=65536 serves up to 21834 connections, and its MemoryMax=256M about 2800. A value of
+.B connections
+that the unit's open files cannot serve is refused when the service starts.
 .IP
 The proxy serves the systemd unit of an agent only. It reads the unit of each caller from the
 kernel, and a request must come from the unit of the agent its token was issued to. A program

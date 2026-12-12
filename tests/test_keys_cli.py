@@ -218,6 +218,21 @@ class Settings(Base):
             sys.stderr = old; os.environ.pop('CREDENTIALS_DIRECTORY', None)
         self.assertEqual(err.getvalue().count('key-proxy: '), 3); self.assertNotIn(REAL, err.getvalue())
 
+    def test_connections_the_units_open_files_cannot_serve_are_refused_when_the_service_starts(self):
+        self.assertIsNone(key_proxy.fits(256, 1024)); self.assertIsNone(key_proxy.fits(21834, 65536)); self.assertIsNone(key_proxy.fits(65536, key_proxy.resource.RLIM_INFINITY))
+        self.assertIn('"connections = 600" needs 1832 open files, and this service may have 1024', key_proxy.fits(600, 1024))
+        self.assertIn('The most connections it can serve is 330', key_proxy.fits(600, 1024)); self.assertIsNotNone(key_proxy.fits(21835, 65536))
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'units', 'nobby-key-proxy.service')) as f: self.assertIn('\nLimitNOFILE=65536\n', f.read())
+        self.keys('add', 'anthropic'); os.makedirs(os.path.join(TOP, 'held'), exist_ok=True); self.write(os.path.join(TOP, 'held', 'model-anthropic'), 'a-real-key\n')
+        with open(os.path.join(ETC, 'key-proxy.conf'), 'a') as f: f.write('connections = 60000\n')
+        err, old = io.StringIO(), sys.stderr
+        self.addCleanup(setattr, key_proxy, 'fits', key_proxy.fits); real = key_proxy.fits; key_proxy.fits = lambda n: real(n, 65536)
+        try:
+            sys.stderr = err; os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'held')
+            self.assertEqual(key_proxy.run(), 2)
+        finally: sys.stderr = old; os.environ.pop('CREDENTIALS_DIRECTORY', None)
+        self.assertIn('"connections = 60000" needs 180032 open files', err.getvalue()); self.assertIn('The most connections it can serve is 21834', err.getvalue())
+
     def test_the_service_does_not_start_when_it_cannot_determine_the_unit_of_a_connection(self):
         self.keys('add', 'anthropic'); os.makedirs(os.path.join(TOP, 'held'), exist_ok=True); self.write(os.path.join(TOP, 'held', 'model-anthropic'), 'a-real-key\n')
         err, old = io.StringIO(), sys.stderr

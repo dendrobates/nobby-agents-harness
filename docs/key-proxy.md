@@ -92,7 +92,7 @@ not model tokens and not cost.
 |---|---|---|
 | Requests in progress per agent | 16 | `requests` |
 | Connections per agent | 32 | `agent_connections` |
-| Connections in total | 256 | `connections` |
+| Connections in total | 256 | `connections`, at most 21,834 with the unit's `LimitNOFILE=65536` |
 | Connections waiting to be accepted | 128 | None |
 | Time to send the request line and headers | 60 s | None |
 
@@ -104,6 +104,14 @@ not model tokens and not cost.
   real model service the service's response time and rate limit set the rate.
 - A package upgrade does not restart the key proxy. It runs the earlier release's code, and
   accepts a token from any sender, until `sudo systemctl restart nobby-key-proxy.service`.
+- Requests held in progress, measured with a mock model service that answers after 10 s:
+  1,000 and 2,000 at once were all answered, with a memory peak of 96 MB and 181 MB, about
+  90 KB for each. `MemoryMax=256M` of the unit is reached near 2,800
+  (`trials/agent-identity.md`). To serve more, raise `connections` and, past 2,800,
+  `MemoryMax=` in a drop-in.
+- A request in progress holds two open files. A `connections` value that needs more open
+  files than the unit's `LimitNOFILE=` allows is refused when the service starts, with exit
+  status 2 and the largest value it can serve.
 - When the key proxy cannot determine the unit of a connection of its own at start, it exits
   with status 4, and the unit is `failed` and is not restarted.
 

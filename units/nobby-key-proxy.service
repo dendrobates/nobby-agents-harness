@@ -40,6 +40,10 @@ LockPersonality=yes
 SystemCallArchitectures=native
 UMask=0077
 MemoryMax=256M
+# A request in progress holds two open files, and `connections` in key-proxy.conf may be raised
+# from 256. With the default of 1024 the proxy ran out near 510 requests in progress. A request in
+# progress used about 90 KB, so MemoryMax= above is reached near 2,800 (docs/trials/agent-identity.md).
+LimitNOFILE=65536
 
 [Install]
 WantedBy=multi-user.target

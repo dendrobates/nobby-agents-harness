@@ -1327,3 +1327,51 @@ the run on both machines.
 - A request answered 503 because the unit of its sender could not be determined.
 - More than 64 clients against the key proxy in its unit.
 - The upgrade from the released 0.8.3 package.
+
+## Measurement: model calls held in progress through the key proxy (2026-12-12)
+
+One virtual machine, Ubuntu 26.10, systemd 261.3, 2 CPUs, 3.9 GB, the build of implementation
+step 7. The key proxy ran in its unit. A mock model service answered each request after
+10 s. Four agents each opened a quarter of the calls from `sudo nobby run`, every connection
+first and then every answer awaited, with `requests`, `agent_connections` and `connections`
+set to allow them ([#71](https://github.com/dendrobates/nobby-agents-harness/issues/71)).
+
+The unit as release 0.8.3 and step 7 had it, with `LimitNOFILE` at the systemd default of
+1,024 and `MemoryMax=256M`:
+
+| Calls sent | Answered 200 | At once at the model service | Key proxy: threads, memory, open files |
+|---|---|---|---|
+| 256 | 256 | 256 | 258, 34 MB, 516 |
+| 400 | 400 | 400 | 402, 46 MB, 804 |
+| 600 | 150 | 510 | 512, 57 MB, 1,024 |
+| 1,000 | 866 | 509 | 513, 56 MB, 1,024 |
+
+At 600 and 1,000 the other calls were refused when they connected, closed with no answer,
+or answered 502 and 503. The journal had `unsaved=OSError` for the day's counts and
+`refused=unidentified` for callers.
+
+With a drop-in that set `LimitNOFILE=65536`:
+
+| Calls sent | `MemoryMax=` | Answered 200 | At once at the model service | Key proxy: memory peak |
+|---|---|---|---|---|
+| 1,000 | 256M | 1,000 | 1,000 | 96 MB |
+| 2,000 | 256M | 2,000 | 2,000 | 181 MB |
+| 4,000 | 256M | 4,000 | 2,270 | 203 MB |
+| 4,000 | 2G | 4,000 | 2,628 | 240 MB |
+| 8,000 | 2G | 8,000 | 4,015 | 358 MB |
+
+In the last three rows the clients did not open connections fast enough to have every call
+in progress together; the count at the model service is the number held at once. Memory was
+about 90 KB for each call in progress.
+
+Then with a build whose unit has `LimitNOFILE=65536`, and no drop-in: 256, 1,000 and 2,000
+calls sent were all answered 200 and all in progress at once, with memory peaks of 34 MB,
+96 MB and 181 MB. With `connections = 30000` the service did not start: exit status 2, the
+unit `failed` and not restarted, and the line "needs 90032 open files, and this service may
+have 65536 ... The most connections it can serve is 21834". With `connections = 21834` it
+was `active`. On Ubuntu 26.04.1 the key proxy as release 0.8.3 set it up had 1,024 open
+files after the package upgrade and 65,536 after `systemctl restart`.
+
+Not measured: a streamed response, a call held for minutes, calls held in progress on
+Ubuntu 26.04.1, and `nobby-host-proxy.service`, which a call to a remote model service also
+passes through for an agent with an egress allowlist.

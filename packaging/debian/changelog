@@ -1,5 +1,12 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby-key-proxy.service has LimitNOFILE=65536. With the default of
+    1024 it ran out of open files near 510 requests in progress, whatever
+    connections in key-proxy.conf allowed: it then refused and dropped
+    connections, could not write the day's counts and could not identify
+    callers. A connections value that the unit's open files cannot serve is
+    now refused when the service starts, with exit status 2 and the largest
+    value it can serve (#71). The default, 256, is unchanged.
   * nobby-key-proxy.service serves the systemd unit of an agent only. It
     reads the unit of each caller from the kernel when a connection is
     accepted (nobby_harness/peer.py), and a request must carry a token of

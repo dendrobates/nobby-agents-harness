@@ -35,7 +35,8 @@ What it does:
     is not counted. An agent has a limit of connections (32, or `agent_connections`), counted
     from the moment one is accepted, and the proxy has a limit for all agents together (256, or
     `connections`); one more is refused immediately. A connection is counted until its response
-    is written, or until it is closed without one. The request line and headers, which carry the token, have a minute to
+    is written, or until it is closed without one. A `connections` that needs more open files
+    than the unit may have is refused when the service starts (fits()). The request line and headers, which carry the token, have a minute to
     arrive from the moment the connection is accepted, however slowly they are sent: a
     connection whose headers have not arrived by then is closed. A connection carries one
     request and is closed after its response. The body of a request is forwarded as it arrives
@@ -63,7 +64,7 @@ command for a person.
     python3 -m nobby_harness.key_proxy issue --tokens FILE AGENT [PREFIX]
     python3 -m nobby_harness.key_proxy revoke --tokens FILE AGENT
 """
-import hashlib, http.client, http.server, json, os, re, secrets, socket, socketserver, sys, threading, time, urllib.parse
+import hashlib, http.client, http.server, json, os, re, resource, secrets, socket, socketserver, sys, threading, time, urllib.parse
 from . import config, model, paths, peer as peers
 
 MAX_BODY = 32 << 20          # the most bytes in one request
@@ -76,6 +77,7 @@ LINGER = 1                   # seconds a connection that is turned away has to r
 TELL = 10                    # seconds between lines that count the connections turned away
 KINDS = 16                   # the distinct lines of one such interval; the rest are counted in one
 UNIDENTIFIED = 4             # run()'s status when it cannot determine the unit of a connection's peer
+FILES = (3, 32)              # the open files a connection needs at most, and those the process needs besides
 NOT_COUNTED = (404, 405)     # the statuses the service returns for an unknown path or method
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 # Headers of the agent's request that are not forwarded: the ones that name the agent's token, and
@@ -117,6 +119,17 @@ def settings():
             'agent_connections': number('agent_connections', 1, 65536) if got.get('agent_connections') else AGENT_CONNECTIONS,
             'source': source, 'given': {k: got[k] for k in ('requests', 'connections', 'agent_connections') if got.get(k)}}
 
+def fits(connections, files=None):
+    """None when this process may open the files that so many connections need, else the reason it may
+    not. A request in progress holds two, the agent's connection and the one to the model service, and
+    the lookup of a caller's unit opens a third for a moment. files: the limit, RLIMIT_NOFILE unless given.
+    Past the limit the proxy could not open a connection to a model service, write the day's
+    counts or look up a caller (docs/trials/agent-identity.md)."""
+    if files is None: files = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    if files == resource.RLIM_INFINITY or connections * FILES[0] + FILES[1] <= files: return None
+    return (f'"connections = {connections}" needs {connections * FILES[0] + FILES[1]} open files, and this service may have {files} (LimitNOFILE= of its unit). '
+            f'The most connections it can serve is {max(0, (files - FILES[1]) // FILES[0])}')
+
 def run():
     """The service: nobby-key-proxy.service starts this. Exit status 2 when its settings, a model
     service or a key is wrong, UNIDENTIFIED when it cannot determine the unit of a connection's
@@ -124,6 +137,8 @@ def run():
     try:
         s = settings()
         proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'], connections=s['agent_connections'])
+        why = fits(s['connections'])
+        if why is not None: raise config.ConfigError(f'{s["source"]} [{SETTINGS}]: {why}')
         why = peers.check()
         if why is not None:
             print(f'key-proxy: the unit of a connection\'s peer cannot be determined ({why}), so no request could be accepted, and this service does not start', file=sys.stderr)
