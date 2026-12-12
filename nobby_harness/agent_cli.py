@@ -1044,6 +1044,9 @@ def remove(name, purge, sure, out, stdin):
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a symbolic link: the link is removed and its target stays
     _systemctl('daemon-reload')
+    # A unit in the failed state stays loaded after its file is removed, and systemctl --failed
+    # lists it until a reboot. For a unit that is not loaded or not failed this changes nothing.
+    for what in (f'agent-{name}.service', f'agent-{name}.timer'): _systemctl('reset-failed', what)
     if any(p == hosts for p, _ in going):
         from . import host_proxy, hosts_cli
         if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby network open does

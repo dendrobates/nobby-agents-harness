@@ -391,7 +391,13 @@ class Remove(Base):
 
     def test_the_timer_is_stopped_and_disabled_and_the_agent_stopped_before_anything_goes_and_systemd_is_told_after(self):
         self.agent('remove', 'digest', '--yes')
-        self.assertEqual(self.lines(self.asked), ['disable --now agent-digest.timer', 'stop agent-digest.service', 'daemon-reload'])
+        self.assertEqual(self.lines(self.asked), ['disable --now agent-digest.timer', 'stop agent-digest.service', 'daemon-reload',
+                                                  'reset-failed agent-digest.service', 'reset-failed agent-digest.timer'])
+
+    def test_a_unit_that_had_failed_is_reset_after_its_file_is_removed_so_systemd_does_not_list_it_as_failed(self):
+        self.agent('remove', 'digest', '--purge', '--yes')
+        asked = self.lines(self.asked)
+        self.assertEqual(asked[asked.index('daemon-reload') + 1:], ['reset-failed agent-digest.service', 'reset-failed agent-digest.timer'])
 
     def test_purge_takes_the_settings_and_the_state_too(self):
         status, out, _ = self.agent('remove', '--purge', 'digest', typed='yes\n')
@@ -930,7 +936,7 @@ class Adopt(Base):
     def test_remove_stops_and_disables_one_that_is_long_running(self):
         self.stays('--yes', '--no-run')
         status, out, _ = self.agent('remove', 'bot', '--yes')
-        self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload', 'disable --now agent-bot.service', 'daemon-reload']))
+        self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload', 'disable --now agent-bot.service', 'daemon-reload', 'reset-failed agent-bot.service', 'reset-failed agent-bot.timer']))
         self.assertEqual(self.made(), ([], []))
 
 class Telemetry(Adopt):

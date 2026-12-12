@@ -1,5 +1,8 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby remove runs systemctl reset-failed for the agent's unit and
+    timer after it removes them. A unit that had failed stayed loaded and
+    in systemctl --failed until a reboot (#68).
   * nobby check compares the directive lines of a shared service's
     tmpfiles.d file and drop-in with the current ones, and not their
     comment lines. A file an earlier release wrote, whose comment lines
