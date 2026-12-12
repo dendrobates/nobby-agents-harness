@@ -230,11 +230,13 @@ def check(out):
         for path in ((root,) if agent == agents[0] else ()) + (paths.approvals(agent), approval.directory(agent, 'decisions')):
             if not os.path.isdir(path): bad(f'{path} does not exist'); continue
             if _owner(path) in agent_uids or os.stat(path).st_mode & 0o002: bad(f'{path} can be written by an agent: it must not be owned by an agent\'s user or be world-writable')
-        req = approval.directory(agent, 'requests')
+        req, unit = approval.directory(agent, 'requests'), _unit(agent)
+        # An agent that was removed has no unit and files no request. Its requests and their answers
+        # are retained with the owner they had, so the owner is compared only for an agent that has
+        # a unit.
         if not os.path.isdir(req): bad(f'{req} does not exist')
-        elif _user_of(agent)[1] is not None and _owner(req) != _user_of(agent)[1]:
+        elif unit is not None and _user_of(agent)[1] is not None and _owner(req) != _user_of(agent)[1]:
             bad(f'{req} is not owned by {_user_of(agent)[0]}, the user of the agent, so the agent cannot ask (sudo nobby approvals on {agent})')
-        unit = _unit(agent)
         if unit is not None:
             if f'--rw {req}' not in unit: bad(f'{agent}: its unit does not grant --rw {req}, so it cannot ask')
             if os.path.exists(paths.etc(RULES)) and paths.etc(RULES) not in unit:

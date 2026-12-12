@@ -132,7 +132,20 @@ The timer is `OnCalendar=hourly`. Comments in the timer unit list other forms.
 
 Lists what it deletes and prompts. Deletes the unit, the timer and the code, and revokes the
 agent's key proxy tokens. Keeps settings and state unless given `--purge`. `--yes` skips the
-prompt. It does not remove the agent's Unix user or its file in `/etc/sysusers.d`.
+prompt.
+
+`remove` never deletes the agent's Unix user or its file in `/etc/sysusers.d`, with or
+without `--purge`. `systemd-sysusers` gives a deleted UID to the next user it creates, and
+that user then owns every file the deleted one left. Debian packages keep their system users
+for the same reason. The user has no password and the shell `/usr/sbin/nologin`.
+
+- `nobby user list` shows a user whose agent was removed, with `-` for its agents.
+- A new agent of the same name gets the user again.
+- To delete the user, first find the files it owns (`sudo find / -xdev -user USER`), then
+  run `sudo userdel USER` and remove `/etc/sysusers.d/USER.conf`.
+
+Purging the package removes the files the harness wrote in `/etc/sysusers.d` and deletes no
+user.
 
 ## Defaults
 

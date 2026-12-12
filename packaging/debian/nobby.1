@@ -212,6 +212,16 @@ unless
 is given. A model service and a secret are never touched; the
 secrets the unit referenced are listed.
 .IP
+The agent's Unix user and its file in
+.I /etc/sysusers.d
+are left, with or without
+.BR \-\-purge :
+the harness never deletes a user, because the next user created would be given
+its UID and would own every file it left. A new agent of the same name gets the
+user again.
+.BR nobby-user (1)
+lists it.
+.IP
 The key proxy tokens granted to the agent
 .RB ( nobby-keys (1))
 are revoked, with or without
@@ -242,11 +252,23 @@ The directory the agent's code is in.
 .TP
 .BR \-\-in\-place ", " \-\-copy
 In place, the agent runs as the person who ran the command, with its code left
-where it is. Copied, it runs as the service user from a copy under
+where it is. Copied, it runs as a Unix user of its own,
+.BI nobby-agent- AGENT\fR,\fP
+which
+.B adopt
+creates, from a copy under
 .IR /usr/local/share/nobby-agents .
 An agent that runs as the person gets an empty home directory it may write. It is
 in memory only, is discarded when the agent stops, and holds none of the person's
 files: only what the unit adds back inside it.
+.TP
+.BI \-\-user " USER"
+With
+.BR \-\-copy :
+run the agent as a user that exists, which the harness never alters, in place of
+.BI nobby-agent- AGENT\fR.\fP
+It is refused with
+.BR \-\-in\-place .
 .TP
 .BI \-\-ro " PATH" "\fR, \fP" \-\-rw " PATH"
 A directory or file it reads beside its code, and one it writes. Each may be

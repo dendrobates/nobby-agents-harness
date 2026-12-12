@@ -31,6 +31,7 @@ timer, leaves the timer disabled, and runs the agent once in its sandbox.
 |---|---|
 | `--code DIR` | The code directory |
 | `--in-place`, `--copy` | Run in place, or from a copy |
+| `--user USER` | With `--copy`: a user that exists, in place of `nobby-agent-NAME` |
 | `--ro PATH`, `--rw PATH` | Paths the agent reads, and paths it writes. Repeatable |
 | `--model SERVICE`, `--no-model` | The model service |
 | `--network limited`, `--network open` | Egress allowlist or none. Default `limited` (`private-network.md`) |
@@ -43,7 +44,8 @@ timer, leaves the timer disabled, and runs the agent once in its sandbox.
 
 | | `--in-place` | `--copy` |
 |---|---|---|
-| Unix user | The invoking user | The service user, `nobby-agents` |
+| Unix user | The invoking user | `nobby-agent-NAME`, which `adopt` creates, or the user given with `--user USER` |
+| Settings directory `/etc/nobby-agents/NAME` | Mode 0755 | `root` and the agent's group, mode 0750 |
 | Code | Where it is | Copied to `/usr/local/share/nobby-agents/NAME`, owned by the invoking user |
 | Home directory in the sandbox | Empty and writable; discarded when the unit stops | Not applicable |
 | State | Paths granted with `--rw` | A state directory created for the agent |
@@ -51,6 +53,11 @@ timer, leaves the timer disabled, and runs the agent once in its sandbox.
 
 Use `--in-place` for a Python virtual environment, which cannot be relocated. In both modes
 the agent reads only the paths the unit grants.
+
+`adopt --copy` creates the user after the confirmation prompt and before it writes anything
+else. A NAME longer than 19 characters is refused before the first prompt unless `--user USER`
+is given, as is a user `nobby-agent-NAME` that exists and that the harness did not create.
+With `--in-place`, `--user` is refused.
 
 ## Model service
 
@@ -87,7 +94,8 @@ The usual cause is a path the unit does not grant. In the sandbox, `/home`, `/sr
     sudo nobby remove mailbot
 
 `remove` deletes the unit, the timer and the copy made by `--copy`. Code adopted in place is
-not deleted.
+not deleted. `--purge` also deletes the settings and the state. The agent's Unix user is
+never deleted (`new-agent.md`, "Remove").
 
 ## Not implemented
 

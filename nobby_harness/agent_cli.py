@@ -41,7 +41,9 @@ sandbox, a timer that is not enabled, and a first run. It inspects nothing; it a
 and each can be given as an option in place of the question:
     --code DIR      the directory its code is in
     --in-place      run it as the person who ran this, with its code left where it is
-    --copy          run it as the service user, with its code copied under /usr/local
+    --copy          run it as a Unix user of its own, nobby-agent-AGENT, which adopt creates,
+                    with its code copied under /usr/local
+    --user USER     with --copy: run it as a user that exists, which adopt never alters
     --ro PATH       a directory or file it reads, beside its code; may be given more than once
     --rw PATH       one it writes; may be given more than once
     --model SERVICE the model service it asks; --no-model for none
@@ -90,6 +92,8 @@ timer, stops the agent (and disables it, when it is long-running), and removes i
 its timer, any drop-ins of the unit and its code. Nothing is deleted until systemd reports that
 neither the agent nor its timer is running: when one could not be stopped, remove says so,
 removes nothing, and exits with status 1.
+Its Unix user is left, with or without --purge: the harness never deletes a user. A new agent
+of the same name gets that user again.
 Its settings and its state are left unless --purge is given. A model service and a secret
 are never touched: it names the secrets the unit was granted, so that the owner can deal with
 them.
@@ -436,10 +440,21 @@ def adopt(name, command, given, out, stdin):
         elif not person: copy = True
         elif given.get('yes'): copy = False
         else:
-            say(f'It can run as you ({person[0]}), with its code left where it is, or as the service user ({USER}),')
+            say(f'It can run as you ({person[0]}), with its code left where it is, or as a user of its own ({given.get("user") or users.default(name)}),')
             say(f'with its code copied to {dest}. Code that has a Python virtual environment has to stay where it is.')
             copy = asked('how', 'Run it as "you" or "copy" it', 'you', how)
     except ValueError as e: raise Refused(f'{e}. Nothing was written.') from None
+    # The user of a copied agent: one of its own, which is created when the unit is written, or
+    # one the owner names. What would make that fail is found now, before the other questions.
+    own, group, gid = given.get('user'), None, None
+    if own is not None and not copy:
+        raise Refused('--user USER is for an agent whose code is copied (--copy); in place it runs as you. Nothing was written.')
+    if copy:
+        try:
+            if own is None: users.check(name)
+            else: _, gid, group = users.resolve(own)
+        except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
+    user = own or users.default(name)
 
     # 3. What else it reads and what it writes.
     ro = asked('ro', 'Other directories or files it reads, with spaces between (empty for none)', None, lambda t: _paths(t, 'reads'))
@@ -538,7 +553,8 @@ def adopt(name, command, given, out, stdin):
         command, ro, rw = [inside(w) for w in command], [inside(p) for p in ro], [inside(p) for p in rw]
         grants = [('--ro', etc), ('--rw', paths.state(name))]
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != dest] + [('--rw', p) for p in rw]),
-                         stays=stays, memory=memory, groups=groups, kind=kind, workdir=dest, code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
+                         user=user, group=group or user, stays=stays, memory=memory, groups=groups, kind=kind, workdir=dest,
+                         code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
     else:
         # Its home: empty and writable, in memory, so that its tools find a home and none of the person's files.
         home = _home(person[0])
@@ -577,22 +593,37 @@ def adopt(name, command, given, out, stdin):
         if not ask('Write it? [y/N]').lower().startswith('y'):
             say(); say('Nothing was written.')
             return 1
-    author = _author()
+    author, opened = _author(), []
     if copy:
+        # Its user first: when it cannot be created, nothing has been written.
+        try:
+            if own is None: users.create(name, paths.state(name))
+            _, gid, group = users.resolve(user)
+        except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
+        beside = users.agents_of(user, UNITS, but=name)
+        if beside:
+            say(); say(f'The user {user} also runs: {", ".join(beside)}. The kernel does not separate agents of one user')
+            say('from each other: each can read the other\'s files and signal its processes.')
+        if user != users.SHARED: opened = users.open_state_root()
         shutil.copytree(code, dest, symlinks=True)
-        try: _share(dest, author, grp.getgrnam(USER).gr_gid)
-        except (KeyError, PermissionError): pass        # no service user here, or not root: left as it was copied
-    os.makedirs(etc, 0o755, exist_ok=True)
+        try: _share(dest, author, gid)
+        except PermissionError: pass                    # not root: left as it was copied
+        # Its settings: root writes them, and of the agents only this one's group reads them.
+        os.makedirs(etc, 0o750, exist_ok=True); _chown(etc, 0, gid); os.chmod(etc, 0o750)
+    else: os.makedirs(etc, 0o755, exist_ok=True)
     _write(unit, text, 0o644)
     if not stays: _write(timer, timer_text(name, every), 0o644)
     reloaded = _systemctl('daemon-reload')
 
     say(); say(f'The agent "{name}" has a unit:')
-    say(f'  runs as   {USER if copy else person[0]}')
+    say(f'  runs as   {user}' + ('    yours; the harness does not alter it' if own else '    a user of its own, created for it') if copy else f'  runs as   {person[0]}')
     say(f'  code      {dest if copy else code}' + ('    a copy; the first one is not touched' if copy else '    where it was'))
     say(f'  unit      {unit}')
     say('  starts    at boot once it is enabled; it is not enabled' if stays else f'  timer     {timer}    {every}, not enabled')
     say(f'  model     {service["name"]}' if service else '  model     none')
+    if opened:
+        say(); say(f'{opened[-1]} is now mode 0751, so that a user other than {users.SHARED} reaches its own state directory.')
+        if len(opened) > 1: say(f'Before that, {len(opened) - 1} entr{"y" if len(opened) == 2 else "ies"} in it lost all access for other users.')
     if not reloaded:
         say(); say(f'systemctl daemon-reload failed, so systemd has not loaded the new unit. Run it, then: sudo nobby run {name}')
         return 1
@@ -880,6 +911,11 @@ def remove(name, purge, sure, out, stdin):
     hosts = os.path.join(paths.etc('hosts'), f'{name}.conf')          # nobby network limit wrote it; the limit itself is a drop-in
     going = [(unit, 'its unit'), (timer, 'its timer'), (dropins, 'drop-ins of its unit'), (hosts, 'its list of hosts'), (code, 'its code')] + (kept if purge else [])
     going = [(p, what) for p, what in going if os.path.lexists(p)]
+    # Its Unix user, read before the unit is removed. remove never deletes a user: the next user
+    # created is given a deleted UID, and then owns every file the deleted one left
+    # (docs/design/agent-identity.md, decision 17).
+    user = users.of(name, UNITS) if os.path.lexists(unit) else None
+    stays_user = user if user and users.created(user) else None
     if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
     for p, _ in going:
         if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove deletes from {os.path.dirname(p)}. Run it as root.')
@@ -907,6 +943,9 @@ def remove(name, purge, sure, out, stdin):
     if left:
         say('and leaves, unless --purge is given:')
         for p, what in left: say(f'  {p}/    {what}')
+    if stays_user:
+        say(f'It leaves the user {stays_user}, with or without --purge. The harness never deletes a user: the next user')
+        say('created would be given its UID, and would own every file it left.')
     if not sure:
         out.write('Remove it? [y/N]: '); out.flush()
         if not stdin.readline().strip().lower().startswith('y'):
@@ -975,7 +1014,7 @@ def main(argv, out=None, err=None, stdin=None):
             given = {'ro': None, 'rw': None}
             while words:
                 word = words.pop(0)
-                if word in ('--code', '--model', '--every', '--memory', '--cgroup', '--keys', '--kind', '--provider', '--ro', '--rw', '--network') and words:
+                if word in ('--code', '--model', '--every', '--memory', '--cgroup', '--keys', '--kind', '--provider', '--ro', '--rw', '--network', '--user') and words:
                     value = words.pop(0)
                     if word in ('--ro', '--rw'): given[word[2:]] = ((given[word[2:]] or '') + ' ' + value).strip()
                     elif word == '--network':

@@ -61,6 +61,22 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     the other agents of that user are named first. New module
     nobby_harness/users.py. First part of implementation step 3 of
     docs/design/agent-identity.md. (#46)
+  * nobby adopt --copy gives the agent a Unix user of its own, as nobby new
+    does, in place of nobby-agents, and takes --user USER. The user is
+    created after the confirmation and before anything else is written; a
+    name that is too long or taken is refused before the first question.
+    nobby adopt --in-place is unchanged. (#46)
+  * nobby remove never deletes the agent's Unix user or its file in
+    /etc/sysusers.d, with or without --purge, and says so: systemd-sysusers
+    gives a deleted UID to the next user it creates, which then owns every
+    file the deleted one left (docs/design/agent-identity.md, decision 17,
+    amended). A new agent of the same name gets the user again. nobby user
+    list shows a user whose agent was removed.
+  * Package purge removes the files the harness wrote in /etc/sysusers.d and
+    deletes no user.
+  * nobby approvals check compares the owner of an agent's requests
+    directory only when the agent has a unit: the retained directory of a
+    removed agent is no longer reported.
   * An agent made by an earlier release keeps the user nobby-agents and is
     not changed. On a machine upgraded from 0.8.3, the first nobby new
     removes all access for other users from every entry directly under

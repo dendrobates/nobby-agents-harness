@@ -13,6 +13,8 @@ signals. A user identifies no agent to a harness service; the systemd unit does 
     of(agent)                the User= of an agent's unit, drop-ins included
     agents_of(user)          the agents whose units run as a user
     every()                  {user: [agents]} for every agent unit
+    check(name)              refuse, before anything is asked or written, a user that create() would refuse
+    unused()                 the users the harness created that no agent's unit names
     open_state_root()        make the state root passable for a user other than nobby-agents
 
 The file in /etc/sysusers.d is the record that the harness created a user. A user without one
@@ -112,6 +114,26 @@ def create(name, home):
             except OSError: pass
         raise Refused(f'the user "{user}" could not be created: systemd-sysusers: {failed}')
     return user
+
+
+def check(name):
+    """Refused when create(name) would be refused for a reason that is known before it runs: the
+    name is too long, or a user of that name exists that the harness did not create."""
+    user = default(name)
+    if not fits(name):
+        raise Refused(f'the user of the agent would be "{user}", {len(user)} characters, and systemd-sysusers accepts {MOST}. '
+                      f'Choose a name of at most {MOST - len(PREFIX)} characters, or give a user that exists with --user USER.')
+    if exists(user) and not created(user):
+        raise Refused(f'there is a user "{user}" that the harness did not create. To run the agent as it: --user {user}')
+
+
+def unused(units=None):
+    """The users the harness created that no agent's unit names, sorted. The harness never
+    deletes a user, so the user of a removed agent stays until the owner deletes it."""
+    try: names = sorted(f[:-5] for f in os.listdir(SYSUSERS) if f.startswith(PREFIX) and f.endswith('.conf'))
+    except OSError: return []
+    named = every(units)
+    return [u for u in names if created(u) and u not in named]
 
 
 def _service_lines(path):

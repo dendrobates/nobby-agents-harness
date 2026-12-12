@@ -282,7 +282,7 @@ class Checking(Cli):
         self.assertIn('WRONG  there is no user nobby-agents', self.out.getvalue()); self.assertIn('WRONG  there is no group nobby-approvers', self.out.getvalue())
 
     def test_check_reports_a_requests_directory_the_agent_does_not_own(self):
-        approve_cli._owner = lambda path: 0
+        approve_cli._owner = lambda path: 0; approve_cli._unit = lambda agent: f'--rw {approval.directory(agent, "requests")} \\\n --ro {paths.etc("approvals.conf")} \\\n'
         self.assertEqual(self.run_cli('check'), 1)
         self.assertIn(f'{approval.directory("scheduler", "requests")} is not owned by nobby-agents, the user of the agent, so the agent cannot ask '
                       '(sudo nobby approvals on scheduler)', self.out.getvalue())
@@ -305,11 +305,19 @@ class Checking(Cli):
         self.assertEqual(code, 1); self.assertIn('this machine has no user gone, which the unit of newcomer names', self.err.getvalue())
         self.assertFalse(os.path.exists(paths.approvals('newcomer')))
 
+    def test_check_does_not_compare_the_owner_for_an_agent_that_has_no_unit(self):
+        # A removed agent: its requests are retained, and nobby remove --purge gives the directory to root.
+        approve_cli._owner = self.old[4]
+        approve_cli._user_of = lambda agent: ('nobby-agents', os.getuid() + 1)
+        self.run_cli('check')
+        self.assertNotIn('is not owned by', self.out.getvalue())
+
     def test_check_takes_the_owner_of_each_requests_directory_from_that_agents_unit(self):
         # Two agents with a user each. The directories here are owned by whoever runs the tests.
         mine = os.getuid()
         approve_cli._owner = self.old[4]
         approve_cli._user_of = lambda agent: ('nobby-agent-' + agent, mine if agent == 'scheduler' else mine + 1)
+        approve_cli._unit = lambda agent: f'--rw {approval.directory(agent, "requests")} \\\n --ro {paths.etc("approvals.conf")} \\\n'
         self.assertEqual(self.run_cli('check'), 1)
         text = self.out.getvalue()
         self.assertIn(f'{approval.directory("mailer", "requests")} is not owned by nobby-agent-mailer, the user of the agent', text)

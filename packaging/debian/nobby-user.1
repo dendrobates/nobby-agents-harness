@@ -16,8 +16,9 @@ A user identifies no agent to a service of the harness; the agent's systemd
 unit does.
 .TP
 .B list
-One line for each user that an agent's unit names: the user, its UID, who
-created it, and its agents. The harness created a user that has its file in
+One line for each user that an agent's unit names, and for each user the harness
+created whose agent was removed: the user, its UID, who created it, and its
+agents. The harness never deletes a user. The harness created a user that has its file in
 .IR /etc/sysusers.d ;
 the package created
 .BR nobby-agents ,

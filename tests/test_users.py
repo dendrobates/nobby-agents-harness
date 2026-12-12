@@ -117,6 +117,44 @@ class Create(Base):
         self.assertFalse(users.created('nobby-agent-mail')); self.assertFalse(users.created('nobby-agent-none'))
 
 
+class Unused(Base):
+    """The harness never deletes a user (docs/design/agent-identity.md, decision 17), so the user
+    of a removed agent stays, and nobby user list shows it."""
+    def made(self, user, agent):
+        os.makedirs(self.sys, exist_ok=True)
+        with open(users.record(user), 'w') as f: f.write(users.text(user, agent, '/x'))
+
+    def test_a_user_the_harness_created_that_no_unit_names_is_unused(self):
+        self.made('nobby-agent-mail', 'mail'); self.made('nobby-agent-gone', 'gone'); self.unit('mail', 'User=nobby-agent-mail')
+        self.assertEqual(users.unused(), ['nobby-agent-gone'])
+
+    def test_a_file_the_harness_did_not_write_and_no_directory_give_none(self):
+        self.assertEqual(users.unused(), [])
+        os.makedirs(self.sys)
+        with open(os.path.join(self.sys, 'nobby-agent-other.conf'), 'w') as f: f.write('u someone-else - "x" / /usr/sbin/nologin\n')
+        with open(os.path.join(self.sys, 'unrelated.conf'), 'w') as f: f.write('u unrelated - "x" / /usr/sbin/nologin\n')
+        self.assertEqual(users.unused(), [])
+
+    def test_the_module_has_nothing_that_deletes_a_user(self):
+        with open(users.__file__) as f: text = f.read()
+        for word in ('userdel', 'deluser', 'groupdel'): self.assertNotIn(word, text)
+
+
+class Check(Base):
+    def test_a_name_that_fits_and_is_free_or_was_created_by_the_harness_passes(self):
+        users.check('mail')
+        os.makedirs(self.sys); self.there.add('nobby-agent-mail')
+        with open(users.record('nobby-agent-mail'), 'w') as f: f.write(users.text('nobby-agent-mail', 'mail', '/x'))
+        users.check('mail')
+
+    def test_a_name_too_long_and_a_user_the_harness_did_not_create_are_refused(self):
+        with self.assertRaises(users.Refused) as e: users.check('a' * 20)
+        self.assertIn('32 characters, and systemd-sysusers accepts 31', str(e.exception))
+        self.there.add('nobby-agent-mail')
+        with self.assertRaises(users.Refused) as e: users.check('mail')
+        self.assertIn('--user nobby-agent-mail', str(e.exception))
+
+
 class Resolve(Base):
     def test_a_user_of_this_machine_is_its_uid_gid_and_the_name_of_its_group(self):
         self.assertEqual(users.resolve(ME), (os.getuid(), pwd.getpwuid(os.getuid()).pw_gid, grp.getgrgid(pwd.getpwuid(os.getuid()).pw_gid).gr_name))
@@ -212,6 +250,12 @@ class ThePackage(unittest.TestCase):
         self.assertIn('units/agent-.service.d/20-nobby-state-directory.conf usr/lib/systemd/system/agent-.service.d/',
                       self.lines('packaging', 'debian', 'nobby-agents-harness.install'))
 
+    def test_package_purge_removes_the_sysusers_files_the_harness_wrote_and_deletes_no_user(self):
+        script = self.lines('packaging', 'debian', 'nobby-agents-harness.postrm')
+        self.assertIn("        if [ -f \"$f\" ] && head -n 1 \"$f\" | grep -q '^# Written by nobby for the agent '; then rm -f \"$f\"; fi", script)
+        self.assertTrue(users.text('nobby-agent-mail', 'mail', '/x').startswith('# Written by nobby for the agent '))
+        self.assertFalse([l for l in script if 'userdel' in l or 'deluser' in l or 'groupdel' in l])
+
     def test_a_fresh_install_creates_the_state_root_at_0751_and_never_changes_one_that_exists(self):
         script = self.lines('packaging', 'debian', 'nobby-agents-harness.postinst')
         self.assertIn('    [ -d /var/lib/nobby-agents ] || install -d -o nobby-agents -g nobby-agents -m 0751 /var/lib/nobby-agents', script)
@@ -225,6 +269,24 @@ class List(Base):
 
     def test_no_agent(self):
         self.assertEqual(self.listed('list'), (0, 'no agent is installed\n', ''))
+
+    def test_a_user_the_harness_created_whose_agent_was_removed_is_listed_with_no_agent(self):
+        self.unit('mail', f'User={ME}')
+        os.makedirs(self.sys)
+        with open(users.record('nobby-agent-gone'), 'w') as f: f.write(users.text('nobby-agent-gone', 'gone', '/h'))
+        self.there.add('nobby-agent-gone')
+        real = users.resolve; self.addCleanup(setattr, users, 'resolve', real)
+        users.resolve = lambda user: (996, 996, user) if user == 'nobby-agent-gone' else real(user)
+        status, out, err = self.listed('list')
+        self.assertEqual((status, err), (0, ''))
+        self.assertRegex(out, r'(?m)^nobby-agent-gone +996 +the harness +-$')
+        self.assertIn('nobby-agent-gone: no agent runs as it. The harness never deletes a user, so that its UID is not given to\n'
+                      'another user. A new agent of the same name gets the user again.\n', out)
+
+    def test_with_no_agent_and_one_such_user_the_user_is_listed(self):
+        os.makedirs(self.sys)
+        with open(users.record('nobby-agent-gone'), 'w') as f: f.write(users.text('nobby-agent-gone', 'gone', '/h'))
+        self.assertIn('nobby-agent-gone', self.listed('list')[1])
 
     def test_one_line_for_each_user_with_who_created_it_and_its_agents(self):
         self.unit('mail', f'User={ME}'); self.unit('digest', 'User=nobby-agent-digest'); self.unit('old-a', 'User=nobby-agents'); self.unit('old-b', 'User=nobby-agents')

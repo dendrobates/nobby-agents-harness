@@ -8,7 +8,10 @@
 # the owner created, not conffiles, so purge leaves them.
 # The service users (nobby-agents, nobby-approvals, and each shared service's own) and the groups
 # nobby-approvers and, where release 0.8.3 or earlier created it, nobby-callers stay: Debian practice is never to remove a system user or
-# group, so that a reused id cannot inherit files.
+# group, so that a reused id cannot inherit files. The same holds for the user of each agent: the
+# files in /etc/sysusers.d that the harness wrote for them are removed, so that systemd-sysusers does
+# not create a user of a removed package again, and no user is deleted. A file there that the
+# harness did not write is left.
 set -e
 
 if [ "$1" = "purge" ]; then
@@ -18,6 +21,9 @@ if [ "$1" = "purge" ]; then
         rmdir --ignore-fail-on-non-empty /var/lib/nobby-agents
     fi
     rm -rf /var/lib/nobby-agents-harness
+    for f in /etc/sysusers.d/nobby-agent-*.conf; do
+        if [ -f "$f" ] && head -n 1 "$f" | grep -q '^# Written by nobby for the agent '; then rm -f "$f"; fi
+    done
     rm -rf /etc/nobby-agents/private
     # The model services are files the owner created: the directory is removed only when it is empty.
     if [ -d /etc/nobby-agents/models ]; then

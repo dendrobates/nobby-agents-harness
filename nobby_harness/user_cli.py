@@ -5,8 +5,8 @@
 
     nobby user list                                          every agent's Unix user, and the agents that share one
 
-list prints one line for each user that an agent's unit names: the user, its UID, who created
-it, and its agents. The harness created a user when /etc/sysusers.d has its file; the package
+list prints one line for each user that an agent's unit names, and for each user the harness
+created whose agent was removed: the user, its UID, who created it, and its agents. The harness created a user when /etc/sysusers.d has its file; the package
 created nobby-agents, the user of every agent of release 0.8.3 or earlier; any other user is
 the owner's, and the harness never alters or removes it. The kernel does not separate agents
 of one user from each other, so a user with more than one agent is named again below the
@@ -30,8 +30,8 @@ def origin(user):
 
 
 def listing(out):
-    found = users.every()
-    if not found:
+    found, unused = users.every(), users.unused()
+    if not found and not unused:
         print('no agent is installed', file=out); return 0
     rows = []
     for user in sorted(found, key=lambda u: (u is None, u or '')):
@@ -40,6 +40,10 @@ def listing(out):
             try: uid = str(users.resolve(user)[0])
             except users.Refused: uid = 'no such user'
         rows.append((user or 'root (the unit names no user)', uid, origin(user), ' '.join(found[user])))
+    for user in unused:
+        try: uid = str(users.resolve(user)[0])
+        except users.Refused: uid = 'no such user'
+        rows.append((user, uid, 'the harness', '-'))
     head = ('USER', 'UID', 'CREATED BY', 'AGENTS')
     wide = [max(len(r[i]) for r in rows + [head]) for i in range(3)]
     for r in [head] + rows:
@@ -50,6 +54,10 @@ def listing(out):
         for user, agents in shared:
             print(f'{user} runs {len(agents)} agents. The kernel does not separate them from each other: '
                   f'each can read the others\' files and signal their processes.', file=out)
+    if unused:
+        print(file=out)
+        print(f'{", ".join(unused)}: no agent runs as {"it" if len(unused) == 1 else "them"}. The harness never deletes a user, so that its UID is not given to', file=out)
+        print('another user. A new agent of the same name gets the user again.', file=out)
     missing = [u for u in found if u is not None and not users.exists(u)]
     for user in sorted(missing):
         print(f'There is no user {user}: the unit{"s" if len(found[user]) > 1 else ""} of {", ".join(found[user])} cannot start.', file=out)

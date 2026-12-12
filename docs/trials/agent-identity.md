@@ -616,5 +616,105 @@ A second new agent, `s3b`, was kept running. `P` is the login with UID 1000.
   own.
 - An agent whose owner relies on a state directory of mode 0755, which decision 25 changes
   at the next start.
-- `nobby remove`: it removes neither the user nor its file in `/etc/sysusers.d` yet. The runs
-  removed both by hand.
+- `nobby remove`: in this build it removed neither the user nor its file in
+  `/etc/sysusers.d`. The runs removed both by hand. The next run covers it.
+
+## Test run: `nobby adopt --copy` and `nobby remove --purge` (2026-12-11)
+
+The second part of implementation step 3 of `design/agent-identity.md`. Both virtual
+machines: Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), with the state root
+at 0751 from the run above. The results were the same on both. The commands were run through
+`sudo` by a login `P`; the adopted program printed its UID, wrote one file in its state
+directory and one file in each directory given as an argument.
+
+### Refused before anything is written
+
+- A NAME of 20 characters with `--copy`: refused with the length and the limit, exit 1.
+- `--copy --user` with a user that does not exist: refused, exit 1.
+- `--in-place --user`: refused, exit 1.
+- With Enter at every prompt, `Write it? [y/N]` took no: no user, no file in
+  `/etc/sysusers.d`.
+- After the three refusals: no unit, no copy, no file in `/etc/sysusers.d`.
+
+### `sudo nobby adopt s3b --copy`
+
+- It printed `runs as   nobby-agent-s3b    a user of its own, created for it`.
+- `/etc/sysusers.d/nobby-agent-s3b.conf` has the user's one line; the unit has
+  `User=nobby-agent-s3b` and `Group=nobby-agent-s3b`.
+- `/etc/nobby-agents/s3b`: `root:nobby-agent-s3b` 750. The copy,
+  `/usr/local/share/nobby-agents/s3b`: `P:nobby-agent-s3b` 750, its file 640.
+- `sudo nobby run s3b`: exit 0. The program ran with the user's UID and GID, read its copy
+  and wrote its state directory, which is `nobby-agent-s3b:nobby-agent-s3b` 750.
+- Outside the sandbox, `nobby-agents` could not read the copy, list the settings directory
+  or list the state directory. `P`, who owns the copy, read it.
+
+### `--user` and a shared user
+
+- `sudo nobby adopt s3c --copy --user U --rw DIR`, with `U` a system user made with `useradd`
+  and `DIR` owned by `U`: `User=U`, `Group=U`, no file in `/etc/sysusers.d`, settings
+  directory `root:U` 750. The run wrote its file in `DIR`.
+- `sudo nobby new s3d --user nobby-agent-s3b` printed that the user also runs `s3b`. `nobby
+  user list` showed `nobby-agent-s3b`, created by the harness, with both agents.
+
+### A UID is given to the next user: the finding that changed decision 17
+
+The first two test builds deleted the agent's user at `nobby remove --purge`, as decision 17
+then said. In those runs `systemd-sysusers` gave every user the same UID: each was created
+after the one before it was deleted. The file an agent wrote in its `--rw` directory kept that
+UID as owner after the agent's user was deleted, and the users of the two agents created next
+had that UID. Decision 17 was amended: the harness never deletes a user. The results below
+are from the third build, which has no code that deletes one.
+
+### `sudo nobby remove`, with `--purge`
+
+| Case | Result |
+|---|---|
+| `s3b`, while the unit of `s3d` names its user | Unit, copy, settings and state removed. The user and its file kept; the command printed that it leaves the user and why |
+| `s3d`, the last agent of `nobby-agent-s3b` | The same. The user kept |
+| `s3c`, whose user the owner made | Nothing printed about the user. Its file in `DIR` is still its own |
+| `s3f`, with approvals on and a file in a directory granted with `--rw` | The user kept, with its UID. The approval requests directory and the file kept their owner |
+| `s3g`, long-running and active | Stopped and removed. The user kept. No process of it was left |
+
+### After the removals
+
+- `sudo nobby new s3x` got a UID no other user had. As that user, writing the file `s3f`
+  left was refused.
+- `sudo nobby new s3f` got the user `nobby-agent-s3f` again, with the UID it had before.
+  `sudo nobby run s3f` exited 0, and systemd created its state directory,
+  `nobby-agent-s3f:nobby-agent-s3f` 750.
+- `nobby user list` showed `nobby-agent-s3b` and `nobby-agent-s3g` with `-` for their agents,
+  and the sentence that no agent runs as them.
+
+### Package purge
+
+Not run: it deletes the secrets and the records of the machine's other agents. The lines
+that `postrm` runs at purge for `/etc/sysusers.d` were run alone, from the installed
+`postrm`: the file the harness wrote for `s3h` was removed, a file `nobby-agent-other.conf`
+with another first line was kept, and no user was deleted. After `remove s3h`, `nobby user
+list` did not show `nobby-agent-s3h`, since its record was gone; the user was still there.
+
+### `nobby check`
+
+- With the first build, `nobby check` exited 1 after `remove s3f --purge`: it compared the
+  owner of the retained requests directory with the user of an agent that has no unit. The
+  owner is now compared only for an agent that has a unit.
+- In the third run `nobby check` exited 1 with two lines for `s3f`: the new agent of that name
+  has the requests directory of the removed one and a unit without the two approval grants.
+  `sudo nobby approvals on s3f` adds them. This is the behavior of release 0.8.3 for a name
+  used again and was not changed.
+- No agent unit was left failed. On Ubuntu 26.10 `upki-fetch.service`, a unit of the
+  distribution, was listed as failed.
+
+The users the runs created were deleted by hand afterwards, with `userdel`, and their files
+in `/etc/sysusers.d` removed.
+
+`tests/` passed on the host, 34 files, with the final tree.
+
+### Not tested in this run
+
+- Package purge as a whole, and a package upgrade from the released 0.8.3.
+- `nobby adopt --copy` with a model service, with `--keys` or with `--kind hermes`, for an
+  agent with a user of its own.
+- A machine with many users of removed agents, and the system UID range used up.
+- A user supplied by a directory service with `--user`.
+- A reboot between `adopt` and `remove`.
