@@ -4,7 +4,8 @@ Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/iss
 written 2026-12-11. Implementation steps 1 to 8 are built. Step 9 is built with
 [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18). Of step 10,
 `nobby upgrade` and the removals of decision 24 are
-[#73](https://github.com/dendrobates/nobby-agents-harness/issues/73); the rest is not done.
+[#73](https://github.com/dendrobates/nobby-agents-harness/issues/73); the upgrade
+from the released 0.8.3 package is run; the guides and the amended design notes are not done.
 Decisions 1 to 33 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -573,9 +574,10 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    result to the journal, and the command prints that result.
 9. `harness.sock` admission. Not a step of this note: built with
    [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18).
-10. In this note: the upgrade from the released 0.8.3 package, run on both machines;
-    packaging, lintian, install and purge; the guides and `threat-model.md`; the five
-    amended design notes. Not done. `nobby upgrade` and the removals of decision 24 (one
+10. In this note, in three parts. Done: the upgrade from the released 0.8.3 package, run on
+    both machines, with lintian, remove and purge (`trials/agent-identity.md`;
+    [#74](https://github.com/dendrobates/nobby-agents-harness/issues/74)). Not done:
+    the guides and `threat-model.md`; the five amended design notes. `nobby upgrade` and the removals of decision 24 (one
     socket for a shared service, grants in place of tokens, one listener of the egress
     proxy, the group `nobby-callers` on an upgraded machine) are
     [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73).
@@ -641,6 +643,14 @@ without `AF_NETLINK`; and `nobby telemetry export` with the test request sent by
 telemetry proxy, to a mock backend through the egress proxy. On Ubuntu 26.04.1, a turn of
 Hermes Agent, and the export to a remote backend with a key it accepted.
 
+Run on 2026-12-12 in two new virtual machines, Ubuntu 26.04.1 and Ubuntu 26.10, with the
+same results (`trials/agent-identity.md`): release 0.8.3 installed from its package files, a
+machine set up with its commands (three agents, the key proxy, an egress allowlist, a shared
+service, telemetry export), the upgrade to a test build, and the same runs of every agent
+after the upgrade, after a restart of each service and after a reboot, with every unit and
+settings file unchanged; then `nobby user set`, lintian, `apt-get remove` and `apt-get
+purge`.
+
 Not tested:
 
 - `nobby exec` in an agent with `Delegate=yes` on Ubuntu 26.10.
@@ -652,5 +662,4 @@ Not tested:
 - A request answered 503 by the running telemetry proxy, and OpenClaw's and Claude Code's
   own spans with the check.
 - OTLP/protobuf from an OpenTelemetry SDK other than the Python SDK that Ubuntu packages.
-- The upgrade from the released 0.8.3 package.
 - arm64.

@@ -1452,6 +1452,103 @@ and the egress proxy was as before the run on both machines.
 - An entry of the telemetry proxy for a test request when `LoadCredential=` gives no key.
 - The upgrade from the released 0.8.3 package.
 
+## Test run: the upgrade from the released 0.8.3 package (2026-12-12)
+
+Two new virtual machines, made for this run from the distributions' cloud images: Ubuntu
+26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), 2 CPUs and 4 GB each. The results
+were the same on both. Release 0.8.3 was installed with `apt-get install` of the two package
+files of the release build, `nobby-agents-harness_0.8.3-0ppa1_all.deb` and
+`python3-nobby-harness_0.8.3-0ppa1_all.deb`. On that day the PPA offered 0.8.1 as its newest
+version for Ubuntu 26.04 and listed no series for Ubuntu 26.10.
+
+### The machine before the upgrade
+
+Set up with the commands of release 0.8.3:
+
+| Item | Made with |
+|---|---|
+| Agents `ua` and `ub` | `sudo nobby new`. The timer of `ua` enabled |
+| Agent `uh` | A unit written by hand, in the form the harness writes, with `User=nobby-agents` |
+| Key proxy | A mock model service on `127.0.0.1`, `sudo nobby keys add`, and a token for `ua` and for `ub` from `sudo nobby keys grant --show` |
+| Egress allowlist of `ua` | `sudo nobby network limit ua ADDRESS:PORT`, a mock host on the machine's own address that is not a loopback address |
+| Shared service | The example `echo`, `sudo nobby services add echo`, `agents = ua uh` in `services.conf`, and the `--ro-try` line in the units of `ua` and `uh` |
+| Telemetry export | `sudo nobby telemetry export NAME --address http://ADDRESS:PORT --header HEADER`, to a mock backend through the egress proxy |
+
+One run of each agent made, where the agent has the item: a model call through the key
+proxy, a tunnel through the egress proxy to the listed host, a tunnel to a port that is not
+listed, a connection to the listed host without the proxy, a call of `echo`, and two steps
+with `nobby_harness.otel`. The SHA-256 of 28 files was recorded: every unit, timer and
+drop-in of an agent or of the harness in `/etc/systemd/system`, every file in
+`/etc/nobby-agents`, the `tmpfiles.d` file of `echo`, and the agents' code.
+
+### The upgrade, and the same runs after it
+
+The upgrade was `apt-get install` of a test build of the tree at commit 622d485. Nothing
+else was done. The runs were made at four times: on release 0.8.3; after the upgrade; after
+`systemctl restart` of the key proxy, the egress proxy and `nobby-service@echo.service`; and
+after a reboot. The package upgrade restarted `nobby-telemetry-proxy.service` and no other
+service, so at the second time the key proxy, the egress proxy and `echo` ran the code of
+release 0.8.3.
+
+| Check | Result at each of the four times |
+|---|---|
+| The three agent units | Result `success`, `User=nobby-agents` |
+| Model call of `ua` and of `ub` | 200; the mock model service received the real key on both |
+| `ua` to the listed host through the egress proxy | Tunnel established, 200 through it |
+| `ua` to a port that is not listed | 403 |
+| `ua` to the listed host without the proxy | Timeout |
+| `echo` called by `ua` and by `uh` | Answered with the caller's name |
+| Spans in the journal | 3 from each agent and 1 run span for each |
+| The mock backend | 12 requests, each with the key |
+| Refusals logged by the key proxy and the egress proxy | None, apart from the port that is not listed |
+| The 28 files | All unchanged |
+| The five services, and the timer of `ua` | `active`, 0 restarts; the timer enabled |
+| `sudo nobby check` | Exit 0, no `WRONG`. On 0.8.3 no note; after the upgrade one note: `nobby-agents` runs 3 agents, with `sudo nobby user set AGENT` |
+
+After the upgrade the socket directory of `echo` still had mode 2750 and the group
+`nobby-callers`, from the `tmpfiles.d` line of release 0.8.3, and the agents of
+`nobby-agents` were answered.
+
+### `nobby user set` after the upgrade
+
+- `sudo nobby user set ua --yes`: exit 0. `agent-ua.service` changed in `User=` and
+  `Group=` and in no other line. The command replaced the `tmpfiles.d` line of `echo`, and
+  the socket directory was then mode 0755; `/var/lib/nobby-agents` was mode 0751.
+- `sudo nobby user set uh --yes`: exit 0, the same two lines.
+- The same runs after it: `ua` as `_nobby-agent-ua` and `uh` as `_nobby-agent-uh`, `ub` as
+  `nobby-agents`, and every result as in the table. `sudo nobby check`: exit 0, no `WRONG`, no note.
+  `nobby user list` had one agent for each of the three users.
+
+### lintian, remove and purge
+
+- lintian 2.129 on the test build, with `--pedantic`: no error. One warning for each binary
+  package, `debian-changelog-line-too-long` at one line of the entry for 0.8.4, which this
+  change wraps. Tags of severity `I` and `P`: `out-of-date-standards-version`,
+  `debian-watch-file-is-missing`, `package-contains-empty-directory`,
+  `systemd-service-file-missing-documentation-key` and `maintainer-manual-page`.
+- `apt-get remove`: exit 0. The agents' units, code, state and settings stayed. A start of
+  `agent-ub.service` then failed, as its sandbox program was removed.
+- `apt-get purge`: exit 0. It removed `/etc/sysusers.d/_nobby-agent-ua.conf` and
+  `_nobby-agent-uh.conf`, the secrets, `telemetry.conf` and the harness's own state. It
+  deleted no user and no group. The agents' units, code and state stayed.
+- Left after the purge and not intended ([#74](https://github.com/dendrobates/nobby-agents-harness/issues/74)):
+  `nobby-service@echo.service` still running and enabled; the drop-ins of
+  `nobby-key-proxy.service` and `nobby-service@echo.service`; the `tmpfiles.d` file of
+  `echo`; `key-proxy.conf`; and `hosts/nobby-telemetry.conf`.
+
+### Not tested in this run
+
+- An install of release 0.8.3 from the PPA: it was installed from the release build's
+  package files.
+- Hermes Agent and OpenClaw adopted under the released 0.8.3 package and then upgraded.
+  They were adopted under release 0.8.3 on the machine of the earlier runs, whose package
+  was upgraded through test builds.
+- An agent adopted in place by release 0.8.3, with `nobby user set` after this upgrade. The
+  run of step 4 covers that command.
+- An approval request across the upgrade.
+- A run of an agent in progress during the upgrade.
+- `apt-get purge` of release 0.8.3 with no upgrade before it.
+
 ## Measurement: model calls held in progress through the key proxy (2026-12-12)
 
 One virtual machine, Ubuntu 26.10, systemd 261.3, 2 CPUs, 3.9 GB, the build of implementation

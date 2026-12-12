@@ -200,8 +200,9 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     sets User= and Group= in the unit and starts what it stopped. systemd
     gives the state directory to the new user at the unit's next start. A
     failure before the start puts back what was changed. --user
-    nobby-agents sets the user of 0.8.3 again. New module nobby_harness/user_set.py. Third part of
-    implementation step 3 of docs/design/agent-identity.md. (#46)
+    nobby-agents sets the user of 0.8.3 again. New module
+    nobby_harness/user_set.py. Third part of implementation step 3 of
+    docs/design/agent-identity.md. (#46)
   * nobby user set replaces the tmpfiles.d line 0.8.3 wrote for a shared
     service the unit grants, which gave the socket directory to the group
     nobby-callers: an agent whose user is not nobby-agents could not
