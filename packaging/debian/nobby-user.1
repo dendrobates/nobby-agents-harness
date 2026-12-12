@@ -5,7 +5,7 @@ nobby-user \- nobby user: see the Unix user each agent runs as
 .B nobby user list
 .SH DESCRIPTION
 An agent runs as a Unix user of its own,
-.BI nobby-agent- AGENT\fR,
+.BI _nobby-agent- AGENT\fR,
 so that the kernel keeps its files and its processes from every other agent.
 .B nobby new
 creates that user with a file in
@@ -31,7 +31,7 @@ machine does not have. It changes nothing and needs no root.
 0 listed. 2 when the command line is invalid.
 .SH FILES
 .TP
-.IR /etc/sysusers.d/nobby-agent- AGENT .conf
+.IR /etc/sysusers.d/_nobby-agent- AGENT .conf
 The record that the harness created the user of
 .IR AGENT .
 .SH SEE ALSO

@@ -2,7 +2,7 @@
 # Copyright 2026 Rick Clark
 """The Unix user of an agent (docs/design/agent-identity.md, "The Unix user of an agent").
 
-An agent has a user of its own, nobby-agent-NAME, unless its owner names another with --user.
+An agent has a user of its own, _nobby-agent-NAME, unless its owner names another with --user.
 The kernel then separates it from every other agent: its files, its processes and its
 signals. A user identifies no agent to a harness service; the systemd unit does (peer.py).
 
@@ -22,13 +22,14 @@ is the owner's, and nothing here alters or removes it. A user is looked up with 
 one that a directory service supplies (authd, SSSD) is found; /etc/passwd is never read.
 
 systemd-sysusers accepts a user name of 31 characters and rejects 32 (systemd 259), so the
-harness creates a user only for an agent name of at most 19.
+harness creates a user only for an agent name of at most 18. The name starts with an underscore,
+as Debian Policy 9.2.1 recommends for a system user, so that it cannot be a local account's name.
 """
 import glob, grp, os, pwd, re, stat, subprocess
 
 from . import paths
 
-PREFIX = 'nobby-agent-'
+PREFIX = '_nobby-agent-'
 SHARED = 'nobby-agents'            # the user of every agent of release 0.8.3 or earlier; the package creates it
 SYSUSERS = '/etc/sysusers.d'       # absent on an Ubuntu cloud image until something creates it
 UNITS = '/etc/systemd/system'

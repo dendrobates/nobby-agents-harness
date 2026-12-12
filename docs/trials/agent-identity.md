@@ -718,3 +718,29 @@ in `/etc/sysusers.d` removed.
 - A machine with many users of removed agents, and the system UID range used up.
 - A user supplied by a directory service with `--user`.
 - A reboot between `adopt` and `remove`.
+
+## Test run: the user named `_nobby-agent-NAME` (2026-12-11)
+
+The name of an agent's user got a leading underscore (`design/agent-identity.md`, decision 3).
+The runs above this one used `nobby-agent-NAME`. Both virtual machines: Ubuntu 26.04.1
+(systemd 259.9) and Ubuntu 26.10 (systemd 261.3). The results were the same on both.
+
+- `sudo nobby new NAME` with a NAME of 19 characters: refused with the length, 32, and the
+  limit, exit 1. `nobby adopt --copy` with a NAME of 20: refused, exit 1.
+- With a NAME of 18 characters: `systemd-sysusers` created the user, 31 characters. The unit
+  started with `User=` and `Group=` set to it, and `sudo nobby run` exited 0. The state
+  directory was the user's, mode 750; the settings directory `root` and the user's group,
+  mode 750.
+- Every check of the run before this one was repeated with the new name and gave the same
+  result: `adopt --copy`, `--user`, a shared user, the five removals, a new agent of the name
+  of a removed one, `nobby user list`, and the `postrm` lines for
+  `/etc/sysusers.d/_nobby-agent-*.conf`.
+- `nobby check`: the two lines for `s3f` described above, and no other.
+
+`tests/` passed on the host, 34 files, with the final tree.
+
+### Not tested in this run
+
+- An agent with the new name and a shared service, the key proxy or the Hermes Agent
+  telemetry plugin.
+- A reboot with a `sysusers.d` file whose name starts with an underscore.

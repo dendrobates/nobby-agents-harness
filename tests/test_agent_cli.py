@@ -100,7 +100,7 @@ class New(Base):
     def test_the_unit_runs_the_agent_as_a_user_of_its_own_in_the_sandbox_with_its_own_two_directories_and_no_more(self):
         self.agent('new', 'digest')
         unit = self.read(self.units, 'agent-digest.service')
-        for line in ('User=nobby-agent-digest\nGroup=nobby-agent-digest\n', 'Environment=NOBBY_AGENT=digest',
+        for line in ('User=_nobby-agent-digest\nGroup=_nobby-agent-digest\n', 'Environment=NOBBY_AGENT=digest',
                      'StateDirectory=nobby-agents/digest\n', 'NoNewPrivileges=yes',
                      f'ExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n    --ro {ETC}/digest \\\n    --rw {TOP}/state/digest \\\n'
                      f'    -- {self.code}/digest/agent.py'):
@@ -112,27 +112,27 @@ class New(Base):
     def test_its_user_is_created_by_a_sysusers_file_that_names_its_state_directory_as_its_home(self):
         status, out, err = self.agent('new', 'digest')
         self.assertEqual((status, err), (0, ''))
-        record = os.path.join(self.sysusers, 'nobby-agent-digest.conf')
+        record = os.path.join(self.sysusers, '_nobby-agent-digest.conf')
         self.assertEqual([l for l in self.lines(record) if not l.startswith('#')],
-                         [f'u nobby-agent-digest - "Agent digest" {TOP}/state/digest /usr/sbin/nologin'])
+                         [f'u _nobby-agent-digest - "Agent digest" {TOP}/state/digest /usr/sbin/nologin'])
         self.assertEqual(os.stat(record).st_mode & 0o777, 0o644)
         self.assertEqual(self.lines(self.made_users), [record])                    # systemd-sysusers was given that one file
-        self.assertTrue(self.users.created('nobby-agent-digest'))
-        self.assertIn('  user      nobby-agent-digest    created for it; no other agent runs as it\n', out)
+        self.assertTrue(self.users.created('_nobby-agent-digest'))
+        self.assertIn('  user      _nobby-agent-digest    created for it; no other agent runs as it\n', out)
 
     def test_its_settings_directory_is_roots_and_its_groups_to_read_and_no_one_elses(self):
         self.agent('new', 'digest')
         etc = os.path.join(ETC, 'digest')
         self.assertEqual(os.stat(etc).st_mode & 0o777, 0o750)
-        uid, gid, _ = self.users.resolve('nobby-agent-digest')
+        uid, gid, _ = self.users.resolve('_nobby-agent-digest')
         self.assertEqual(self.owned, [(etc, 0, gid)])
 
     def test_a_name_whose_user_would_be_longer_than_systemd_sysusers_accepts_is_refused_and_nothing_is_made(self):
-        ok, long = 'a' * 19, 'a' * 20
+        ok, long = 'a' * 18, 'a' * 19
         status, out, err = self.agent('new', long)
         self.assertEqual(status, 1)
-        self.assertIn(f'the user of the agent would be "nobby-agent-{long}", 32 characters, and systemd-sysusers accepts 31. '
-                      'Choose a name of at most 19 characters, or give a user that exists with --user USER. Nothing was changed.', err)
+        self.assertIn(f'the user of the agent would be "_nobby-agent-{long}", 32 characters, and systemd-sysusers accepts 31. '
+                      'Choose a name of at most 18 characters, or give a user that exists with --user USER. Nothing was changed.', err)
         self.assertEqual((os.listdir(self.units), os.listdir(self.code), self.lines(self.made_users)), ([], [], []))
         self.assertFalse(os.path.exists(self.sysusers))
         self.assertEqual(self.agent('new', ok)[0], 0)
@@ -156,23 +156,23 @@ class New(Base):
         self.assertEqual((os.listdir(self.units), os.listdir(self.code)), ([], []))
 
     def test_a_user_named_like_an_agents_that_the_harness_did_not_create_is_refused(self):
-        self.people['nobby-agent-digest'] = (1502, 1502, 'nobby-agent-digest')
+        self.people['_nobby-agent-digest'] = (1502, 1502, '_nobby-agent-digest')
         status, out, err = self.agent('new', 'digest')
-        self.assertEqual((status, err), (1, 'nobby: there is a user "nobby-agent-digest" that the harness did not create. '
-                                            'To run the agent as it: --user nobby-agent-digest. Nothing was changed.\n'))
+        self.assertEqual((status, err), (1, 'nobby: there is a user "_nobby-agent-digest" that the harness did not create. '
+                                            'To run the agent as it: --user _nobby-agent-digest. Nothing was changed.\n'))
         self.assertEqual((os.listdir(self.units), self.lines(self.made_users)), ([], []))
 
     def test_systemd_sysusers_failing_leaves_no_file_and_no_agent(self):
         self.script('systemd-sysusers', 'echo "Failed to create the user: reason" >&2\nexit 1\n')
         status, out, err = self.agent('new', 'digest')
-        self.assertEqual((status, err), (1, 'nobby: the user "nobby-agent-digest" could not be created: systemd-sysusers: Failed to create the user: reason. Nothing was changed.\n'))
+        self.assertEqual((status, err), (1, 'nobby: the user "_nobby-agent-digest" could not be created: systemd-sysusers: Failed to create the user: reason. Nothing was changed.\n'))
         self.assertEqual((os.listdir(self.units), os.listdir(self.code), os.listdir(self.sysusers)), ([], [], []))
 
     def test_a_user_the_harness_created_for_the_name_earlier_is_used_again(self):
         self.agent('new', 'digest'); self.agent('remove', 'digest', '--yes')
         status, out, err = self.agent('new', 'digest')
         self.assertEqual((status, err), (0, '')); self.assertEqual(len(self.lines(self.made_users)), 1)
-        self.assertIn('User=nobby-agent-digest\n', self.read(self.units, 'agent-digest.service'))
+        self.assertIn('User=_nobby-agent-digest\n', self.read(self.units, 'agent-digest.service'))
 
     def test_the_other_agents_of_a_user_are_named_before_anything_is_written(self):
         self.people['shared'] = (1503, 1503, 'shared')
@@ -358,14 +358,14 @@ class Remove(Base):
         self.assertIn('Removed the agent "digest".', out)
 
     # The agent's Unix user is never deleted (docs/design/agent-identity.md, decision 17).
-    def record(self): return os.path.join(self.sysusers, 'nobby-agent-digest.conf')
+    def record(self): return os.path.join(self.sysusers, '_nobby-agent-digest.conf')
 
     def test_its_user_and_the_users_file_are_left_with_and_without_purge_and_it_says_so(self):
         for flags in ((), ('--purge',)):
             self.agent('new', 'digest', '--no-run')
             status, out, err = self.agent('remove', 'digest', '--yes', *flags)
             self.assertEqual((status, err, self.lines(self.deleted), os.path.isfile(self.record())), (0, '', [], True), flags)
-            self.assertIn('It leaves the user nobby-agent-digest, with or without --purge. The harness never deletes a user: the next user\n'
+            self.assertIn('It leaves the user _nobby-agent-digest, with or without --purge. The harness never deletes a user: the next user\n'
                           'created would be given its UID, and would own every file it left.\n', out.split('Removed')[0])
 
     def test_a_new_agent_of_the_same_name_gets_the_user_again(self):
@@ -373,7 +373,7 @@ class Remove(Base):
         made = self.lines(self.made_users)
         status, out, err = self.agent('new', 'digest', '--no-run')
         self.assertEqual((status, err, self.lines(self.made_users)), (0, '', made))        # systemd-sysusers was not run again
-        self.assertIn('User=nobby-agent-digest\n', self.read(self.units, 'agent-digest.service'))
+        self.assertIn('User=_nobby-agent-digest\n', self.read(self.units, 'agent-digest.service'))
 
     def test_nothing_is_said_of_a_user_the_owner_gave_or_of_the_shared_one(self):
         self.people['svc-bot'] = (1601, 1888, 'bots')
@@ -546,13 +546,13 @@ class Adopt(Base):
         self.assertEqual((status, err), (0, ''))
         dest, u = os.path.join(self.code, 'bot'), self.unit()
         self.assertEqual(self.read(dest, 'run.py'), 'print("mine")\n'); self.assertTrue(os.path.isfile(self.run_py))
-        for line in ('User=nobby-agent-bot\nGroup=nobby-agent-bot\n', 'StateDirectory=nobby-agents/bot', f'WorkingDirectory={dest}',
+        for line in ('User=_nobby-agent-bot\nGroup=_nobby-agent-bot\n', 'StateDirectory=nobby-agents/bot', f'WorkingDirectory={dest}',
                      f'    --rw {dest}/data \\\n    -- /usr/bin/python3 {dest}/run.py --once'):
             self.assertIn(line, u)
         self.assertNotIn(self.proj, u.split('ExecStart')[1])
-        self.assertEqual(self.lines(self.made_users), [os.path.join(self.sysusers, 'nobby-agent-bot.conf')])
-        self.assertIn('  runs as   nobby-agent-bot    a user of its own, created for it\n', out)
-        etc = os.path.join(ETC, 'bot'); gid = self.users.resolve('nobby-agent-bot')[1]
+        self.assertEqual(self.lines(self.made_users), [os.path.join(self.sysusers, '_nobby-agent-bot.conf')])
+        self.assertIn('  runs as   _nobby-agent-bot    a user of its own, created for it\n', out)
+        etc = os.path.join(ETC, 'bot'); gid = self.users.resolve('_nobby-agent-bot')[1]
         self.assertEqual((os.stat(etc).st_mode & 0o777, self.owned), (0o750, [(etc, 0, gid)]))
 
     def test_copied_with_user_it_runs_as_a_user_that_exists_and_none_is_created(self):
@@ -568,22 +568,22 @@ class Adopt(Base):
         self.assertIn('The user svc-bot also runs: bot. The kernel does not separate agents of one user\n', out)
 
     def test_what_would_stop_the_user_of_a_copied_agent_is_refused_before_anything_is_written(self):
-        for argv, reason in ((('adopt', 'a' * 20, '--copy'), '32 characters, and systemd-sysusers accepts 31'),
+        for argv, reason in ((('adopt', 'a' * 19, '--copy'), '32 characters, and systemd-sysusers accepts 31'),
                              (('adopt', 'bot', '--copy', '--user', 'nobody-here'), 'there is no user "nobody-here" on this machine. Nothing was written.'),
                              (('adopt', 'bot', '--in-place', '--user', 'nobby-agents'), '--user USER is for an agent whose code is copied (--copy); in place it runs as you. Nothing was written.')):
             status, out, err = self.agent(*argv, '--no-model', '--yes', '--no-run', *self.command)
             self.assertEqual(status, 1, argv); self.assertIn(reason, err)
             self.assertEqual((os.listdir(self.units), os.listdir(self.code), self.lines(self.made_users)), ([], [], []), argv)
-        self.people['nobby-agent-bot'] = (1602, 1602, 'nobby-agent-bot')
+        self.people['_nobby-agent-bot'] = (1602, 1602, '_nobby-agent-bot')
         status, out, err = self.agent('adopt', 'bot', '--copy', '--no-model', '--yes', '--no-run', *self.command)
-        self.assertEqual(status, 1); self.assertIn('there is a user "nobby-agent-bot" that the harness did not create', err)
+        self.assertEqual(status, 1); self.assertIn('there is a user "_nobby-agent-bot" that the harness did not create', err)
 
     def test_the_user_of_a_copied_agent_is_created_only_once_the_person_said_yes(self):
         answers = '\n'.join(['', 'copy', '', '', '', '', 'n']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 1); self.assertIn('Nothing was written.', out)
         self.assertEqual((self.lines(self.made_users), os.path.exists(self.sysusers)), ([], False))
-        self.assertIn('User=nobby-agent-bot\n', out)                          # the unit it was shown names the user it would get
+        self.assertIn('User=_nobby-agent-bot\n', out)                          # the unit it was shown names the user it would get
 
     def test_in_place_it_still_runs_as_the_person_and_no_user_is_created(self):
         status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
@@ -623,7 +623,7 @@ class Adopt(Base):
         answers = '\n'.join(['', 'copy', '', '', '', 'Mon..Fri 08:00', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
         self.assertEqual((status, self.lines(self.ran), self.lines(self.asked)), (0, ['bot'], ['daemon-reload']))
-        self.assertIn('OnCalendar=Mon..Fri 08:00', self.read(self.units, 'agent-bot.timer')); self.assertIn('User=nobby-agent-bot\n', self.unit())
+        self.assertIn('OnCalendar=Mon..Fri 08:00', self.read(self.units, 'agent-bot.timer')); self.assertIn('User=_nobby-agent-bot\n', self.unit())
         self.assertIn('still exists', out)
 
     def test_an_answer_that_names_something_that_is_not_there_is_retried(self):
@@ -668,7 +668,7 @@ class Adopt(Base):
         status, _, err = self.agent('adopt', 'bot', '--in-place', '--yes', '--no-run', *self.command)
         self.assertEqual(status, 1); self.assertIn('no person to run it as', err)
         self.assertEqual(self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)[0], 0)
-        self.assertIn('User=nobby-agent-bot\n', self.unit())
+        self.assertIn('User=_nobby-agent-bot\n', self.unit())
 
     def test_a_name_that_is_taken_or_is_the_harnesss_own_and_a_wrong_command_line(self):
         self.agent('new', 'digest', '--no-run')

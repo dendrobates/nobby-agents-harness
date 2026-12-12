@@ -119,7 +119,7 @@ its unit and a timer that is not enabled, in
 and its settings directory,
 .IR /etc/nobby-agents/ AGENT .
 The agent works unmodified: it runs as a Unix user of its own,
-.BI nobby-agent- AGENT\fR,
+.BI _nobby-agent- AGENT\fR,
 which
 .B new
 creates, in the sandbox, with
@@ -141,7 +141,7 @@ separate agents of one user from each other. Without it
 .B new
 creates the user, which needs an
 .I AGENT
-of at most 19 characters.
+of at most 18 characters.
 .B \-\-no\-run
 starts nothing.
 .IP
@@ -253,7 +253,7 @@ The directory the agent's code is in.
 .BR \-\-in\-place ", " \-\-copy
 In place, the agent runs as the person who ran the command, with its code left
 where it is. Copied, it runs as a Unix user of its own,
-.BI nobby-agent- AGENT\fR,\fP
+.BI _nobby-agent- AGENT\fR,\fP
 which
 .B adopt
 creates, from a copy under
@@ -266,7 +266,7 @@ files: only what the unit adds back inside it.
 With
 .BR \-\-copy :
 run the agent as a user that exists, which the harness never alters, in place of
-.BI nobby-agent- AGENT\fR.\fP
+.BI _nobby-agent- AGENT\fR.\fP
 It is refused with
 .BR \-\-in\-place .
 .TP

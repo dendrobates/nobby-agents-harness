@@ -83,7 +83,7 @@ class Approvals(Base):
         self.addCleanup(lambda: (setattr(c, '_user_of', saved[0]), setattr(c, '_group', saved[1]), setattr(c, '_reread', saved[2]),
                                  setattr(os, 'geteuid', saved[3]), setattr(os, 'chown', saved[4])))
         self.reread = []
-        c._user_of, c._group, c._reread = (lambda agent: ('nobby-agent-' + agent, os.getuid())), (lambda: (os.getgid(), ['owner'])), (lambda agent, out: self.reread.append(agent))
+        c._user_of, c._group, c._reread = (lambda agent: ('_nobby-agent-' + agent, os.getuid())), (lambda: (os.getgid(), ['owner'])), (lambda agent, out: self.reread.append(agent))
         os.geteuid, os.chown = (lambda: 0), (lambda *a: None)
         self.two = [('--rw', approval.directory('mail', 'requests')), ('--ro', paths.etc('approvals.conf'))]
 

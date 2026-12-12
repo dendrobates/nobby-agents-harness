@@ -42,15 +42,15 @@ source.
 
 | Case | User | Created by |
 |---|---|---|
-| Default, `nobby new NAME` and `nobby adopt NAME` | `nobby-agent-NAME` | `/etc/sysusers.d/nobby-agent-NAME.conf` and `systemd-sysusers` |
+| Default, `nobby new NAME` and `nobby adopt NAME` | `_nobby-agent-NAME` | `/etc/sysusers.d/_nobby-agent-NAME.conf` and `systemd-sysusers` |
 | `--user USER` | Any user `getpwnam()` resolves | Nothing. The harness never alters or removes it |
 | Agent of release 0.8.3 or earlier | `nobby-agents`, shared | `postinst`, as before |
 
-- NAME is at most 19 characters when the default user is created: `systemd-sysusers` accepts a
+- NAME is at most 18 characters when the default user is created: `systemd-sysusers` accepts a
   31-character name and rejects 32 (systemd 259). A longer NAME requires `--user`.
 - The `sysusers.d` file:
 
-      u nobby-agent-NAME - "Agent NAME" HOME /usr/sbin/nologin
+      u _nobby-agent-NAME - "Agent NAME" HOME /usr/sbin/nologin
 
   HOME is `/var/lib/nobby-agents/NAME`, or the adopting person's home directory for an agent
   adopted in place. The GECOS field has no colon; `systemd-sysusers` rejects one.
@@ -64,8 +64,8 @@ source.
 
 Lines `nobby new`, `nobby adopt` and `nobby user set` write in the agent unit:
 
-    User=nobby-agent-NAME
-    Group=nobby-agent-NAME
+    User=_nobby-agent-NAME
+    Group=_nobby-agent-NAME
 
 The package's drop-in for every agent unit,
 `agent-.service.d/20-nobby-state-directory.conf`, sets `StateDirectoryMode=0750` (decision 25).
@@ -106,8 +106,8 @@ are and runs the agent as a user of its own.
       RequiresMountsFor=MOUNT1 MOUNT2
 
       [Service]
-      User=nobby-agent-NAME
-      Group=nobby-agent-NAME
+      User=_nobby-agent-NAME
+      Group=_nobby-agent-NAME
       TemporaryFileSystem=/home/P:mode=0755
       BindPaths=MOUNT1:D1 MOUNT2:D2
 
@@ -227,7 +227,7 @@ and the run's trace id from the same lookup that authorizes the request.
 |---|---|
 | `sudo nobby new NAME [--user USER]` | Creates the agent with a user of its own, or as USER |
 | `sudo nobby adopt NAME [--user USER] [--copy] -- COMMAND` | Adopts in place as the agent's own user. `--copy`: from a copy |
-| `sudo nobby user set AGENT [--user USER]` | Changes the user of one agent: stops the unit and its timer; creates `nobby-agent-AGENT` or takes USER; rewrites `User=` and `Group=`; changes the group of `/etc/nobby-agents/AGENT` and the owner of `requests/`; sets up or removes the ID-mapped mount; starts the unit if it was running. Changes nothing else |
+| `sudo nobby user set AGENT [--user USER]` | Changes the user of one agent: stops the unit and its timer; creates `_nobby-agent-AGENT` or takes USER; rewrites `User=` and `Group=`; changes the group of `/etc/nobby-agents/AGENT` and the owner of `requests/`; sets up or removes the ID-mapped mount; starts the unit if it was running. Changes nothing else |
 | `nobby user list` | Each agent, its user, and the agents that share a user; each user the harness created whose agent was removed |
 | `sudo nobby upgrade AGENT`, `sudo nobby upgrade --all` | Brings a unit written by an earlier release to the current one: the steps of `nobby user set AGENT`, and the unit's service grants, key-proxy grant and egress drop-in |
 | `sudo nobby remove AGENT [--purge]` | Never deletes the agent's user or its `sysusers.d` file, and says so (decision 17) |
@@ -251,7 +251,7 @@ and the run's trace id from the same lookup that authorizes the request.
 - No new dependency. `systemd-sysusers` is in `systemd`; ID-mapped mounts need `mount` from
   `util-linux` 2.39 or later.
 - `postinst` creates no agent user and no group `nobby-callers`.
-- `postrm purge` removes each `/etc/sysusers.d/nobby-agent-*.conf`. It removes no user, no
+- `postrm purge` removes each `/etc/sysusers.d/_nobby-agent-*.conf`. It removes no user, no
   agent unit and no agent state.
 
 ## Not enforced
@@ -311,8 +311,12 @@ and the run's trace id from the same lookup that authorizes the request.
 
 2026-12-10:
 
-3. The default user is `nobby-agent-NAME`. It is readable in `ps` and `ls -l`, at the cost of
-   a 19-character limit on NAME that `--user` lifts.
+3. The default user is `_nobby-agent-NAME`. It is readable in `ps` and `ls -l`, at the cost of
+   an 18-character limit on NAME that `--user` lifts. The underscore was added on 2026-12-11,
+   before any release created such a user: Debian Policy 9.2.1 recommends it for a system
+   user, so that the name cannot be a local account's. The users the package creates
+   (`nobby-agents`, `nobby-approvals`, `nobby-svc-NAME`) are in released versions and keep
+   their names.
 4. The user is created from a `sysusers.d` file. It is not Debian-specific, and the file
    records which users the harness created.
 5. A user may hold more than one agent. Agents that share credentials rewritten on refresh
@@ -439,7 +443,8 @@ Run on 2026-12-10 in one virtual machine, Ubuntu 26.04.1, systemd 259.9, kernel 
 ext4, util-linux 2.41.3, harness 0.8.3 (`trials/agent-identity.md`):
 
 - `systemd-sysusers`: a 31-character name accepted and a 32-character name rejected.
-- Hermes Agent and OpenClaw, each adopted in place, started as `nobby-agent-NAME`: with POSIX
+- Hermes Agent and OpenClaw, each adopted in place, started as `nobby-agent-NAME`, the name
+  before the underscore was added: with POSIX
   ACLs both failed; with an ID-mapped mount both were `active` with no restart for 35 s, and
   every file they created was owned by the person on disk.
 - From a transient unit with `User=nobby-telemetry`, `ProtectSystem=strict` and an empty

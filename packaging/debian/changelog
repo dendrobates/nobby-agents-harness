@@ -51,12 +51,14 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     the sandbox, or the group. A service written without
     nobby_harness.service makes the lookup itself:
     docs/writing-a-service.md.
-  * nobby new gives the agent a Unix user of its own, nobby-agent-NAME,
+  * nobby new gives the agent a Unix user of its own, _nobby-agent-NAME,
     created by a file in /etc/sysusers.d and systemd-sysusers, in place of
     the shared user nobby-agents. The kernel then keeps its files and
     processes from every other agent. Its settings directory is root's and
     its group's, mode 0750. A NAME
-    longer than 19 characters is refused unless --user is given. New option
+    longer than 18 characters is refused unless --user is given. The name
+    starts with an underscore, as Debian Policy 9.2.1 recommends for a
+    system user. New option
     --user USER: any user getpwnam() finds, which the harness never alters;
     the other agents of that user are named first. New module
     nobby_harness/users.py. First part of implementation step 3 of

@@ -288,7 +288,7 @@ class Checking(Cli):
                       '(sudo nobby approvals on scheduler)', self.out.getvalue())
 
     def test_on_gives_the_requests_directory_to_the_user_of_the_agents_unit(self):
-        approve_cli._user_of = lambda agent: ('nobby-agent-' + agent, 600 + len(agent))
+        approve_cli._user_of = lambda agent: ('_nobby-agent-' + agent, 600 + len(agent))
         made = []
         old = (os.geteuid, os.chown)
         os.geteuid = lambda: 0; os.chown = lambda path, uid, gid: made.append((os.path.relpath(path, paths.APPROVALS), uid, gid))
@@ -316,11 +316,11 @@ class Checking(Cli):
         # Two agents with a user each. The directories here are owned by whoever runs the tests.
         mine = os.getuid()
         approve_cli._owner = self.old[4]
-        approve_cli._user_of = lambda agent: ('nobby-agent-' + agent, mine if agent == 'scheduler' else mine + 1)
+        approve_cli._user_of = lambda agent: ('_nobby-agent-' + agent, mine if agent == 'scheduler' else mine + 1)
         approve_cli._unit = lambda agent: f'--rw {approval.directory(agent, "requests")} \\\n --ro {paths.etc("approvals.conf")} \\\n'
         self.assertEqual(self.run_cli('check'), 1)
         text = self.out.getvalue()
-        self.assertIn(f'{approval.directory("mailer", "requests")} is not owned by nobby-agent-mailer, the user of the agent', text)
+        self.assertIn(f'{approval.directory("mailer", "requests")} is not owned by _nobby-agent-mailer, the user of the agent', text)
         self.assertNotIn(f'{approval.directory("scheduler", "requests")} is not owned', text)
 
     def test_the_user_of_an_agent_is_the_user_of_its_unit_and_without_one_the_user_of_release_0_8_3(self):

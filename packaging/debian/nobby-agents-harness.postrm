@@ -21,7 +21,7 @@ if [ "$1" = "purge" ]; then
         rmdir --ignore-fail-on-non-empty /var/lib/nobby-agents
     fi
     rm -rf /var/lib/nobby-agents-harness
-    for f in /etc/sysusers.d/nobby-agent-*.conf; do
+    for f in /etc/sysusers.d/_nobby-agent-*.conf; do
         if [ -f "$f" ] && head -n 1 "$f" | grep -q '^# Written by nobby for the agent '; then rm -f "$f"; fi
     done
     rm -rf /etc/nobby-agents/private

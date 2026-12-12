@@ -19,7 +19,7 @@ telemetry, and calling a model when a model service is set up. The code is owned
 who ran the command, so editing it needs no root; the agent sees it read-only. Nothing that
 exists is replaced: a name that is in use is refused.
 
-The agent runs as a Unix user of its own, nobby-agent-AGENT, which new creates (users.py), so
+The agent runs as a Unix user of its own, _nobby-agent-AGENT, which new creates (users.py), so
 the kernel keeps its files and processes from every other agent. --user USER runs it as a
 user that exists, which new never alters; other agents of that user are named first, because
 the kernel does not separate agents of one user from each other.
@@ -41,7 +41,7 @@ sandbox, a timer that is not enabled, and a first run. It inspects nothing; it a
 and each can be given as an option in place of the question:
     --code DIR      the directory its code is in
     --in-place      run it as the person who ran this, with its code left where it is
-    --copy          run it as a Unix user of its own, nobby-agent-AGENT, which adopt creates,
+    --copy          run it as a Unix user of its own, _nobby-agent-AGENT, which adopt creates,
                     with its code copied under /usr/local
     --user USER     with --copy: run it as a user that exists, which adopt never alters
     --ro PATH       a directory or file it reads, beside its code; may be given more than once
