@@ -106,6 +106,14 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
   * nobby telemetry on gives the plugin's files to the owner of the
     agent's own directory on disk, in place of the unit's User=: for an
     agent in place the two differ.
+  * nobby user set changes an agent adopted in place: it removes the mount
+    units the agent has, writes, starts and reads back those for the new
+    user, and sets RequiresMountsFor=, BindPaths=, TemporaryFileSystem= and
+    HOME in the unit. With the owner of the agent's directories as the
+    user, it removes the mount units and those lines, and the unit is as
+    release 0.8.3 wrote it. When a mount cannot be made, the earlier mount
+    units are put back and nothing else has changed. Second part of
+    implementation step 4 of docs/design/agent-identity.md. (#46)
   * New command nobby user set AGENT [--user USER] [--yes]: gives an
     installed agent the user nobby new gives a new one, or USER. It stops
     the unit and its timer, gives the settings directory, a copy made by
@@ -113,8 +121,7 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     sets User= and Group= in the unit and starts what it stopped. systemd
     gives the state directory to the new user at the unit's next start. A
     failure before the start puts back what was changed. --user
-    nobby-agents sets the user of 0.8.3 again. An agent adopted in place
-    is refused. New module nobby_harness/user_set.py. Third part of
+    nobby-agents sets the user of 0.8.3 again. New module nobby_harness/user_set.py. Third part of
     implementation step 3 of docs/design/agent-identity.md. (#46)
   * nobby user set replaces the tmpfiles.d line 0.8.3 wrote for a shared
     service the unit grants, which gave the socket directory to the group

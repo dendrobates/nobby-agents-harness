@@ -120,7 +120,7 @@ something could not be created, there is no such agent, or the answer was not ye
 command line is wrong.
 """
 import grp, ipaddress, os, pwd, re, shutil, signal, socket, subprocess, sys, time, urllib.parse
-from . import journal, model, paths, users
+from . import journal, model, paths, unit_file, users
 
 USAGE = __doc__.split('\n\n')[1]
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
@@ -175,11 +175,10 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     if grants is None: grants = [('--ro', etc), ('--rw', state_folder)]
     lines = ['[Unit]', f'Description=Agent: {name}']
     if mapped and mapped[0]:
-        lines += ['# Its directories are another user\'s. Each is mounted with that user mapped to the agent\'s',
-                  '# (nobby_harness/idmap.py); systemd starts those mounts before this unit.', *mapped[0]]
+        lines += [*unit_file.MAPPED_UNIT, *mapped[0]]
     lines += ['', '[Service]', 'Type=exec' if stays else 'Type=oneshot', f'User={user}', f'Group={group}']
     if mapped and mapped[1]:
-        lines += ['# Each mount is bound over the path it maps, so that the agent owns the path inside this unit', '# and nothing changes owner on disk.', *mapped[1]]
+        lines += [*unit_file.MAPPED_SERVICE, *mapped[1]]
     if home: lines.append(f'Environment=HOME={home}')
     if workdir: lines.append(f'WorkingDirectory={workdir}')
     lines += ['# The name its telemetry records carry.',

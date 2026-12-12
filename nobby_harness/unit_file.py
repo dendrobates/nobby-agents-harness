@@ -25,6 +25,13 @@ import os
 
 UNITS = '/etc/systemd/system'      # where an agent's unit is
 
+# The comments above the lines of an agent adopted in place whose directories are another user's
+# (nobby_harness/idmap.py). nobby adopt writes them, and nobby user set finds its own lines by them.
+MAPPED_UNIT = ['# Its directories are another user\'s. Each is mounted with that user mapped to the agent\'s',
+               '# (nobby_harness/idmap.py); systemd starts those mounts before this unit.']
+MAPPED_SERVICE = ['# Each mount is bound over the path it maps, so that the agent owns the path inside this unit',
+                  '# and nothing changes owner on disk.']
+
 
 def path(agent, units=None): return os.path.join(units or UNITS, f'agent-{agent}.service')
 
@@ -82,21 +89,58 @@ def state_directory(agent, units=None):
     except OSError: return False
 
 
-def set_user(agent, user, group, units=None):
+def _without_mapped(lines, root):
+    """The lines without those the harness wrote for ID-mapped mounts under `root`: the two
+    comments, RequiresMountsFor= and BindPaths= that name a mount there, the TemporaryFileSystem=
+    lines between the comment and that BindPaths=, and Environment=HOME= directly after it.
+    A line of those kinds that the owner wrote elsewhere in the unit is kept."""
+    out, i, mine = [], 0, root.rstrip('/') + '/'
+    while i < len(lines):
+        if lines[i:i + 2] == MAPPED_UNIT:
+            i += 2
+            if i < len(lines) and lines[i].startswith('RequiresMountsFor=') and mine in lines[i]: i += 1
+            continue
+        if lines[i:i + 2] == MAPPED_SERVICE:
+            j = i + 2
+            while j < len(lines) and lines[j].startswith('TemporaryFileSystem='): j += 1
+            if j < len(lines) and lines[j].startswith('BindPaths=') and mine in lines[j]:
+                j += 1
+                if j < len(lines) and lines[j].startswith('Environment=HOME='): j += 1
+                i = j; continue
+        if (lines[i].startswith('RequiresMountsFor=') or lines[i].startswith('BindPaths=')) and mine in lines[i]:
+            i += 1; continue
+        out.append(lines[i]); i += 1
+    return out
+
+
+def set_user(agent, user, group, units=None, mapped=None, root=None):
     """Set User= and Group= of the unit -> the text it had before, for put_back(); '' when it has
     both values already; None when the unit is not one to change: it does not have the form
     the harness writes, or it has no User= line or more than one. Then nothing is written.
-    A Group= line is added after User= when the unit has none."""
+    A Group= line is added after User= when the unit has none.
+    mapped: ([Unit] lines, [Service] lines, home or None) for the ID-mapped mounts under `root`
+    of an agent adopted in place, as idmap.lines() gives them. The lines the harness wrote for
+    earlier mounts are taken out and these are written; ([], [], None) takes them out and
+    writes none. None leaves the unit's lines for mounts as they are."""
     got = _read(agent, units)
     if got is None: return None
     lines = got[0]
     before = '\n'.join(lines)
+    if mapped is not None: lines[:] = _without_mapped(lines, root)
     at = [i for i, l in enumerate(lines) if l.startswith('User=')]
     groups = [i for i, l in enumerate(lines) if l.startswith('Group=')]
     if len(at) != 1 or len(groups) > 1: return None
     lines[at[0]] = f'User={user}'
     if groups: lines[groups[0]] = f'Group={group}'
     else: lines.insert(at[0] + 1, f'Group={group}')
+    if mapped is not None and (mapped[0] or mapped[1]):
+        at = [i for i, l in enumerate(lines) if l.startswith('Group=')][0] + 1
+        lines[at:at] = MAPPED_SERVICE + list(mapped[1]) + ([f'Environment=HOME={mapped[2]}'] if mapped[2] else [])
+        # In [Unit], which every unit the harness writes begins with: after its Description=.
+        if '[Unit]' not in lines: return None
+        top = [i for i, l in enumerate(lines) if l.startswith('Description=')]
+        at = (top[0] if top else lines.index('[Unit]')) + 1
+        lines[at:at] = MAPPED_UNIT + list(mapped[0])
     if '\n'.join(lines) == before: return ''
     _write(agent, units, lines)
     return before

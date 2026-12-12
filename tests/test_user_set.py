@@ -16,7 +16,7 @@ TOP = tempfile.mkdtemp(prefix='nobby-user-set-test-')
 for var, d in (('NOBBY_AGENTS_ETC', 'etc'), ('NOBBY_AGENTS_STATE', 'state'), ('NOBBY_HARNESS_APPROVALS', 'approvals'), ('NOBBY_HARNESS_SERVICES_RUN', 'run')):
     os.environ[var] = os.path.join(TOP, d)
 sys.path.insert(0, REPO)
-from nobby_harness import agent_cli, approval, paths, service_cli, unit_file, user_cli, user_set, users
+from nobby_harness import agent_cli, approval, idmap, paths, service_cli, unit_file, user_cli, user_set, users
 
 ME, MINE = os.getuid(), os.getgid()
 
@@ -61,6 +61,21 @@ exit 0
         self.given = []                                      # (path, uid, gid), in the order of the calls
         for name in ('_chown', '_lchown'):
             self.addCleanup(setattr, user_set, name, getattr(user_set, name)); setattr(user_set, name, lambda path, uid, gid: self.given.append((path, uid, gid)))
+        # The mount units of an agent adopted in place are written among the units made here; systemd
+        # is not asked to start them. A path is owned by the user 'someone' (1500, group 1501) unless
+        # a test says otherwise.
+        self.owners, self.mounted, self.root = {}, [], idmap.ROOT
+        def fake(real):
+            def stat_(path, *a, **k):
+                st = real(path, *a, **k); uid, gid = self.owners.get(str(path), (1500, 1501))
+                return type('Stat', (), {'st_uid': uid, 'st_gid': gid, 'st_mode': st.st_mode})()
+            return stat_
+        for module, name, stand_in in ((idmap, 'UNITS', self.units), (idmap, 'start', lambda names, points=(): self.mounted.append(list(names))),
+                                       (idmap, '_systemctl', lambda *argv, **more: (True, '')), (idmap, '_stat', fake(idmap._stat)), (idmap, '_lstat', fake(idmap._lstat)),
+                                       (user_set, '_home_of', lambda uid: '/home/someone' if uid == 1500 else None),
+                                       (user_set, '_name', lambda uid: {1500: 'someone'}.get(uid, str(uid))), (user_set, '_group', lambda gid: {1501: 'somegroup'}.get(gid, str(gid)))):
+            self.addCleanup(setattr, module, name, getattr(module, name)); setattr(module, name, stand_in)
+        self.people['someone'] = (1500, 1501, 'somegroup')
         self.agent('mail')
 
     def script(self, name, body):
@@ -103,11 +118,6 @@ class Refusals(Base):
         before = self.unit(); status, out, err = self.set('mail', '--yes')
         self.assertEqual(status, 1); self.assertIn('does not have the form the harness writes', err); self.assertIn('    User=_nobby-agent-mail\n', err)
         self.nothing(before)
-
-    def test_an_agent_adopted_in_place_is_not_changed(self):
-        self.agent('mail', state=False, user='svc-bot'); before = self.unit()
-        status, out, err = self.set('mail', '--yes')
-        self.assertEqual(status, 1); self.assertIn('was adopted in place: it runs as svc-bot', err); self.nothing(before)
 
     def test_a_drop_in_that_sets_the_user_is_named(self):
         d = os.path.join(self.units, 'agent-mail.service.d'); os.makedirs(d)
@@ -247,6 +257,89 @@ class Change(Base):
         self.assertEqual(self.given, [(paths.etc('mail'), 0, 4001)])
 
 
+class InPlace(Base):
+    """An agent adopted in place by release 0.8.3: it runs as the owner of its directories, and
+    its unit has no StateDirectory=."""
+    def setUp(self):
+        super().setUp()
+        self.proj, self.data = os.path.join(TOP, 'proj'), os.path.join(TOP, 'proj-data')
+        for d in (self.proj, self.data): os.makedirs(d); os.chmod(d, 0o700)
+        self.place()
+
+    def place(self, user='someone', stays=False):
+        with open(os.path.join(self.units, 'agent-mail.service'), 'w') as f:
+            f.write(agent_cli.unit_text('mail', '/usr/bin/true', None, grants=[('--ro', paths.etc('mail')), ('--ro', self.proj), ('--rw', self.data)],
+                                        user=user, group='somegroup', state=False, workdir=self.proj, stays=stays))
+
+    def mount(self, n): return self.lines(os.path.join(self.units, idmap.unit('mail', n)))
+
+    def test_it_gets_a_user_of_its_own_and_a_mount_unit_for_each_directory_and_the_units_lines(self):
+        before = self.unit()
+        status, out, err = self.set('mail', '--yes')
+        self.assertEqual((status, err), (0, ''))
+        u = self.unit(); one, two = f'{self.root}/mail/1', f'{self.root}/mail/2'
+        self.assertIn('User=_nobby-agent-mail\nGroup=_nobby-agent-mail\n', u)
+        self.assertIn(f'Description=Agent: mail\n{unit_file.MAPPED_UNIT[0]}\n{unit_file.MAPPED_UNIT[1]}\nRequiresMountsFor={one} {two}\n', u)
+        self.assertIn(f'{unit_file.MAPPED_SERVICE[1]}\nBindPaths={one}:{self.proj} {two}:{self.data}\nEnvironment=HOME=/home/someone\n', u)
+        self.assertIn(f'What={self.proj}', self.mount(1)); self.assertIn('Options=bind,nosuid,nodev,X-mount.idmap=u:1500:4000:1 g:1501:4001:1', self.mount(1))
+        self.assertIn(f'What={self.data}', self.mount(2))
+        self.assertEqual(self.mounted, [[idmap.unit('mail', 1), idmap.unit('mail', 2)]])
+        self.assertIn(f'u _nobby-agent-mail - "Agent mail" /home/someone /usr/sbin/nologin', self.lines(os.path.join(self.sys, '_nobby-agent-mail.conf')))
+        self.assertIn('These stay where they are, with their owner, and are mounted for the agent with that owner mapped to _nobby-agent-mail:\n', out)
+        self.assertIn(f'  {self.proj}    owned by someone, group somegroup\n', out)
+        self.assertIn(f'2 mount units under {self.units} map {self.proj}, {self.data} to _nobby-agent-mail. On disk no owner changed.\n', out)
+        self.assertNotIn('systemd gives', out); self.assertNotIn(paths.state('mail'), out)
+        self.assertEqual(stat.S_IMODE(os.stat(paths.STATE).st_mode), 0o750)          # the state root is not its concern
+        # Every other line of the unit is as it was.
+        kept = [l for l in u.split('\n') if l not in unit_file.MAPPED_UNIT + unit_file.MAPPED_SERVICE and not l.startswith(('RequiresMountsFor=', 'BindPaths=', 'Environment=HOME='))]
+        self.assertEqual(kept, before.replace('User=someone', 'User=_nobby-agent-mail').replace('Group=somegroup', 'Group=_nobby-agent-mail').split('\n'))
+
+    def test_the_owner_as_the_user_takes_the_mounts_and_the_units_lines_out_again(self):
+        before = self.unit(); self.set('mail', '--yes'); self.mounted.clear()
+        status, out, err = self.set('mail', '--user', 'someone', '--yes')
+        self.assertEqual((status, err, self.unit()), (0, '', before))
+        self.assertEqual(([n for n in os.listdir(self.units) if n.endswith('.mount')], self.mounted), ([], []))
+        self.assertIn('Its directories need no mount: someone can use each path the unit grants.\n', out)
+        self.assertIn('Its 2 mount units were removed: someone owns its directories.\n', out)
+
+    def test_entries_with_another_owner_or_group_are_counted_before_the_question(self):
+        other = os.path.join(self.proj, 'x'); open(other, 'w').close(); self.owners[other] = (1500, 27); before = self.unit()
+        status, out, _ = self.set('mail', typed='n\n')
+        self.assertEqual((status, self.unit()), (1, before))
+        self.assertIn('    1 entry there has another owner or group. The agent cannot change it, and it reads one that another user owns only where every user can:\n'
+                      f'      {other}\n', out.split('Change it?')[0])
+        self.assertEqual(([n for n in os.listdir(self.units) if n.endswith('.mount')], self.lines(self.made_users)), ([], []))
+
+    def test_when_a_mount_cannot_be_made_the_unit_is_as_it_was_and_what_ran_is_restarted(self):
+        self.place(stays=True); self.state('agent-mail.service', 'active'); before = self.unit()
+        idmap.start = lambda names, points=(): (names[0], 'the mount was made without the ID mapping: the filesystem of its source does not support one')
+        status, out, _ = self.set('mail', '--yes')
+        self.assertEqual((status, self.unit(), self.given), (1, before, []))
+        self.assertEqual([n for n in os.listdir(self.units) if n.endswith('.mount')], [])
+        self.assertIn('It was not changed: the ID-mapped mount', out); self.assertIn('What was running was restarted.', out)
+        self.assertEqual(self.lines(self.asked), ['stop agent-mail.service', 'daemon-reload', 'start agent-mail.service'])   # systemd reads the units again once the mount units are gone
+
+    def test_a_later_failure_puts_back_the_unit_and_the_mount_units_it_had(self):
+        self.set('mail', '--yes'); before = self.unit(); had = {n: self.lines(os.path.join(self.units, n)) for n in os.listdir(self.units) if n.endswith('.mount')}
+        self.people['svc-bot'] = (1601, 1888, 'bots'); self.state('reload-fails', 'x')
+        status, out, _ = self.set('mail', '--user', 'svc-bot', '--yes')
+        self.assertEqual((status, self.unit()), (1, before))
+        self.assertEqual({n: self.lines(os.path.join(self.units, n)) for n in os.listdir(self.units) if n.endswith('.mount')}, had)
+
+    def test_another_user_gets_mount_units_that_map_to_it(self):
+        self.set('mail', '--yes'); self.people['svc-bot'] = (1601, 1888, 'bots')
+        self.assertEqual(self.set('mail', '--user', 'svc-bot', '--yes')[0], 0)
+        self.assertIn('Options=bind,nosuid,nodev,X-mount.idmap=u:1500:1601:1 g:1501:1888:1', self.mount(1))
+        u = self.unit()
+        self.assertEqual((u.count('RequiresMountsFor='), u.count('BindPaths='), u.count(unit_file.MAPPED_SERVICE[0])), (1, 1, 1))
+
+    def test_a_path_root_owns_that_the_agent_writes_is_refused_before_anything_is_changed(self):
+        self.owners[self.data] = (0, 0); before = self.unit()
+        status, out, err = self.set('mail', '--yes')
+        self.assertEqual((status, self.unit(), self.lines(self.asked), self.lines(self.made_users)), (1, before, [], []))
+        self.assertIn('is owned by root, and the agent may write it (--rw)', err); self.assertIn('Nothing was changed.', err)
+
+
 class Failures(Base):
     def test_when_it_cannot_be_stopped_nothing_is_changed(self):
         self.agent('mail', stays=True); self.state('agent-mail.service', 'active'); self.state('stop-fails', 'x'); before = self.unit()
@@ -308,11 +401,6 @@ class Check(Base):
         os.chmod(paths.STATE, 0o751)
         status, out = self.checked()
         self.assertEqual(status, 1); self.assertIn(f'WRONG  {mine} is mode 0755: every user of this machine can enter it.', out)
-
-    def test_the_command_is_named_only_where_one_of_the_agents_has_a_state_directory(self):
-        self.agent('mail', state=False, user='svc-bot'); self.agent('other', state=False, user='svc-bot')
-        status, out = self.checked()
-        self.assertEqual(status, 0); self.assertIn('note   svc-bot runs 2 agents (mail, other). The kernel does not separate them from each other.\n', out)
 
     def test_no_agent(self):
         os.unlink(os.path.join(self.units, 'agent-mail.service'))

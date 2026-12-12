@@ -95,7 +95,9 @@ longer than 18 characters is refused before the first prompt unless `--user USER
 as is a user `_nobby-agent-NAME` that exists and that the harness did not create.
 
 An agent adopted in place by release 0.8.3 or earlier runs as the person who adopted it and is
-not changed by an upgrade.
+not changed by an upgrade. `sudo nobby user set NAME` gives it a user of its own and the mounts
+described here; `sudo nobby user set NAME --user OWNER` sets it back (`new-agent.md`, "Change
+the user of an installed agent").
 
 ## Model service
 

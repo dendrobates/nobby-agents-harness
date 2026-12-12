@@ -24,14 +24,17 @@ directory is listed with its owner and not changed. A shared service the unit gr
 still has the tmpfiles.d line of release 0.8.3 gets the current line, which opens its socket
 directory to every user; the service admits a caller by its systemd unit. When a step fails
 before the unit is started, everything is put back and what was running is restarted.
---user nobby-agents sets the user of release 0.8.3 again. It does not change an agent adopted
-in place, or a unit the harness did not write.
+--user nobby-agents sets the user of release 0.8.3 again.
+For an agent adopted in place, whose code and directories are another user's, set also writes
+the mount units that map that user to the agent's and the unit's lines for them, as nobby adopt
+does, and --user OWNER, with the owner of the directories, removes them again. It does not
+change a unit the harness did not write.
 
 Exit status: 0 done, 1 not done, 2 a wrong command line.
 """
 import os, stat, sys
 
-from . import paths, unit_file, users
+from . import paths, users
 
 USAGE = __doc__.split('\n\n')[1]
 
@@ -98,10 +101,8 @@ def check(out):
         if user is None: bad(f'the unit of {", ".join(agents)} names no user, so systemd runs it as root'); continue
         if not users.exists(user): bad(f'there is no user {user}: the unit{"s" if len(agents) > 1 else ""} of {", ".join(agents)} cannot start'); continue
         if len(agents) > 1:
-            # nobby user set changes an agent that has a state directory, not one adopted in place.
-            can = any(unit_file.state_directory(a, users.UNITS) for a in agents)
-            note(f'{user} runs {len(agents)} agents ({", ".join(agents)}). The kernel does not separate them from each other.'
-                 + (' To give one a user of its own: sudo nobby user set AGENT' if can else ''))
+            note(f'{user} runs {len(agents)} agents ({", ".join(agents)}). The kernel does not separate them from each other. '
+                 f'To give one a user of its own: sudo nobby user set AGENT')
     # A state directory other users can enter, under a state root other users can pass.
     try: passable = stat.S_IMODE(os.stat(paths.STATE).st_mode) & 0o001
     except OSError: passable = 0

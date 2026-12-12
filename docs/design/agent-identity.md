@@ -239,7 +239,7 @@ and the run's trace id from the same lookup that authorizes the request.
 |---|---|
 | `sudo nobby new NAME [--user USER]` | Creates the agent with a user of its own, or as USER |
 | `sudo nobby adopt NAME [--user USER] [--copy] -- COMMAND` | Adopts in place as the agent's own user. `--copy`: from a copy |
-| `sudo nobby user set AGENT [--user USER] [--yes]` | Changes the user of one agent, after a confirmation: creates `_nobby-agent-AGENT` or takes USER; stops the unit and its timer; changes the group of `/etc/nobby-agents/AGENT`, the group of a copy made by `adopt --copy` and the owner of `requests/`; replaces the 0.8.3 `tmpfiles.d` line of a shared service the unit grants (decision 26); rewrites `User=` and `Group=`; starts what it stopped. `--user nobby-agents` sets the user of release 0.8.3 again. An agent adopted in place is refused until step 4, which adds the ID-mapped mount |
+| `sudo nobby user set AGENT [--user USER] [--yes]` | For an agent adopted in place: also removes its mount units and writes, starts and reads back those for the new user, and sets the unit's lines for them; with the owner of its directories as USER, none is needed and the unit is as release 0.8.3 wrote it. Changes the user of one agent, after a confirmation: creates `_nobby-agent-AGENT` or takes USER; stops the unit and its timer; changes the group of `/etc/nobby-agents/AGENT`, the group of a copy made by `adopt --copy` and the owner of `requests/`; replaces the 0.8.3 `tmpfiles.d` line of a shared service the unit grants (decision 26); rewrites `User=` and `Group=`; starts what it stopped. `--user nobby-agents` sets the user of release 0.8.3 again. |
 | `nobby user list` | Each agent, its user, and the agents that share a user; each user the harness created whose agent was removed |
 | `sudo nobby upgrade AGENT`, `sudo nobby upgrade --all` | Brings a unit written by an earlier release to the current one: the steps of `nobby user set AGENT`, and the unit's service grants, key-proxy grant and egress drop-in |
 | `sudo nobby remove AGENT [--purge]` | Never deletes the agent's user or its `sysusers.d` file, and says so (decision 17) |
@@ -480,10 +480,11 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    for an agent adopted in place is part of step 4.
 4. `nobby adopt` in place with the ID-mapped mount, in two parts. Built: `nobby adopt`, the
    detection of a filesystem that does not support the mount, `nobby remove`, `nobby run`
-   and the owner of the Hermes Agent plugin's files (`trials/agent-identity.md`). Not built:
-   `nobby user set` for an agent adopted in place by release 0.8.3. Runs for that part: a
-   turn, a model call and a tool call of OpenClaw and of Hermes Agent; the Hermes Agent
-   plugin; an egress allowlist; an agent that updates its own code; a user supplied by authd.
+   and the owner of the Hermes Agent plugin's files; `nobby user set` for an agent adopted in
+   place by release 0.8.3, with a turn, a model call and a tool call of OpenClaw and of
+   Hermes Agent, the Hermes Agent plugin and an egress allowlist
+   (`trials/agent-identity.md`). No run: an agent that updates its own code; a user supplied
+   by authd.
 5. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
    entries.
 6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.
@@ -535,5 +536,5 @@ Not tested:
   with the mount unit of decision 22.
 - Hermes Agent and OpenClaw through a mount unit. They ran through a mount made by hand.
 - The run span sent for a start that failed on its dependency.
-- `nobby upgrade`, and `nobby user set` for an agent adopted in place.
+- `nobby upgrade`.
 - arm64.

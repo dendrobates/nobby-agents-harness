@@ -942,3 +942,68 @@ with the final tree.
 - A directory in the group root: the unit tests cover the choice of the owner's primary
   group, and no run has.
 - An agent that updates its own code.
+
+## Test run: `nobby user set` for agents adopted in place, with Hermes Agent and OpenClaw (2026-12-11)
+
+The second part of implementation step 4 of `design/agent-identity.md`. Ubuntu 26.04.1
+(systemd 259.9) has Hermes Agent and OpenClaw, each adopted in place by an earlier release as
+the person `P`, each with a key proxy token and an egress allowlist. Ubuntu 26.10 (systemd
+261.3) has neither. Their units have the option names of an earlier release, `--stays-up` and
+`--groups`, which the command left as they are.
+
+### A small agent, on both machines, with the same results
+
+An agent adopted with `--user P`, the form release 0.8.3 wrote, with a code directory and a
+state directory of mode 700.
+
+- `sudo nobby user set s4s --yes`: two mount units, both `idmapped`; the unit gained
+  `RequiresMountsFor=`, `TemporaryFileSystem=/home/P:mode=0755`, `BindPaths=`, `HOME` and
+  the two comments, and `User=` and `Group=` changed. No other line changed.
+- `sudo nobby run s4s`: the program ran with the agent's UID and wrote its state directory;
+  the file was `P:P` on disk, and no file there had another owner.
+- `sudo nobby user set s4s --user P --yes`: the unit was identical to the one before, and
+  no mount unit and no mount was left. The program ran with `P`'s UID.
+
+### Hermes Agent, Ubuntu 26.04.1
+
+A turn here is one request to Hermes Agent's API that asks it to run a command with its
+terminal tool: a model call through the key proxy, a tool call, and a second model call.
+
+| State | Result |
+|---|---|
+| Before, as `P` | `active`, 0 restarts. The turn answered `done`; the file was `P:P` 644 |
+| After `sudo nobby user set hermes --yes` | One mount unit, for `/home/P/.hermes`, `active`. The settings directory `root:_nobby-agent-hermes` 750 |
+| Started | `active`, 0 restarts, the main process as `_nobby-agent-hermes`. The turn answered `done`; the file was `P:P` 644 on disk |
+| `sudo nobby exec hermes` | The agent's user, `HOME=/home/P`, its own directory seen as its own. `curl` to a host not on its allowlist, without the proxy: no connection |
+| Journal of the unit | No line matching `denied`, `EACCES`, `EPERM`, `traceback` or `not permitted` |
+| `sudo nobby telemetry on hermes` | Exit 0; the agent restarted, `active`, 0 restarts. The plugin's directory and files were `P:P` on disk. A turn answered `done`, and `nobby telemetry show hermes` had its trace: `invoke_agent hermes`, two `chat` spans and `execute_tool terminal` |
+| On disk afterwards | No entry under `/home/P/.hermes` with an owner or a group other than `P`'s |
+| After `sudo nobby user set hermes --user P --yes` | The unit and Hermes Agent's settings file were identical to those before. No mount unit. `active` as `P`, 0 restarts; the turn answered `done` |
+
+### OpenClaw, Ubuntu 26.04.1
+
+A turn here is `openclaw agent -m ...`, run by `P` outside the unit against the gateway, that
+asks it to run a command with its exec tool.
+
+| State | Result |
+|---|---|
+| Before, as `P` | `active`, 0 restarts. The turn answered `done`; the file was `P:P` 644 |
+| After `sudo nobby user set openclaw --yes` | Two mount units, for `/home/P/.npm-global` and `/home/P/.openclaw` |
+| Started | `active`, 0 restarts, the main process as `_nobby-agent-openclaw`. The turn answered `done`; the file was `P:P` 644 on disk. `curl` from `nobby exec` to a host not on its allowlist, without the proxy: no connection. The journal had no line matching the words above. No entry under either directory had another owner |
+| After `sudo nobby user set openclaw --user P --yes` | The unit was identical to the one before. No mount unit. `active` as `P`, 0 restarts; the turn answered `done` |
+
+`nobby check` exited 0 on both machines and no unit was left failed. The users the runs
+created were deleted by hand, and the two settings directories were set back to `root:root`
+755. `tests/` passed on the host, 36 files, with the final tree.
+
+### Not tested in this run
+
+- The snap install of OpenClaw, whose code is under `/snap`.
+- A failure of the command on one of these two agents. The tests cover it, and the run of
+  step 3c covered it for an agent with a state directory.
+- A reboot with one of the two converted and enabled. The run of the first part covered a
+  reboot with a small agent.
+- An agent that updates its own code, which the unit grants read-only.
+- A user from a directory service, and a home directory on a network filesystem.
+- `nobby keys grant` and `nobby network limit` run again for a converted agent. The token and
+  the allowlist the agents had were used.

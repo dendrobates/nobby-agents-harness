@@ -26,13 +26,20 @@ stopped. A failure in step 9 leaves the new user: the command that sets the earl
 is printed. Steps 1, 3 and 7 are not put back: each leaves a state the current release
 creates anyway, and none stops an agent of release 0.8.3 from running.
 
-Not changed: an agent adopted in place, which has no StateDirectory= and runs as a person;
-a unit the harness did not write; a path the unit grants with --rw outside the state
+An agent adopted in place has no state directory: its code and what it writes stay where they
+are, with their owner. For it, between steps 2 and 4, the mount units it has are removed and
+those for the new user are written, started and read back (nobby_harness/idmap.py); step 8
+also sets RequiresMountsFor=, BindPaths=, TemporaryFileSystem= and HOME in the unit. With the
+owner of its directories as the user, no mount is needed and the lines are taken out: the
+form release 0.8.3 wrote. When a mount cannot be made, the earlier mount units are put back
+and nothing else has changed.
+
+Not changed: a unit the harness did not write; a path the unit grants with --rw outside the state
 directory, which is listed with its owner.
 """
-import glob, os, pwd, subprocess
+import glob, grp, os, pwd, subprocess
 
-from . import paths, unit_file, users
+from . import idmap, paths, unit_file, users
 
 
 class Refused(Exception):
@@ -72,6 +79,25 @@ def _root(): return os.geteuid() == 0
 def _name(uid):
     try: return pwd.getpwuid(uid).pw_name
     except KeyError: return str(uid)
+
+
+def _group(gid):
+    try: return grp.getgrgid(gid).gr_name
+    except KeyError: return str(gid)
+
+
+def _home_of(uid):
+    """The home directory of a UID, or None."""
+    try: return pwd.getpwuid(uid).pw_dir.rstrip('/') or None
+    except KeyError: return None
+
+
+def _workdir(unit):
+    """The WorkingDirectory= of a unit file: for an agent adopted in place, its code directory."""
+    try:
+        with open(unit) as f: found = [l.split('=', 1)[1].strip() for l in f if l.startswith('WorkingDirectory=')]
+    except OSError: return None
+    return found[-1] if found else None
 
 
 def _dropin_user(agent):
@@ -129,9 +155,9 @@ def run(agent, asked, sure, out, stdin):
     if unit_file.grants(agent, UNITS) is None or now is None:
         raise Refused(f'{unit} does not have the form the harness writes, so it is not changed. To change its user, set these lines in it:\n'
                       f'    User={asked or users.default(agent)}\n    Group=GROUP\nthen: sudo systemctl daemon-reload')
-    if not unit_file.state_directory(agent, UNITS):
-        raise Refused(f'the agent "{agent}" was adopted in place: it runs as {now} from a directory of that user, and its unit has no StateDirectory=. '
-                      'set does not change such an agent.')
+    # An agent adopted in place has no state directory: its code and what it writes are where they
+    # were, owned by another user, and it reaches them through ID-mapped mounts (nobby_harness/idmap.py).
+    in_place = not unit_file.state_directory(agent, UNITS)
     held = _dropin_user(agent)
     if held: raise Refused(f'{held} sets User= for the agent "{agent}". systemd reads it after the unit, so the unit\'s own line decides nothing. Change the user there.')
     if not _root(): raise Refused('set changes a unit and the owners of directories. Run it as root.')
@@ -148,9 +174,20 @@ def run(agent, asked, sure, out, stdin):
     try: old_uid, old_gid, _ = users.resolve(now)
     except users.Refused: old_uid = old_gid = None                         # the unit names a user this machine does not have
 
+    mounts, closed, used, home, owner = [], [], [], None, None
+    if in_place:
+        code_at = _workdir(unit)
+        used = ([('--ro', code_at)] if code_at else []) + [(o, p) for o, p in unit_file.grants(agent, UNITS) if o in ('--ro', '--rw') and p]
+        try: mounts, closed = idmap.plan(used, *(users.resolve(user)[:2] if users.exists(user) else (-1, -1)))
+        except idmap.Refused as e: raise Refused(f'{e}. Nothing was changed.') from None
+        owner = idmap.owner(code_at) if code_at else None
+        home = _home_of(owner[0]) if owner and owner[0] else None
+    earlier_mounts = idmap.of(agent)
+
     was = {what: _state(what) for what in (service, timer)}
     etc, code, requests = paths.etc(agent), os.path.join(CODE, agent), approval.directory(agent, 'requests')
     rest, served = outside(agent), services(agent)
+    rest = [(path, o) for path, o in rest if not any(path == m or path.startswith(m.rstrip('/') + '/') for m, _, _ in mounts)]
     earlier = [n for n in served if user != users.SHARED and service_cli._tmpfile_earlier(_text(service_cli.tmpfile(n)), n)]
 
     if user == now: say(f'The agent "{agent}" runs as {user} already. This sets what depends on its user again:')
@@ -164,7 +201,17 @@ def run(agent, asked, sure, out, stdin):
     if os.path.isdir(code) and old_gid is not None and _tree(code, gid=old_gid): say(f'  {code}/    the group of {user}, where the group of {now} has it')
     if os.path.isdir(requests): say(f'  {requests}/    owned by {user}')
     for n in earlier: say(f'  {service_cli.tmpfile(n)}    the socket directory of the shared service {n} is opened to every user; the service admits a caller by its unit')
-    say(f'  {paths.state(agent)}/    not changed now: systemd gives it to {user} when the unit next starts')
+    if not in_place: say(f'  {paths.state(agent)}/    not changed now: systemd gives it to {user} when the unit next starts')
+    for file in earlier_mounts: say(f'  {file}    removed' + (', and written again for the new user' if mounts else ''))
+    if mounts:
+        say(f'These stay where they are, with their owner, and are mounted for the agent with that owner mapped to {user}:')
+        for path, o, g in mounts:
+            say(f'  {path}    owned by {_name(o)}, group {_group(g)}')
+            count, first = idmap.foreign(path, o, g)
+            if count:
+                say(f'    {count} entr{"y" if count == 1 else "ies"} there {"has" if count == 1 else "have"} another owner or group. The agent cannot change {"it" if count == 1 else "them"}, and it reads one that another user owns only where every user can:')
+                for p in first: say(f'      {p}')
+    elif in_place: say(f'Its directories need no mount: {user} can use each path the unit grants.')
     if rest:
         say('It does not change these, which the unit grants with --rw:')
         for path, owner in rest: say(f'  {path}    ' + (f'owned by {owner}' if owner else 'not there'))
@@ -182,7 +229,7 @@ def run(agent, asked, sure, out, stdin):
 
     # 1. The user.
     try:
-        if asked is None: users.create(agent, paths.state(agent))
+        if asked is None: users.create(agent, (home or '/nonexistent') if in_place else paths.state(agent))
         uid, gid, group = users.resolve(user)
     except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was changed.') from None
 
@@ -201,8 +248,37 @@ def run(agent, asked, sure, out, stdin):
             say(); say(f'{what} could not be stopped: systemd ' + (f'reports it as {runs}' if runs else 'did not report whether it is running') + '. Nothing was changed.')
             return 1
 
-    # 3. The state root. Not put back: it is the mode the current release creates.
-    opened = users.open_state_root() if user != users.SHARED else []
+    # 3. The state root. Not put back: it is the mode the current release creates. An agent in
+    # place has no directory under it.
+    opened = users.open_state_root() if user != users.SHARED and not in_place else []
+
+    # The mounts of an agent in place, before anything else is changed: the earlier ones are
+    # removed, since each names the earlier user's UID, and the new ones are written, started and
+    # read back. When one cannot be made the earlier ones are put back and nothing else has changed.
+    kept = {file: _text(file) for file in earlier_mounts}
+    def earlier_again():
+        idmap.remove(agent)
+        for file, text in kept.items():
+            with open(file, 'w') as f: f.write(text)
+            os.chmod(file, 0o644)
+        _systemctl('daemon-reload', wait=60)
+        for file in kept: _systemctl('start', os.path.basename(file))
+    mapped = None
+    if in_place:
+        idmap.remove(agent)
+        try:
+            mounts, closed = idmap.plan(used, uid, gid)
+            failed = idmap.start(idmap.write(agent, mounts, uid, gid), [idmap.where(agent, n) for n in range(1, len(mounts) + 1)]) if mounts else None
+            if not mounts: _systemctl('daemon-reload', wait=60)
+        except (idmap.Refused, OSError) as e: failed = ('the mount units', getattr(e, 'strerror', None) or str(e))
+        if failed:
+            earlier_again(); again = start()
+            why = failed[1] or 'systemd gave no reason'
+            say(); say(f'It was not changed: the ID-mapped mount {failed[0]} could not be made: {why}.' + ('' if 'does not support' in why else ' The filesystem of the path may not support such a mount.'))
+            say(f'The mount units written for it were removed. The unit is as it was. {"What was running was restarted." if again else f"It could not be restarted: systemctl status {service}"}')
+            return 1
+        ul, sl = idmap.lines(agent, mounts, closed)
+        mapped = (ul, sl, home if home and owner and owner[0] != uid else None)
 
     done, before, opened_services = [], None, []            # done: what puts back steps 4 to 6, in the order they were made
     try:
@@ -224,12 +300,14 @@ def run(agent, asked, sure, out, stdin):
         # 7. Shared services. Not put back: the line is the one the current release writes.
         opened_services = [n for n in earlier if service_cli.open_directory(n)]
         # 8. The unit.
-        before = unit_file.set_user(agent, user, group, UNITS)
+        before = unit_file.set_user(agent, user, group, UNITS, mapped=mapped, root=os.path.join(idmap.ROOT, agent))
         if before is None: raise Refused(f'{unit} has no single User= line')
         if not _systemctl('daemon-reload', wait=60):
             raise Refused('systemctl daemon-reload failed')
     except (OSError, Refused, service_cli.Refused) as e:
-        if before: unit_file.put_back(agent, before, UNITS); _systemctl('daemon-reload', wait=60)
+        if before: unit_file.put_back(agent, before, UNITS)
+        if in_place: earlier_again()
+        _systemctl('daemon-reload', wait=60)
         for undo in reversed(done):
             try: undo()
             except OSError: pass
@@ -251,7 +329,10 @@ def run(agent, asked, sure, out, stdin):
         if user != now: say(f'To set the earlier user again:  sudo nobby user set {agent} --user {now}')
         return 1
     if was[service] == 'active' or (was[service] == 'activating' and _stays(unit)): say(f'{service} was restarted.')
+    elif in_place: say(f'{service} was not running.')
     else: say(f'{service} was not running. systemd gives {paths.state(agent)} to {user} when it next starts.')
+    if mounts: say(f'{len(mounts)} mount unit{"" if len(mounts) == 1 else "s"} under {idmap.UNITS} map{"s" if len(mounts) == 1 else ""} {", ".join(path for path, _, _ in mounts)} to {user}. On disk no owner changed.')
+    elif in_place and kept: say(f'Its {len(kept)} mount unit{"" if len(kept) == 1 else "s"} {"was" if len(kept) == 1 else "were"} removed: {user} owns its directories.')
     if user != now and now != users.SHARED and users.created(now) and not users.agents_of(now, UNITS):
         say(f'No agent runs as {now} any more. The harness leaves the user (nobby user list).')
     if user != now: say(f'To set the earlier user again:  sudo nobby user set {agent} --user {now}')

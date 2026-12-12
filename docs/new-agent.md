@@ -89,9 +89,18 @@ prompts; `--yes` skips the prompt.
   `/var/lib/nobby-agents` and a replaced `tmpfiles.d` line stay.
 - When the unit does not start as the new user, it keeps that user and the command exits 1.
   `sudo nobby user set AGENT --user nobby-agents` sets the user of release 0.8.3 again.
-- Refused, with nothing changed: an agent adopted in place; a unit the harness did not
-  write, for which it prints the two lines to set; a unit with a drop-in that sets `User=`;
-  a command of `nobby run AGENT` that is still running.
+- Refused, with nothing changed: a unit the harness did not write, for which it prints the
+  two lines to set; a unit with a drop-in that sets `User=`; a command of `nobby run AGENT`
+  that is still running.
+- An agent adopted in place has no state directory. For it the command also writes the
+  mount units that `nobby adopt` writes, between steps 2 and 4, and in step 8 the unit's
+  `RequiresMountsFor=`, `BindPaths=`, `TemporaryFileSystem=` and `HOME` lines
+  (`existing-agent.md`, "What `adopt` writes for an agent in place"). It counts the entries
+  with another owner or group before it asks. Nothing in the agent's directories changes: a
+  key proxy token and the Hermes Agent plugin's files stay where they are, with their owner.
+  When a mount cannot be made, the mount units are removed and nothing else has changed.
+  `sudo nobby user set AGENT --user OWNER`, with the owner of the directories, removes the
+  mount units and those lines: the unit is then as release 0.8.3 wrote it.
 - `nobby check` prints a user that runs more than one agent on a `note` line. The exit
   status does not count it.
 

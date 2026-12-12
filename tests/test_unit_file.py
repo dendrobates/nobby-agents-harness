@@ -56,6 +56,44 @@ class TheUser(Base):
         for text in (whole.replace('User=nobby-agents\n', ''), whole.replace('User=nobby-agents\n', 'User=a\nUser=b\n')):
             self.write(text); self.assertIsNone(unit_file.set_user('mail', 'u', 'g')); self.assertEqual(self.read(), text)
 
+    R = '/run/nobby-agents-harness/idmap/mail'
+    MAPPED = ([f'RequiresMountsFor={R}/1'], ['TemporaryFileSystem=/home/p:mode=0755', f'BindPaths={R}/1:/home/p/a'], '/home/p')
+
+    def test_the_lines_for_mapped_directories_are_written_after_the_description_and_after_the_group(self):
+        self.written()
+        unit_file.set_user('mail', 'u', 'g', mapped=self.MAPPED, root=self.R)
+        text = self.read()
+        self.assertIn(f'Description=Agent: mail\n{unit_file.MAPPED_UNIT[0]}\n{unit_file.MAPPED_UNIT[1]}\nRequiresMountsFor={self.R}/1\n\n[Service]', text)
+        self.assertIn(f'Group=g\n{unit_file.MAPPED_SERVICE[0]}\n{unit_file.MAPPED_SERVICE[1]}\nTemporaryFileSystem=/home/p:mode=0755\nBindPaths={self.R}/1:/home/p/a\nEnvironment=HOME=/home/p\n', text)
+        self.assertIsNotNone(unit_file.grants('mail'))                       # still a unit the harness changes
+
+    def test_they_replace_the_ones_written_before_and_none_takes_them_out(self):
+        self.written(); plain = self.read()
+        unit_file.set_user('mail', 'nobby-agents', 'nobby-agents', mapped=self.MAPPED, root=self.R); once = self.read()
+        self.assertEqual(unit_file.set_user('mail', 'nobby-agents', 'nobby-agents', mapped=self.MAPPED, root=self.R), '')
+        unit_file.set_user('mail', 'nobby-agents', 'nobby-agents', mapped=([f'RequiresMountsFor={self.R}/1 {self.R}/2'], [f'BindPaths={self.R}/1:/a {self.R}/2:/b'], None), root=self.R)
+        text = self.read()
+        self.assertEqual((text.count('RequiresMountsFor='), text.count('BindPaths='), text.count('TemporaryFileSystem='), text.count('Environment=HOME=')), (1, 1, 0, 0))
+        unit_file.set_user('mail', 'nobby-agents', 'nobby-agents', mapped=([], [], None), root=self.R)
+        self.assertEqual(self.read(), plain)
+        unit_file.set_user('mail', 'nobby-agents', 'nobby-agents')           # without mapped the lines are left as they are
+        self.assertEqual(self.read(), plain)
+
+    def test_lines_of_those_kinds_that_the_owner_wrote_are_kept(self):
+        self.written()
+        self.write(self.read().replace('[Service]\n', '[Service]\nTemporaryFileSystem=/var/cache/x\nBindPaths=/srv/a:/srv/b\nEnvironment=HOME=/srv/home\n').replace('Description=Agent: mail\n', 'Description=Agent: mail\nRequiresMountsFor=/srv/a\n'))
+        unit_file.set_user('mail', 'u', 'g', mapped=self.MAPPED, root=self.R)
+        unit_file.set_user('mail', 'u', 'g', mapped=([], [], None), root=self.R)
+        for line in ('TemporaryFileSystem=/var/cache/x\n', 'BindPaths=/srv/a:/srv/b\n', 'Environment=HOME=/srv/home\n', 'RequiresMountsFor=/srv/a\n'): self.assertIn(line, self.read())
+        self.assertNotIn(self.R, self.read())
+
+    def test_the_unit_nobby_adopt_writes_for_an_agent_in_place_has_the_same_lines(self):
+        self.write(agent_cli.unit_text('mail', '/usr/bin/true', None, state=False, mapped=(self.MAPPED[0], self.MAPPED[1]), home='/home/p')); adopted = self.read()
+        self.assertEqual(unit_file.set_user('mail', 'nobby-agents', 'nobby-agents', mapped=self.MAPPED, root=self.R), '')
+        unit_file.set_user('mail', 'nobby-agents', 'nobby-agents', mapped=([], [], None), root=self.R)
+        self.assertEqual(self.read(), agent_cli.unit_text('mail', '/usr/bin/true', None, state=False))
+        self.assertNotEqual(self.read(), adopted)
+
     def test_the_mode_of_the_unit_is_kept(self):
         self.written(); os.chmod(self.unit, 0o640)
         unit_file.set_user('mail', 'u', 'g')

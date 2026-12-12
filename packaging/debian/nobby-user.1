@@ -67,7 +67,19 @@ exit status is 1.
 .B \-\-user nobby-agents
 sets the user of release 0.8.3 again.
 .IP
-Nothing is changed for an agent adopted in place, for a unit the harness did not
+An agent adopted in place has no state directory: its code and the paths it is
+granted are another user's. For it,
+.B set
+also writes the
+.BR systemd.mount (5)
+units that
+.B nobby adopt
+writes, which map that user to the agent's, and the unit's lines for them.
+Nothing in those directories changes. With
+.B \-\-user
+and the owner of the directories, the mount units and those lines are removed.
+.IP
+Nothing is changed for a unit the harness did not
 write, for a unit with a drop-in that sets
 .BR User= ,
 or while a command of
