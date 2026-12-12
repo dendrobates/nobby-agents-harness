@@ -1,8 +1,10 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation steps 1 to 8 are built; step 10 is not. Step 9 is built with
-[#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18).
+written 2026-12-11. Implementation steps 1 to 8 are built. Step 9 is built with
+[#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18). Of step 10,
+`nobby upgrade` and the removals of decision 24 are
+[#73](https://github.com/dendrobates/nobby-agents-harness/issues/73); the rest is not done.
 Decisions 1 to 33 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -82,7 +84,7 @@ The package's drop-in for every agent unit,
 - `postinst` creates `/var/lib/nobby-agents` at 0751 on a fresh install. It does not change an
   existing directory.
 - On a host upgraded from 0.8.3 the directory is 0750 and existing state directories are
-  0755. The first `nobby new`, `nobby user set` or `nobby upgrade` on that host that gives an
+  0755. The first `nobby new` or `nobby user set` on that host that gives an
   agent a user other than `nobby-agents` removes all access for
   other users from every entry directly under `/var/lib/nobby-agents`, and then sets the
   directory to 0751, in that order.
@@ -188,8 +190,10 @@ request.
 
 Each change is made in two steps. In the step for the service, the unit lookup is added and
 becomes the only thing the service trusts: the socket's path, the token or the loopback
-address then identifies nobody, and stays as the form an installed agent's unit names. In
-step 10 that form is removed, with `nobby upgrade`, which rewrites the units (decision 24).
+address then identifies nobody, and stays as the form an installed agent's unit names.
+That form is removed, with `nobby upgrade`, which rewrites the units, in
+[#73](https://github.com/dendrobates/nobby-agents-harness/issues/73) and not in a step of
+this note (decision 24). The table is the form decided for it.
 A service for which a run fails keeps its mechanism, and this note is amended with the
 reason.
 
@@ -263,9 +267,9 @@ and the run's trace id from the same lookup that authorizes the request.
 | `sudo nobby adopt NAME [--user USER] [--copy] -- COMMAND` | Adopts in place as the agent's own user. `--copy`: from a copy |
 | `sudo nobby user set AGENT [--user USER] [--yes]` | For an agent adopted in place: also removes its mount units and writes, starts and reads back those for the new user, and sets the unit's lines for them; with the owner of its directories as USER, none is needed and the unit is as release 0.8.3 wrote it. Changes the user of one agent, after a confirmation: creates `_nobby-agent-AGENT` or takes USER; stops the unit and its timer; changes the group of `/etc/nobby-agents/AGENT`, the group of a copy made by `adopt --copy` and the owner of `requests/`; replaces the 0.8.3 `tmpfiles.d` line of a shared service the unit grants (decision 26); rewrites `User=` and `Group=`; starts what it stopped. `--user nobby-agents` sets the user of release 0.8.3 again. |
 | `nobby user list` | Each agent, its user, and the agents that share a user; each user the harness created whose agent was removed |
-| `sudo nobby upgrade AGENT`, `sudo nobby upgrade --all` | Brings a unit written by an earlier release to the current one: the steps of `nobby user set AGENT`, and the unit's service grants, key-proxy grant and egress drop-in |
+| `sudo nobby upgrade AGENT`, `sudo nobby upgrade --all` | Not built: [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73). Brings a unit written by an earlier release to the current one: the steps of `nobby user set AGENT`, and the unit's service grants, key-proxy grant and egress drop-in |
 | `sudo nobby remove AGENT [--purge]` | Never deletes the agent's user or its `sysusers.d` file, and says so (decision 17) |
-| `nobby check` | Reports: a user that holds more than one agent, as a `note` (decision 27); a unit that names no user or a user the machine does not have; a `requests/` directory whose owner is not the unit's `User=`; a state directory with access for other users under a state root they can pass; a shared service with the 0.8.3 `tmpfiles.d` line that serves an agent with a user of its own. From step 10: a unit that `nobby upgrade` would change |
+| `nobby check` | Reports: a user that holds more than one agent, as a `note` (decision 27); a unit that names no user or a user the machine does not have; a `requests/` directory whose owner is not the unit's `User=`; a state directory with access for other users under a state root they can pass; a shared service with the 0.8.3 `tmpfiles.d` line that serves an agent with a user of its own. With [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73): a unit that `nobby upgrade` would change |
 
 - `nobby user set` and `nobby upgrade` change a unit the harness wrote. For a unit written by
   hand they print the lines and change nothing.
@@ -414,7 +418,9 @@ and the run's trace id from the same lookup that authorizes the request.
     would have no sender to be tested with, and the socket would be open to every local
     process for no use. Until then `harness.sock` is as release 0.8.3 has it.
 19. Two commands: `nobby upgrade` for a unit of an earlier release, `nobby user set` for the
-    user alone.
+    user alone. Amended 2026-12-12: `nobby upgrade` is built with
+    [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73). `nobby user set`
+    gives an agent of release 0.8.3 a user of its own without it.
 20. The TCP lookup is one exact `sock_diag` request. It returns `INET_DIAG_CGROUP_ID` to an
     unprivileged caller on systemd 259 and 261, and a lookup takes 0.010 ms with 10,000 TCP
     sockets open, where a dump of every socket takes 5 to 7 ms. `peer.py` sends a dump only
@@ -446,6 +452,13 @@ and the run's trace id from the same lookup that authorizes the request.
     and `nobby upgrade` is what rewrites a unit, so an earlier removal would stop every
     installed agent that uses the service. Each of steps 2, 7 and 8 makes the unit the only
     thing its service trusts; the form that stays identifies nobody.
+    Amended 2026-12-12: the removal is
+    [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73) and not step 10
+    of this note. After step 8 the three forms identify nobody, so the removal closes no
+    gap. It is the only change of this design that can stop an installed agent: the three
+    services are shared by every agent of a machine, and with one agent upgraded and
+    another not, each service must serve both forms. How long a service serves the earlier
+    form is not decided here; it is the first decision of that issue.
 25. The mode of every agent's state directory is 0750, set by `StateDirectoryMode=0750` in a
     drop-in of the package for every agent unit. No unit file carries the line. This amends
     decision 8, which had 0700 in each unit: the group of a state directory is the unit's
@@ -504,8 +517,8 @@ and the run's trace id from the same lookup that authorizes the request.
 
 33. In implementation step 7 the key proxy requires the unit and the token: a request must
     come from the unit of the agent its token was issued to, and the tokens file is the list
-    of grants until step 10 writes `[grants]`. Nothing is written for an installed agent. A
-    valid token from any other sender is refused from this step on, not from step 10: until
+    of grants until [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73) writes `[grants]`. Nothing is written for an installed agent. A
+    valid token from any other sender is refused from this step on, not from the removal of tokens: until
     it is, a token read from an agent's files is a usable credential. Three arrangements
     that release 0.8.3 served stop with it: the owner running an agent's own program from a
     shell with the agent's settings, a program given a token with `nobby keys grant --show`
@@ -560,10 +573,12 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    result to the journal, and the command prints that result.
 9. `harness.sock` admission. Not a step of this note: built with
    [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18).
-10. `nobby upgrade`, and the removals of decision 24: one socket for a shared service, grants
-    in place of tokens, one listener of the egress proxy, the group `nobby-callers` on an
-    upgraded machine; packaging, lintian, install and purge; the guides, `threat-model.md`
-    and the five amended design notes.
+10. In this note: the upgrade from the released 0.8.3 package, run on both machines;
+    packaging, lintian, install and purge; the guides and `threat-model.md`; the five
+    amended design notes. Not done. `nobby upgrade` and the removals of decision 24 (one
+    socket for a shared service, grants in place of tokens, one listener of the egress
+    proxy, the group `nobby-callers` on an upgraded machine) are
+    [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73).
 
 ## Test coverage
 
@@ -637,5 +652,5 @@ Not tested:
 - A request answered 503 by the running telemetry proxy, and OpenClaw's and Claude Code's
   own spans with the check.
 - OTLP/protobuf from an OpenTelemetry SDK other than the Python SDK that Ubuntu packages.
-- `nobby upgrade`.
+- The upgrade from the released 0.8.3 package.
 - arm64.

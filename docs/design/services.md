@@ -303,8 +303,9 @@ remain files, and `nobby-approval-service.service` keeps its own unit and direct
     (`nobby_harness/peer.py`), and answers only the agent a socket was created for. This
     replaces decisions 2 and 7: the socket's path identifies nobody, and no group admits
     agents. Socket directories are mode 0755 and sockets 0666. One socket per agent remains
-    until `nobby upgrade` exists, because the unit of an installed agent grants that path
-    (`design/agent-identity.md`, decision 24).
+    until `nobby upgrade` exists
+    ([#73](https://github.com/dendrobates/nobby-agents-harness/issues/73)), because the unit
+    of an installed agent grants that path (`design/agent-identity.md`, decision 24).
 
 ## Implementation steps
 
