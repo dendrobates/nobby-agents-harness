@@ -14,8 +14,9 @@ What it does with a request:
   that holds the whole span: the trace ID, the span ID and parent span ID, its name, its start,
   end and duration, its status, and every attribute as a field of its own, including the values
   an agent's author chose. The span as received is in the entry too, as JSON.
-- Any other request it recognizes is answered and counted, and not stored: a protobuf body, and
-  logs and metrics. A journal line reports how many, at most once a minute.
+- Any other request it recognizes is read for the two attributes it checks, answered and
+  counted, and not stored: a protobuf body, and logs and metrics. A journal line reports how
+  many, at most once a minute.
 - The client is answered before anything is written, so an agent never waits on the journal.
 
 An entry's fields:
@@ -50,9 +51,11 @@ What one client can take from the others is bounded: a request is at most MOST b
 after decompression, has WAIT seconds to arrive, and no more than CONNECTIONS are held at once.
 
 Whose name a request may state (docs/design/agent-identity.md). The sender's unit is read from
-the kernel for each connection to the port (peer.py), before a request is read. In a traces
-request that is JSON, the value of every attribute that is written to the journal field of
-gen_ai.agent.name is compared with it:
+the kernel for each connection to the port (peer.py), before a request is read. Every
+gen_ai.agent.name in a request is compared with it, for traces, logs and metrics. In JSON that
+is the value of every attribute that is written to the journal field of gen_ai.agent.name. In
+protobuf it is the value of every attribute with that key, compared without case, that
+otlp_protobuf.py reads: it reads attribute keys and builds no message.
 
     the sender's unit          gen_ai.agent.name                  answer
     an agent's, NAME           NAME, or absent                    200; the entry has NOBBY_AGENT=NAME
@@ -70,16 +73,18 @@ reported is written when the service is stopped with SIGTERM. run() makes one lo
 its own before it serves; when that fails it exits with status UNIDENTIFIED and the unit does not
 restart it.
 
-What it does not prevent: a request that is protobuf, or logs or metrics, stating any agent's
-name, because it is not parsed: it is not stored, and it is forwarded to a backend as received;
-a program that is not in an agent's unit sending spans with a name that is no installed agent's;
-and an agent filling the journal, which journald's own limits bound for this service as a whole.
+A body that cannot be read, as JSON or as protobuf, is answered 400 for every signal.
+
+What it does not prevent: an attribute in a protobuf field that otlp_protobuf.TREES does not
+have, which a later version of OTLP may add; a program that is not in an agent's unit sending
+spans with a name that is no installed agent's; and an agent filling the journal, which
+journald's own limits bound for this service as a whole.
 
 Export. With nothing set, nothing leaves the machine. When the owner has set a backend
 ([export] in /etc/nobby-agents/telemetry.conf, written by nobby telemetry export), every request
 it accepts is also forwarded to that backend unchanged: the same path, the same body, byte for
 byte, and the same content type, with the backend's key added in the header the backend names.
-That applies to what it cannot parse too: protobuf, logs and metrics.
+That applies to what it does not store too: protobuf, logs and metrics.
 
 A backend is one small file, [backend] with `address` and, when it takes a key, `header`;
 `check`, when the backend has a path that reports whether it accepts the key, is for the command
@@ -109,7 +114,7 @@ When it cannot determine the unit of a connection's sender it exits with status 
 has failed and is not restarted.
 """
 import collections, errno, http.server, json, os, re, signal, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
-from . import config, paths, peer as peers
+from . import config, otlp_protobuf, paths, peer as peers
 
 HOST, PORT = '127.0.0.1', 4318
 SIGNALS = {'/v1/traces': 'traces', '/v1/logs': 'logs', '/v1/metrics': 'metrics'}
@@ -180,10 +185,10 @@ def installed(name, dirs=UNIT_DIRS):
     if not re.fullmatch(peers.NAME, name or ''): return False
     return any(os.path.lexists(os.path.join(d, f'agent-{name}.service')) for d in dirs)
 
-def not_allowed(sender, doc, dirs=UNIT_DIRS):
-    """The first agent name in an OTLP/JSON document that this sender may not state, or None. A sender
+def not_allowed(sender, stated, dirs=UNIT_DIRS):
+    """The first of the agent names a request states that this sender may not state, or None. A sender
     in the unit of the agent NAME may state NAME alone. Any other sender may state no installed agent's name."""
-    for name in names(doc):
+    for name in stated:
         if (name != sender.agent) if sender.agent is not None else installed(name, dirs): return name
     return None
 
@@ -526,34 +531,45 @@ def _handler(proxy, harness=False):
             body = self.rfile.read(int(length))
             if len(body) != int(length): self.close_connection = True; return
             sent = body                                         # what is forwarded is the body as received
-            if harness and (kind != 'application/json' or signal != 'traces'): return self.refuse(415, 'this socket accepts traces as JSON')
-            if kind != 'application/json' or signal != 'traces':
-                proxy.count(signal, 'protobuf' if kind != 'application/json' else 'json')
-                self.answer(200, kind, b'{}' if kind == 'application/json' else b'')
-                return proxy.send(self.path.split('?', 1)[0], kind, packed, sent)
+            json_, traces = kind == 'application/json', signal == 'traces'
+            if harness and not (json_ and traces): return self.refuse(415, 'this socket accepts traces as JSON')
+            # Every request is read for the two attributes that are checked: as JSON, or by
+            # otlp_protobuf, which reads attribute keys and builds no message.
+            doc = None
             try:
                 if packed == 'gzip': body = _unpack(body, proxy.most)
-                doc = json.loads(body)
-                if not isinstance(doc, dict): raise ValueError
+                if json_:
+                    doc = json.loads(body)
+                    if not isinstance(doc, dict): raise ValueError
+                    source, stated = marked(doc), None if harness else names(doc)
+                else:
+                    found = otlp_protobuf.attributes(body, signal)
+                    source = any(k == otlp_protobuf.SOURCE for k, v in found)
+                    stated = sorted(v or '' for k, v in found if k == otlp_protobuf.AGENT)
             except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes after decompression')
-            except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body cannot be parsed as OTLP in JSON')
+            except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body cannot be parsed as OTLP in ' + ('JSON' if json_ else 'protobuf'))
             if harness and not from_harness(doc): return self.refuse(400, f'a span sent here must have {SOURCE} = {HARNESS}')
             # systemd starts the OnFailure= unit a second time for one invocation when a unit is stopped
             # while it waits in auto-restart. A request whose spans were all received here before is
             # answered 200, and is neither written to the journal nor forwarded.
             if harness and proxy.repeated(span_ids(doc)): return self.answer(200)
-            if not harness and marked(doc):
-                proxy.refuse_source()
-                return self.refuse(400, f'{SOURCE} is an attribute only the harness sends, and not on this port')
             unit = named = ''
             if not harness:
-                try: other = not_allowed(self.sender, doc, proxy.units)
-                except RecursionError: return self.refuse(400, 'the body cannot be parsed as OTLP in JSON')
+                if source:
+                    proxy.refuse_source()
+                    return self.refuse(400, f'{SOURCE} is an attribute only the harness sends, and not on this port')
+                other = not_allowed(self.sender, stated, proxy.units)
                 if other is not None:
                     proxy.reject(self.sender, other)
                     return self.refuse(400, f'gen_ai.agent.name must be "{self.sender.agent}" or absent: the request came from the unit {self.sender.unit}' if self.sender.agent is not None
                                        else 'gen_ai.agent.name is the name of an installed agent, and the request did not come from that agent\'s unit')
                 if self.sender.agent is not None: unit, named = self.sender.unit, self.sender.agent
+            path = self.path.split('?', 1)[0]
+            if not (json_ and traces):                          # checked, and not stored
+                proxy.count(signal, 'json' if json_ else 'protobuf')
+                try: self.answer(200, kind, b'{}' if json_ else b'')
+                except OSError: self.close_connection = True
+                return proxy.send(path, kind, packed, sent)
             try: found = entries(doc, HARNESS if harness else '', unit, named)
             except Exception: found = []
             # The response is written before the journal entries. A client that has already closed the
@@ -562,7 +578,7 @@ def _handler(proxy, harness=False):
             try: self.answer(200)
             except OSError: self.close_connection = True
             proxy.keep(found)
-            proxy.send(self.path.split('?', 1)[0], kind, packed, sent)
+            proxy.send(path, kind, packed, sent)
 
         def do_GET(self): self.refuse(405, 'this endpoint accepts POST')
         do_PUT = do_DELETE = do_HEAD = do_PATCH = do_GET

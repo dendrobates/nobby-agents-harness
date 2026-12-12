@@ -1,7 +1,7 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation steps 1 to 5 are built; steps 6 to 10 are not.
+written 2026-12-11. Implementation steps 1 to 6 are built; steps 7 to 10 are not.
 Decisions 1 to 32 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -239,14 +239,20 @@ and the run's trace id from the same lookup that authorizes the request.
   distinct unit and name pair, at most every 60 s, at most 16 pairs per interval, and one
   entry with the count of the rest.
 - The check applies to traces, logs and metrics, in OTLP/JSON and OTLP/protobuf. The check
-  for `nobby.source` (`design/run-span.md`) applies to the same requests. Built: OTLP/JSON
-  traces. OTLP/protobuf, logs and metrics are step 6; until then they are forwarded
-  unverified.
-- OTLP/protobuf is read by a decoder in `telemetry_proxy.py`, standard library only. It reads
-  attribute keys and string values in every attribute list of an export request. It has no
-  encoder. It follows the fixed depth of the OTLP schema, is bounded by the 4 MiB request
-  limit, and a body it cannot read is answered 400. This amends decision 6 of
-  `design/telemetry-delivery.md`.
+  for `nobby.source` (`design/run-span.md`) applies to the same requests.
+- OTLP/protobuf is read by `nobby_harness/otlp_protobuf.py`, standard library only. It reads
+  the key of every attribute in every attribute list of an export request, and the string
+  value of the two keys that are checked. It builds no message and has no encoder. It follows
+  the fixed depth of the OTLP schema, is bounded by the 4 MiB request limit, and a body it
+  cannot read is answered 400. This amends decision 6 of `design/telemetry-delivery.md`.
+- In OTLP/protobuf the key is compared without case and surrounding whitespace. An attribute
+  with a checked key that has more than one key field or more than one value is answered
+  400: a parser that keeps the last one would read another value.
+- A JSON body of logs or metrics that does not parse is answered 400. Release 0.8.3 answered
+  it 200 and forwarded it.
+- Not read: a key inside a map value, and an attribute list in a field that a version of
+  OTLP later than 1.44.0 adds. `tests/test_otlp_protobuf.py` compares the fields read with
+  the descriptors of `python3-opentelemetry-proto` where that package is installed.
 
 ## Commands
 
@@ -365,7 +371,19 @@ and the run's trace id from the same lookup that authorizes the request.
    and no installed agent can be impersonated. Every rejection is reported.
 10. The telemetry proxy reads OTLP/protobuf to apply the same checks. Without it the other
     encoding bypasses verification. The cost is a hand-written decoder of agent-supplied
-    bytes in the process that holds the backend's API key.
+    bytes in the process that holds the backend's API key. Confirmed 2026-12-12 against
+    `python3-opentelemetry-proto`, which Ubuntu 26.04 and 26.10 package: `python3-protobuf`
+    there has no compiled parser and builds every message as an object. One 4 MiB request of
+    2.1 million empty spans took 1.46 GB and 4.9 s, and eight at once under `MemoryMax=256M`
+    ended in an OOM kill; the decoder here read the same request in 0.3 s with no memory
+    beyond the body, and the service answered eight at once in 2 s with a memory peak
+    under 50 MB (`trials/agent-identity.md`). The library with one request decoded at a
+    time and a limit near 2 GB was the alternative. The decoder reads keys only and is about
+    120 lines; an encoder, which
+    [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) and
+    [#66](https://github.com/dendrobates/nobby-agents-harness/issues/66) need, is not part of
+    it. A bug in it that accepts a request leaves that request as release 0.8.3 treated
+    every protobuf request: forwarded unverified.
 11. Approvals: the owner of `requests/` follows the unit's `User=`. Nothing else changes.
 12. The package upgrade changes no agent. `postinst` cannot know which agents must share a
     user, and must not restart agents.
@@ -510,7 +528,8 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    by authd.
 5. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
    entries. Built for traces (`trials/agent-identity.md`).
-6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.
+6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input. Built
+   (`trials/agent-identity.md`).
 7. `nobby-key-proxy.service`: the unit check; a grant is required beside the token.
 8. `nobby-host-proxy.service`: the unit check on each agent's listener.
 9. `harness.sock` admission.
@@ -556,6 +575,13 @@ the export of accepted requests unchanged, and the unit without `AF_NETLINK`. On
 26.04.1, Hermes Agent and OpenClaw through mount units, and Hermes Agent's plugin with the
 check.
 
+Run on 2026-12-12 in the same two virtual machines, with the same results, for
+implementation step 6 (`trials/agent-identity.md`): the checks on OTLP/protobuf traces, logs
+and metrics and on OTLP/JSON logs and metrics, with requests encoded by the test program and
+with the OpenTelemetry SDK and OTLP/HTTP exporter that Ubuntu packages, versions 1.39.1 and
+1.44.0; the cost of the decoder on 4 MiB requests; and the decoder's fields against the
+descriptors of `python3-opentelemetry-proto`.
+
 Not tested:
 
 - `nobby exec` in an agent with `Delegate=yes` on Ubuntu 26.10.
@@ -566,5 +592,6 @@ Not tested:
 - The run span sent for a start that failed on its dependency.
 - A request answered 503 by the running telemetry proxy, and OpenClaw's and Claude Code's
   own spans with the check.
+- OTLP/protobuf from an OpenTelemetry SDK other than the Python SDK that Ubuntu packages.
 - `nobby upgrade`.
 - arm64.

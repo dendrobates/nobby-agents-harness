@@ -1,5 +1,15 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby-telemetry-proxy.service applies the check of gen_ai.agent.name,
+    and the refusal of nobby.source, to every request on TCP port 4318:
+    OTLP/protobuf as well as OTLP/JSON, and logs and metrics as well as
+    traces. The new nobby_harness/otlp_protobuf.py reads the attribute keys
+    of a protobuf request in one pass and builds no message; a 4 MiB request
+    is read in under a second with no memory beyond the body. A body that
+    cannot be read is answered 400 for every signal: before, a JSON body of
+    logs or metrics that did not parse, and any protobuf body, were answered
+    200 and forwarded. Only OTLP/JSON traces are stored, as before.
+    Implementation step 6 of docs/design/agent-identity.md.
   * nobby-telemetry-proxy.service verifies gen_ai.agent.name against the
     systemd unit of the sender, read from the kernel for each connection
     (nobby_harness/peer.py). In an OTLP/JSON traces request, a sender in

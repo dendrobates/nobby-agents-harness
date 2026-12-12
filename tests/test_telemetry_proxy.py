@@ -14,6 +14,8 @@ TOP = tempfile.mkdtemp(prefix='nobby-telemetry-proxy-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
 from nobby_harness import peer, telemetry_proxy as tp
+sys.path.insert(0, os.path.join(REPO, 'tests'))
+import test_otlp_protobuf as pb     # the encoder of OTLP/protobuf requests
 tp.UNIT_DIRS = ()                # no agent of this machine is an installed agent to these tests
 
 def parse(data):
@@ -438,11 +440,72 @@ class WhoseName(Base):
         until(lambda: len(b.got) == 1); time.sleep(0.3)
         self.assertEqual(len(b.got), 1); self.assertEqual(b.got[0][-1], sent)   # byte for byte: the unit's name is in the journal entry, not in what is forwarded
 
-    def test_what_is_not_parsed_is_answered_as_before_whatever_name_it_states(self):
+    PROTOBUF = 'application/x-protobuf'
+    def requests(self, value):
+        """One request of each signal and encoding that is not stored, with gen_ai.agent.name = value on an attribute list of its own."""
+        return [(pb.traces(link=[pb.name(value)]), '/v1/traces', self.PROTOBUF), (pb.logs(record=[pb.name(value)]), '/v1/logs', self.PROTOBUF),
+                (pb.metrics(kind='summary', point=[pb.name(value)]), '/v1/metrics', self.PROTOBUF),
+                (json.dumps({'resourceLogs': [{'scopeLogs': [{'logRecords': [{'attributes': [named(value)]}]}]}]}).encode(), '/v1/logs', 'application/json'),
+                (json.dumps({'resourceMetrics': [{'resource': {'attributes': [named(value)]}}]}).encode(), '/v1/metrics', 'application/json')]
+
+    def test_protobuf_and_logs_and_metrics_from_an_agents_unit_are_accepted_with_its_own_name_and_rejected_with_another(self):
+        for data, path, kind in self.requests('mail'):
+            self.assertEqual(self.post(data, path=path, kind=kind), (200, kind, b'' if kind == self.PROTOBUF else b'{}'), path + kind)
+        for data, path, kind in self.requests('news'):
+            status, _, said = self.post(data, path=path, kind=kind)
+            self.assertEqual(status, 400, path + kind); self.assertIn(b'must be \\"mail\\" or absent', said)
+        self.assertEqual(self.post(pb.traces(span=[pb.kv('gen_ai.agent.name', pb.num(3, 7))]), kind=self.PROTOBUF)[0], 400)    # a value that is no string is another value
+        self.nothing_written(); self.there.settimeout(3)
+        told = self.proxy.tell(); self.assertEqual({k: v for k, v in told.items() if k.startswith('NOBBY_NOT_STORED_') and v},
+                                                   {'NOBBY_NOT_STORED_TRACES_PROTOBUF': '1', 'NOBBY_NOT_STORED_LOGS_PROTOBUF': '1', 'NOBBY_NOT_STORED_METRICS_PROTOBUF': '1',
+                                                    'NOBBY_NOT_STORED_LOGS_JSON': '1', 'NOBBY_NOT_STORED_METRICS_JSON': '1'})
+
+    def test_the_rejected_requests_of_every_encoding_are_counted_by_unit_and_name(self):
+        for data, path, kind in self.requests('news'): self.post(data, path=path, kind=kind)
+        self.post(pb.traces(span=[pb.kv('gen_ai.agent.name', pb.num(3, 7))]), kind=self.PROTOBUF)
+        got = {(e['NOBBY_REJECTED_UNIT'], e.get('NOBBY_REJECTED_NAME', '')): e['NOBBY_REJECTED_COUNT'] for e in self.proxy.tell_rejected()}
+        self.assertEqual(got, {('agent-mail.service', 'news'): '5', ('agent-mail.service', ''): '1'})
+
+    def test_a_sender_in_no_agents_unit_may_not_state_an_installed_agents_name_in_protobuf_or_in_logs_or_metrics(self):
         self.who = SHELL
-        self.assertEqual(self.post(json.dumps({'resourceLogs': [{'resource': {'attributes': [named('mail')]}}]}).encode(), path='/v1/logs')[0], 200)
-        self.assertEqual(self.post(b'\x0a\x00', kind='application/x-protobuf')[0], 200)
-        self.nothing_written(); self.assertEqual(self.proxy.tell_rejected(), [])
+        for data, path, kind in self.requests('mail'):
+            status, _, said = self.post(data, path=path, kind=kind)
+            self.assertEqual(status, 400, path + kind); self.assertIn(b'an installed agent', said)
+        for data, path, kind in self.requests('trial') + [(pb.traces(span=[pb.kv('gen_ai.agent.name', pb.num(3, 7))]), '/v1/traces', self.PROTOBUF), (b'', '/v1/traces', self.PROTOBUF)]:
+            self.assertEqual(self.post(data, path=path, kind=kind)[0], 200, path + kind)
+        self.nothing_written()
+
+    def test_nobby_source_is_refused_on_the_port_in_protobuf_and_in_logs_and_metrics(self):
+        for where in ('resource', 'scope', 'span', 'event', 'link'):
+            status, _, said = self.post(pb.traces(**{where: [pb.name('harness', 'nobby.source')]}), kind=self.PROTOBUF)
+            self.assertEqual(status, 400, where); self.assertIn(b'only the harness sends', said)
+        self.assertEqual(self.post(pb.logs(record=[pb.name('x', 'Nobby.Source')]), path='/v1/logs', kind=self.PROTOBUF)[0], 400)
+        self.assertEqual(self.post(pb.metrics(metadata=[pb.kv('nobby.source', pb.num(2, 1))]), path='/v1/metrics', kind=self.PROTOBUF)[0], 400)
+        self.assertEqual(self.post({'resourceLogs': [{'resource': {'attributes': [named('harness', 'nobby.source')]}}]}, path='/v1/logs')[0], 400)
+        self.nothing_written()
+        self.assertEqual(self.proxy.tell()['NOBBY_NOT_STORED_REFUSED'], '8'); self.assertEqual(self.proxy.tell_rejected(), [])
+
+    def test_a_body_that_cannot_be_read_is_answered_400_in_either_encoding_and_for_every_signal(self):
+        whole = pb.traces(span=[pb.name()])
+        for data in (whole[:-1], b'\x0b', b'\xff' * 12, pb.traces(span=[pb.kv('gen_ai.agent.name', pb.text('news') + pb.text('mail'))])):
+            status, _, said = self.post(data, kind=self.PROTOBUF)
+            self.assertEqual(status, 400, data[:20]); self.assertIn(b'cannot be parsed as OTLP in protobuf', said)
+        for path in ('/v1/logs', '/v1/metrics'):
+            self.assertEqual(self.post(b'\x0a\x05ab', path=path, kind=self.PROTOBUF)[0], 400)
+            for data in (b'not json', b'[1]', b'"x"'):
+                status, _, said = self.post(data, path=path); self.assertEqual(status, 400, data); self.assertIn(b'cannot be parsed as OTLP in JSON', said)
+        self.nothing_written(); self.assertIsNone(self.proxy.tell())            # refused, not counted as received and not stored
+
+    def test_a_protobuf_body_that_is_gzip_is_read_and_forwarded_as_received(self):
+        b = Backend(); self.addCleanup(b.close)
+        sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)
+        self.proxy.sender = sender
+        mine, other = gzip.compress(pb.logs(record=[pb.name('mail')])), gzip.compress(pb.logs(record=[pb.name('news')]))
+        self.assertEqual(self.post(other, path='/v1/logs', kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 400)
+        self.assertEqual(self.post(mine, path='/v1/logs', kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 200)
+        self.assertEqual(self.post(gzip.compress(bytes(self.proxy.most + 1)), kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 413)
+        self.assertTrue(until(lambda: len(b.got) == 1)); time.sleep(0.3); self.assertEqual(len(b.got), 1)
+        path, headers, body = b.got[0]; self.assertEqual((path, headers['content-type'], headers['content-encoding'], body), ('/v1/logs', self.PROTOBUF, 'gzip', mine))
 
     def test_the_socket_of_the_harness_makes_no_lookup_and_its_spans_keep_the_name_they_state(self):
         path = os.path.join(TOP, f'h-{time.monotonic_ns()}.sock')
@@ -455,6 +518,10 @@ class WhoseName(Base):
         self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 200'))
         e = self.entry(); self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_SOURCE']), ('news', 'harness')); self.assertNotIn('NOBBY_UNIT', e)
         self.assertEqual(self.lookups, was)
+        s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(path); self.addCleanup(s.close)       # and it takes traces as JSON only
+        data = pb.traces(span=[pb.name('news')])
+        s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-protobuf\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data) + data)
+        self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 415'))
 
 class Settings(unittest.TestCase):
     def setUp(self):

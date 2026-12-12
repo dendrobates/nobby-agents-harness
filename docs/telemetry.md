@@ -27,8 +27,9 @@ Disable: `sudo systemctl disable --now nobby-telemetry-proxy.service`.
 ## Verification of `gen_ai.agent.name` against the sender's unit
 
 `nobby-telemetry-proxy.service` reads the systemd unit of the sender of each connection from
-the kernel (`nobby_harness/peer.py`) and compares it with every `gen_ai.agent.name` in an
-OTLP/JSON `POST /v1/traces` request (`design/agent-identity.md`).
+the kernel (`nobby_harness/peer.py`) and compares it with every `gen_ai.agent.name` in a
+request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
+(`design/agent-identity.md`).
 
 | Sender's unit | `gen_ai.agent.name` | Result |
 |---|---|---|
@@ -55,8 +56,13 @@ OTLP/JSON `POST /v1/traces` request (`design/agent-identity.md`).
 - At start the service looks up one connection of its own. When that fails it exits with
   status 4, and the unit is `failed` and is not restarted: `systemctl status
   nobby-telemetry-proxy.service` has the reason.
-- Not verified: OTLP/protobuf requests, and logs and metrics in either encoding. They are
-  not stored, and they are forwarded as received when a backend is selected.
+- OTLP/protobuf is read by `nobby_harness/otlp_protobuf.py`, which reads attribute keys and
+  builds no message. The key is compared without case. A body that cannot be read is
+  answered 400, in either encoding and for every signal.
+- Only OTLP/JSON traces are stored. Every other accepted request is forwarded as received
+  when a backend is selected.
+- Not read: a key inside a map value of an attribute, and an attribute in a protobuf field
+  that a version of OTLP later than 1.44.0 adds.
 - The forwarded request is unchanged. `NOBBY_UNIT`, and `NOBBY_AGENT` for a span that states
   no name, are in the journald entry only.
 
@@ -341,10 +347,9 @@ When another process holds TCP port 4318, such as an OpenTelemetry Collector:
 
 ## Threats not mitigated
 
-- An agent sending another agent's `gen_ai.agent.name` in an OTLP/protobuf request, or in
-  logs or metrics. Those requests are not parsed. They are not stored, and they are
-  forwarded to a selected backend as received
-  ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)).
+- An agent sending another agent's `gen_ai.agent.name` in a protobuf field that
+  `nobby_harness/otlp_protobuf.py` does not inspect: one that a version of OTLP later than
+  1.44.0 adds.
 - A process in no agent's unit sending spans with a name that no installed agent has.
 - An agent sending false spans about itself. Spans from the agent's process are unverified.
   The run span is the only span sent from outside the sandbox. The key proxy and the egress

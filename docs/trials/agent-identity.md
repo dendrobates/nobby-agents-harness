@@ -1115,3 +1115,123 @@ failed.
 - More than 16 pairs of unit and name in one interval, covered by the tests.
 - A kernel or a container in which `NETLINK_SOCK_DIAG` reports no cgroup.
 - The export to Honeycomb with this build.
+
+## Measurement: `python3-opentelemetry-proto` of Ubuntu as the decoder of OTLP/protobuf (2026-12-12)
+
+Made before implementation step 6, to choose between Ubuntu's library and a decoder in the
+harness (`design/agent-identity.md`, decision 10). The same two virtual machines, 4 CPUs and
+8 GB each.
+
+| | Ubuntu 26.04.1 | Ubuntu 26.10 |
+|---|---|---|
+| `python3-opentelemetry-proto` | 1.39.1-2 | 1.44.0-2 |
+| `python3-protobuf` | 3.21.12-15ubuntu1.1 | 3.21.12-17 |
+| Section | universe | universe |
+| Implementation that `google.protobuf` reports | `python` | `python` |
+
+The package has no compiled parser: `PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION` selects nothing
+else. Each case below is one traces request of 4 MiB, the proxy's limit, parsed with
+`ExportTraceServiceRequest.ParseFromString()` in a process of its own, with every attribute
+key then read. "Keys only" is a 40-line reader written for this measurement, which follows
+the schema to attribute keys and builds no object. The memory is the increase of the
+process's peak resident set size. The figures are those of Ubuntu 26.04.1; on Ubuntu 26.10
+the memory was the same and the library took up to 7.6 s.
+
+| Request | Library: memory | Library: time | Keys only: memory | Keys only: time |
+|---|---|---|---|---|
+| 3,196 spans with 20 attributes each | 92 MB | 0.35 s | 0 MB | 0.04 s |
+| One span with 419,424 attributes of 10 bytes | 540 MB | 2.3 s | 0 MB | 0.21 s |
+| 2,097,120 empty spans | 1,463 MB | 4.9 s | 0 MB | 0.36 s |
+
+Eight requests of the third form at once, in a transient unit with `MemoryMax=256M`, the
+limit of `nobby-telemetry-proxy.service`, and `MemorySwapMax=0`: with the library the unit
+ended with result `oom-kill` on both machines. With the keys-only reader it finished in 3 s
+with a peak of 25 MB.
+
+Not measured: `python3-betterproto`, and the compiled parsers `libprotobuf` and
+`libprotobuf-c`. The OpenTelemetry Collector is not in the archive of either release;
+Canonical publishes it as a snap.
+
+## Test run: the checks on OTLP/protobuf, and on logs and metrics (2026-12-12)
+
+The same two virtual machines, a test build of the tree of implementation step 6, installed
+over the test build of step 5. From Ubuntu's archive: `python3-opentelemetry-sdk` and
+`python3-opentelemetry-exporter-otlp-proto-http`, 1.39.1 on Ubuntu 26.04.1 and 1.44.0 on
+Ubuntu 26.10. The results were the same on both except where a line names one. Two agents,
+`s6a` and `s6b`, were created with `sudo nobby new`.
+
+### Requests encoded by the test program, from `agent-s6a.service`
+
+| Request | Status |
+|---|---|
+| Protobuf traces with `gen_ai.agent.name=s6a` on the resource and the span; with no name | 200 each |
+| Protobuf traces with `s6b` on the resource; with `s6a` on the resource and `s6b` on the span | 400 each |
+| Protobuf logs and protobuf metrics with `s6a` | 200 each |
+| Protobuf logs and protobuf metrics with `s6b` | 400 each |
+| Protobuf traces with `nobby.source` on a span | 400 |
+| Protobuf traces with the last 3 bytes removed | 400, "cannot be parsed as OTLP in protobuf" |
+| Protobuf traces as gzip with `s6a`; with `s6b` | 200; 400 |
+| JSON logs with `s6a`; JSON logs and JSON metrics with `s6b` | 200; 400 each |
+| A logs body that is not JSON | 400 |
+
+From a root shell, in no agent's unit: protobuf traces and JSON logs with `s6a` or `s6b`
+were answered 400; with a name that is no agent, and with no name, 200.
+
+### Requests from the OpenTelemetry SDK that Ubuntu packages
+
+One span with an event, one log record, and a counter and a histogram, each sent by the
+OTLP/HTTP protobuf exporter of its signal, with `gen_ai.agent.name` on the resource. The
+metrics exporter was called twice in each run.
+
+| Sender | `gen_ai.agent.name` | Result of each exporter |
+|---|---|---|
+| `sudo nobby run s6a -- COMMAND` | `s6a` | `SUCCESS` for traces, logs and metrics |
+| The same | `s6b` | `FAILURE` for each |
+| A root shell | `s6a` | `FAILURE` for each |
+| A root shell | A name that is no agent | `SUCCESS` for each |
+
+### Reports, and what was forwarded
+
+- At a restart of the service the journal had one `NOBBY_TELEMETRY=rejected` entry for each
+  pair of unit and name, with counts 6, 1, 4 and 7 that equal the requests above, and one
+  `not-stored` entry that counted the accepted requests by signal and encoding and the 2
+  requests refused for `nobby.source`. No span of this run was stored: none of its requests
+  was OTLP/JSON traces.
+- With `sudo nobby telemetry export` to a mock receiver on the same machine, the mock
+  received each of the six requests of the first table that were answered 200, with the
+  SHA-256 the program computed of what it sent, the gzip body among them. It received none
+  that was answered 400. From one run of the SDK with `s6a` it received one traces, one logs
+  and two metrics requests as `application/x-protobuf`.
+
+### Cost in the service
+
+`otlp_protobuf.attributes()` on one 4 MiB traces request, on Ubuntu 26.10: 3,200 spans with
+20 attributes each 0.03 s; one span with 419,000 attributes 0.18 s; 2.1 million empty spans
+0.24 s; 1 million spans of one field 0.28 s; 161,000 attributes named `gen_ai.agent.name`
+0.12 s; no measurable memory beyond the body in any. Eight requests of 2.1 million empty
+spans sent to the service at once were each answered 200, in 1.9 s together, and the unit's
+`MemoryPeak` afterwards was 47 MB, and 48 MB on Ubuntu 26.04.1. It was 12 MB before.
+
+`tests/test_otlp_protobuf.py` run in each machine, where `python3-opentelemetry-proto` is
+installed: 16 tests passed and none was skipped, so the fields the decoder follows equal the
+descriptors of versions 1.39.1 and 1.44.0. On the host, where the package is not installed,
+the two tests that need it were skipped.
+
+### Hermes Agent, Ubuntu 26.04.1
+
+As in the run of step 5: one turn with the plugin on answered `done`; four spans stored with
+`NOBBY_UNIT=agent-hermes.service`; no request rejected or refused; the unit and the settings
+file identical afterwards.
+
+`tests/` passed on the host, 37 files, with the final tree. At the end of each run the
+agents and their users were removed and no unit was failed. The packages
+`python3-opentelemetry-proto`, `python3-opentelemetry-sdk`,
+`python3-opentelemetry-exporter-otlp-proto-http` and their dependencies stay installed in
+both machines.
+
+### Not tested in this run
+
+- An OpenTelemetry SDK of another language, and the OpenTelemetry Collector as a sender.
+- Claude Code's logs and metrics, and OpenClaw.
+- A request with a field that a version of OTLP later than 1.44.0 adds.
+- The upgrade from the released 0.8.3 package.

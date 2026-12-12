@@ -93,10 +93,10 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 | No `Content-Length`, or any `Transfer-Encoding` | 411 |
 | Body over 4 MiB, compressed or decompressed | 413 |
 | Other `Content-Type` or `Content-Encoding` | 415 |
-| JSON traces body that does not parse, or is not an object | 400 |
-| JSON traces body with attribute key `nobby.source` on any resource, scope, span, span event or span link | 400 |
+| A JSON body that does not parse, or is not an object; a protobuf body that `otlp_protobuf.py` cannot read | 400 |
+| A body with attribute key `nobby.source` on any attribute list | 400 |
 | The sender's unit cannot be determined | 503 |
-| JSON traces body with a `gen_ai.agent.name` that the sender's unit may not state (`design/agent-identity.md`, "Verification of `gen_ai.agent.name` on TCP port 4318") | 400 |
+| A body with a `gen_ai.agent.name` that the sender's unit may not state (`design/agent-identity.md`, "Verification of `gen_ai.agent.name` on TCP port 4318") | 400 |
 | Otherwise | 200 |
 
 | Limit | Value |
@@ -111,8 +111,10 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 - Stored: OTLP/JSON traces. Not stored: protobuf traces, and logs and metrics in either
   encoding. Those are counted per signal and encoding, reported in one entry at most every
   60 s (`NOBBY_TELEMETRY=not-stored`), and forwarded when a backend is set.
-- A protobuf body is not inspected. The `nobby.source` check and the `gen_ai.agent.name`
-  check do not apply to it (`design/run-span.md`, `design/agent-identity.md`).
+- Every body is read for `nobby.source` and `gen_ai.agent.name`: JSON with the standard
+  library's `json`, protobuf with `nobby_harness/otlp_protobuf.py`
+  (`design/agent-identity.md`, decision 10). A gzip body is decompressed for that, to at most
+  4 MiB. The body as received is what is forwarded.
 
 ## OTLP/HTTP receiver on the Unix domain socket `/run/nobby-telemetry/harness.sock`
 
@@ -246,12 +248,10 @@ array and kvlist as compact JSON. Span events and span links are in `NOBBY_SPAN_
 
 ## Threats not mitigated
 
-- Another agent's `gen_ai.agent.name` in an OTLP/protobuf request, or in logs or metrics:
-  those are not parsed, and they are forwarded as received
-  ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). In an OTLP/JSON
-  traces request the name is verified against the sender's unit
-  (`design/agent-identity.md`). Only the run span is attributable to the harness
-  (`design/run-span.md`).
+- Another agent's `gen_ai.agent.name` in a protobuf field that `otlp_protobuf.py` does not
+  inspect: one added by a version of OTLP later than 1.44.0. Every other `gen_ai.agent.name`
+  is verified against the sender's unit (`design/agent-identity.md`). Only the run span is
+  attributable to the harness (`design/run-span.md`).
 - With a backend set: an agent with an egress allowlist exfiltrating data to the owner's
   backend account in attribute values.
 - Readers of the system journal (root, `adm`, `systemd-journal`) reading attribute values.
@@ -264,8 +264,9 @@ array and kvlist as compact JSON. Span events and span links are in `NOBBY_SPAN_
 
 ## Not implemented
 
-- Parse protobuf.
-- Store logs or metrics.
+- Decode a protobuf request into messages, or encode one. `otlp_protobuf.py` reads two
+  attribute keys and their string values.
+- Store protobuf traces, or logs or metrics.
 - Modify a request. The transform for a `claude -p` child's spans is
   [#30](https://github.com/dendrobates/nobby-agents-harness/issues/30), in a collector.
 - Keep storage, an index or a dashboard of its own.
@@ -304,7 +305,9 @@ that must be replaced before first use. Supported as a backend.
 6. No protobuf parser. The harness's clients send OTLP/JSON, and `otel.child_env` sets
    `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` for a `claude -p` child. Unparsed requests are
    counted and forwarded. The parsers exposed to agent-supplied bytes are the standard
-   library's `json` and `zlib`.
+   library's `json` and `zlib`. Amended 2026-12-12 by decision 10 of
+   `design/agent-identity.md`: `nobby_harness/otlp_protobuf.py` reads attribute keys from a
+   protobuf body, and is a third such parser.
 7. A backend is addressed by name. The verb is `export`. `off` is an argument.
 8. Egress to a backend goes through the egress proxy with a one-host allowlist; the unit's
    `IPAddressDeny=any` stays. The process parses agent-supplied bytes and holds the API key,

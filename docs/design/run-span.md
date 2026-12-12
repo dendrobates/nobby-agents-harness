@@ -243,11 +243,12 @@ transient unit's name. It is omitted from every other run span.
   every agent can connect to TCP port 4318. Both spans are written to the journal. The
   agent's has no `NOBBY_SOURCE` field and no `nobby.source` attribute. The harness's has
   both.
-- **An agent setting `nobby.source` in an OTLP/protobuf request.** The telemetry proxy does
-  not parse protobuf (`telemetry-delivery.md`, decision 6): it forwards the request body to
-  the backend unchanged. It writes no journal entry for such a request, so no journal entry
-  has `NOBBY_SOURCE=harness` unless it came over the Unix domain socket. A check that has to
-  be certain reads the journal, not the backend.
+- **An agent setting `nobby.source` in a protobuf field that the telemetry proxy does not
+  inspect.** The telemetry proxy refuses `nobby.source` on TCP port 4318 in every attribute list
+  of OTLP 1.44.0, in OTLP/JSON and OTLP/protobuf (`agent-identity.md`, decision 10). A later
+  version of OTLP may add an attribute list it does not inspect. No journal entry has
+  `NOBBY_SOURCE=harness` unless it came over the Unix domain socket. A check that has to be
+  certain reads the journal, not the backend.
 - **An agent sending spans with another agent's `gen_ai.agent.name`.** `nobby.source` says a
   harness process sent a span. It says nothing about which agent sent any other span: all
   agents run as one UID, and a TCP connection to 127.0.0.1 carries no peer credentials
