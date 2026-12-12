@@ -21,7 +21,9 @@ Group=nobby-telemetry
 ExecStart=/usr/libexec/nobby-agents-harness/telemetry-proxy
 Restart=on-failure
 RestartSec=30
-RestartPreventExitStatus=3
+# Status 4: it cannot determine the unit of a connection's sender, which another start does not
+# change. The unit has failed, and `systemctl status` has the reason.
+RestartPreventExitStatus=3 4
 # The same status ends the unit as inactive and not as failed: an owner who runs another
 # program on the port has no failed unit. `nobby check` says which program has the port.
 SuccessExitStatus=3
@@ -43,7 +45,9 @@ CapabilityBoundingSet=
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_UNIX
+# AF_NETLINK: the unit of a connection's sender is read from the kernel over NETLINK_SOCK_DIAG
+# (nobby_harness/peer.py). A netlink socket reaches the kernel and no address.
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 # It reaches no address but this machine's own. A backend on another machine is reached through
 # the egress proxy, which is at an address of this machine.
 IPAddressDeny=any

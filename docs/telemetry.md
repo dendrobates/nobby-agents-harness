@@ -24,6 +24,42 @@ the span as received in `NOBBY_SPAN_JSON`. Field list and limits:
 
 Disable: `sudo systemctl disable --now nobby-telemetry-proxy.service`.
 
+## Verification of `gen_ai.agent.name` against the sender's unit
+
+`nobby-telemetry-proxy.service` reads the systemd unit of the sender of each connection from
+the kernel (`nobby_harness/peer.py`) and compares it with every `gen_ai.agent.name` in an
+OTLP/JSON `POST /v1/traces` request (`design/agent-identity.md`).
+
+| Sender's unit | `gen_ai.agent.name` | Result |
+|---|---|---|
+| `agent-NAME.service`, or the transient unit of `nobby run NAME` | NAME, or absent | 200. The entry has `NOBBY_AGENT=NAME` and `NOBBY_UNIT` |
+| The same | Any other value | 400 |
+| Any other unit, or no unit | The name of an installed agent | 400 |
+| Any other unit, or no unit | Any other name, or absent | 200. The entry has no `NOBBY_UNIT` |
+
+- An installed agent has a unit file `agent-NAME.service` in `/etc/systemd/system`,
+  `/run/systemd/system` or `/usr/lib/systemd/system`.
+- A request answered 400 is not stored and not forwarded. `nobby_harness.otel` and
+  `nobby-agent` do not report the 400 to the agent.
+- A unit whose `Environment=NOBBY_AGENT=` is not the NAME of the unit has the spans of its
+  own process rejected. `sudo nobby check` names each such unit and exits with status 1.
+- Rejected requests are reported in journald at most every 60 s: one entry for each pair of
+  unit and name (`NOBBY_TELEMETRY=rejected`, `NOBBY_REJECTED_UNIT`, `NOBBY_REJECTED_NAME`,
+  `NOBBY_REJECTED_COUNT`), for at most 16 pairs, and one entry with the count of the rest.
+  `nobby telemetry list` and `sudo nobby check` print the sum. A count not yet reported is
+  written when the service is stopped, which `nobby telemetry export` does to restart it.
+- When the sender's unit cannot be determined, every request on that connection is answered
+  503 and counted in an entry with `NOBBY_TELEMETRY=unidentified` and
+  `NOBBY_UNIDENTIFIED_COUNT`. A client that closes its connection before the lookup is such
+  a sender.
+- At start the service looks up one connection of its own. When that fails it exits with
+  status 4, and the unit is `failed` and is not restarted: `systemctl status
+  nobby-telemetry-proxy.service` has the reason.
+- Not verified: OTLP/protobuf requests, and logs and metrics in either encoding. They are
+  not stored, and they are forwarded as received when a backend is selected.
+- The forwarded request is unchanged. `NOBBY_UNIT`, and `NOBBY_AGENT` for a span that states
+  no name, are in the journald entry only.
+
 ## Read stored spans
 
     nobby telemetry list [--since WHEN]
@@ -56,7 +92,10 @@ Other queries are `journalctl` field matches:
 
 `sudo nobby check` prints one telemetry line: whether `nobby-telemetry-proxy.service` is
 active, the number of spans stored today, the selected backend, and the number of entries
-journald's rate limit suppressed today.
+journald's rate limit suppressed today. It prints one more line for the requests rejected
+today for their agent name, one for the requests refused today because the sender's unit was
+not determined, and one for each agent unit whose `NOBBY_AGENT` is not the NAME of the unit.
+Only the last changes the exit status.
 
 ## Export to an OTLP/HTTP backend
 
@@ -246,7 +285,7 @@ Set in the agent unit with `Environment=`:
 
 | Variable | Effect |
 |---|---|
-| `NOBBY_AGENT` | `gen_ai.agent.name` on spans from the agent's own process. Written by `nobby new` and `nobby adopt` |
+| `NOBBY_AGENT` | `gen_ai.agent.name` on spans from the agent's own process. Written by `nobby new` and `nobby adopt`. It must be the NAME of the unit `agent-NAME.service`: see "Verification of `gen_ai.agent.name` against the sender's unit" |
 | `NOBBY_OTEL=off` | No spans from `nobby_harness.otel` and `nobby-agent`, and no run span |
 | `NOBBY_OTEL_ENDPOINT` | Full URL that replaces `http://127.0.0.1:4318/v1/traces` for spans from the agent's own process. The run span is not sent there: see "Not implemented" |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL; `/v1/traces` is appended |
@@ -269,8 +308,9 @@ Set by the harness, not by the owner:
 - Storage of OTLP/protobuf traces, logs and metrics. `nobby-telemetry-proxy.service` answers
   200, counts them, and forwards them when a backend is selected. `nobby telemetry list` and
   `show` do not include them.
-- `gen_ai.agent.name` on spans from the agent's own process when a hand-written unit does not
-  set `NOBBY_AGENT`. The run span still has the name, from the unit name
+- `gen_ai.agent.name` in the forwarded copy of a span from the agent's own process when a
+  hand-written unit does not set `NOBBY_AGENT`. The journald entry has `NOBBY_AGENT` from the
+  sender's unit, and the run span has the name from the unit name
   ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)).
 - Run span attributes on other spans. For a long-running agent, the spans of turns, model
   calls and tool calls are in other traces than the run span.
@@ -301,9 +341,11 @@ When another process holds TCP port 4318, such as an OpenTelemetry Collector:
 
 ## Threats not mitigated
 
-- An agent sending spans with another agent's `gen_ai.agent.name`. Every agent can connect
-  to `127.0.0.1:4318`, and the name is not verified
+- An agent sending another agent's `gen_ai.agent.name` in an OTLP/protobuf request, or in
+  logs or metrics. Those requests are not parsed. They are not stored, and they are
+  forwarded to a selected backend as received
   ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)).
+- A process in no agent's unit sending spans with a name that no installed agent has.
 - An agent sending false spans about itself. Spans from the agent's process are unverified.
   The run span is the only span sent from outside the sandbox. The key proxy and the egress
   proxy log each request and connection to journald, not as spans

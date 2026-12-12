@@ -22,7 +22,10 @@ An entry's fields:
 
     NOBBY_TELEMETRY=span                 every entry this writes has NOBBY_TELEMETRY
     NOBBY_AGENT, NOBBY_SERVICE           gen_ai.agent.name of the span, or of its resource when the
-                                         span has none; and the resource's service.name
+                                         span has none, or NAME when the sender's unit is that of
+                                         the agent NAME; and the resource's service.name
+    NOBBY_UNIT                           the sender's unit, when it is an agent's: agent-NAME.service,
+                                         or the transient unit of `nobby run NAME`
     NOBBY_TRACE_ID, NOBBY_SPAN_ID, NOBBY_PARENT_SPAN_ID
     NOBBY_SPAN_NAME, NOBBY_SPAN_KIND
     NOBBY_START_NS, NOBBY_END_NS, NOBBY_DURATION_MS
@@ -46,9 +49,31 @@ is not copied in full. NOBBY_TRUNCATED is set when any of that happened.
 What one client can take from the others is bounded: a request is at most MOST bytes, also
 after decompression, has WAIT seconds to arrive, and no more than CONNECTIONS are held at once.
 
-What it does not prevent: any program on this machine sending spans under any agent's name, since
-every local port is reachable by every agent and the request states the name; and an agent
-filling the journal, which journald's own limits bound for this service as a whole.
+Whose name a request may state (docs/design/agent-identity.md). The sender's unit is read from
+the kernel for each connection to the port (peer.py), before a request is read. In a traces
+request that is JSON, the value of every attribute that is written to the journal field of
+gen_ai.agent.name is compared with it:
+
+    the sender's unit          gen_ai.agent.name                  answer
+    an agent's, NAME           NAME, or absent                    200; the entry has NOBBY_AGENT=NAME
+    an agent's, NAME           any other value                    400
+    not an agent's             the name of an installed agent     400
+    not an agent's             any other name, or absent          200; the entry has no NOBBY_UNIT
+
+An installed agent is one with a unit file agent-NAME.service in UNIT_DIRS. A request that is
+answered 400 is neither stored nor forwarded. Each distinct pair of unit and name is reported in
+one journal entry, NOBBY_TELEMETRY=rejected with NOBBY_REJECTED_UNIT, NOBBY_REJECTED_NAME and
+NOBBY_REJECTED_COUNT, at most once a minute and for at most PAIRS pairs; one more entry counts
+the rest. When the unit of a sender cannot be determined, every request on that connection is
+answered 503, and an entry NOBBY_TELEMETRY=unidentified counts them. What was counted and not yet
+reported is written when the service is stopped with SIGTERM. run() makes one lookup of
+its own before it serves; when that fails it exits with status UNIDENTIFIED and the unit does not
+restart it.
+
+What it does not prevent: a request that is protobuf, or logs or metrics, stating any agent's
+name, because it is not parsed: it is not stored, and it is forwarded to a backend as received;
+a program that is not in an agent's unit sending spans with a name that is no installed agent's;
+and an agent filling the journal, which journald's own limits bound for this service as a whole.
 
 Export. With nothing set, nothing leaves the machine. When the owner has set a backend
 ([export] in /etc/nobby-agents/telemetry.conf, written by nobby telemetry export), every request
@@ -80,9 +105,11 @@ nothing.
 
 run() is the service, nobby-telemetry-proxy.service. When the port is in use it exits with status
 3 and the unit does not restart it: a collector the owner already runs there keeps receiving.
+When it cannot determine the unit of a connection's sender it exits with status 4, and the unit
+has failed and is not restarted.
 """
-import collections, errno, http.server, json, os, re, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
-from . import config, paths
+import collections, errno, http.server, json, os, re, signal, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
+from . import config, paths, peer as peers
 
 HOST, PORT = '127.0.0.1', 4318
 SIGNALS = {'/v1/traces': 'traces', '/v1/logs': 'logs', '/v1/metrics': 'metrics'}
@@ -96,6 +123,11 @@ FIELDS = 256                   # the attributes stored as fields in one entry
 WHOLE = 65536                  # the bytes of a span as JSON, above which it is not copied in full
 TELL = 60                      # seconds between lines that count what was not stored
 TAKEN = 3                      # run()'s status when the port is in use
+UNIDENTIFIED = 4               # run()'s status when it cannot determine the unit of a connection's sender
+UNIT_DIRS = ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system')   # where an installed agent's unit file is
+AGENT_NAME = 'GEN_AI_AGENT_NAME'   # field('', 'gen_ai.agent.name'): entries() reads the agent's name from SPAN_ and RESOURCE_ + this
+PAIRS = 16                     # the distinct (unit, name) pairs of rejected requests reported in one interval
+SHOWN = 200                    # the characters of a rejected name written to the journal
 SETTINGS = 'telemetry'         # /etc/nobby-agents/telemetry.conf
 CREDENTIAL = 'telemetry-key'   # the systemd credential of the unit that holds the backend's key
 QUEUE = 1024                   # the requests that wait to be exported
@@ -128,6 +160,45 @@ def marked(doc):
             todo += x.values()
         elif isinstance(x, list): todo += x
     return False
+
+def names(doc):
+    """The value, as text, of every attribute in an OTLP/JSON document whose key is written to the
+    journal field of gen_ai.agent.name: any object with a "key" member that field() converts to
+    AGENT_NAME, on a resource, a scope, a span, a span event or a span link. Iterative, not recursive."""
+    out, todo = [], [doc]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, dict):
+            k = x.get('key')
+            if isinstance(k, str) and field('', k) == AGENT_NAME: out.append(_text(_plain(x.get('value'))))
+            todo += x.values()
+        elif isinstance(x, list): todo += x
+    return out
+
+def installed(name, dirs=UNIT_DIRS):
+    """Whether name is an installed agent: a unit file agent-NAME.service is in one of dirs."""
+    if not re.fullmatch(peers.NAME, name or ''): return False
+    return any(os.path.lexists(os.path.join(d, f'agent-{name}.service')) for d in dirs)
+
+def not_allowed(sender, doc, dirs=UNIT_DIRS):
+    """The first agent name in an OTLP/JSON document that this sender may not state, or None. A sender
+    in the unit of the agent NAME may state NAME alone. Any other sender may state no installed agent's name."""
+    for name in names(doc):
+        if (name != sender.agent) if sender.agent is not None else installed(name, dirs): return name
+    return None
+
+def identifies(of=None):
+    """None when this process can determine the unit of the sender of a loopback TCP connection, else
+    the reason it cannot. One connection to a listener of its own is looked up."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as l:
+            l.settimeout(WAIT); l.bind((HOST, 0)); l.listen(1)
+            with socket.create_connection(l.getsockname(), timeout=WAIT):
+                a, _ = l.accept()
+                with a: (of or peers.of)(a)
+    except peers.Unknown as e: return str(e)
+    except OSError as e: return e.strerror or type(e).__name__
+    return None
 
 def span_ids(doc):
     """The (traceId, spanId) of every span in an OTLP/JSON document."""
@@ -174,15 +245,16 @@ def _whole(n):
 BUDGET = 49152                 # the bytes of one entry's fields together, excluding the span as JSON
 KINDS = {1: 'internal', 2: 'server', 3: 'client', 4: 'producer', 5: 'consumer'}
 
-def _entry(resource, shared, service, scope, span, source=''):
-    """One span as the fields of one journal entry. source: HARNESS for a span that came over SOCKET."""
+def _entry(resource, shared, service, scope, span, source='', unit='', named=''):
+    """One span as the fields of one journal entry. source: HARNESS for a span that came over SOCKET.
+    unit and named: the sender's unit and its agent's name, when the unit is an agent's."""
     cut = set()
     given = _list(span.get('attributes'))
     attrs = {}
     for a in given[:FIELDS]:
         a = _dict(a); attrs.setdefault(field('SPAN_', a.get('key')), _text(_plain(a.get('value'))))
     if len(given) > FIELDS: cut.add('attributes')
-    agent = attrs.get('SPAN_GEN_AI_AGENT_NAME') or shared.get('RESOURCE_GEN_AI_AGENT_NAME', '')   # the span's own, or the resource's
+    agent = named or attrs.get('SPAN_' + AGENT_NAME) or shared.get('RESOURCE_' + AGENT_NAME, '')   # the sender's unit's, the span's own, or the resource's
     start, end = _whole(span.get('startTimeUnixNano')), _whole(span.get('endTimeUnixNano'))
     ms = None if start is None or end is None else round(max(0, end - start) / 1e6, 3)
     status = _dict(span.get('status')); code = status.get('code')
@@ -192,7 +264,7 @@ def _entry(resource, shared, service, scope, span, source=''):
     kind = KINDS.get(kind, '') if isinstance(kind, int) else str(kind or '').replace('SPAN_KIND_', '').lower()
     message = f'{agent or "-"}: {name}' + (f', {ms:g} ms' if ms is not None else '') + ((', failed' + (f': {said}' if said else '')) if how == 'error' else '')
     e = {'MESSAGE': message, 'PRIORITY': '4' if how == 'error' else '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'span',
-         'NOBBY_AGENT': agent, 'NOBBY_SERVICE': service, 'NOBBY_TRACE_ID': _text(span.get('traceId') or ''),
+         'NOBBY_AGENT': agent, 'NOBBY_UNIT': unit, 'NOBBY_SERVICE': service, 'NOBBY_TRACE_ID': _text(span.get('traceId') or ''),
          'NOBBY_SPAN_ID': _text(span.get('spanId') or ''), 'NOBBY_PARENT_SPAN_ID': _text(span.get('parentSpanId') or ''),
          'NOBBY_SPAN_NAME': name, 'NOBBY_SPAN_KIND': kind, 'NOBBY_START_NS': '' if start is None else str(start),
          'NOBBY_END_NS': '' if end is None else str(end), 'NOBBY_DURATION_MS': '' if ms is None else f'{ms:g}',
@@ -218,7 +290,7 @@ def _entry(resource, shared, service, scope, span, source=''):
     if cut: e['NOBBY_TRUNCATED'] = ' '.join(sorted(cut))
     return e
 
-def entries(doc, source=''):
+def entries(doc, source='', unit='', named=''):
     """The journal entries for a traces request read as JSON: one for each span it holds."""
     out = []
     for rs in _list(_dict(doc).get('resourceSpans')):
@@ -229,7 +301,7 @@ def entries(doc, source=''):
         for ss in _list(rs.get('scopeSpans')):
             ss = _dict(ss)
             for span in _list(ss.get('spans')):
-                if isinstance(span, dict): out.append(_entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span, source))
+                if isinstance(span, dict): out.append(_entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span, source, unit, named))
     return out
 
 def _framed(key, value):
@@ -421,6 +493,15 @@ def _handler(proxy, harness=False):
         timeout = proxy.wait
         def log_message(self, *a): pass
 
+        def setup(self):
+            # The sender's unit, once for the connection and before a request is read. Not on SOCKET.
+            super().setup()
+            self.sender = self.unknown = None
+            if harness: return
+            try: self.sender = proxy.peer(self.connection)
+            except peers.Unknown as e: self.unknown = str(e)
+            except Exception as e: self.unknown = type(e).__name__
+
         def answer(self, status, kind='application/json', body=b'{}', close=False):
             self.send_response(status); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body)))
             if close: self.send_header('Connection', 'close'); self.close_connection = True
@@ -432,6 +513,9 @@ def _handler(proxy, harness=False):
         def do_POST(self):
             signal = SIGNALS.get(self.path.split('?', 1)[0])
             if not signal: return self.refuse(404, 'this endpoint accepts /v1/traces, /v1/logs and /v1/metrics')
+            if self.unknown is not None:
+                proxy.unidentified(self.unknown)
+                return self.refuse(503, 'the telemetry proxy could not determine the unit of the sender of this request')
             length = self.headers.get('Content-Length') or ''
             if self.headers.get('Transfer-Encoding') or not length.isdigit(): return self.refuse(411, 'a request needs one Content-Length and no Transfer-Encoding')
             if int(length) > proxy.most: return self.refuse(413, f'a request is at most {proxy.most} bytes')
@@ -461,7 +545,16 @@ def _handler(proxy, harness=False):
             if not harness and marked(doc):
                 proxy.refuse_source()
                 return self.refuse(400, f'{SOURCE} is an attribute only the harness sends, and not on this port')
-            try: found = entries(doc, HARNESS if harness else '')
+            unit = named = ''
+            if not harness:
+                try: other = not_allowed(self.sender, doc, proxy.units)
+                except RecursionError: return self.refuse(400, 'the body cannot be parsed as OTLP in JSON')
+                if other is not None:
+                    proxy.reject(self.sender, other)
+                    return self.refuse(400, f'gen_ai.agent.name must be "{self.sender.agent}" or absent: the request came from the unit {self.sender.unit}' if self.sender.agent is not None
+                                       else 'gen_ai.agent.name is the name of an installed agent, and the request did not come from that agent\'s unit')
+                if self.sender.agent is not None: unit, named = self.sender.unit, self.sender.agent
+            try: found = entries(doc, HARNESS if harness else '', unit, named)
             except Exception: found = []
             # The response is written before the journal entries. A client that has already closed the
             # connection makes that write raise EPIPE; its request was received whole, so the entries
@@ -477,8 +570,11 @@ def _handler(proxy, harness=False):
 
 class Proxy:
     """The listener. `write` takes one entry's fields and returns whether it was stored."""
-    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED):
+    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED, peer=None, units=None):
         self.write, self.most, self.connections, self.wait, self.sender, self.trusted = write, most, connections, wait, sender, tuple(trusted)
+        self.peer, self.units = peer or peers.of, tuple(UNIT_DIRS if units is None else units)   # a connection -> peer.Peer, or peer.Unknown; where an installed agent's unit file is
+        self.rejected, self.more = {}, 0                        # (unit, name) -> [requests rejected for the name, the sender's agent]; and those of further pairs
+        self.unknown, self.why = 0, ''                          # requests refused because the sender's unit was not determined, and the first reason
         self.lock, self.held = threading.Lock(), 0
         self.kept, self.lost, self.unread = 0, 0, {}            # stored since it started; the other two since the last line
         self.refused, self.local = 0, None                      # requests refused for carrying SOURCE; the listener on SOCKET
@@ -525,6 +621,41 @@ class Proxy:
     def refuse_source(self):
         with self.lock: self.refused += 1
 
+    def reject(self, sender, name):
+        """Counts one request rejected for the agent name it states."""
+        key = (sender.unit or '', name[:SHOWN])
+        with self.lock:
+            if key in self.rejected: self.rejected[key][0] += 1
+            elif len(self.rejected) < PAIRS: self.rejected[key] = [1, sender.agent]
+            else: self.more += 1
+
+    def unidentified(self, why):
+        with self.lock:
+            self.unknown += 1
+            self.why = self.why or why
+
+    def tell_rejected(self):
+        """One entry for each (unit, name) pair of the requests rejected for their agent name since the
+        last call, one for the count of those of further pairs, and one for the requests refused
+        because the sender's unit was not determined -> the entries written."""
+        with self.lock:
+            rejected, more, unknown, why = self.rejected, self.more, self.unknown, self.why
+            self.rejected, self.more, self.unknown, self.why = {}, 0, 0, ''
+        out = []
+        for (unit, name), (n, agent) in sorted(rejected.items()):
+            said = f'the agent of that unit is "{agent}"' if agent is not None else 'that is an installed agent, and the sender is not in its unit'
+            out.append({'MESSAGE': f'requests rejected for the agent name they state: {n} from {unit or "a sender in no unit"} with gen_ai.agent.name "{name}"; {said}',
+                        'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected',
+                        'NOBBY_REJECTED_UNIT': unit, 'NOBBY_REJECTED_NAME': name, 'NOBBY_REJECTED_COUNT': str(n)})
+        if more:
+            out.append({'MESSAGE': f'requests rejected for the agent name they state: {more} more, from other units or with other names than the {PAIRS} pairs reported',
+                        'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_COUNT': str(more)})
+        if unknown:
+            out.append({'MESSAGE': f'requests refused because the unit of their sender could not be determined: {unknown}. The first: {why}',
+                        'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'unidentified', 'NOBBY_UNIDENTIFIED_COUNT': str(unknown)})
+        for e in out: self.write(e)
+        return out
+
     def tell(self):
         """One entry for what was not stored since the last one. None when everything was."""
         with self.lock: unread, lost, refused = self.unread, self.lost, self.refused; self.unread, self.lost, self.refused = {}, 0, 0
@@ -567,7 +698,8 @@ class Proxy:
             except OSError: pass
 
 def run(address=(HOST, PORT), journal=None, path=SOCKET):
-    """The service. Status TAKEN when the port is in use, and the unit does not restart it."""
+    """The service. Status TAKEN when the port is in use, UNIDENTIFIED when the unit of a connection's
+    sender cannot be determined. The unit restarts it after neither."""
     journal = journal or Journal()
     to = problem = None
     try: to = export()
@@ -578,6 +710,14 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
             print(f'telemetry-proxy: {address[0]}:{address[1]} is in use by another program. That program keeps receiving what agents send, and this service does not start.', file=sys.stderr)
             return TAKEN
         print(f'telemetry-proxy: cannot listen on {address[0]}:{address[1]} ({e.strerror})', file=sys.stderr); return 1
+    why = identifies()
+    if why is not None:
+        said = f'the unit of a connection\'s sender cannot be determined ({why}), so no request could be accepted, and this service does not start'
+        journal.write({'MESSAGE': said, 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'unidentified'})
+        print(f'telemetry-proxy: {said}', file=sys.stderr)
+        proxy.server.server_close()
+        if proxy.sender: proxy.sender.close()
+        return UNIDENTIFIED
     try: proxy.listen(path); own = f'the harness\'s own spans are accepted at {path}'
     except OSError as e:
         own = f'the harness\'s own spans are not accepted: no socket at {path} ({e.strerror})'
@@ -590,7 +730,12 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
         journal.write({'MESSAGE': f'nothing is exported, because the settings for it cannot be parsed: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
         print(f'telemetry-proxy: {problem}', file=sys.stderr)
     threading.Thread(target=proxy.serve, daemon=True).start()
-    while True:
-        time.sleep(TELL); proxy.tell(); proxy.tell_sent()
+    # systemd stops the unit with SIGTERM, also when nobby telemetry export restarts it. What was counted
+    # since the last entries is written before the process ends.
+    try: signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    except ValueError: pass                                     # not the main thread
+    try:
+        while True: time.sleep(TELL); proxy.tell(); proxy.tell_rejected(); proxy.tell_sent()
+    finally: proxy.tell(); proxy.tell_rejected(); proxy.tell_sent()
 
 if __name__ == '__main__': sys.exit(run())

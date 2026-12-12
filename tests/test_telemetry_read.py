@@ -33,10 +33,11 @@ def run_of(agent, trace, at=0, failed=False):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.entries, self.answer, self.asked, self.up, self.suppressed, self.own = [], None, [], True, [], []
-        was = (tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints)
-        def back(): tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints = was
+        self.entries, self.answer, self.asked, self.up, self.suppressed, self.own, self.other = [], None, [], True, [], [], []
+        was = (tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints, tr.other_names)
+        def back(): tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints, tr.other_names = was
         self.real_own_endpoints = tr.own_endpoints; tr.own_endpoints = lambda units=None: self.own
+        self.real_other_names = tr.other_names; tr.other_names = lambda units=None: self.other
         self.addCleanup(back)
         def journalctl(since):
             self.asked.append(since)
@@ -75,6 +76,25 @@ class OwnEndpoint(Base):
         said = self.out.getvalue()
         self.assertIn('agent "mail": its unit sets NOBBY_OTEL_ENDPOINT', said); self.assertIn('no root span', said); self.assertIn('nobby telemetry export NAME --address URL', said)
         self.own, self.out = [], io.StringIO(); tr.check(self.out); self.assertNotIn('its unit sets', self.out.getvalue())
+
+    def test_an_agent_unit_whose_nobby_agent_is_not_its_own_name_is_found_with_the_value_systemd_uses(self):
+        d = self.units({'agent-a.service': '[Service]\nEnvironment=NOBBY_AGENT=a NOBBY_AGENT_KIND=hermes\n',
+                        'agent-b.service': '[Service]\nEnvironment=NOBBY_AGENT=bee\n',
+                        'agent-c.service': '[Service]\nEnvironment=NOBBY_AGENT=c\n',
+                        'agent-c.service.d/10-own.conf': '[Service]\nEnvironment="NOBBY_AGENT=sea"\n',
+                        'agent-d.service': '[Service]\nEnvironment=NOBBY_AGENT=other\n',
+                        'agent-d.service.d/10-own.conf': '[Service]\nEnvironment=NOBBY_AGENT=d\n',
+                        'agent-e.service': '[Service]\nEnvironment=NOBBY_OTEL=off\n# Environment=NOBBY_AGENT=x\n',
+                        'other.service': '[Service]\nEnvironment=NOBBY_AGENT=x\n'})
+        self.assertEqual(self.real_other_names(d), [('b', 'bee'), ('c', 'sea')])
+        self.assertEqual(self.real_other_names(os.path.join(d, 'absent')), [])
+
+    def test_check_names_such_an_agent_says_its_spans_are_rejected_and_is_wrong(self):
+        self.other = [('b', 'bee')]
+        self.assertEqual(tr.check(self.out), 1)
+        said = self.out.getvalue()
+        self.assertIn('agent "b": its unit sets NOBBY_AGENT=bee', said); self.assertIn('rejects a request from agent-b.service', said); self.assertIn('Environment=NOBBY_AGENT=b ', said)
+        self.other, self.out = [], io.StringIO(); self.assertEqual(tr.check(self.out), 0); self.assertNotIn('NOBBY_AGENT', self.out.getvalue())
 
 class List(Base):
     def test_entries_journalds_rate_limit_suppressed_for_the_unit_are_summed_and_reported(self):
@@ -145,6 +165,16 @@ class List(Base):
         self.up = False
         self.nobby('list')
         self.assertIn('NOBBY_TELEMETRY=not-stored', self.lines()[-2]); self.assertIn('is not running', self.lines()[-1])
+
+    def test_it_says_how_many_requests_were_rejected_for_their_agent_name_and_how_many_had_no_unit_determined(self):
+        self.entries = run_of('mail', 'c' * 32) + [{'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_UNIT': 'agent-mail.service', 'NOBBY_REJECTED_NAME': 'news', 'NOBBY_REJECTED_COUNT': '1200'},
+                                                   {'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_COUNT': '3'}, {'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_COUNT': 'many'},
+                                                   {'NOBBY_TELEMETRY': 'unidentified', 'NOBBY_UNIDENTIFIED_COUNT': '2'}, {'NOBBY_TELEMETRY': 'unidentified'}]
+        self.nobby('list', '--since', 'yesterday')
+        self.assertEqual(self.lines()[-2:], ['Requests rejected for the agent name they state: 1,203. The unit that sent each may not state that name. The units and names: journalctl NOBBY_TELEMETRY=rejected --since "yesterday"',
+                                             'Requests refused because the unit of their sender could not be determined: 2: journalctl NOBBY_TELEMETRY=unidentified --since "yesterday"'])
+        self.out = io.StringIO(); self.nobby('show', 'mail'); self.assertNotIn('rejected', self.out.getvalue())
+        self.out = io.StringIO(); self.entries = run_of('mail', 'c' * 32); self.nobby('list'); self.assertNotIn('Requests', self.out.getvalue())
 
     def test_an_entry_that_is_no_span_or_cannot_be_parsed_is_left_out(self):
         self.answer = Answer('not json\n[1]\n' + json.dumps({'NOBBY_TELEMETRY': 'started'}) + '\n' + json.dumps(span('mail', '', 'x', 'no trace')) + '\n'
@@ -239,6 +269,16 @@ class Check(Base):
         self.assertEqual(self.out.getvalue(), 'the telemetry proxy is running, 4 spans stored today; nothing is exported\n')
         telemetry_export.named = lambda: ('honeycomb', '127.0.0.1:1')
         self.assertEqual(tr.check(self.out), 0); self.assertIn('telemetry is exported to "honeycomb"', self.out.getvalue())
+
+    def test_running_it_says_how_many_requests_it_rejected_or_refused_today_and_its_status_is_unchanged(self):
+        from nobby_harness import telemetry_export
+        self.addCleanup(setattr, telemetry_export, 'named', telemetry_export.named); telemetry_export.named = lambda: (None, None)
+        self.entries = run_of('mail', 'c' * 32) + [{'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_COUNT': '5'}, {'NOBBY_TELEMETRY': 'unidentified', 'NOBBY_UNIDENTIFIED_COUNT': '1'}]
+        self.assertEqual(tr.check(self.out), 0)
+        first, second, third = self.lines()
+        self.assertEqual(first, 'the telemetry proxy is running, 4 spans stored today; nothing is exported')
+        self.assertIn('rejected today for the agent name they state: 5. ', second); self.assertIn('journalctl NOBBY_TELEMETRY=rejected --since today', second)
+        self.assertIn('refused today because the unit of their sender could not be determined: 1. ', third)
 
     def test_not_running_with_the_port_free_is_wrong_and_says_spans_are_dropped(self):
         self.up = False

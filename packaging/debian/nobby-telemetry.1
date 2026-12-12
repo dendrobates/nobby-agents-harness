@@ -132,8 +132,11 @@ journalctl, or a backend:
 .PP
 .B journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout
 .PP
-What they print is what agents sent, except the run span. Any program on this machine can send a
-span under any agent's name.
+What they print is what agents sent, except the run span. The telemetry proxy reads the systemd
+unit of each sender from the kernel: a span from the unit of the agent NAME is stored under NAME,
+a request from that unit that states another agent name is rejected, and so is a request from any
+other sender that states the name of an installed agent. The number of rejected requests is
+printed after the table.
 .SH THE RUN SPAN
 For every run of a unit named
 .BR agent\-*.service ,

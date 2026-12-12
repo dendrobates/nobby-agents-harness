@@ -1007,3 +1007,111 @@ created were deleted by hand, and the two settings directories were set back to 
 - A user from a directory service, and a home directory on a network filesystem.
 - `nobby keys grant` and `nobby network limit` run again for a converted agent. The token and
   the allowlist the agents had were used.
+
+## Test run: the telemetry proxy's check of `gen_ai.agent.name` against the sender's unit (2026-12-11)
+
+One virtual machine each, Ubuntu 26.04.1 (systemd 259.9, kernel 7.0.0-48) and Ubuntu 26.10
+(systemd 261.3, kernel 7.3.0-11), a test build of the tree of implementation step 5,
+installed over the earlier test build with `dpkg -i`. The results were the same on both
+except where a line names one. The package upgrade restarted
+`nobby-telemetry-proxy.service`, and systemd reported
+`RestrictAddressFamilies=AF_INET AF_NETLINK AF_UNIX` and `RestartPreventExitStatus=3 4`.
+
+Three agents were created with `sudo nobby new`, `s5a`, `s5b` and `s5c`, each with a user of
+its own. The program of `s5a` and `s5c` posts OTLP to `127.0.0.1:4318` and prints each
+status. "Stored" means a journald entry with the span's name.
+
+### Requests from an agent's unit
+
+| Sender | Request | Status | Journald entry |
+|---|---|---|---|
+| `agent-s5a.service` | Traces, `gen_ai.agent.name=s5a` on the span | 200 | `NOBBY_AGENT=s5a`, `NOBBY_UNIT=agent-s5a.service` |
+| `agent-s5a.service` | Traces, no name | 200 | The same two fields |
+| `agent-s5a.service` | Traces, `s5b` on the span, on the resource, and under the key `GEN_AI_AGENT_NAME` | 400 each | None |
+| `agent-s5a.service` | Traces, `nobody-s5`, which is no agent | 400 | None |
+| `agent-s5a.service` | `nobby_harness.otel.note()` | Not reported to the caller | `NOBBY_AGENT=s5a`, `NOBBY_UNIT=agent-s5a.service` |
+| `agent-s5a.service` | Traces as OTLP/protobuf; logs as OTLP/JSON with `s5b` on the resource | 200 each | None: not parsed |
+| `sudo nobby run s5a` | The same requests | The same statuses | `NOBBY_UNIT=agent-s5a.run-ID.service` |
+| `sudo nobby run s5a -- COMMAND` | `s5a`; no name; `s5b` | 200, 200, 400 | `NOBBY_UNIT=agent-s5a.cmd-ID.service` for the two stored |
+
+The run span of each run of `agent-s5a.service`, sent by `libexec/run-span` over
+`harness.sock`, was stored with `NOBBY_SOURCE=harness` and no `NOBBY_UNIT`.
+
+### Requests from other senders
+
+| Sender | `gen_ai.agent.name` | Status | Journald entry |
+|---|---|---|---|
+| A root shell, `sudo` over `ssh`, cgroup `/user.slice/user-1000.slice/session-N.scope` | `s5a`; `s5b` | 400 each | None |
+| The same | `nobody-s5` | 200 | `NOBBY_AGENT=nobody-s5`, no `NOBBY_UNIT` |
+| The same | None | 200 | Neither field |
+| `systemd-run -p User=nobody`, a system unit `run-pN-iN.service` | `s5a` | 400 | None |
+| The same | `nobody-s5`; none | 200 each | No `NOBBY_UNIT` |
+| A root shell | `s5d` before `sudo nobby new s5d` | 200 | |
+| The same | `s5d` while the agent was installed | 400 | |
+| The same | `s5d` after `sudo nobby remove s5d --purge --yes` | 200 | |
+
+20 clients that sent a traces request and closed the connection without reading the answer:
+all 20 spans were stored, and no request was counted as `unidentified`.
+
+### A unit whose `Environment=NOBBY_AGENT=` is not its NAME
+
+`Environment=NOBBY_AGENT=sea` in `agent-s5c.service`: the request with the name from the
+variable was answered 400, the request with no name 200, and the span of
+`nobby_harness.otel.note()` was not stored. `sudo nobby check` exited 1 and named the unit,
+the value and the line to set.
+
+### Reports
+
+- After the 60 s interval the journal had one `NOBBY_TELEMETRY=rejected` entry for each pair
+  of unit and name, 12 entries for 19 requests, with `NOBBY_REJECTED_COUNT` 1 to 3. An entry
+  for the root shell had no `NOBBY_REJECTED_UNIT`. Each manual run was a unit of its own in
+  these entries.
+- `nobby telemetry list` printed the sum of `NOBBY_REJECTED_COUNT` over the day's entries
+  after the table: 44, these 19 and 25 of an earlier run of the same commands that day.
+  `sudo nobby check` printed the same number on a line of its own and exited 0.
+- Two requests rejected one second before `systemctl restart
+  nobby-telemetry-proxy.service`: the entry with count 2 was in the journal after the
+  restart. In the first run of this step that entry was lost, because `nobby telemetry
+  export` restarts the service; the service now writes its counts when it is stopped.
+
+### Export to a mock OTLP receiver on the same machine
+
+`sudo nobby telemetry export s5mine --address http://127.0.0.1:4320`, then one run of
+`agent-s5a.service`. The mock recorded the SHA-256 of each body it received. It received
+six requests: the two accepted traces requests, each with the digest the agent computed of
+what it sent; the span of `nobby_harness.otel.note()`; the OTLP/protobuf request; the logs
+request; and the run span. It received none of the four rejected requests.
+`sudo nobby telemetry export off` exited 0.
+
+### The unit without `AF_NETLINK`
+
+A drop-in set `RestrictAddressFamilies=AF_INET AF_UNIX`. After `systemctl restart`, the unit
+was `failed`, result `exit-code`, exit status 4, 0 restarts, and the same 35 s later. The
+journal had the reason: `NETLINK_SOCK_DIAG: Address family not supported by protocol`. A run
+of `agent-s5a.service` then exited 0 and its requests failed to connect.
+`sudo nobby check` exited 1 with "the telemetry proxy is not running". With the drop-in
+removed the unit was `active` and a request was answered 200.
+
+### Hermes Agent, Ubuntu 26.04.1
+
+Hermes Agent as release 0.8.3 adopted it, `User=P`, `Environment=NOBBY_AGENT=hermes`, with
+no change to its unit. `sudo nobby telemetry on hermes`, then one turn through its API
+server that asked for a tool call, and it answered `done`.
+The journal had four spans, `invoke_agent`, two `chat` and `execute_tool`, each with
+`NOBBY_AGENT=hermes` and `NOBBY_UNIT=agent-hermes.service`. No request was rejected or
+refused. After `sudo nobby telemetry off hermes` the unit and Hermes Agent's settings file
+were identical to those before.
+
+`tests/` passed on the host, 36 files, with the final tree. At the end of each run the
+agents, their users and the drop-in were removed, the unit was `active`, and no unit was
+failed.
+
+### Not tested in this run
+
+- The upgrade from the released 0.8.3 package: the machines had the test build of step 4.
+- OpenClaw, and an agent that runs `claude -p`.
+- A sender whose unit cannot be determined while the service runs, answered 503. The tests
+  cover it with a lookup that fails; no run produced one.
+- More than 16 pairs of unit and name in one interval, covered by the tests.
+- A kernel or a container in which `NETLINK_SOCK_DIAG` reports no cgroup.
+- The export to Honeycomb with this build.

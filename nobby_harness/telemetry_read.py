@@ -41,7 +41,7 @@ USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-telemetry-proxy.service'
 FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', 'NOBBY_PARENT_SPAN_ID', 'NOBBY_SPAN_NAME',
           'NOBBY_START_NS', 'NOBBY_END_NS', 'NOBBY_STATUS', 'NOBBY_STATUS_MESSAGE', 'NOBBY_SOURCE', 'SPAN_GEN_AI_OPERATION_NAME',
-          'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE')
+          'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE', 'NOBBY_REJECTED_COUNT', 'NOBBY_UNIDENTIFIED_COUNT')
 JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald stores the system journal, one directory per machine ID
 NONE = '-'                         # how an agent with no name is printed, and selected
 SHOWN = 120                        # the characters printed of a name or a message
@@ -112,21 +112,24 @@ def plain(text, most=SHOWN):
     return text if len(text) <= most else text[:most - 3] + '...'
 
 def entries(since='today'):
-    """What the telemetry proxy wrote since then -> (spans, how many entries reported a request that was not stored).
-    A span is a dict of text; times are whole nanoseconds or None."""
+    """What the telemetry proxy wrote since then -> (spans, counts). A span is a dict of text; times are whole
+    nanoseconds or None. counts: 'not-stored', the entries that reported a request that was not stored; 'rejected',
+    the requests rejected for the agent name they state; 'unidentified', the requests refused because the unit of
+    their sender was not determined."""
     if not _may(): raise Refused(CANNOT)
     try: r = _journalctl(since)
     except OSError as e: raise Refused(f'journalctl could not be run ({e.strerror})')
     if r.returncode != 0:
         raise Refused(f'journalctl did not read the journal: {plain((r.stderr or "").strip().splitlines()[-1] if (r.stderr or "").strip() else f"status {r.returncode}", 300)}')
     if 'not seeing messages from other users' in (r.stderr or ''): raise Refused(CANNOT)
-    spans, not_kept = [], 0
+    spans, counts = [], {'not-stored': 0, 'rejected': 0, 'unidentified': 0}
     for line in r.stdout.splitlines():
         try: e = json.loads(line)
         except ValueError: continue
         if not isinstance(e, dict): continue
         what = _text(e.get('NOBBY_TELEMETRY'))
-        if what == 'not-stored': not_kept += 1
+        if what == 'not-stored': counts[what] += 1
+        if what in ('rejected', 'unidentified'): counts[what] += max(0, _whole(_text(e.get(f'NOBBY_{what.upper()}_COUNT'))) or 0)
         if what != 'span' or not _text(e.get('NOBBY_TRACE_ID')): continue
         spans.append({'agent': _text(e.get('NOBBY_AGENT')), 'trace': _text(e.get('NOBBY_TRACE_ID')), 'id': _text(e.get('NOBBY_SPAN_ID')),
                       'parent': _text(e.get('NOBBY_PARENT_SPAN_ID')), 'name': _text(e.get('NOBBY_SPAN_NAME')),
@@ -135,7 +138,7 @@ def entries(since='today'):
                       'said': _text(e.get('NOBBY_STATUS_MESSAGE')) or _text(e.get('SPAN_ERROR_TYPE')),
                       'operation': _text(e.get('SPAN_GEN_AI_OPERATION_NAME')), 'harness': _text(e.get('NOBBY_SOURCE')) == tp.HARNESS,
                       'in': _whole(_text(e.get('SPAN_GEN_AI_USAGE_INPUT_TOKENS'))), 'out': _whole(_text(e.get('SPAN_GEN_AI_USAGE_OUTPUT_TOKENS')))})
-    return spans, not_kept
+    return spans, counts
 
 def runs(spans):
     """The spans as runs, the latest first. A run: its trace, agent, spans in the order they began,
@@ -181,8 +184,15 @@ def _long(start, end):
 
 def _since(since): return 'Today.' if since == 'today' else f'Since {plain(since, 40)}.'
 
-def _rest(out, since, not_kept=0):
-    if not_kept:
+def _rest(out, since, counts=None):
+    counts = counts or {}
+    if counts.get('rejected'):
+        print(f'Requests rejected for the agent name they state: {counts["rejected"]:,}. The unit that sent each may not state that name. The units and names: '
+              f'journalctl NOBBY_TELEMETRY=rejected --since "{plain(since, 40)}"', file=out)
+    if counts.get('unidentified'):
+        print(f'Requests refused because the unit of their sender could not be determined: {counts["unidentified"]:,}: '
+              f'journalctl NOBBY_TELEMETRY=unidentified --since "{plain(since, 40)}"', file=out)
+    if counts.get('not-stored'):
         print(f'Some requests were not stored (protobuf, logs or metrics): journalctl NOBBY_TELEMETRY=not-stored --since "{plain(since, 40)}"', file=out)
     lost = dropped(since)
     if lost:
@@ -192,7 +202,7 @@ def _rest(out, since, not_kept=0):
         print(f'The telemetry proxy is not running, so nothing is stored now. See: systemctl status {UNIT}', file=out)
 
 def listing(out, since='today'):
-    spans, not_kept = entries(since)
+    spans, counts = entries(since)
     agents = {}
     for r in runs(spans):
         a = agents.setdefault(r['agent'] or NONE, {'runs': 0, 'failed': 0, 'in': 0, 'out': 0, 'last': None})
@@ -207,11 +217,11 @@ def listing(out, since='today'):
             a = agents[n]
             print(f'{plain(n, 40):<{wide}}  {a["runs"]:>6}  {a["failed"]:>6}  {a["in"]:>10,}  {a["out"]:>10,}  {_clock(a["last"])}', file=out)
         print(f'{_since(since)} One agent\'s traces: nobby telemetry show AGENT', file=out)
-    _rest(out, since, not_kept)
+    _rest(out, since, counts)
     return 0
 
 def show(agent, out, since='today'):
-    spans, not_kept = entries(since)
+    spans, _ = entries(since)
     mine = [r for r in runs(spans) if (r['agent'] or NONE) == agent]
     if not mine:
         print(f'No run of "{plain(agent, 40)}" sent a span. {_since(since)} Every agent that did: nobby telemetry list', file=out)
@@ -246,11 +256,9 @@ def _holder():
 ENDPOINTS = ('NOBBY_OTEL_ENDPOINT', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_EXPORTER_OTLP_ENDPOINT')
 LOCAL = ('http://127.0.0.1:4318', 'http://localhost:4318')     # the telemetry proxy's own address
 
-def own_endpoints(units=None):
-    """The agent units that set an OTLP endpoint of their own -> [(agent, variable)], read from the Environment= lines of
-    agent-NAME.service and of the drop-ins in agent-NAME.service.d. The spans of such an agent's own process go to that
-    address, and its run span goes to the telemetry proxy, so the trace at that address has no root span (issue #61).
-    A value that is the telemetry proxy's own address is not listed."""
+def _environment(units=None):
+    """Each variable in the Environment= lines of agent-NAME.service and of the drop-ins in agent-NAME.service.d, in the
+    order systemd reads them -> [(agent, variable, value)]."""
     units = units or hosts_cli._units()
     found = []
     try: names = sorted(f for f in os.listdir(units) if f.startswith('agent-') and f.endswith('.service'))
@@ -270,24 +278,58 @@ def own_endpoints(units=None):
                 except ValueError: continue
                 for word in words:
                     key, _, value = word.partition('=')
-                    if key in ENDPOINTS and value and not value.startswith(LOCAL) and (agent, key) not in found: found.append((agent, key))
+                    found.append((agent, key, value))
     return found
 
+def own_endpoints(units=None):
+    """The agent units that set an OTLP endpoint of their own -> [(agent, variable)]. The spans of such an agent's own
+    process go to that address, and its run span goes to the telemetry proxy, so the trace at that address has no root
+    span (issue #61). A value that is the telemetry proxy's own address is not listed."""
+    found = []
+    for agent, key, value in _environment(units):
+        if key in ENDPOINTS and value and not value.startswith(LOCAL) and (agent, key) not in found: found.append((agent, key))
+    return found
+
+def other_names(units=None):
+    """The agent units whose NOBBY_AGENT is not the NAME of the unit -> [(agent, value)], with the value systemd
+    uses, the last one set. The agent's own process sends that value as gen_ai.agent.name, and the telemetry proxy
+    rejects a request from agent-NAME.service that states any name but NAME (docs/design/agent-identity.md)."""
+    last = {}
+    for agent, key, value in _environment(units):
+        if key == 'NOBBY_AGENT': last[agent] = value
+    return [(agent, value) for agent, value in sorted(last.items()) if value != agent]
+
 def check(out):
-    """The telemetry lines of nobby check -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not.
-    An agent unit that sets an OTLP endpoint of its own is named, and does not change the status."""
+    """The telemetry lines of nobby check -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not,
+    or when an agent unit sets a NOBBY_AGENT that is not its own NAME. An agent unit that sets an OTLP endpoint of its
+    own is named, and does not change the status."""
     status = _check_proxy(out)
+    for agent, value in other_names():
+        status = 1
+        print(f'agent "{plain(agent, 40)}": its unit sets NOBBY_AGENT={plain(value, 40)}. Its own process sends that as gen_ai.agent.name, and the '
+              f'telemetry proxy rejects a request from agent-{plain(agent, 40)}.service that states any name but "{plain(agent, 40)}", so those spans '
+              f'are not stored. Set Environment=NOBBY_AGENT={plain(agent, 40)} in the unit, or remove the line.', file=out)
     for agent, variable in own_endpoints():
         print(f'agent "{plain(agent, 40)}": its unit sets {variable}. The spans of its own process are sent to that address and its run span '
               f'is sent to the telemetry proxy, so the trace at that address has no root span. To send every span to another address, '
               f'remove the variable from the unit and run: sudo nobby telemetry export NAME --address URL', file=out)
     return status
 
+def _rest_today(out, counts):
+    """The lines of nobby check for today's requests that the telemetry proxy rejected or refused. They do not change the status."""
+    if counts.get('rejected'):
+        print(f'requests the telemetry proxy rejected today for the agent name they state: {counts["rejected"]:,}. The unit that sent each may not '
+              f'state that name. The units and names: journalctl NOBBY_TELEMETRY=rejected --since today', file=out)
+    if counts.get('unidentified'):
+        print(f'requests the telemetry proxy refused today because the unit of their sender could not be determined: {counts["unidentified"]:,}. '
+              f'The reason: journalctl NOBBY_TELEMETRY=unidentified --since today', file=out)
+
 def _check_proxy(out):
     """The line for the telemetry proxy -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not."""
     from . import telemetry_export
     if hosts_cli._active(UNIT):
-        try: spans, _ = entries('today'); kept = f'{len(spans)} span{"" if len(spans) == 1 else "s"} stored today'
+        counts = {}
+        try: spans, counts = entries('today'); kept = f'{len(spans)} span{"" if len(spans) == 1 else "s"} stored today'
         except Refused: kept = 'this user cannot read the journal, so its spans are not counted'
         try: name, _ = telemetry_export.named()
         except Exception as e:
@@ -295,6 +337,7 @@ def _check_proxy(out):
         lost = dropped('today')
         print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is exported to "{name}"' if name else 'nothing is exported')
               + (f'; journald\'s rate limit suppressed {lost:,} of its journal entries today, and the spans in them are not stored' if lost else ''), file=out)
+        _rest_today(out, counts)
         return 0
     holder = _holder()
     if holder:

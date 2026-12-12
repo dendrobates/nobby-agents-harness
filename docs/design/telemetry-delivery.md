@@ -68,14 +68,17 @@ port 4318 ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46))
 | `NoNewPrivileges=`, `PrivateDevices=`, `RestrictNamespaces=`, `LockPersonality=` | `yes` |
 | `ProtectSystem=` | `strict`, with `ReadOnlyPaths=/run` and read-only `TemporaryFileSystem=` on `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue` |
 | `RuntimeDirectory=` | `nobby-telemetry`, mode 0700. The only writable path |
-| `RestrictAddressFamilies=` | `AF_INET AF_UNIX` |
+| `RestrictAddressFamilies=` | `AF_INET AF_UNIX AF_NETLINK`. `AF_NETLINK` is for the lookup of a sender's unit (`design/agent-identity.md`) |
 | `IPAddressDeny=`, `IPAddressAllow=` | `any`, `localhost`. Unchanged when a backend is set (decision 8) |
 | `MemoryMax=` | `256M` |
 | `Restart=`, `RestartSec=` | `on-failure`, `30` |
-| `RestartPreventExitStatus=`, `SuccessExitStatus=` | `3` |
+| `RestartPreventExitStatus=` | `3 4` |
+| `SuccessExitStatus=` | `3` |
 
 - `EADDRINUSE` on port 4318: exit status 3. The unit ends `inactive`, is not restarted, and
   the existing listener keeps the port. `nobby check` names that process.
+- The lookup of the unit of one connection of its own fails at start: exit status 4. The
+  unit ends `failed` and is not restarted (`design/agent-identity.md`).
 - Unparseable settings: logged at priority `err`. Spans are stored. Nothing is exported.
 
 ## OTLP/HTTP receiver on TCP 127.0.0.1:4318
@@ -92,6 +95,8 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 | Other `Content-Type` or `Content-Encoding` | 415 |
 | JSON traces body that does not parse, or is not an object | 400 |
 | JSON traces body with attribute key `nobby.source` on any resource, scope, span, span event or span link | 400 |
+| The sender's unit cannot be determined | 503 |
+| JSON traces body with a `gen_ai.agent.name` that the sender's unit may not state (`design/agent-identity.md`, "Verification of `gen_ai.agent.name` on TCP port 4318") | 400 |
 | Otherwise | 200 |
 
 | Limit | Value |
@@ -106,8 +111,8 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 - Stored: OTLP/JSON traces. Not stored: protobuf traces, and logs and metrics in either
   encoding. Those are counted per signal and encoding, reported in one entry at most every
   60 s (`NOBBY_TELEMETRY=not-stored`), and forwarded when a backend is set.
-- A protobuf body is not inspected. The `nobby.source` check does not apply to it
-  (`design/run-span.md`).
+- A protobuf body is not inspected. The `nobby.source` check and the `gen_ai.agent.name`
+  check do not apply to it (`design/run-span.md`, `design/agent-identity.md`).
 
 ## OTLP/HTTP receiver on the Unix domain socket `/run/nobby-telemetry/harness.sock`
 
@@ -123,7 +128,8 @@ One per span, sent to `/run/systemd/journal/socket` in the native protocol.
 | Field | Value |
 |---|---|
 | `NOBBY_TELEMETRY` | `span` |
-| `NOBBY_AGENT` | Span attribute `gen_ai.agent.name`; if absent, the resource attribute |
+| `NOBBY_AGENT` | NAME when the sender's unit is that of the agent NAME. Otherwise the span attribute `gen_ai.agent.name`; if absent, the resource attribute |
+| `NOBBY_UNIT` | The sender's unit when it is an agent's: `agent-NAME.service`, or the transient unit of `nobby run NAME`. Absent otherwise |
 | `NOBBY_SERVICE` | Resource attribute `service.name` |
 | `NOBBY_TRACE_ID`, `NOBBY_SPAN_ID`, `NOBBY_PARENT_SPAN_ID` | As received |
 | `NOBBY_SPAN_NAME` | As received |
@@ -240,9 +246,12 @@ array and kvlist as compact JSON. Span events and span links are in `NOBBY_SPAN_
 
 ## Threats not mitigated
 
-- A span with another agent's `gen_ai.agent.name`
-  ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Only the run span
-  is attributable to the harness (`design/run-span.md`).
+- Another agent's `gen_ai.agent.name` in an OTLP/protobuf request, or in logs or metrics:
+  those are not parsed, and they are forwarded as received
+  ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). In an OTLP/JSON
+  traces request the name is verified against the sender's unit
+  (`design/agent-identity.md`). Only the run span is attributable to the harness
+  (`design/run-span.md`).
 - With a backend set: an agent with an egress allowlist exfiltrating data to the owner's
   backend account in attribute values.
 - Readers of the system journal (root, `adm`, `systemd-journal`) reading attribute values.

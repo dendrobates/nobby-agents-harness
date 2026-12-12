@@ -1,5 +1,26 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby-telemetry-proxy.service verifies gen_ai.agent.name against the
+    systemd unit of the sender, read from the kernel for each connection
+    (nobby_harness/peer.py). In an OTLP/JSON traces request, a sender in
+    agent-NAME.service may state NAME alone, and any other sender may state
+    no installed agent's name; a request that does is answered 400 and is
+    neither stored nor forwarded. A span from an agent's unit that states no
+    name is stored with NOBBY_AGENT=NAME, and every span from an agent's
+    unit has the journal field NOBBY_UNIT. Rejected requests are reported in
+    journal entries with NOBBY_TELEMETRY=rejected, by unit and name, and
+    nobby telemetry list and nobby check print their number. When the unit
+    of a sender cannot be determined the request is answered 503; when the
+    service cannot determine it for a connection of its own at start, it
+    exits with status 4 and the unit has failed. The unit adds AF_NETLINK
+    to RestrictAddressFamilies=. The forwarded request is unchanged. The
+    service writes the counts it has not yet reported when it is stopped,
+    those of requests that were not stored included: before, a restart
+    within 60 s of such a request lost its count.
+    A unit whose Environment=NOBBY_AGENT= is not the NAME of the unit has
+    the spans of its own process rejected: nobby check names it and exits
+    with status 1. OTLP/protobuf requests, logs and metrics are not
+    verified yet. Implementation step 5 of docs/design/agent-identity.md.
   * nobby_harness/peer.py: the systemd unit of the peer of an accepted
     connection, read from the kernel. For a Unix domain socket: SO_PEERPIDFD
     and /proc/PID/cgroup. For a loopback TCP connection: an exact

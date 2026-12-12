@@ -4,13 +4,17 @@
 a temporary directory that accepts entries in journald's native protocol. The OTLP clients are
 this file and the harness's own library. A backend is a mock server here. Nothing leaves the
 machine. So these test what the proxy parses, answers, writes and forwards, not that the real
-journald stores it or that a real backend accepts it."""
+journald stores it or that a real backend accepts it. In WhoseName the sender's unit is a value
+the test sets, and the unit files are in a temporary directory: those test what the proxy does
+with a unit, not that the kernel reports the right one (tests/test_peer.py, and the runs in
+docs/trials/agent-identity.md)."""
 import gzip, http.client, json, os, shutil, socket, struct, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-telemetry-proxy-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
-from nobby_harness import telemetry_proxy as tp
+from nobby_harness import peer, telemetry_proxy as tp
+tp.UNIT_DIRS = ()                # no agent of this machine is an installed agent to these tests
 
 def parse(data):
     """One entry as the journal's socket is sent it -> {field: text}."""
@@ -307,6 +311,151 @@ class SendingOn(Base):
                 if v is None: os.environ.pop(k, None)
                 else: os.environ[k] = v
 
+def named(value, key='gen_ai.agent.name'): return {'key': key, 'value': value if isinstance(value, dict) else {'stringValue': value}}
+MAIL = peer.Peer('agent-mail.service', 'mail', 980, '/system.slice/agent-mail.service', None)
+SHELL = peer.Peer('user@1000.service', None, 1000, '/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope', None)
+
+class WhoseName(Base):
+    """The check of gen_ai.agent.name against the sender's unit (docs/design/agent-identity.md)."""
+    def setUp(self):
+        super().setUp()
+        self.proxy.close()
+        self.units = tempfile.mkdtemp(dir=TOP); self.who, self.lookups = MAIL, 0
+        for name in ('mail', 'news'):
+            with open(os.path.join(self.units, f'agent-{name}.service'), 'w') as f: f.write('[Service]\n')
+        def of(conn):
+            self.lookups += 1
+            if isinstance(self.who, Exception): raise self.who
+            return self.who
+        self.proxy = tp.Proxy(self.journal.write, ('127.0.0.1', 0), most=200000, connections=8, wait=2, peer=of, units=(os.path.join(TOP, 'absent'), self.units))
+        threading.Thread(target=self.proxy.serve, daemon=True).start()
+        self.addCleanup(self.proxy.close)
+
+    def test_an_agents_unit_that_states_its_own_name_or_none_is_stored_with_the_name_and_the_unit(self):
+        self.assertEqual(self.post(body(span(gen_ai__agent__name='mail')))[0], 200)
+        e = self.entry(); self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_UNIT']), ('mail', 'agent-mail.service'))
+        self.assertEqual(self.post(body(span()))[0], 200)                      # no name: the unit's
+        e = self.entry(); self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_UNIT']), ('mail', 'agent-mail.service')); self.assertTrue(e['MESSAGE'].startswith('mail: '))
+        doc = body(span(gen_ai__agent__name='mail')); doc['resourceSpans'][0]['resource']['attributes'].append(named('mail'))
+        self.assertEqual(self.post(doc)[0], 200); self.assertEqual(self.entry()['RESOURCE_GEN_AI_AGENT_NAME'], 'mail')
+
+    def test_the_transient_unit_of_a_manual_run_is_the_agent_and_the_entry_names_that_unit(self):
+        unit = 'agent-mail.run-0123456789abcdef.service'
+        self.who = peer.Peer(unit, peer.agent_of(unit), 980, f'/system.slice/{unit}', None)
+        self.assertEqual(self.post(body(span()))[0], 200)
+        e = self.entry(); self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_UNIT']), ('mail', unit))
+        self.assertEqual(self.post(body(span(gen_ai__agent__name='news')))[0], 400)
+
+    def test_an_agents_unit_that_states_any_other_name_anywhere_is_answered_400_and_nothing_is_stored(self):
+        def on_resource(a): d = body(span()); d['resourceSpans'][0]['resource']['attributes'].append(a); return d
+        def on_scope(a): d = body(span()); d['resourceSpans'][0]['scopeSpans'][0]['scope']['attributes'] = [a]; return d
+        def on_event(a): s = span(); s['events'] = [{'name': 'e', 'attributes': [a]}]; return body(s)
+        def on_link(a): s = span(); s['links'] = [{'traceId': 'a' * 32, 'spanId': 'b' * 16, 'attributes': [a]}]; return body(s)
+        def on_span(a): s = span(gen_ai__agent__name='mail'); s['attributes'].append(a); return body(s)   # its own name first, another after
+        for where in (on_resource, on_scope, on_event, on_link, on_span):
+            status, _, said = self.post(where(named('news')))
+            self.assertEqual(status, 400, where.__name__); self.assertIn(b'must be \\"mail\\" or absent', said); self.assertIn(b'agent-mail.service', said)
+        for other in (named('other'), named('Mail'), named(''), named({'intValue': '7'}), named({'arrayValue': {'values': [{'stringValue': 'mail'}]}}), {'key': 'gen_ai.agent.name'},
+                      named('news', 'GEN_AI_AGENT_NAME'), named('news', 'gen_ai-agent.name'), named('news', 'gen_ai agent name'), named('news', 'gen\u00b7ai.agent.name')):
+            self.assertEqual(self.post(on_span(other))[0], 400, other)
+        self.nothing_written()
+        self.assertEqual(self.post(body(span(agent__name='news', gen_ai__agent__id='news', x_gen_ai__agent__name='news')))[0], 200)   # keys that are written to other fields
+        self.assertEqual(self.entry()['NOBBY_AGENT'], 'mail')
+
+    def test_a_sender_in_no_agents_unit_may_not_state_an_installed_agents_name_and_may_state_any_other(self):
+        self.who = SHELL
+        for name in ('mail', 'news'):
+            status, _, said = self.post(body(span(gen_ai__agent__name=name)))
+            self.assertEqual(status, 400); self.assertIn(b'an installed agent', said)
+        d = body(span()); d['resourceSpans'][0]['resource']['attributes'].append(named('mail'))
+        self.assertEqual(self.post(d)[0], 400)
+        self.nothing_written(); self.there.settimeout(3)
+        for name in ('trial', '', 'Mail', '../' + os.path.basename(self.units) + '/agent-mail', 'mail.service', 'a' * 300, 'mail\n'):
+            self.assertEqual(self.post(body(span(gen_ai__agent__name=name)))[0], 200, name)
+            e = self.entry(); self.assertEqual(e.get('NOBBY_AGENT', ''), name); self.assertNotIn('NOBBY_UNIT', e)
+        self.assertEqual(self.post(body(span()))[0], 200); self.assertNotIn('NOBBY_UNIT', self.entry())
+        self.who = peer.Peer(None, None, 1000, '/user.slice/user-1000.slice/session-3.scope', None)    # in no unit at all
+        self.assertEqual(self.post(body(span(gen_ai__agent__name='mail')))[0], 400)
+        self.assertEqual(self.post(body(span(gen_ai__agent__name='trial')))[0], 200)
+
+    def test_an_installed_agent_is_a_unit_file_in_one_of_the_directories_and_a_masked_unit_is_one(self):
+        a, b = tempfile.mkdtemp(dir=TOP), tempfile.mkdtemp(dir=TOP)
+        open(os.path.join(a, 'agent-one.service'), 'w').close(); os.symlink('/dev/null', os.path.join(b, 'agent-two.service'))
+        open(os.path.join(a, 'agent-three.timer'), 'w').close(); os.mkdir(os.path.join(b, 'agent-four.service.d'))
+        self.assertEqual([tp.installed(n, (a, b)) for n in ('one', 'two', 'three', 'four', '', '.', '../x', 'one/', None)], [True, True, False, False, False, False, False, False, False])
+        self.assertEqual(tp.UNIT_DIRS, ()); self.assertFalse(tp.installed('one'))
+        self.assertIs(tp.Proxy.__init__.__defaults__[-2], None)                 # peer: the kernel's answer, peer.of, unless a test gives another
+        p = tp.Proxy(lambda e: True, ('127.0.0.1', 0)); self.addCleanup(p.server.server_close); self.assertIs(p.peer, peer.of)
+
+    def test_the_unit_is_looked_up_once_for_a_connection_and_before_a_request_is_read(self):
+        c = http.client.HTTPConnection(*self.proxy.address, timeout=5); self.addCleanup(c.close)
+        c.connect(); self.assertTrue(until(lambda: self.lookups == 1))                           # nothing was sent yet
+        for _ in range(3):
+            c.request('POST', '/v1/traces', body=json.dumps(body(span())).encode(), headers={'Content-Type': 'application/json'})
+            r = c.getresponse(); r.read(); self.assertEqual(r.status, 200); self.entry()
+        self.assertEqual(self.lookups, 1)
+
+    def test_when_the_unit_cannot_be_determined_every_request_is_answered_503_and_one_entry_counts_them(self):
+        self.who = peer.Unknown('the peer\'s socket was not found')
+        self.assertEqual(self.post(body(span()))[0], 503)
+        self.assertEqual(self.post(b'\x0a\x00', kind='application/x-protobuf')[0], 503)
+        self.assertEqual(self.post({'resourceLogs': []}, path='/v1/logs')[0], 503)
+        self.who = RuntimeError('x'); self.assertEqual(self.post(body(span()))[0], 503)    # any failure of the lookup is one
+        self.nothing_written(); self.there.settimeout(3)
+        e, = self.proxy.tell_rejected(); self.assertEqual(self.entry(), e)
+        self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_UNIDENTIFIED_COUNT']), ('unidentified', '4')); self.assertIn('socket was not found', e['MESSAGE'])
+        self.assertEqual(self.proxy.tell_rejected(), [])
+        self.assertIsNone(self.proxy.tell())                                    # none of them is counted as not stored for its form
+
+    def test_each_pair_of_unit_and_name_rejected_is_one_entry_with_its_count_and_the_pairs_above_the_limit_are_one_more(self):
+        for _ in range(3): self.post(body(span(gen_ai__agent__name='news')))
+        self.who = SHELL; self.post(body(span(gen_ai__agent__name='mail')))
+        self.who = peer.Peer(None, None, 1000, '/user.slice/x.scope', None); self.post(body(span(gen_ai__agent__name='mail')))
+        got = self.proxy.tell_rejected()
+        self.assertEqual([(e['NOBBY_REJECTED_UNIT'], e['NOBBY_REJECTED_NAME'], e['NOBBY_REJECTED_COUNT']) for e in got],
+                         [('', 'mail', '1'), ('agent-mail.service', 'news', '3'), ('user@1000.service', 'mail', '1')])
+        self.assertTrue(all(e['NOBBY_TELEMETRY'] == 'rejected' for e in got))
+        self.assertIn('3 from agent-mail.service with gen_ai.agent.name "news"; the agent of that unit is "mail"', got[1]['MESSAGE'])
+        self.assertIn('1 from user@1000.service with gen_ai.agent.name "mail"; that is an installed agent', got[2]['MESSAGE'])
+        self.assertIn('from a sender in no unit', got[0]['MESSAGE'])
+        written = [self.entry() for _ in got]; self.assertNotIn('NOBBY_REJECTED_UNIT', written[0]); self.assertEqual(written[1]['NOBBY_REJECTED_COUNT'], '3')
+        self.assertEqual(self.proxy.tell_rejected(), [])
+        self.who = MAIL
+        for i in range(tp.PAIRS + 5): self.proxy.reject(MAIL, f'name-{i:02}')
+        self.proxy.reject(MAIL, 'name-00'); self.proxy.reject(MAIL, 'x' * 5000)
+        got = self.proxy.tell_rejected()
+        self.assertEqual(len(got), tp.PAIRS + 1); self.assertEqual(got[0]['NOBBY_REJECTED_COUNT'], '2')
+        self.assertEqual(got[-1]['NOBBY_REJECTED_COUNT'], '6'); self.assertNotIn('NOBBY_REJECTED_NAME', got[-1])
+        self.proxy.reject(MAIL, 'y' * 5000); e, = self.proxy.tell_rejected(); self.assertEqual(e['NOBBY_REJECTED_NAME'], 'y' * tp.SHOWN)
+
+    def test_a_request_that_is_rejected_is_not_forwarded_and_one_that_is_accepted_is_forwarded_as_received(self):
+        b = Backend(); self.addCleanup(b.close)
+        sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)
+        self.proxy.sender = sender
+        self.assertEqual(self.post(body(span(gen_ai__agent__name='news')))[0], 400)
+        sent = json.dumps(body(span())).encode()
+        self.assertEqual(self.post(sent)[0], 200); self.entry()
+        until(lambda: len(b.got) == 1); time.sleep(0.3)
+        self.assertEqual(len(b.got), 1); self.assertEqual(b.got[0][-1], sent)   # byte for byte: the unit's name is in the journal entry, not in what is forwarded
+
+    def test_what_is_not_parsed_is_answered_as_before_whatever_name_it_states(self):
+        self.who = SHELL
+        self.assertEqual(self.post(json.dumps({'resourceLogs': [{'resource': {'attributes': [named('mail')]}}]}).encode(), path='/v1/logs')[0], 200)
+        self.assertEqual(self.post(b'\x0a\x00', kind='application/x-protobuf')[0], 200)
+        self.nothing_written(); self.assertEqual(self.proxy.tell_rejected(), [])
+
+    def test_the_socket_of_the_harness_makes_no_lookup_and_its_spans_keep_the_name_they_state(self):
+        path = os.path.join(TOP, f'h-{time.monotonic_ns()}.sock')
+        self.proxy.trusted = (os.getuid(),); self.proxy.listen(path)
+        threading.Thread(target=self.proxy.local.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
+        self.who = peer.Unknown('not looked up'); was = self.lookups
+        s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(path); self.addCleanup(s.close)
+        data = json.dumps(body(span(gen_ai__agent__name='news', nobby__source='harness'))).encode()
+        s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data) + data)
+        self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 200'))
+        e = self.entry(); self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_SOURCE']), ('news', 'harness')); self.assertNotIn('NOBBY_UNIT', e)
+        self.assertEqual(self.lookups, was)
+
 class Settings(unittest.TestCase):
     def setUp(self):
         self.etc = os.environ['NOBBY_AGENTS_ETC']; shutil.rmtree(self.etc, ignore_errors=True); os.makedirs(os.path.join(self.etc, 'telemetry-backends'))
@@ -366,6 +515,46 @@ class Service(unittest.TestCase):
         with contextlib.redirect_stderr(said): status = tp.run(other.getsockname(), journal=journal)
         other.close(); journal.close()
         self.assertEqual(status, tp.TAKEN); self.assertIn('is in use by another program', said.getvalue())
+
+    def test_it_makes_one_lookup_before_it_serves_and_does_not_start_when_that_fails(self):
+        self.assertIsNone(tp.identifies())                                      # this process, on this machine
+        def fails(conn): raise peer.Unknown('NETLINK_SOCK_DIAG: Address family not supported by protocol')
+        self.assertIn('NETLINK_SOCK_DIAG', tp.identifies(fails))
+        import contextlib, io
+        wrote, said = [], io.StringIO()
+        class J:
+            path = 'x'
+            def write(self, e): wrote.append(e); return True
+        port = a_free_port(); was = tp.identifies; self.addCleanup(setattr, tp, 'identifies', was); tp.identifies = lambda: 'no netlink'
+        with contextlib.redirect_stderr(said): status = tp.run(('127.0.0.1', port), journal=J(), path=os.path.join(TOP, 'never.sock'))
+        self.assertEqual(status, tp.UNIDENTIFIED); self.assertIn('no netlink', said.getvalue()); self.assertIn('does not start', said.getvalue())
+        self.assertEqual([(e['NOBBY_TELEMETRY'], e['PRIORITY']) for e in wrote], [('unidentified', '3')])
+        self.assertFalse(os.path.exists(os.path.join(TOP, 'never.sock')))
+        s = socket.socket(); s.bind(('127.0.0.1', port)); s.close()             # the port is free again
+
+    def test_what_was_counted_and_not_yet_reported_is_written_when_the_service_is_stopped(self):
+        import signal, subprocess
+        units = tempfile.mkdtemp(dir=TOP); open(os.path.join(units, 'agent-mail.service'), 'w').close()
+        path = os.path.join(TOP, f'journal-{time.monotonic_ns()}'); there = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); there.bind(path); there.settimeout(10); self.addCleanup(there.close)
+        port = a_free_port()
+        code = f'import sys; sys.path.insert(0, {REPO!r}); from nobby_harness import telemetry_proxy as tp; tp.UNIT_DIRS = ({units!r},); sys.exit(tp.run(("127.0.0.1", {port}), journal=tp.Journal({path!r}), path={os.path.join(TOP, "stop.sock")!r}))'
+        p = subprocess.Popen([sys.executable, '-c', code], stderr=subprocess.DEVNULL); self.addCleanup(p.kill)
+        self.assertEqual(parse(there.recv(1 << 20))['NOBBY_TELEMETRY'], 'started')
+        def post(data, kind='application/json'):
+            c = http.client.HTTPConnection('127.0.0.1', port, timeout=5); c.request('POST', '/v1/traces', body=data, headers={'Content-Type': kind})
+            status = c.getresponse().status; c.close(); return status
+        self.assertTrue(until(lambda: post(json.dumps(body(span(gen_ai__agent__name='mail'))).encode()) == 400))
+        self.assertEqual(post(b'\x0a\x00', 'application/x-protobuf'), 200)
+        p.send_signal(signal.SIGTERM); self.assertEqual(p.wait(10), 0)
+        got = {e['NOBBY_TELEMETRY']: e for e in (parse(there.recv(1 << 20)) for _ in range(2))}
+        self.assertEqual(got['not-stored']['NOBBY_NOT_STORED_TRACES_PROTOBUF'], '1')
+        self.assertEqual((got['rejected']['NOBBY_REJECTED_NAME'], got['rejected']['NOBBY_REJECTED_COUNT']), ('mail', '1'))
+
+    def test_the_unit_may_open_a_netlink_socket_and_is_not_restarted_and_has_failed_after_that_status(self):
+        with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: unit = f.read()
+        self.assertIn('\nRestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK\n', unit)
+        self.assertIn(f'\nRestartPreventExitStatus={tp.TAKEN} {tp.UNIDENTIFIED}\n', unit)
+        self.assertIn(f'\nSuccessExitStatus={tp.TAKEN}\n', unit)
 
     def test_a_span_with_no_agent_name_takes_the_one_of_its_resource_and_its_own_name_wins(self):
         def doc(*span_attrs):

@@ -14,6 +14,7 @@ TOP = tempfile.mkdtemp(prefix='nobby-run-span-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
 from nobby_harness import run_span as rs, telemetry_proxy as tp
+tp.UNIT_DIRS = ()                # no agent of this machine is an installed agent to these tests
 
 RUN = '0af7651916cd43dd8448eb211c80319c'
 NOW = 1_800_000_000 * 10**9

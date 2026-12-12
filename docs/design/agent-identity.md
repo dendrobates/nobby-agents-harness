@@ -1,9 +1,8 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation steps 1 and 2 and the first part of step 3 are built;
-nothing else is. Decisions 1 to 25 are
-final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
+written 2026-12-11. Implementation steps 1 to 5 are built; steps 6 to 10 are not.
+Decisions 1 to 32 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
 changes it is built.
@@ -217,8 +216,22 @@ and the run's trace id from the same lookup that authorizes the request.
 | Not an agent unit | The name of an installed agent | 400 |
 | Not an agent unit | Absent, or a name that is not an installed agent | 200. The journald entry has no `NOBBY_UNIT` |
 
-- A journald entry for a span from an agent unit has `NOBBY_UNIT=agent-NAME.service`.
-- The forwarded request body is unchanged.
+- A journald entry for a span from an agent unit has `NOBBY_UNIT=agent-NAME.service`. For a
+  manual run it has the transient unit's name.
+- The forwarded request body is unchanged (decision 32).
+- The check reads every attribute whose key is written to the journald field of
+  `gen_ai.agent.name`: the proxy converts a key to upper case and each character other than
+  an ASCII letter or digit to `_`, so `GEN_AI_AGENT_NAME` and `gen_ai-agent.name` are read
+  as well. A value that is not a string is another value.
+- When the lookup of a connection's peer fails, every request on that connection is answered
+  503 and counted in a journald entry with `NOBBY_TELEMETRY=unidentified` and
+  `NOBBY_UNIDENTIFIED_COUNT`, at most every 60 s.
+- At start the service looks up one connection of its own. When that fails it exits with
+  status 4, and the unit is `failed` and is not restarted. A unit that could identify no
+  sender would answer every request 503 and report it only in journald.
+- `nobby telemetry list` and `nobby check` print the number of requests rejected and
+  refused. `nobby check` exits with status 1 for an agent unit whose
+  `Environment=NOBBY_AGENT=` differs from its NAME.
 - The name on an agent's spans must be the NAME of its unit. A unit whose
   `Environment=NOBBY_AGENT=` differs has its spans rejected.
 - Rejections are reported in journald entries with `NOBBY_TELEMETRY=rejected`,
@@ -226,7 +239,9 @@ and the run's trace id from the same lookup that authorizes the request.
   distinct unit and name pair, at most every 60 s, at most 16 pairs per interval, and one
   entry with the count of the rest.
 - The check applies to traces, logs and metrics, in OTLP/JSON and OTLP/protobuf. The check
-  for `nobby.source` (`design/run-span.md`) applies to the same requests.
+  for `nobby.source` (`design/run-span.md`) applies to the same requests. Built: OTLP/JSON
+  traces. OTLP/protobuf, logs and metrics are step 6; until then they are forwarded
+  unverified.
 - OTLP/protobuf is read by a decoder in `telemetry_proxy.py`, standard library only. It reads
   attribute keys and string values in every attribute list of an export request. It has no
   encoder. It follows the fixed depth of the OTLP schema, is bounded by the 4 MiB request
@@ -454,6 +469,14 @@ and the run's trace id from the same lookup that authorizes the request.
     mount unit became `active` (`trials/agent-identity.md`): the result of `systemctl start`
     does not show whether a path is mapped.
 
+32. The telemetry proxy forwards a verified request unchanged. The verified unit and the
+    name for a span that states none are in the journald entry only. The alternative, a
+    resource attribute with the unit added to the forwarded copy, puts the identity where a
+    backend's queries are, and it could be added only to OTLP/JSON until the proxy can
+    encode OTLP/protobuf: the spans of one agent would then differ by encoding. It is
+    reconsidered after step 6
+    ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)).
+
 ## Unresolved design decisions
 
 None.
@@ -486,7 +509,7 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    (`trials/agent-identity.md`). No run: an agent that updates its own code; a user supplied
    by authd.
 5. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
-   entries.
+   entries. Built for traces (`trials/agent-identity.md`).
 6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.
 7. `nobby-key-proxy.service`: the unit check; a grant is required beside the token.
 8. `nobby-host-proxy.service`: the unit check on each agent's listener.
@@ -524,17 +547,24 @@ between child cgroups of a unit with `Delegate=yes`; the cost with 10,000 TCP so
 Run on 2026-12-11 in the same two virtual machines, with the same results: the mount unit of
 decision 22 across a reboot.
 
+Run on 2026-12-11 in the same two virtual machines, with the same results, for
+implementation steps 3 to 5 (`trials/agent-identity.md`): the user of an agent, `nobby user
+set`, `nobby adopt` in place with ID-mapped mounts, and the telemetry proxy's check of
+`gen_ai.agent.name` from an agent's unit, from the two transient units of `nobby run`, from
+a shell and from a system unit that is no agent's, with the entries for rejected requests,
+the export of accepted requests unchanged, and the unit without `AF_NETLINK`. On Ubuntu
+26.04.1, Hermes Agent and OpenClaw through mount units, and Hermes Agent's plugin with the
+check.
+
 Not tested:
 
-- Every item of "Implementation steps", 4.
 - `nobby exec` in an agent with `Delegate=yes` on Ubuntu 26.10.
 - A kernel without `SO_PEERPIDFD`, and an address of `127.0.0.0/8` other than `127.0.0.1`.
-- `StateDirectory=` ownership changed by systemd at a unit's start.
 - A user supplied by authd in `User=`, at boot and with the identity provider unreachable.
-- A home directory on a filesystem without ID-mapped mount support.
 - A home directory on its own filesystem, on a network filesystem, or supplied by authd,
   with the mount unit of decision 22.
-- Hermes Agent and OpenClaw through a mount unit. They ran through a mount made by hand.
 - The run span sent for a start that failed on its dependency.
+- A request answered 503 by the running telemetry proxy, and OpenClaw's and Claude Code's
+  own spans with the check.
 - `nobby upgrade`.
 - arm64.
