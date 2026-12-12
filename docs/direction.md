@@ -157,33 +157,41 @@ Still open inside the sandbox:
   model CLI.
 - An egress allowlist on any machine but the one virtual machine it was tested in
   (`private-network.md`).
-- Any part of the harness on Ubuntu 26.10 (systemd 261). The telemetry proxy and the run
-  span were tested on Ubuntu 26.04.1, systemd 259, in one virtual machine
-  (`trials/telemetry-proxy.md`, `trials/run-span.md`).
+- On Ubuntu 26.10 (systemd 261): Hermes Agent, OpenClaw, approvals and export to Honeycomb.
+  What `design/agent-identity.md` builds, the telemetry proxy, the run span, the key proxy,
+  the egress proxy and a shared service were run there and on Ubuntu 26.04.1, each in one
+  virtual machine (`trials/agent-identity.md`).
 - The minimum systemd version. `libexec/run-span` reads the `MONITOR_` variables, which
-  systemd sets from version 251 (`design/run-span.md`). No version other than 259 was tested.
+  systemd sets from version 251 (`design/run-span.md`). No version other than 259 and 261 was
+  tested.
 
 ## The next release
 
 The maintainer has not listed the features of the release after 0.8.3.
 
-The design for a Unix user for each agent
-([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)) is written:
-`design/agent-identity.md`, with the test record `trials/agent-identity.md`. Nothing of it is
-built.
+Built on `main` and not released: a Unix user for each agent, and the calling agent
+identified by its systemd unit ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
+`design/agent-identity.md`, test record `trials/agent-identity.md`). That is implementation
+steps 1 to 8 of the note, and a run of the upgrade from the released 0.8.3 package: an agent
+that release 0.8.3 installed keeps working with no action by its owner.
 
-The first work is implementation step 1 of that note: `nobby_harness/peer.py`, which reads
-the systemd unit of a connection's peer, and the runs that decide whether each service's
-present way of identifying an agent can be removed. The features of the next release are
-listed after those runs.
+Remaining in that issue: the five amended design notes. Moved out of it:
 
-Until a service identifies its peer by unit, nothing more is built that has to identify the
-calling agent. That covers spans from the key proxy and the egress proxy
+- The admission of the key proxy and the egress proxy on `harness.sock`, to
+  [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13), where its first senders
+  are.
+- A command that brings a unit of an earlier release to the current form, and the removal of
+  the socket for each agent of a shared service, the key proxy's token and the loopback
+  address for each agent, to
+  [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73). None of the three
+  identifies an agent any more.
+
+Every service identifies its peer by unit, so work that has to identify the calling agent is
+no longer waiting for it. That is the spans from the key proxy and the egress proxy
 ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)), which take the agent's
-name and the run's trace id from that lookup, and the agent's name on the spans of an agent's
-own process ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)), which the
-telemetry proxy verifies against the peer's unit. Until then that name is `NOBBY_AGENT`, which
-`nobby new` and `nobby adopt` write into the unit.
+name and the run's trace id from that lookup. The agent's name on the spans of an agent's own
+process ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)) is verified by
+the telemetry proxy against the peer's unit.
 
 ## Released
 
@@ -267,23 +275,27 @@ Built, in 0.8.3 ([#27](https://github.com/dendrobates/nobby-agents-harness/issue
   attribute `nobby.source=harness`. It has systemd's result for the run and the unit's
   settings, and it is the root span of the trace of the agent's own spans.
 
+Built on `main`, not released ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
+implementation steps 5 and 6 of `design/agent-identity.md`): the telemetry proxy verifies
+`gen_ai.agent.name` against the systemd unit of the sender, in OTLP/JSON and OTLP/protobuf.
+A stored span with an installed agent's name came from that agent's unit.
+
 Not built:
 
-- The agent's name, verified, on the spans of an agent's own process
-  ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)): implementation
-  steps 5 and 6 of `design/agent-identity.md`.
 - Spans from the key proxy and the egress proxy, in the agent's trace
   ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). Its design is not
-  written. It follows implementation steps 1 and 9 of `design/agent-identity.md`.
+  written. The lookup it takes the agent's name from is built; the admission of the two
+  services on `harness.sock` is part of it.
 
-Open: an agent can send a span under another agent's name. The telemetry proxy does not check
-the name (`threat-model.md`).
+Open: a process in no agent's unit can send a span under a name that no installed agent has,
+and when another program has TCP port 4318 no name is verified (`threat-model.md`).
 
 Shown in one virtual machine, Ubuntu 26.04.1: a Python agent started by systemd, and Hermes
 Agent with the plugin, each stored by the telemetry proxy (`trials/telemetry-proxy.md`). Honeycomb
 accepted both agents' spans unchanged (`trials/honeycomb.md`). The run span was shown there for
 a Python agent, a shell agent, units written by hand and runs that were killed
-(`trials/run-span.md`). Not shown: Ubuntu 26.10.
+(`trials/run-span.md`). Storage and the run span were also run on Ubuntu 26.10
+(`trials/agent-identity.md`). Not shown there: Hermes Agent and Honeycomb.
 
 ### 3. An easy way to write a new agent
 

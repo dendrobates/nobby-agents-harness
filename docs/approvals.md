@@ -22,8 +22,13 @@ Design decisions: `design/approvals.md`, `design/approval-service.md`. Test reco
 | `approvals on AGENT` | Creates the agent's requests directory and decisions directory. Creates the rules file if none exists. Adds two grants to the agent unit. Restarts the agent if it is running. For a unit that `nobby` did not write, prints the two lines to add |
 | `approvals off AGENT` | Removes the grants. Keeps the agent's requests |
 
-Members of `nobby-approvers` answer requests without root. The Unix user that agents run as
-is never a member, so an agent cannot answer a request.
+Members of `nobby-approvers` answer requests without root. The user the harness creates for
+an agent, `_nobby-agent-NAME`, and `nobby-agents` are never members, so such an agent cannot
+answer a request. An agent whose unit runs as a person who is a member, with
+`nobby adopt --user` or as release 0.8.3 adopted it in place, is kept from the decisions
+directory by the sandbox's read-only view only, and `nobby check` does not report it
+([#75](https://github.com/dendrobates/nobby-agents-harness/issues/75)). Do not run an
+agent as a member of `nobby-approvers`.
 
 `nobby check` reports, for approvals: a missing group or directory, a decisions directory an
 agent can write, a rules file that does not parse, an agent unit without its grants.
@@ -145,6 +150,8 @@ request is answered.
 - An agent that holds a credential and network access performing the action without filing
   a request.
 - An agent declaring fewer effects than the action has, or rewriting its own request file.
-- An agent reading another agent's pending requests. All agents run as one Unix user.
+- An agent reading the pending requests of another agent that has the same Unix user. A
+  requests directory belongs to its agent's user and gives other users no access, and the
+  sandbox does not hide it from another agent of that user (`threat-model.md`).
 - An agent unit that does not grant the rules file: the agent reads no rules, so a `deny`
   for its action is evaluated as `ask`. `nobby check` reports it.

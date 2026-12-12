@@ -142,5 +142,12 @@ Run in one virtual machine, from the built package, against the real services: O
 - A request with the real API key in place of a token was rejected.
 - A request beyond the daily limit was rejected.
 
-Not tested: any other agent or provider, and a token issued with
-`nobby keys grant --show`.
+Run on 2026-12-12 in two virtual machines, Ubuntu 26.04.1 and Ubuntu 26.10, against a mock
+model service (`trials/agent-identity.md`):
+
+- A token issued with `nobby keys grant --show`, from its agent's unit, from another agent's
+  unit, from `sudo nobby run`, from a shell and from a system unit that is no agent's.
+- The limit of connections for each agent, and the rates and memory under "Capacity".
+- A token issued by release 0.8.3, after an upgrade of the package.
+
+Not tested: any other agent or provider with a real model service.

@@ -158,5 +158,10 @@ gets no response until the host is on its allowlist:
   `--in-place` and one with `--copy`, each started by systemd, then removed, with the
   original code unchanged.
 
+Run in two virtual machines, Ubuntu 26.04.1 and Ubuntu 26.10 (`trials/agent-identity.md`):
+`adopt` in place with ID-mapped mounts and with `--copy`, each as a user of its own, and
+`nobby user set` for an agent that release 0.8.3 adopted in place.
+
 Not tested: the prompts answered at a terminal as root; a scheduled agent with a model
-service; an agent that uses an official OpenAI or Anthropic client.
+service; an agent that uses an official OpenAI or Anthropic client; a home directory on a
+filesystem of its own or on a network filesystem.

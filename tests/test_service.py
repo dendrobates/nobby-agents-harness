@@ -135,7 +135,11 @@ class Running(Base):
     def raw(self, data, agent='scheduler'):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(5); s.connect(self.sock(agent))
         with s:
-            s.sendall(data); out = b''
+            # A service that refuses the caller answers and closes without reading the request, so
+            # the write may fail. The reply is then already here to be read, as in service.call().
+            try: s.sendall(data)
+            except (BrokenPipeError, ConnectionResetError): pass
+            out = b''
             while not out.endswith(b'\n'):
                 chunk = s.recv(65536)
                 if not chunk: break

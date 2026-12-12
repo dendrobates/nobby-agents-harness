@@ -213,5 +213,10 @@ in the file is replaced with the agent's name.
 - At every release, on a physical machine, as root, from the installed package: `new`,
   `run`, `show` and `remove --purge --yes`.
 
+Run in two virtual machines, Ubuntu 26.04.1 and Ubuntu 26.10 (`trials/agent-identity.md`):
+`new` with a user of its own and with `--user`, `nobby user set` and `nobby user list`, and
+agents that release 0.8.3 created, before and after an upgrade of the package and after
+`nobby user set`.
+
 Not tested: the unit started by its timer; `remove` answered at a terminal; `--shell` as
 root from the package; an agent whose model service has an API key.

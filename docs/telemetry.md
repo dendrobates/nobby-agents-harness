@@ -380,5 +380,11 @@ Run as root in one virtual machine, Ubuntu 26.04.1, systemd 259:
 - The Hermes Agent plugin with Hermes Agent 0.23.5: `on`, `off`, `adopt`, `remove`, for a
   running and a stopped agent, and its spans in Honeycomb (`trials/hermes-plugin.md`).
 
-Not tested: Ubuntu 26.10 with systemd 261; a user unit; an OpenTelemetry SDK reading the
-`TRACEPARENT` that `libexec/sandbox` sets; any other version of Hermes Agent.
+Run in two virtual machines, Ubuntu 26.04.1 and Ubuntu 26.10 with systemd 261
+(`trials/agent-identity.md`): the check of `gen_ai.agent.name` against the sender's unit for
+OTLP/JSON and OTLP/protobuf, with the OpenTelemetry SDK that Ubuntu packages; storage; the
+run span; and export to a mock backend through the egress proxy.
+
+Not tested: export to Honeycomb and the Hermes Agent plugin on Ubuntu 26.10; a user unit; an
+OpenTelemetry SDK reading the `TRACEPARENT` that `libexec/sandbox` sets; any other version of
+Hermes Agent.
