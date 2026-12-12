@@ -1,5 +1,9 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby check compares the directive lines of a shared service's
+    tmpfiles.d file and drop-in with the current ones, and not their
+    comment lines. A file an earlier release wrote, whose comment lines
+    differ, was reported as WRONG (#65).
   * nobby network limit said that a command run with nobby exec is not
     limited. Since sudo nobby exec puts the command in the agent's unit, it
     is limited; only nobby exec by the agent's own user, without root, is

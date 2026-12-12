@@ -231,6 +231,25 @@ class Check(Cli):
         self.in_order(); os.unlink(self.dropin()); os.unlink(os.path.join(self.tmp.name, 'etc', 'private', 'echo-secret'))
         self.wrong(f'echo: {self.dropin()} does not grant the secret "echo-secret"', 'echo: the secret', count=2)
 
+    def test_files_that_differ_from_the_current_ones_in_comment_lines_only_are_in_order(self):
+        # A release that changes a comment line of either file must not make check report a
+        # machine an earlier release set up.
+        self.in_order()
+        for path in (self.tmpfile(), self.dropin()):
+            with open(path) as f: lines = [l for l in f.read().splitlines() if not l.startswith('#')]
+            with open(path, 'w') as f: f.write('# Written by an earlier release, with other comment lines.\n\n' + '\n'.join(lines) + '\n')
+        self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
+
+    def test_a_directive_line_that_differs_is_wrong_whatever_the_comment_lines_are(self):
+        self.in_order()
+        with open(self.dropin()) as f: text = f.read()
+        with open(self.dropin(), 'w') as f: f.write(text.replace('LoadCredential=echo-secret:', 'LoadCredential=another-secret:'))
+        self.wrong(f'echo: {self.dropin()} does not grant the secret "echo-secret"')
+        self.run_cli('add', 'echo')
+        with open(self.tmpfile()) as f: text = f.read()
+        with open(self.tmpfile(), 'w') as f: f.write(text.replace(' 0755 ', ' 0700 '))
+        self.wrong(f'echo: {self.tmpfile()} does not create its socket directory')
+
     def test_a_secret_the_person_may_not_look_for_is_not_called_missing(self):
         self.in_order(); os.unlink(os.path.join(self.tmp.name, 'etc', 'private', 'echo-secret'))
         self.addCleanup(setattr, service_cli, '_there', service_cli._there); service_cli._there = lambda path: None

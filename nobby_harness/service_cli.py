@@ -135,12 +135,17 @@ def _tmpfile_text(name):
             f'# /run is empty after a boot; systemd-tmpfiles creates the directory again.\n'
             f'd {paths.service("run", name)} 0755 {user(name)} {user(name)} -\n')
 
+def _directives(text):
+    """The lines of a tmpfiles.d file or a unit drop-in that systemd acts on: every line that is
+    not empty and not a comment, without surrounding whitespace -> [line]. check() compares these,
+    so a file an earlier release wrote, whose comment lines differ, is not reported."""
+    return [l.strip() for l in (text or '').splitlines() if l.strip() and not l.lstrip().startswith(('#', ';'))]
+
 def _tmpfile_earlier(text, name):
     """Whether `text` is the file release 0.8.3 or earlier wrote for the service: its one line gives
     the directory to the group nobby-callers. The service starts with it, and agents of the user
     nobby-agents connect."""
-    lines = [l for l in (text or '').splitlines() if l.strip() and not l.startswith('#')]
-    return lines == [f'd {paths.service("run", name)} 2750 {user(name)} {EARLIER_GROUP} -']
+    return _directives(text) == [f'd {paths.service("run", name)} 2750 {user(name)} {EARLIER_GROUP} -']
 
 def open_directory(name):
     """Replace the tmpfiles.d line release 0.8.3 or earlier wrote for the service, which gives its
@@ -219,13 +224,13 @@ def check(out):
             with open(tmpfile(name)) as f: lines = f.read()
         except OSError: lines = None
         if not _user(user(name)): bad(f'{name}: there is no user {user(name)} (sudo nobby services add {name})')
-        elif lines != _tmpfile_text(name) and not _tmpfile_earlier(lines, name): bad(f'{name}: {tmpfile(name)} does not create its socket directory, so the service cannot start after a boot (sudo nobby services add {name})')
+        elif _directives(lines) != _directives(_tmpfile_text(name)) and not _tmpfile_earlier(lines, name): bad(f'{name}: {tmpfile(name)} does not create its socket directory, so the service cannot start after a boot (sudo nobby services add {name})')
         path = dropin(name)
         try:
             with open(path) as f: written = f.read()
         except OSError: written = None
         if decl['private']:
-            if written != _dropin_text(name, decl['private']): bad(f'{name}: {path} does not grant the secret "{decl["private"]}" (sudo nobby services add {name})')
+            if _directives(written) != _directives(_dropin_text(name, decl['private'])): bad(f'{name}: {path} does not grant the secret "{decl["private"]}" (sudo nobby services add {name})')
             if _there(item(decl['private'])) is False: bad(f'{name}: the secret {item(decl["private"])} does not exist')
             shared = _shared(name, decl)
             if shared: bad(f'{name}: the secret "{decl["private"]}" is also held by {", ".join(shared)}; a service is meant to hold its own secret')
