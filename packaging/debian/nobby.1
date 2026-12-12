@@ -250,25 +250,48 @@ Every command, or one group's.
 .BI \-\-code " DIR"
 The directory the agent's code is in.
 .TP
-.BR \-\-in\-place ", " \-\-copy
-In place, the agent runs as the person who ran the command, with its code left
-where it is. Copied, it runs as a Unix user of its own,
+.B \-\-copy
+Copy the agent's code under
+.I /usr/local/share/nobby-agents
+and run it from the copy. Without it the code stays where it is, which
+.B \-\-in\-place
+also selects. In both cases the agent runs as a Unix user of its own,
 .BI _nobby-agent- AGENT\fR,\fP
 which
 .B adopt
-creates, from a copy under
-.IR /usr/local/share/nobby-agents .
-An agent that runs as the person gets an empty home directory it may write. It is
-in memory only, is discarded when the agent stops, and holds none of the person's
-files: only what the unit adds back inside it.
+creates.
+.IP
+For an agent in place, the code and each path it is granted keep their owner.
+For each one the agent's user cannot use,
+.B adopt
+writes a
+.BR systemd.mount (5)
+unit: a bind mount under
+.I /run/nobby-agents-harness/idmap
+that maps the path's owner and group to the agent's, with
+.BR nosuid " and " nodev .
+The agent's unit requires those mounts and binds each over its path. On disk no
+owner, group or ACL changes. The agent cannot change an entry there that has
+another owner or group;
+.B adopt
+counts those and prints the first of them before it asks. A path that root owns
+is not mapped, and
+.B \-\-rw
+for one is refused. On a filesystem that does not support such a mount,
+.B adopt
+removes the mount units, writes no unit, and names
+.B \-\-copy
+and
+.BR \-\-user .
+The agent gets an empty home directory it may write, in memory, at the path of
+the home directory of the owner of its code; it holds only what the unit adds
+back inside it.
 .TP
 .BI \-\-user " USER"
-With
-.BR \-\-copy :
-run the agent as a user that exists, which the harness never alters, in place of
+Run the agent as a user that exists, which the harness never alters, in place of
 .BI _nobby-agent- AGENT\fR.\fP
-It is refused with
-.BR \-\-in\-place .
+With the owner of the agent's directories no mount is made, and the kernel does
+not separate the agent from that user.
 .TP
 .BI \-\-ro " PATH" "\fR, \fP" \-\-rw " PATH"
 A directory or file it reads beside its code, and one it writes. Each may be

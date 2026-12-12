@@ -68,8 +68,17 @@ def _apart(agent, argv):
     except (OSError, subprocess.SubprocessError) as e: return 1, f'{agent_cli.RUN_AGENT} could not be run ({getattr(e, "strerror", None) or "it timed out"})'
     return r.returncode, (r.stdout or '') + (r.stderr or '')
 
-def _owner(agent):
-    """The user and group an agent's unit runs it as -> (uid, gid)."""
+def _owner(agent, home=None):
+    """Who the plugin's files are given to -> (uid, gid). With the agent's own directory given:
+    its owner on disk. An agent adopted in place runs as a user of its own, and its directory
+    stays its first owner's, mapped to the agent's user by a mount (nobby_harness/idmap.py): a
+    file there that belongs to the agent's user on disk is nobody's inside the mount. For an
+    agent whose directory is its own, the two are the same user. Without the directory: the
+    user and group of the agent's unit."""
+    if home is not None:
+        try: st = os.stat(home)
+        except OSError as e: raise Refused(f'{home}: {e.strerror}') from None
+        return st.st_uid, st.st_gid
     user = 'nobby-agents'
     try:
         with open(unit_file.path(agent)) as f:
@@ -220,7 +229,7 @@ def on(agent, kind, out):
     if os.geteuid() != 0: raise Refused('on changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, kind)
     home, parts, folder = _where(agent, recipe)
-    owner = _owner(agent)
+    owner = _owner(agent, home)
     agents.remember(agent, kind, unit_file.UNITS)
     names = _place(kind, home, parts, owner)
     service = f'agent-{agent}.service'
@@ -273,7 +282,7 @@ def off(agent, out):
     # The agent's own command removes a plugin only when its directory exists. When the settings name
     # a plugin whose directory is missing, the files are copied back first, so that the command can
     # remove the entry.
-    if named and not there: _place(kind, home, parts, _owner(agent))
+    if named and not there: _place(kind, home, parts, _owner(agent, home))
     if running:
         # Restarted first: its own command removes the plugin's directory, which was read-only to it.
         if taken == 'removed' and _systemctl('restart', service) != 0:

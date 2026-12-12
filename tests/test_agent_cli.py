@@ -61,6 +61,12 @@ class Base(unittest.TestCase):
         for name, stand_in in (('SYSUSERS', self.sysusers), ('exists', exists), ('resolve', resolve)):
             self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, stand_in)
         self.addCleanup(setattr, agent_cli, '_chown', agent_cli._chown); agent_cli._chown = lambda path, uid, gid: self.owned.append((path, uid, gid))
+        # The mount units of an agent adopted in place are written among the units made here, and
+        # systemd is not asked to start them: what it was asked is written down.
+        from nobby_harness import idmap
+        self.idmap, self.mounted = idmap, []
+        for name, stand_in in (('UNITS', self.units), ('start', lambda names, points=(): self.mounted.extend(names)), ('_systemctl', lambda *argv, **more: (True, ''))):
+            self.addCleanup(setattr, idmap, name, getattr(idmap, name)); setattr(idmap, name, stand_in)
 
     def tearDown(self):
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS, os.environ['PATH'] = self.was
@@ -512,8 +518,19 @@ class Adopt(Base):
         self.run_py = os.path.join(self.proj, 'run.py')
         with open(self.run_py, 'w') as f: f.write('print("mine")\n')
         self.other = os.path.join(TOP, 'other'); os.makedirs(self.other)
-        self.person, agent_cli._person = agent_cli._person, lambda: ('someone', 'somegroup', None)
-        self.addCleanup(setattr, agent_cli, '_person', self.person)
+        # The files made here are owned by whoever runs the tests, root included. For adopt they are
+        # owned by a user 'someone' (1500) in the group 'somegroup' (1501), whose home is not known.
+        self.owners = {}                                        # path -> (uid, gid), for the ones that differ
+        def fake(real):
+            def stat_(path, *a, **k):
+                st = real(path, *a, **k); uid, gid = self.owners.get(str(path), (1500, 1501))
+                return type('Stat', (), {'st_uid': uid, 'st_gid': gid, 'st_mode': st.st_mode})()
+            return stat_
+        for name in ('_stat', '_lstat'):
+            self.addCleanup(setattr, self.idmap, name, getattr(self.idmap, name)); setattr(self.idmap, name, fake(getattr(self.idmap, name)))
+        for name, stand_in in (('_user_name', lambda uid: {1500: 'someone', 0: 'root'}.get(uid, str(uid))), ('_group_name', lambda gid: {1501: 'somegroup'}.get(gid, str(gid))), ('_home_of', lambda uid: None)):
+            self.addCleanup(setattr, agent_cli, name, getattr(agent_cli, name)); setattr(agent_cli, name, stand_in)
+        self.root = self.idmap.ROOT
         self.command = ['--', '/usr/bin/python3', self.run_py, '--once']
         self.addCleanup(setattr, agent_cli, 'WAIT', agent_cli.WAIT); agent_cli.WAIT = 0
         # adopt resolves one name, a model service's on another machine. Here it resolves nothing.
@@ -529,17 +546,98 @@ class Adopt(Base):
     def unit(self, name='bot'): return self.read(self.units, f'agent-{name}.service')
     def made(self): return sorted(os.listdir(self.units)), sorted(os.listdir(self.code))
 
-    def test_left_where_it_is_it_runs_as_the_person_with_its_code_directory_added_back_and_no_state_of_the_harness(self):
+    def test_left_where_it_is_it_runs_as_a_user_of_its_own_with_its_code_directory_added_back_and_no_state_of_the_harness(self):
         status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
         self.assertEqual((status, err), (0, ''))
         u = self.unit()
-        for line in ('User=someone', 'Group=somegroup', f'WorkingDirectory={self.proj}', 'Environment=NOBBY_AGENT=bot',
+        for line in ('User=_nobby-agent-bot\nGroup=_nobby-agent-bot\n', f'WorkingDirectory={self.proj}', 'Environment=NOBBY_AGENT=bot',
                      f'ExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n    --ro {ETC}/bot \\\n    --ro {self.proj} \\\n'
                      f'    -- /usr/bin/python3 {self.run_py} --once'):
             self.assertIn(line, u)
         self.assertNotIn('StateDirectory', u)
-        self.assertEqual(self.made(), (['agent-bot.service', 'agent-bot.timer'], []))
+        # Every user can read the code here, so nothing is mounted for it.
+        for word in ('RequiresMountsFor', 'BindPaths', 'TemporaryFileSystem'): self.assertNotIn(word, u)
+        self.assertEqual((self.made(), self.mounted), ((['agent-bot.service', 'agent-bot.timer'], []), []))
         self.assertEqual(self.read(self.run_py), 'print("mine")\n')
+        self.assertIn('  runs as   _nobby-agent-bot    a user of its own, created for it\n', out)
+
+    def mount(self, n=1, name='bot'): return self.read(self.units, self.idmap.unit(name, n))
+
+    def test_code_its_user_cannot_read_gets_a_mount_unit_that_maps_its_owner_and_the_unit_binds_it(self):
+        os.chmod(self.proj, 0o700)
+        status, out, err = self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, err), (0, ''))
+        uid, gid, _ = self.users.resolve('_nobby-agent-bot'); point = f'{self.root}/bot/1'
+        m, u = self.mount(), self.unit()
+        for line in (f'AssertPathIsDirectory={self.proj}\n', f'What={self.proj}\n', f'Where={point}\n', 'Type=none\n',
+                     f'Options=bind,nosuid,nodev,X-mount.idmap=u:1500:{uid}:1 g:1501:{gid}:1\n'): self.assertIn(line, m)
+        self.assertNotIn('After=', m)
+        self.assertIn(f'[Unit]\nDescription=Agent: bot\n', u); self.assertIn(f'RequiresMountsFor={point}\n', u.split('[Service]')[0])
+        self.assertIn(f'BindPaths={point}:{self.proj}\n', u.split('[Service]')[1]); self.assertNotIn('TemporaryFileSystem', u)
+        self.assertEqual(self.mounted, [self.idmap.unit('bot', 1)])
+        self.assertEqual(os.stat(os.path.join(self.units, self.idmap.unit('bot', 1))).st_mode & 0o777, 0o644)
+        self.assertIn(f'  {self.proj}    owned by someone, group somegroup\n', out); self.assertIn(f'  mounts    1, each a systemd mount unit under {self.units}: {self.proj}\n', out)
+
+    def test_a_directory_above_that_its_user_cannot_enter_is_covered_by_an_empty_one(self):
+        above = os.path.dirname(self.proj); os.chmod(self.proj, 0o700); os.chmod(above, 0o750); self.addCleanup(os.chmod, above, 0o755)
+        self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
+        self.assertIn(f'TemporaryFileSystem={above}:mode=0755\nBindPaths={self.root}/bot/1:{self.proj}\n', self.unit())
+
+    def test_a_path_it_writes_is_mapped_and_one_inside_a_mapped_directory_gets_no_mount_of_its_own(self):
+        os.chmod(self.proj, 0o700)
+        self.agent('adopt', 'bot', '--rw', os.path.join(self.proj, 'data'), '--rw', self.other, '--no-model', '--yes', '--no-run', *self.command)
+        u = self.unit()
+        self.assertIn(f'RequiresMountsFor={self.root}/bot/1 {self.root}/bot/2\n', u)
+        self.assertIn(f'BindPaths={self.root}/bot/1:{self.other} {self.root}/bot/2:{self.proj}\n', u)
+        self.assertEqual(len(self.mounted), 2); self.assertIn(f'What={self.other}\n', self.mount(1)); self.assertIn(f'What={self.proj}\n', self.mount(2))
+
+    def test_a_file_is_mapped_with_an_assertion_that_it_exists(self):
+        os.chmod(self.run_py, 0o600); secret = os.path.join(self.other, 'key'); open(secret, 'w').close(); os.chmod(secret, 0o600)
+        self.agent('adopt', 'bot', '--ro', secret, '--no-model', '--yes', '--no-run', *self.command)
+        self.assertIn(f'AssertPathExists={secret}\n', self.mount(1)); self.assertIn(f'BindPaths={self.root}/bot/1:{secret}\n', self.unit())
+
+    def test_a_path_root_owns_is_not_mapped_and_rw_for_one_is_refused_with_nothing_written(self):
+        os.chmod(self.other, 0o700); self.owners[self.other] = (0, 0)
+        status, out, err = self.agent('adopt', 'bot', '--ro', self.other, '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual(status, 0); self.assertNotIn('BindPaths', self.unit())
+        status, out, err = self.agent('adopt', 'second', '--rw', self.other, '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual(status, 1); self.assertIn(f'{self.other} is owned by root, and the agent may write it (--rw).', err); self.assertIn('Nothing was written.', err)
+        self.assertNotIn('agent-second.service', os.listdir(self.units)); self.assertNotIn(os.path.join(self.sysusers, '_nobby-agent-second.conf'), self.lines(self.made_users))
+
+    def test_entries_with_another_owner_or_group_are_counted_and_named_before_the_question(self):
+        os.chmod(self.proj, 0o700); self.owners[self.run_py] = (1500, 27); self.owners[os.path.join(self.proj, 'data')] = (0, 0)
+        status, out, _ = self.agent('adopt', 'bot', '--no-model', '--no-run', *self.command, typed='\n' * 6 + 'n\n')
+        self.assertEqual(status, 1)
+        before = out.split('Write it?')[0]
+        self.assertIn('    2 entries there have another owner or group. The agent cannot change them, and it reads one that another user owns only where every user can:\n', before)
+        self.assertIn(f'      {self.run_py}\n', before); self.assertIn(f'      {self.proj}/data\n', before)
+        self.assertEqual((self.made(), self.mounted, self.lines(self.made_users)), (([], []), [], []))
+
+    def test_when_a_mount_cannot_be_started_the_mount_units_are_removed_and_no_unit_is_written(self):
+        os.chmod(self.proj, 0o700); self.idmap.start = lambda names, points=(): (names[0], 'wrong fs type, bad option')
+        status, out, err = self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, self.made()), (1, ([], [])))
+        self.assertIn('could not be made: wrong fs type, bad option. The filesystem of the path may not support such a mount. The mount units were removed', err)
+        self.assertIn('--copy, which runs it from a copy of its code', err); self.assertIn('--user someone, which runs it as the owner of its directories', err)
+
+    def test_with_user_it_runs_as_a_user_that_exists_and_what_that_user_owns_is_not_mapped(self):
+        self.people['someone'] = (1500, 1501, 'somegroup'); os.chmod(self.proj, 0o700)
+        status, out, err = self.agent('adopt', 'bot', '--user', 'someone', '--rw', os.path.join(self.proj, 'data'), '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, err), (0, ''))
+        u = self.unit()
+        self.assertIn('User=someone\nGroup=somegroup\n', u)
+        for word in ('RequiresMountsFor', 'BindPaths', 'Environment=HOME'): self.assertNotIn(word, u)
+        self.assertEqual((self.lines(self.made_users), self.mounted), ([], []))
+        self.assertIn('  runs as   someone    yours; the harness does not alter it\n', out)
+
+    def test_remove_stops_the_agent_and_then_removes_its_mount_units(self):
+        os.chmod(self.proj, 0o700)
+        self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
+        file = os.path.join(self.units, self.idmap.unit('bot', 1)); self.assertTrue(os.path.isfile(file))
+        status, out, err = self.agent('remove', 'bot', '--yes')
+        self.assertEqual((status, err), (0, '')); self.assertFalse(os.path.exists(file))
+        self.assertIn(f'  {file}    a mount unit of a directory that is mapped to its user\n', out)
+        self.assertTrue(os.path.isfile(self.run_py))                          # its code is where it was
 
     def test_copied_it_runs_as_a_user_of_its_own_from_the_copy_and_the_first_one_is_not_touched(self):
         status, out, err = self.agent('adopt', 'bot', '--copy', '--rw', os.path.join(self.proj, 'data'), '--no-model', '--yes', '--no-run', *self.command)
@@ -570,7 +668,7 @@ class Adopt(Base):
     def test_what_would_stop_the_user_of_a_copied_agent_is_refused_before_anything_is_written(self):
         for argv, reason in ((('adopt', 'a' * 19, '--copy'), '32 characters, and systemd-sysusers accepts 31'),
                              (('adopt', 'bot', '--copy', '--user', 'nobody-here'), 'there is no user "nobody-here" on this machine. Nothing was written.'),
-                             (('adopt', 'bot', '--in-place', '--user', 'nobby-agents'), '--user USER is for an agent whose code is copied (--copy); in place it runs as you. Nothing was written.')):
+                             (('adopt', 'bot', '--in-place', '--user', 'nobody-here'), 'there is no user "nobody-here" on this machine. Nothing was written.')):
             status, out, err = self.agent(*argv, '--no-model', '--yes', '--no-run', *self.command)
             self.assertEqual(status, 1, argv); self.assertIn(reason, err)
             self.assertEqual((os.listdir(self.units), os.listdir(self.code), self.lines(self.made_users)), ([], [], []), argv)
@@ -579,17 +677,18 @@ class Adopt(Base):
         self.assertEqual(status, 1); self.assertIn('there is a user "_nobby-agent-bot" that the harness did not create', err)
 
     def test_the_user_of_a_copied_agent_is_created_only_once_the_person_said_yes(self):
-        answers = '\n'.join(['', 'copy', '', '', '', '', 'n']) + '\n'
-        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
+        answers = '\n'.join(['', '', '', '', '', 'n']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', '--copy', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 1); self.assertIn('Nothing was written.', out)
         self.assertEqual((self.lines(self.made_users), os.path.exists(self.sysusers)), ([], False))
         self.assertIn('User=_nobby-agent-bot\n', out)                          # the unit it was shown names the user it would get
 
-    def test_in_place_it_still_runs_as_the_person_and_no_user_is_created(self):
+    def test_in_place_its_settings_are_roots_and_its_groups_at_0750(self):
         status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
         self.assertEqual((status, err), (0, ''))
-        self.assertEqual((self.lines(self.made_users), self.owned), ([], []))
-        self.assertEqual(os.stat(os.path.join(ETC, 'bot')).st_mode & 0o777, 0o755)
+        etc = os.path.join(ETC, 'bot'); gid = self.users.resolve('_nobby-agent-bot')[1]
+        self.assertEqual((self.lines(self.made_users), self.owned), ([os.path.join(self.sysusers, '_nobby-agent-bot.conf')], [(etc, 0, gid)]))
+        self.assertEqual(os.stat(etc).st_mode & 0o777, 0o750)
 
     def test_a_copy_is_made_readable_to_the_service_users_group_and_closed_to_everyone_else(self):
         # Every mode is set here: what a new file or directory gets depends on the machine.
@@ -613,27 +712,27 @@ class Adopt(Base):
         self.assertNotIn(f'--ro {self.other}', self.unit()); self.assertIn(f'WorkingDirectory={self.other}', self.unit())
 
     def test_asked_by_questions_it_shows_the_unit_and_writes_nothing_without_a_yes(self):
-        answers = '\n'.join(['', 'you', self.other, os.path.join(self.proj, 'data'), '', 'daily', 'n']) + '\n'
+        answers = '\n'.join(['', self.other, os.path.join(self.proj, 'data'), '', 'daily', 'n']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
         self.assertEqual((status, self.made()), (1, ([], [])))
-        self.assertIn(f'The directory its code is in [{self.proj}]', out); self.assertIn('    User=someone', out)
+        self.assertIn(f'The directory its code is in [{self.proj}]', out); self.assertIn('    User=_nobby-agent-bot', out)
         self.assertIn(f'    --rw {self.proj}/data', out); self.assertIn('Nothing was written.', out)
 
     def test_on_a_yes_the_unit_and_a_timer_with_the_stated_time_are_written_and_the_agent_is_run_once(self):
-        answers = '\n'.join(['', 'copy', '', '', '', 'Mon..Fri 08:00', 'y']) + '\n'
-        status, out, _ = self.agent('adopt', 'bot', *self.command, typed=answers)
+        answers = '\n'.join(['', '', '', '', 'Mon..Fri 08:00', 'y']) + '\n'
+        status, out, _ = self.agent('adopt', 'bot', '--copy', *self.command, typed=answers)
         self.assertEqual((status, self.lines(self.ran), self.lines(self.asked)), (0, ['bot'], ['daemon-reload']))
         self.assertIn('OnCalendar=Mon..Fri 08:00', self.read(self.units, 'agent-bot.timer')); self.assertIn('User=_nobby-agent-bot\n', self.unit())
         self.assertIn('still exists', out)
 
     def test_an_answer_that_names_something_that_is_not_there_is_retried(self):
-        answers = '\n'.join(['', 'you', '/nowhere/at/all', self.other, '', '', '', 'y']) + '\n'
+        answers = '\n'.join(['', '/nowhere/at/all', self.other, '', '', '', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertIn('there is no /nowhere/at/all', out); self.assertIn(f'--ro {self.other}', self.unit())
 
     def test_the_model_service_is_named_to_the_sandbox_and_its_key_granted_so_the_agents_own_client_finds_it(self):
         self.service('hosted', key='model-hosted')
-        answers = '\n'.join(['', 'you', '', '', '', '', '', 'y']) + '\n'
+        answers = '\n'.join(['', '', '', '', '', '', 'y']) + '\n'
         self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertIn('    --model hosted \\\n', self.unit()); self.assertIn(f'LoadCredential=model-hosted:{ETC}/private/model-hosted', self.unit())
 
@@ -648,7 +747,7 @@ class Adopt(Base):
         self.service('local')
         status, _, _ = self.agent('adopt', 'bot', '--yes', '--no-run', *self.command)
         u = self.unit()
-        self.assertEqual(status, 0); self.assertIn('User=someone', u); self.assertIn('--model local', u)
+        self.assertEqual(status, 0); self.assertIn('User=_nobby-agent-bot\n', u); self.assertIn('--model local', u)
         self.assertIn('OnCalendar=hourly', self.read(self.units, 'agent-bot.timer'))
 
     def test_a_first_run_that_fails_says_how_to_look_and_how_to_add_a_grant(self):
@@ -663,12 +762,11 @@ class Adopt(Base):
             status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', '--', *command)
             self.assertEqual((status, self.made()), (1, ([], [])), command); self.assertIn(word, err)
 
-    def test_not_run_through_sudo_there_is_no_person_so_it_is_copied_and_in_place_is_refused(self):
-        agent_cli._person = lambda: None
-        status, _, err = self.agent('adopt', 'bot', '--in-place', '--yes', '--no-run', *self.command)
-        self.assertEqual(status, 1); self.assertIn('no person to run it as', err)
+    def test_it_is_adopted_in_place_whoever_ran_the_command_and_copy_is_an_option(self):
         self.assertEqual(self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)[0], 0)
-        self.assertIn('User=_nobby-agent-bot\n', self.unit())
+        self.assertIn(f'WorkingDirectory={self.proj}\n', self.unit()); self.assertEqual(os.listdir(self.code), [])
+        self.assertEqual(self.agent('adopt', 'second', '--copy', '--no-model', '--yes', '--no-run', *self.command)[0], 0)
+        self.assertIn(f'WorkingDirectory={self.code}/second\n', self.unit('second'))
 
     def test_a_name_that_is_taken_or_is_the_harnesss_own_and_a_wrong_command_line(self):
         self.agent('new', 'digest', '--no-run')
@@ -729,13 +827,14 @@ class Adopt(Base):
             self.assertEqual(status, 1, argv); self.assertIn('Nothing was written', err)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
 
-    def test_run_as_a_person_it_gets_an_empty_home_it_may_write_listed_before_what_is_added_back_inside_it(self):
+    def test_it_gets_the_home_of_the_owner_of_its_code_empty_and_writable_listed_before_what_is_added_back_inside_it(self):
         home = os.path.dirname(self.proj)                       # under a root the sandbox hides, and the code is inside it
-        old, agent_cli._home = agent_cli._home, lambda login: home
-        self.addCleanup(setattr, agent_cli, '_home', old)
+        agent_cli._home_of = lambda uid: home if uid == 1500 else None
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
         u = self.unit()
         self.assertIn(f'    --ro {ETC}/bot \\\n    --tmp {home} \\\n    --ro {self.proj} \\\n', u)
+        self.assertIn(f'Environment=HOME={home}\n', u)
+        self.assertIn(f'u _nobby-agent-bot - "Agent bot" {home} /usr/sbin/nologin', self.read(self.sysusers, '_nobby-agent-bot.conf'))
 
     def test_code_inside_a_directory_it_may_write_is_listed_after_that_directory_so_that_it_stays_read_only(self):
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--rw', os.path.dirname(self.proj), '--yes', '--no-run', *self.command)
@@ -762,13 +861,13 @@ class Adopt(Base):
         for line in ('long-running', 'Restart', 'TimeoutStopSec', 'Delegate', '[Install]', 'Type=exec'): self.assertNotIn(line, u)
 
     def test_asked_by_questions_one_that_stays_is_asked_its_memory_and_not_how_often(self):
-        answers = '\n'.join(['', 'you', '', '', 'long-running', '4G', 'y']) + '\n'
+        answers = '\n'.join(['', '', '', 'long-running', '4G', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertIn('MemoryMax=4G', self.unit()); self.assertIn('The most memory it may use [2G]', out)
         self.assertNotIn('How often', out); self.assertEqual(self.made(), (['agent-bot.service'], []))
 
     def test_one_that_finishes_is_not_asked_its_memory(self):
-        answers = '\n'.join(['', 'you', '', '', 'scheduled', 'daily', 'y']) + '\n'
+        answers = '\n'.join(['', '', '', 'scheduled', 'daily', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertNotIn('The most memory', out); self.assertIn('OnCalendar=daily', self.read(self.units, 'agent-bot.timer'))
 
@@ -1162,7 +1261,7 @@ class Network(Adopt):
         self.assertEqual(self.lines(self.asked)[:3], ['daemon-reload', 'daemon-reload', 'enable --now nobby-host-proxy.service'])
 
     def test_enter_at_its_question_takes_limited_and_open_leaves_the_network_as_it_is(self):
-        answers = lambda net: '\n'.join(['', 'you', '', '', 'scheduled', net, 'daily', 'y']) + '\n'
+        answers = lambda net: '\n'.join(['', '', '', 'scheduled', net, 'daily', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers(''))
         self.assertEqual(status, 0); self.assertIn('Its network, "limited" or "open" [limited]: ', out); self.assertIsNotNone(self.hosts())
         self.assertLess(out.index('Its network will be limited'), out.index('Write it? [y/N]'))
@@ -1189,7 +1288,7 @@ class Network(Adopt):
         self.assertEqual(self.lines(self.asked)[-1], 'disable --now nobby-host-proxy.service')
 
     def test_a_no_at_write_it_limits_nothing(self):
-        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', 'you', '', '', 'scheduled', '', 'daily', 'n']) + '\n')
+        status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed='\n'.join(['', '', '', 'scheduled', '', 'daily', 'n']) + '\n')
         self.assertEqual(status, 1); self.assertIsNone(self.hosts()); self.assertEqual(self.lines(self.asked), [])
 
     def test_open_as_an_option_writes_no_list_and_asks_nothing_of_the_egress_proxy(self):
@@ -1262,6 +1361,15 @@ class Network(Adopt):
 # Network takes Adopt's setting up and helpers, not its tests: those are run once, in Adopt.
 for _name in dir(Adopt):
     if _name.startswith('test_') and _name not in Network.__dict__: setattr(Network, _name, None)
+
+
+class Names(unittest.TestCase):
+    """The names adopt prints for the owner and the group of a directory it maps."""
+    def test_a_uid_and_a_gid_are_printed_by_name_and_one_with_no_name_as_its_number(self):
+        self.assertEqual((agent_cli._user_name(0), agent_cli._group_name(0)), ('root', 'root'))
+        self.assertEqual((agent_cli._user_name(3999999), agent_cli._group_name(3999999)), ('3999999', '3999999'))
+        self.assertIsNone(agent_cli._home_of(3999999))
+
 
 if __name__ == '__main__':
     try: unittest.main()

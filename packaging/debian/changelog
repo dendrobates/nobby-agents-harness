@@ -79,6 +79,33 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
   * nobby approvals check compares the owner of an agent's requests
     directory only when the agent has a unit: the retained directory of a
     removed agent is no longer reported.
+  * nobby adopt leaves an agent's code where it is and runs it as a Unix
+    user of its own, in place of the person who ran the command. It asks
+    no question about that; --copy copies the code as before. For the code
+    and each granted path that the agent's user cannot use, adopt writes a
+    systemd mount unit: a bind mount under
+    /run/nobby-agents-harness/idmap, with nosuid,nodev, that maps the
+    path's owner and group to the agent's (X-mount.idmap). The agent's unit
+    has RequiresMountsFor= and BindPaths= for them, TemporaryFileSystem=
+    over a directory above that its user cannot enter, and HOME set to the
+    home directory of the owner of its code. On disk no owner, group or
+    ACL changes. New module nobby_harness/idmap.py; new tmpfiles.d line
+    for the directory, mode 0700. First part of implementation step 4 of
+    docs/design/agent-identity.md, decisions 29 to 31. (#46)
+  * adopt counts the entries under a mapped path that have another owner
+    or group, which the agent cannot change, and prints the first before
+    it asks. A path root owns is not mapped and --rw for one is refused;
+    the group root is not mapped. adopt reads each mount back: where the
+    filesystem does not support an ID-mapped mount it removes the mount
+    units, writes no unit and names --copy and --user.
+  * --user USER is accepted for an agent in place. With the owner of its
+    directories no mount is made, as in release 0.8.3.
+  * nobby remove stops and removes an agent's mount units. nobby run
+    AGENT -- COMMAND passes RequiresMountsFor= to its transient unit
+    (libexec/run-agent).
+  * nobby telemetry on gives the plugin's files to the owner of the
+    agent's own directory on disk, in place of the unit's User=: for an
+    agent in place the two differ.
   * New command nobby user set AGENT [--user USER] [--yes]: gives an
     installed agent the user nobby new gives a new one, or USER. It stops
     the unit and its timer, gives the settings directory, a copy made by

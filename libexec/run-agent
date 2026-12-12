@@ -28,10 +28,16 @@ fi
 # The unit file and then every drop-in, as systemd reads them (docs/design/measured-baseline.md).
 text=$(systemctl "${scope[@]}" cat --no-pager "$name" 2>/dev/null) || text=
 if [ -z "$text" ]; then echo "nobby run: no unit $name" >&2; exit 2; fi
-kept=(); sandbox=(); mine=(); in=0
+kept=(); sandbox=(); mine=(); in=0; mounts=()
 while IFS= read -r line; do
-  # Only [Service], in every file. A section ends at the next section, never at a comment.
-  case "$line" in '['*) if [ "$line" = "[Service]" ]; then in=1; else in=0; fi; continue;; esac
+  # [Service], in every file. A section ends at the next section, never at a comment.
+  # Of [Unit], RequiresMountsFor= alone: the ID-mapped mounts of an agent adopted in place, which
+  # BindPaths= in [Service] names (nobby_harness/idmap.py). systemd then starts them for this run.
+  case "$line" in '['*) if [ "$line" = "[Service]" ]; then in=1; elif [ "$line" = "[Unit]" ]; then in=2; else in=0; fi; continue;; esac
+  if [ "$in" = 2 ]; then
+    case "$line" in RequiresMountsFor=) mounts=();; RequiresMountsFor=*) mounts+=("$line");; esac
+    continue
+  fi
   [ "$in" = 1 ] || continue
   case "$line" in ''|'#'*|';'*) continue;; esac
   key=${line%%=*}
@@ -67,7 +73,7 @@ if [ "$own" = 1 ]; then
   if [ ${#mine[@]} -eq 0 ]; then echo "nobby run: $name has no command to run" >&2; exit 2; fi
   set -- "${mine[@]}"
 fi
-props=(); for p in "${kept[@]}"; do props+=(-p "$p"); done
+props=(); for p in "${kept[@]}" "${mounts[@]}"; do props+=(-p "$p"); done
 # As root the transient unit is named for the agent, with a random ID for this run:
 #   agent-NAME.run-ID.service   nobby run NAME: the unit's own command, a run of the agent
 #   agent-NAME.cmd-ID.service   nobby run NAME -- COMMAND: another command, not a run of the agent

@@ -838,3 +838,107 @@ no `WRONG` line. No agent unit was left failed.
 - A state directory with many files: how long systemd takes to change their owner at the
   start, against the unit's `TimeoutStartSec=`.
 - A filesystem for the state directory other than ext4.
+
+## Test run: what a mount unit accepts, before `nobby adopt` in place was written (2026-12-11)
+
+Mount units and transient units written by hand, as root, with a person `P` (UID 1000, home
+directory of mode 0750 on ext4) and a system user made for the run.
+
+On both virtual machines, Ubuntu 26.04.1 (systemd 259.9, util-linux 2.41.3) and Ubuntu 26.10
+(systemd 261.3, util-linux 2.42.2), with the same results:
+
+- `Options=bind,nosuid,nodev,X-mount.idmap=...` was accepted; `findmnt` showed
+  `nosuid,nodev,idmapped`. A file the agent's user made mode 4755 through the mount ran with
+  the agent's UID inside the unit. On disk it was `P`'s, mode 4755, and ran as `P` for `P`.
+- A file as `What=`: systemd made the mount point a regular file. Bound over the file, the
+  agent's user read it and appended to it; on disk it stayed `P`'s, mode 600.
+- A file in the directory owned by root, mode 644, appeared with UID and GID 65534.
+- `systemd-run -p RequiresMountsFor=MOUNT` started a mount unit that was stopped.
+- Under a parent of mode 0700, neither the agent's user nor `P` opened the mount outside the
+  unit.
+
+On Ubuntu 26.04.1 only:
+
+- A directory of mode 700 owned by `P` in the group root, under `/srv`, `/opt` and
+  `/var/tmp`, mapped with `g:GID_P:GID_AGENT:1`: the agent's user read a file in it, and
+  creating a file or a directory in it failed with `Permission denied`. The same directory in
+  `P`'s own group: the file was created.
+- With `TemporaryFileSystem=` over a directory below a home directory of mode 0750, and not
+  over the home directory, the agent's user could not reach the bound path.
+
+## Test run: `nobby adopt` in place with ID-mapped mounts (2026-12-11)
+
+The first part of implementation step 4 of `design/agent-identity.md`. Both virtual machines:
+Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3). The results were the same on
+both. The commands were run through `sudo` by `P`, whose home directory is mode 0750.
+
+`P` owned a code directory, a state directory and a file, of modes 700, 700 and 600. The code
+directory held three more files: one of `P` in the group `adm`, mode 660, and two of root,
+modes 644 and 600.
+
+### Refused
+
+- `--rw` for a directory root owns: exit 1, no unit, no mount unit, no user.
+- `--rw` for a directory on ramfs: systemd started the mount unit, and the mount had neither
+  the mapping nor `nosuid,nodev`. `adopt` read the mount back, removed both mount units,
+  wrote no unit and exited 1, naming `--copy` and `--user P`. The user it had created stayed.
+  With the first test build, which did not read the mount back, the agent was adopted with
+  an unmapped mount.
+
+### `sudo nobby adopt s4a --code CODE --rw STATE --ro FILE`
+
+- Before it wrote: the three paths with their owner and group, and for the code directory
+  `3 entries there have another owner or group`, with the three files.
+- Three mount units, each `active`, each with `bind,nosuid,nodev,X-mount.idmap=u:1000:A:1
+  g:1000:G:1`; the one for the file with `AssertPathExists=`. `findmnt` showed `idmapped`
+  for each.
+- The user `_nobby-agent-s4a`, with `P`'s home directory in its `sysusers.d` line. The
+  settings directory `root:_nobby-agent-s4a` 750.
+
+### The agent's runs
+
+- `sudo nobby run s4a`: exit 0. The program ran with the agent's UID and `HOME` set to `P`'s
+  home directory, saw its code as its own, wrote the state directory and read the file. `HOME`
+  listed the three granted paths and nothing else.
+- The file of `P` in the group `adm`: read, and appending refused. The file of root, mode 644:
+  read, and appending refused. The file of root, mode 600: not read.
+- On disk afterwards the file it wrote was `P:P` 644, and no file had changed owner.
+- `sudo systemctl start agent-s4a.service`: exit 0.
+- With all three mount units stopped, `sudo nobby run s4a -- stat ...` exited 0, showed the
+  three paths as the agent's, and the three mounts were active again.
+- Outside the unit, the agent's user could open neither the code directory nor a mount, and
+  `P` could not open a mount.
+
+### A long-running agent, and a reboot
+
+- `sudo nobby adopt s4b --long-running`: `active` as `_nobby-agent-s4b`. `sudo nobby exec
+  s4b -- stat` showed its code as its own.
+- After `systemctl enable` and a reboot: `systemctl is-system-running` printed `running`, the
+  agent was `active` as its user, its mount was `idmapped`, and
+  `/run/nobby-agents-harness/idmap` was `root:root` 700. The scheduled agent started, exit 0.
+
+### `--user P`
+
+`sudo nobby adopt s4c --user P`: no mount unit, no `BindPaths=`, and the program ran with
+`P`'s UID.
+
+### `sudo nobby remove`
+
+The mount units were listed and removed, no mount and no mount point was left, and every
+path was owned by `P` as before. The two files of root were root's as before.
+
+`nobby check` exited 0 and no unit was left failed. `tests/` passed on the host, 36 files,
+with the final tree.
+
+### Not tested in this run
+
+- Hermes Agent and OpenClaw adopted this way, and the Hermes Agent telemetry plugin: its
+  files are given to the owner of the directory, which the tests cover and no run has shown.
+- `--keys`, a model service and an egress allowlist with hosts for an agent in place.
+- A home directory on its own filesystem, on a network filesystem, or of a user from a
+  directory service.
+- A filesystem other than ext4 that supports the mount, and one other than ramfs that does
+  not.
+- A directory in the group root: the unit tests cover the choice of the owner's primary
+  group, and no run has.
+- An agent that updates its own code.

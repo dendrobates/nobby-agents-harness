@@ -42,7 +42,7 @@ class Base(unittest.TestCase):
         saved += [(unit_file, 'UNITS', unit_file.UNITS), (agent_cli, 'UNITS', agent_cli.UNITS), (agents, 'UNITS', agents.UNITS), (os, 'geteuid', os.geteuid)]
         self.addCleanup(lambda: [setattr(o, n, v) for o, n, v in saved])
         feature._systemctl, feature._inside, feature._apart, feature._sleep = systemctl, inside, apart, (lambda s: None)
-        feature._owner, feature.SOURCE = (lambda agent: (os.getuid(), os.getgid())), os.path.join(REPO, 'plugins')
+        feature._owner, feature.SOURCE = (lambda agent, home=None: (os.getuid(), os.getgid())), os.path.join(REPO, 'plugins')
         unit_file.UNITS = agent_cli.UNITS = agents.UNITS = self.units
         os.geteuid = lambda: 0
         self.unit = unit_file.path('bot')
@@ -203,6 +203,19 @@ class Status(Base):
         self.cli('on', 'bot')
         with open(self.config, 'w') as f: f.write(self.read(self.config).replace('  enabled:\n    - nobby\n', '  enabled: []\n'))
         self.assertEqual(feature.status('bot'), 'partly')
+
+
+class TheOwnerOfThePlugin(unittest.TestCase):
+    """The plugin's files are given to the owner of the directory they are written into: for an
+    agent adopted in place that is not the agent's user (nobby_harness/idmap.py)."""
+    def test_it_is_the_owner_of_the_agents_own_directory_on_disk(self):
+        with tempfile.TemporaryDirectory() as home:
+            st = os.stat(home)
+            self.assertEqual(feature._owner('any', home), (st.st_uid, st.st_gid))
+
+    def test_a_directory_that_is_not_there_is_refused(self):
+        with self.assertRaises(feature.Refused): feature._owner('any', '/nowhere/at/all')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -3,3 +3,6 @@
 # of its own, written by nobby services add, because its user is only known then.
 d /run/nobby-agents-harness 0755 root root -
 d /run/nobby-agents-harness/services 0755 root root -
+# The directory the ID-mapped mounts of agents adopted in place are made under (nobby_harness/idmap.py).
+# Root alone enters it: a mount there shows a user's files as owned by an agent's user.
+d /run/nobby-agents-harness/idmap 0700 root root -

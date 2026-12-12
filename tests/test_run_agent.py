@@ -105,6 +105,19 @@ class TheUnitAlone(Base):
         for p in props:
             for key in ('Description', 'After', 'WantedBy'): self.assertFalse(p.startswith(key + '='), p)
 
+    def test_the_mounts_the_unit_requires_are_passed_so_that_systemd_starts_them_for_the_run(self):
+        # An agent adopted in place: its directories are ID-mapped mounts that BindPaths= names (nobby_harness/idmap.py).
+        unit = UNIT.replace('After=network-online.target\n', 'After=network-online.target\nRequiresMountsFor=/run/m/mail/1 /run/m/mail/2\n') \
+                   .replace('User=nobby-agents\n', 'User=_nobby-agent-mail\nTemporaryFileSystem=/home/p:mode=0755\nBindPaths=/run/m/mail/1:/home/p/a /run/m/mail/2:/home/p/b\n')
+        props, _ = self.would_run(unit)
+        self.assertEqual(props[:3], ['User=_nobby-agent-mail', 'TemporaryFileSystem=/home/p:mode=0755', 'BindPaths=/run/m/mail/1:/home/p/a /run/m/mail/2:/home/p/b'])
+        self.assertEqual(props[-1], 'RequiresMountsFor=/run/m/mail/1 /run/m/mail/2')
+
+    def test_an_empty_assignment_in_a_drop_in_clears_the_mounts_the_unit_requires(self):
+        unit = UNIT.replace('After=network-online.target\n', 'After=network-online.target\nRequiresMountsFor=/run/m/mail/1\n') + '\n# /etc/systemd/system/agent-mail.service.d/x.conf\n[Unit]\nRequiresMountsFor=\n'
+        props, _ = self.would_run(unit)
+        self.assertFalse([p for p in props if p.startswith('RequiresMountsFor')])
+
     def test_a_unit_that_does_not_use_the_sandbox_is_run_without_it(self):
         _, words = self.would_run('[Service]\nUser=nobby-agents\nExecStart=/usr/bin/browser --flag\n')
         self.assertEqual(words, ['/bin/true'])

@@ -40,10 +40,11 @@ adopt takes an existing agent, by the command that starts it, and gives it a uni
 sandbox, a timer that is not enabled, and a first run. It inspects nothing; it asks for facts,
 and each can be given as an option in place of the question:
     --code DIR      the directory its code is in
-    --in-place      run it as the person who ran this, with its code left where it is
-    --copy          run it as a Unix user of its own, _nobby-agent-AGENT, which adopt creates,
-                    with its code copied under /usr/local
-    --user USER     with --copy: run it as a user that exists, which adopt never alters
+    --copy          copy its code under /usr/local and run it from the copy, in place of
+                    leaving the code where it is
+    --in-place      leave its code where it is: what adopt does without --copy
+    --user USER     run it as a user that exists, which adopt never alters, in place of the
+                    user adopt creates for it, _nobby-agent-AGENT
     --ro PATH       a directory or file it reads, beside its code; may be given more than once
     --rw PATH       one it writes; may be given more than once
     --model SERVICE the model service it asks; --no-model for none
@@ -67,8 +68,15 @@ and each can be given as an option in place of the question:
 A long-running agent gets a unit that keeps it running and no timer, and is started in place
 of a first run (docs/long-running-agents.md). systemd restarts it whenever it exits, also
 when it exits in order to be restarted; only a stop keeps it down.
-An agent that runs as a person gets an empty home directory it may write, in memory and
-discarded when it stops, with only what the unit adds back inside it.
+The agent runs as a Unix user of its own. Its code and the directories it is granted stay
+where they are, with their owner: for each one the agent's user cannot use, adopt writes a
+systemd mount unit that maps the path's owner and group to the agent's, and the agent's unit
+binds that mount over the path. On disk no owner, group or ACL changes. The agent cannot
+change an entry there whose owner or group is another one; adopt counts those and prints them
+first. The group root is not mapped: the owner's primary group is. A path that root owns is not mapped, and --rw for one is refused. When the filesystem
+does not support such a mount, adopt removes what it wrote and names --copy and --user.
+An agent whose code stays where it is gets an empty home directory it may write, in memory
+and discarded when it stops, with only what the unit adds back inside it.
 A limited agent whose model service is on another machine has that service's host on its list
 from the start. When that host is a name that resolves to a private address, which the egress
 proxy refuses, adopt says so and says what to change. adopt says what the limit means for the
@@ -149,7 +157,7 @@ def starter(kind):
     if len(files) != 1: raise Refused(f'there is no starter "{kind}" in {STARTERS}')
     return os.path.join(d, files[0]), files[0]
 
-def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None, stays=False, memory=None, groups=None, kind=None):
+def unit_text(name, command, service, grants=None, user=USER, group=USER, state=True, code_note=None, workdir=None, stays=False, memory=None, groups=None, kind=None, mapped=None, home=None):
     """The unit of an agent. service: the model service it asks, as model.service() gives it, or
     None. grants: (option, path) pairs for the sandbox, in order; by default the agent's settings
     read-only and its state writable. state: whether systemd creates a state directory for it under the
@@ -158,11 +166,21 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     its unit keeps it running and lets it shut down on a stop; memory is then its memory limit.
     groups: the cgroup such an agent starts in when it manages cgroups of its own, or None.
     kind: the kind of agent it is, for one the harness knows, or None (agents.kind_of reads it).
+    mapped: the lines idmap.lines() gives for an agent adopted in place whose directories are
+    another user's, ([Unit] lines, [Service] lines), or None. home: the home directory such an
+    agent is given in HOME, that of the owner of its directories, or None for the one of its user.
     The mode of the state directory is not set here: the package's drop-in for every agent unit
     sets it (units/agent-.service.d/20-nobby-state-directory.conf)."""
     state_folder, etc = paths.state(name), paths.etc(name)
     if grants is None: grants = [('--ro', etc), ('--rw', state_folder)]
-    lines = ['[Unit]', f'Description=Agent: {name}', '', '[Service]', 'Type=exec' if stays else 'Type=oneshot', f'User={user}', f'Group={group}']
+    lines = ['[Unit]', f'Description=Agent: {name}']
+    if mapped and mapped[0]:
+        lines += ['# Its directories are another user\'s. Each is mounted with that user mapped to the agent\'s',
+                  '# (nobby_harness/idmap.py); systemd starts those mounts before this unit.', *mapped[0]]
+    lines += ['', '[Service]', 'Type=exec' if stays else 'Type=oneshot', f'User={user}', f'Group={group}']
+    if mapped and mapped[1]:
+        lines += ['# Each mount is bound over the path it maps, so that the agent owns the path inside this unit', '# and nothing changes owner on disk.', *mapped[1]]
+    if home: lines.append(f'Environment=HOME={home}')
     if workdir: lines.append(f'WorkingDirectory={workdir}')
     lines += ['# The name its telemetry records carry.',
               f'Environment=NOBBY_AGENT={name}',
@@ -333,6 +351,19 @@ def _person():
     try: return pwd.getpwuid(author[0]).pw_name, grp.getgrgid(author[1]).gr_name, author
     except KeyError: return None
 
+def _home_of(uid):
+    """The home directory of a UID, or None."""
+    try: return pwd.getpwuid(uid).pw_dir.rstrip('/') or None
+    except KeyError: return None
+
+def _user_name(uid):
+    try: return pwd.getpwuid(uid).pw_name
+    except KeyError: return str(uid)
+
+def _group_name(gid):
+    try: return grp.getgrgid(gid).gr_name
+    except KeyError: return str(gid)
+
 def _home(login):
     """The home directory of a login, or None."""
     try: return pwd.getpwnam(login).pw_dir.rstrip('/') or None
@@ -426,35 +457,17 @@ def adopt(name, command, given, out, stdin):
         return found[0]
     code = asked('code', 'The directory its code is in', os.path.dirname(files[-1]) if files else None, directory)
 
-    # 2. Who it runs as, and whether its code stays where it is.
-    person = _person()
-    def how(text):
-        text = text.strip().lower()
-        if text in ('you', 'me', 'in-place', 'y'): 
-            if not person: raise ValueError('there is no person to run it as: this was not run through sudo. Give --copy.')
-            return False
-        if text in ('copy', 'c'): return True
-        raise ValueError('answer "you" or "copy"')
+    # 2. Its code stays where it is unless --copy is given: no question is asked (docs/design/agent-identity.md, decision 15).
+    copy = bool(given.get('copy'))
+    # Its user: one of its own, which is created when the unit is written, or one the owner
+    # names. What would make that fail is found now, before the other questions.
+    own, group, gid, uid = given.get('user'), None, None, None
     try:
-        if given.get('copy') is not None: copy = how('copy' if given['copy'] else 'you')
-        elif not person: copy = True
-        elif given.get('yes'): copy = False
-        else:
-            say(f'It can run as you ({person[0]}), with its code left where it is, or as a user of its own ({given.get("user") or users.default(name)}),')
-            say(f'with its code copied to {dest}. Code that has a Python virtual environment has to stay where it is.')
-            copy = asked('how', 'Run it as "you" or "copy" it', 'you', how)
-    except ValueError as e: raise Refused(f'{e}. Nothing was written.') from None
-    # The user of a copied agent: one of its own, which is created when the unit is written, or
-    # one the owner names. What would make that fail is found now, before the other questions.
-    own, group, gid = given.get('user'), None, None
-    if own is not None and not copy:
-        raise Refused('--user USER is for an agent whose code is copied (--copy); in place it runs as you. Nothing was written.')
-    if copy:
-        try:
-            if own is None: users.check(name)
-            else: _, gid, group = users.resolve(own)
-        except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
+        if own is None: users.check(name)
+        else: uid, gid, group = users.resolve(own)
+    except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
     user = own or users.default(name)
+    if own is None and users.exists(user): uid, gid, group = users.resolve(user)      # the harness created it for an agent of this name, removed since
 
     # 3. What else it reads and what it writes.
     ro = asked('ro', 'Other directories or files it reads, with spaces between (empty for none)', None, lambda t: _paths(t, 'reads'))
@@ -556,18 +569,37 @@ def adopt(name, command, given, out, stdin):
                          user=user, group=group or user, stays=stays, memory=memory, groups=groups, kind=kind, workdir=dest,
                          code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
     else:
-        # Its home: empty and writable, in memory, so that its tools find a home and none of the person's files.
-        home = _home(person[0])
+        # In place. What its user cannot use of what it is granted gets an ID-mapped mount each
+        # (idmap.plan). The user may not exist yet: then no path is its own, and its UID and GID
+        # are in no line of the agent's unit.
+        from . import idmap
+        used = [('--ro', code)] + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]
+        try: mounts, closed = idmap.plan(used, uid if uid is not None else -1, gid if gid is not None else -1)
+        except idmap.Refused as e: raise Refused(f'{e}. Nothing was written.') from None
+        # Its home: that of the owner of its code, so that its tools find their files where they
+        # were. Empty and writable, in memory, with only what the unit adds back inside it.
+        owner = idmap.owner(code)
+        home = _home_of(owner[0]) if owner and owner[0] else None
         grants = [('--ro', etc)] + ([('--tmp', home)] if home and _hidden(home) and os.path.isdir(home) else []) + ([('--ro', code)] if _hidden(code) else [])
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]),
-                         user=person[0], group=person[1], state=False, workdir=code, stays=stays, memory=memory, groups=groups, kind=kind,
-                         code_note=f'# Its code is where it was, {code}, and it runs as {person[0]}.\n'
+                         user=user, group=group or user, state=False, workdir=code, stays=stays, memory=memory, groups=groups, kind=kind,
+                         mapped=idmap.lines(name, mounts, closed), home=home if home and (own is None or home != _home(own)) else None,
+                         code_note=f'# Its code is where it was, {code}.\n'
                                    '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
                                    '# an empty directory it may write, in memory.')
 
     say(); say(f'The unit it would have, {unit}:'); say()
     for line in text.splitlines(): say(f'    {line}')
     say()
+    if not copy and mounts:
+        say(f'It runs as {user}. These stay where they are, with their owner, and are mounted for it with that owner mapped to {user}:')
+        for path, o, g in mounts:
+            say(f'  {path}    owned by {_user_name(o)}, group {_group_name(g)}')
+            count, first = idmap.foreign(path, o, g)
+            if count:
+                say(f'    {count} entr{"y" if count == 1 else "ies"} there {"has" if count == 1 else "have"} another owner or group. The agent cannot change {"it" if count == 1 else "them"}, and it reads one that another user owns only where every user can:')
+                for p in first: say(f'      {p}')
+        say()
     if limited:
         say('Its network will be limited: it reaches this machine, and no other machine but the hosts on its list.')
         if listed: say(f'  Its list starts with the host of the model service {service["name"]}: {listed[0]}')
@@ -610,13 +642,42 @@ def adopt(name, command, given, out, stdin):
         except PermissionError: pass                    # not root: left as it was copied
         # Its settings: root writes them, and of the agents only this one's group reads them.
         os.makedirs(etc, 0o750, exist_ok=True); _chown(etc, 0, gid); os.chmod(etc, 0o750)
-    else: os.makedirs(etc, 0o755, exist_ok=True)
+    else:
+        # In place. Its user first; then the mounts, which are the test of whether the filesystem
+        # supports them. When one fails, the mount units are removed and nothing else was written.
+        try:
+            if own is None: users.create(name, home or '/nonexistent')
+            uid, gid, group = users.resolve(user)
+        except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
+        beside = users.agents_of(user, UNITS, but=name)
+        if beside:
+            say(); say(f'The user {user} also runs: {", ".join(beside)}. The kernel does not separate agents of one user')
+            say('from each other: each can read the other\'s files and signal its processes.')
+        try: mounts, closed = idmap.plan(used, uid, gid)
+        except idmap.Refused as e: raise Refused(f'{e}. Nothing was written.') from None
+        if mounts:
+            try: failed = idmap.start(idmap.write(name, mounts, uid, gid), [idmap.where(name, n) for n in range(1, len(mounts) + 1)])
+            except (idmap.Refused, OSError) as e: failed = ('the mount units', getattr(e, 'strerror', None) or str(e))
+            if failed:
+                idmap.remove(name); _systemctl('daemon-reload')
+                why = failed[1] or 'systemd gave no reason'
+                raise Refused(f'the ID-mapped mount {failed[0]} could not be made: {why}. ' + ('' if 'does not support' in why else 'The filesystem of the path may not support such a mount. ') +
+                              f'The mount units were removed, and no unit was written for the agent. The alternatives: --copy, which runs it from a copy of its code; '
+                              f'--user {_user_name(mounts[0][1])}, which runs it as the owner of its directories, with no separation from that user')
+        text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]),
+                         user=user, group=group, state=False, workdir=code, stays=stays, memory=memory, groups=groups, kind=kind,
+                         mapped=idmap.lines(name, mounts, closed), home=home if home and (own is None or home != _home(own)) else None,
+                         code_note=f'# Its code is where it was, {code}.\n'
+                                   '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
+                                   '# an empty directory it may write, in memory.')
+        os.makedirs(etc, 0o750, exist_ok=True); _chown(etc, 0, gid); os.chmod(etc, 0o750)
     _write(unit, text, 0o644)
     if not stays: _write(timer, timer_text(name, every), 0o644)
     reloaded = _systemctl('daemon-reload')
 
     say(); say(f'The agent "{name}" has a unit:')
-    say(f'  runs as   {user}' + ('    yours; the harness does not alter it' if own else '    a user of its own, created for it') if copy else f'  runs as   {person[0]}')
+    say(f'  runs as   {user}' + ('    yours; the harness does not alter it' if own else '    a user of its own, created for it'))
+    if not copy and mounts: say(f'  mounts    {len(mounts)}, each a systemd mount unit under {UNITS}: ' + ', '.join(path for path, _, _ in mounts))
     say(f'  code      {dest if copy else code}' + ('    a copy; the first one is not touched' if copy else '    where it was'))
     say(f'  unit      {unit}')
     say('  starts    at boot once it is enabled; it is not enabled' if stays else f'  timer     {timer}    {every}, not enabled')
@@ -909,7 +970,9 @@ def remove(name, purge, sure, out, stdin):
     dropins, code = unit + '.d', os.path.join(CODE, name)
     kept = [(paths.etc(name), 'its settings'), (paths.state(name), 'its state')]
     hosts = os.path.join(paths.etc('hosts'), f'{name}.conf')          # nobby network limit wrote it; the limit itself is a drop-in
-    going = [(unit, 'its unit'), (timer, 'its timer'), (dropins, 'drop-ins of its unit'), (hosts, 'its list of hosts'), (code, 'its code')] + (kept if purge else [])
+    from . import idmap
+    mounts = [(p, 'a mount unit of a directory that is mapped to its user') for p in idmap.of(name)]
+    going = [(unit, 'its unit'), (timer, 'its timer'), (dropins, 'drop-ins of its unit'), *mounts, (hosts, 'its list of hosts'), (code, 'its code')] + (kept if purge else [])
     going = [(p, what) for p, what in going if os.path.lexists(p)]
     # Its Unix user, read before the unit is removed. remove never deletes a user: the next user
     # created is given a deleted UID, and then owns every file the deleted one left
@@ -975,7 +1038,10 @@ def remove(name, purge, sure, out, stdin):
         say(); say(f'Its tokens of the key proxy could not be revoked: {tokens}: {getattr(e, "strerror", None) or "it cannot be parsed"}. Nothing was removed.')
         say(f'The agent is stopped. Once that is fixed:  sudo nobby remove {name}')
         return 1
+    # Its mounts, now that it is stopped: stopping a mount stops a unit that requires it.
+    idmap.remove(name)
     for p, _ in going:
+        if not os.path.lexists(p): continue             # a mount unit, removed above
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a symbolic link: the link is removed and its target stays
     _systemctl('daemon-reload')

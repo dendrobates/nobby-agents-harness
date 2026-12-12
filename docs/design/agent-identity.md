@@ -111,7 +111,11 @@ are and runs the agent as a user of its own.
       TemporaryFileSystem=/home/P:mode=0755
       BindPaths=MOUNT1:D1 MOUNT2:D2
 
-  `MOUNTn` is `/run/nobby-agents-harness/idmap/NAME-n`, the ID-mapped mount of `Dn`.
+  `MOUNTn` is `/run/nobby-agents-harness/idmap/NAME/n`, the ID-mapped mount of `Dn`. Each
+  agent has a directory of its own there, so that the mount units of an agent are found by
+  the escaped prefix of that directory and no other agent's name begins it.
+  `TemporaryFileSystem=` is put over the first directory above a `Dn` that the agent's user
+  cannot enter. `Environment=HOME=` is the home directory of the owner of the code.
 - `nobby adopt` writes one systemd mount unit for each `MOUNTn`:
 
       [Unit]
@@ -121,7 +125,7 @@ are and runs the agent as a user of its own.
       What=Dn
       Where=MOUNTn
       Type=none
-      Options=bind,X-mount.idmap=u:UID_P:UID_AGENT:1 g:GID_P:GID_AGENT:1
+      Options=bind,nosuid,nodev,X-mount.idmap=u:UID_P:UID_AGENT:1 g:GID_P:GID_AGENT:1
 
   The mount unit has systemd's default dependencies and no ordering after
   `systemd-tmpfiles-setup.service`: that ordering is a cycle with `local-fs.target`, and
@@ -135,8 +139,16 @@ are and runs the agent as a user of its own.
   units after it stops the agent.
 - Where the agent's user can already read the code and write the state paths, no mount is
   made.
-- Where the filesystem of a directory does not support an ID-mapped mount, `adopt` writes
-  nothing and names two options: `--copy`, and `--user P`.
+- `adopt` starts the mount units and reads each mount back from `/proc/self/mountinfo`. On a
+  filesystem that does not support an ID-mapped mount, `mount` either fails or makes the
+  bind mount without the mapping and reports success (decision 31). In both cases `adopt`
+  removes the mount units, writes no unit for the agent, and names two options: `--copy`,
+  and `--user P`. The user it created stays.
+- `UID_P` and `GID_P` are the owner and the group of `Dn` itself, not of whoever ran the
+  command (decision 29). A `Dn` may be a file; its mount unit has `AssertPathExists=`.
+- A mount maps one UID and one GID. The kernel refuses, through the mount, a write to an
+  entry whose owner or group is not mapped. `adopt` counts those entries and prints the
+  first of them before the confirmation (decision 30).
 - `--copy` copies the code under `/usr/local/share/nobby-agents`, as before, and runs it as
   the agent's own user. `--in-place` is accepted and selects the default.
 - POSIX ACLs on the person's directories were tried and rejected: both tested agents perform
@@ -425,6 +437,22 @@ and the run's trace id from the same lookup that authorizes the request.
     systemd 259 and 261 showed it for nested directories and files of modes 0644, 0640 and
     0600 (`trials/agent-identity.md`). Until that start the directory stays the earlier
     user's, mode 0750.
+29. An ID-mapped mount maps the owner and the group of the path it mounts, read with `stat`,
+    not the person who ran `adopt`. The mapping is then correct when an administrator adopts
+    another user's agent and when `adopt` is not run through `sudo`. A path that `root` owns
+    is never mapped, and `--rw` for one is refused: the mapping would make root's files the
+    agent's. The group `root` is not mapped either: the owner's primary group is.
+30. A mount maps one UID and one GID, and `adopt` reports the entries under each mapped path
+    that have another owner or group. A run showed that the kernel refuses a write through
+    the mount to an entry whose group is not mapped, also for its owner
+    (`trials/agent-identity.md`). The alternative, a mapping of every GID with the path's
+    group and the agent's exchanged, makes more agents work with no action by the owner; no
+    run has shown it, and it leaves the same limit for an entry with another owner. It can be
+    added later without a change to what this decision writes.
+31. Each mount has `nosuid,nodev`, and `adopt` reads each mount back after systemd starts it.
+    On ramfs, `mount` made the bind mount with neither the mapping nor those options and the
+    mount unit became `active` (`trials/agent-identity.md`): the result of `systemctl start`
+    does not show whether a path is mapped.
 
 ## Unresolved design decisions
 
@@ -450,10 +478,12 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    users section of `nobby check`, and
    [#69](https://github.com/dendrobates/nobby-agents-harness/issues/69). `nobby user set`
    for an agent adopted in place is part of step 4.
-4. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
-   does not support one. Runs: a turn, a model call and a tool call of OpenClaw and of Hermes
-   Agent; the Hermes Agent plugin; an egress allowlist; an agent that updates its own code; a
-   user supplied by authd.
+4. `nobby adopt` in place with the ID-mapped mount, in two parts. Built: `nobby adopt`, the
+   detection of a filesystem that does not support the mount, `nobby remove`, `nobby run`
+   and the owner of the Hermes Agent plugin's files (`trials/agent-identity.md`). Not built:
+   `nobby user set` for an agent adopted in place by release 0.8.3. Runs for that part: a
+   turn, a model call and a tool call of OpenClaw and of Hermes Agent; the Hermes Agent
+   plugin; an egress allowlist; an agent that updates its own code; a user supplied by authd.
 5. `nobby-telemetry-proxy.service`: verification on OTLP/JSON, `NOBBY_UNIT`, the `rejected`
    entries.
 6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input.

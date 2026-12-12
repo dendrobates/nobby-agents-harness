@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""ID-mapped mounts for an agent adopted in place (docs/design/agent-identity.md, "An agent
+adopted in place: ID-mapped mount").
+
+An agent adopted in place runs as a Unix user of its own, and its code and state stay where
+they are, owned by another user. For each such directory or file the harness writes one
+systemd mount unit: a bind mount under /run/nobby-agents-harness/idmap that maps the owner and
+the group of the path to the agent's user and group. The agent's unit binds the mount over the
+path (BindPaths=), so that inside the unit the agent owns the path, and on disk no owner, no
+group and no ACL changes.
+
+    plan(grants, uid, gid)   which paths need a mount, and what the agent's unit needs for them
+    write(agent, mounts)     the mount units of an agent -> their names
+    start(names)             start them -> None, or what failed
+    remove(agent)            stop and delete the mount units of an agent -> the files removed
+    of(agent)                the mount units an agent has
+
+A mount maps one UID and one GID. The kernel refuses a write, through the mount, to an entry
+whose owner or group is not the mapped one: foreign() counts those, for the command to print.
+A path owned by root is never mapped.
+
+Nothing here decides what an agent is granted; the caller gives the grants of the unit.
+"""
+import os, pwd, stat, subprocess
+
+_stat, _lstat = os.stat, os.lstat          # tests replace both: the files they make are owned by whoever runs them
+
+ROOT = '/run/nobby-agents-harness/idmap'        # mode 0700, root's: packaging/debian/nobby-agents-harness.tmpfiles
+UNITS = '/etc/systemd/system'
+MOUNTINFO = '/proc/self/mountinfo'
+
+
+class Refused(Exception):
+    """The paths cannot be mapped as asked. Nothing was written."""
+
+
+def escape(path):
+    """The name systemd gives the unit of a path, without its suffix (systemd.unit(5), "String
+    Escaping for Inclusion in Unit Names"), as systemd-escape --path prints it."""
+    parts = [p for p in path.split('/') if p]
+    if not parts: return '-'
+    out = []
+    for i, part in enumerate(parts):
+        text = ''
+        for j, byte in enumerate(part.encode()):
+            ch = chr(byte)
+            keep = (ch.isascii() and ch.isalnum()) or ch in ':_' or (ch == '.' and not (i == 0 and j == 0))
+            text += ch if keep else f'\\x{byte:02x}'
+        out.append(text)
+    return '-'.join(out)
+
+
+def owner(path):
+    """(uid, gid) of a path, or None when it is not there."""
+    try: st = _stat(path)
+    except OSError: return None
+    return st.st_uid, st.st_gid
+
+
+def where(agent, n): return os.path.join(ROOT, agent, str(n))
+def unit(agent, n): return escape(where(agent, n)) + '.mount'
+
+
+def _other(path, bits):
+    """Whether a user that is neither the owner nor in the group has these permission bits on
+    the path, and search permission on every directory above it."""
+    try:
+        if stat.S_IMODE(_stat(path).st_mode) & bits != bits: return False
+        at = os.path.dirname(path)
+        while True:
+            if not stat.S_IMODE(_stat(at).st_mode) & 0o001: return False
+            if at == '/': return True
+            at = os.path.dirname(at)
+    except OSError: return False
+
+
+def _closed(path):
+    """The first directory above the path, from the root down, that a user who is neither its
+    owner nor in its group cannot enter, or None."""
+    parts = [p for p in os.path.dirname(path).split('/') if p]
+    at = '/'
+    for part in [''] + parts:
+        at = os.path.join(at, part) if part else '/'
+        try:
+            if not stat.S_IMODE(_stat(at).st_mode) & 0o001: return at
+        except OSError: return None
+    return None
+
+
+def plan(grants, uid, gid):
+    """What an agent that runs as (uid, gid) needs in order to use the paths it is granted.
+
+    grants: (option, path) pairs, option '--ro' or '--rw'; the code directory is among them.
+    -> (mounts, closed): mounts is [(path, owner uid, owner gid)] for each path that gets a
+    mount, outermost paths only and in order; closed is the directories to put an empty
+    TemporaryFileSystem= over, because the agent's user cannot enter them and a mapped path is
+    below.
+
+    A path is mapped when its owner is neither root nor the agent's user, and the agent's
+    user cannot already use it: read it, for --ro, or write it, for --rw. Raises Refused for a
+    path granted --rw that root owns."""
+    wanted = []
+    for option, path in grants:
+        if option not in ('--ro', '--rw') or not path: continue
+        try: st = _stat(path)
+        except OSError: continue
+        folder = stat.S_ISDIR(st.st_mode)
+        if st.st_uid == uid: continue
+        need = (0o007 if folder else 0o006) if option == '--rw' else (0o005 if folder else 0o004)
+        if _other(path, need): continue
+        if st.st_uid == 0:
+            if option == '--rw':
+                raise Refused(f'{path} is owned by root, and the agent may write it (--rw). A mount that maps root to the agent would give the agent '
+                              f'root\'s files, so it is not made. Give the directory to the user whose agent this is, or grant another path')
+            continue
+        # The group that is mapped is the path's own. The group root is not mapped, as the user
+        # root is not: the owner's primary group is, and entries in the group root stay unmapped.
+        group = st.st_gid
+        if group == 0:
+            try: group = pwd.getpwuid(st.st_uid).pw_gid
+            except KeyError: group = 0
+            if group == 0: raise Refused(f'{path} is in the group root, and its owner, UID {st.st_uid}, has no other group that could be mapped to the agent\'s')
+        wanted.append((path, st.st_uid, group))
+    mounts = []
+    for path, owner, group in sorted(set(wanted)):
+        if any(path == m or path.startswith(m.rstrip('/') + '/') for m, _, _ in mounts): continue
+        mounts.append((path, owner, group))
+    closed = []
+    for path, _, _ in mounts:
+        top = _closed(path)
+        if top and not any(top == c or top.startswith(c.rstrip('/') + '/') for c in closed): closed.append(top)
+    closed = [c for c in closed if not any(c != d and c.startswith(d.rstrip('/') + '/') for d in closed)]
+    return mounts, closed
+
+
+def foreign(path, owner, group, most=3):
+    """The entries under and including a path whose owner or group is not the mapped one
+    -> (how many, the first few). Through the mount the agent can read such an entry where
+    its mode allows, and cannot change it."""
+    count, first = 0, []
+    def look(p):
+        nonlocal count
+        try: st = _lstat(p)
+        except OSError: return
+        if st.st_uid != owner or st.st_gid != group:
+            count += 1
+            if len(first) < most: first.append(p)
+    look(path)
+    if os.path.isdir(path) and not os.path.islink(path):
+        for folder, dirs, files in os.walk(path):
+            for name in dirs + files: look(os.path.join(folder, name))
+    return count, first
+
+
+def text(agent, n, path, owner, group, uid, gid):
+    """The mount unit of one path. systemd creates a source that is missing unless the unit
+    asserts it, and an agent would then start with an empty directory. The unit has systemd's
+    default dependencies: ordered after systemd-tmpfiles-setup.service it is in an ordering
+    cycle with local-fs.target, and systemd then drops the mount at boot."""
+    folder = os.path.isdir(path)
+    return (f'# Written by nobby for the agent {agent}. The ID-mapped mount of {path}:\n'
+            f'# inside the agent\'s unit, what UID {owner} and GID {group} own there is the agent\'s (UID {uid}, GID {gid}).\n'
+            f'# On disk nothing changes owner. agent-{agent}.service binds this mount over the path.\n'
+            '[Unit]\n'
+            f'Description=ID-mapped mount of {path} for the agent {agent}\n'
+            f'{"AssertPathIsDirectory" if folder else "AssertPathExists"}={path}\n\n'
+            '[Mount]\n'
+            f'What={path}\n'
+            f'Where={where(agent, n)}\n'
+            'Type=none\n'
+            f'Options=bind,nosuid,nodev,X-mount.idmap=u:{owner}:{uid}:1 g:{group}:{gid}:1\n')
+
+
+def lines(agent, mounts, closed):
+    """What the agent's unit needs: (the [Unit] lines, the [Service] lines)."""
+    if not mounts: return [], []
+    points = [where(agent, n) for n in range(1, len(mounts) + 1)]
+    return ([f'RequiresMountsFor={" ".join(points)}'],
+            [f'TemporaryFileSystem={c}:mode=0755' for c in closed] + [f'BindPaths={" ".join(f"{p}:{path}" for p, (path, _, _) in zip(points, mounts))}'])
+
+
+def of(agent):
+    """The files of the mount units an agent has, sorted."""
+    prefix = escape(os.path.join(ROOT, agent)) + '-'
+    try: names = os.listdir(UNITS)
+    except OSError: return []
+    return sorted(os.path.join(UNITS, n) for n in names if n.startswith(prefix) and n.endswith('.mount') and n[len(prefix):-len('.mount')].isdigit())
+
+
+def write(agent, mounts, uid, gid):
+    """Write the mount units -> their names, in the order of mounts. Units of the agent that
+    are there already are refused: remove(agent) first."""
+    if of(agent): raise Refused(f'the agent "{agent}" has mount units already: {", ".join(os.path.basename(p) for p in of(agent))}')
+    for path, _, _ in mounts:
+        if any(c.isspace() or c in '%\\"\'' for c in path) or ':' in path:
+            raise Refused(f'{path} has a space, a colon, a quote, a backslash or a percent sign in its name, which the harness does not write into a mount unit')
+    names = []
+    for n, (path, owner, group) in enumerate(mounts, 1):
+        file = os.path.join(UNITS, unit(agent, n))
+        with open(file + '.new', 'w') as f: f.write(text(agent, n, path, owner, group, uid, gid))
+        os.chmod(file + '.new', 0o644); os.replace(file + '.new', file)
+        names.append(unit(agent, n))
+    return names
+
+
+def _systemctl(*argv, wait=120):
+    try: r = subprocess.run(['systemctl', *argv], capture_output=True, text=True, timeout=wait)
+    except (OSError, subprocess.SubprocessError) as e: return False, getattr(e, 'strerror', None) or type(e).__name__
+    said = (r.stderr or r.stdout).strip().splitlines()
+    return r.returncode == 0, said[-1] if said else ''
+
+
+def reason(name):
+    """The last line the journal has of a mount unit that failed, for the command to print."""
+    try: r = subprocess.run(['journalctl', '-u', name, '-o', 'cat', '--no-pager', '-n', '6'], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError): return ''
+    said = [l.strip() for l in r.stdout.splitlines() if l.strip() and not l.startswith(('Mounting ', 'Failed to mount ', name))]
+    return said[-1] if said else ''
+
+
+def mapped(point):
+    """Whether the mount at a mount point is ID-mapped: its line in /proc/self/mountinfo has the
+    option idmapped."""
+    found = False
+    try:
+        with open(MOUNTINFO) as f:
+            for line in f:
+                words = line.split()
+                if len(words) > 5 and words[4] == point: found = 'idmapped' in words[5].split(',')      # the last mount at the point decides
+    except OSError: return False
+    return found
+
+
+def start(names, points=()):
+    """systemd reads the units and starts each -> None, or (the unit that failed, why). The
+    mount itself is the test of whether the filesystem supports an ID-mapped mount. On one that
+    does not, mount(8) can make the bind mount without the mapping and report success, so
+    each mount point in `points`, in the order of `names`, is then read back."""
+    ok, why = _systemctl('daemon-reload')
+    if not ok: return 'systemctl daemon-reload', why
+    for i, name in enumerate(names):
+        ok, why = _systemctl('start', name)
+        if not ok: return name, reason(name) or why
+        if i < len(points) and not mapped(points[i]):
+            return name, 'the mount was made without the ID mapping: the filesystem of its source does not support one'
+    return None
+
+
+def remove(agent):
+    """Stop and delete the mount units of an agent -> the files removed. The agent's unit is
+    stopped first by the caller: stopping a mount stops a unit that requires it. systemd is
+    not asked to reload here."""
+    gone = []
+    for file in of(agent):
+        _systemctl('stop', os.path.basename(file))
+        try: os.unlink(file); gone.append(file)
+        except OSError: pass
+    # The mount points systemd created: a directory each, or a file for the mount of a file.
+    folder = os.path.join(ROOT, agent)
+    if gone and os.path.isdir(folder) and not os.path.islink(folder):
+        for n in os.listdir(folder):
+            point = os.path.join(folder, n)
+            if not n.isdigit() or os.path.ismount(point): continue
+            try: os.rmdir(point) if os.path.isdir(point) and not os.path.islink(point) else os.unlink(point)
+            except OSError: pass
+        try: os.rmdir(folder)
+        except OSError: pass
+    return gone

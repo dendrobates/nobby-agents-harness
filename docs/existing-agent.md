@@ -16,7 +16,6 @@ COMMAND is the command that starts the agent today. Its first word must be an ab
 path. `adopt` does not inspect the agent. It prompts:
 
     The directory its code is in [/home/someone/mailbot]:
-    Run it as "you" or "copy" it [you]:
     Other directories or files it reads, with spaces between (empty for none):
     Directories or files it writes, with spaces between (empty for none): /home/someone/mailbot/state
     The model service it calls: hosted, local, or none [hosted]:
@@ -30,8 +29,8 @@ timer, leaves the timer disabled, and runs the agent once in its sandbox.
 | Option | Prompt it answers |
 |---|---|
 | `--code DIR` | The code directory |
-| `--in-place`, `--copy` | Run in place, or from a copy |
-| `--user USER` | With `--copy`: a user that exists, in place of `_nobby-agent-NAME` |
+| `--copy` | Copy the code and run from the copy. No prompt: without it the code stays where it is. `--in-place` is accepted and selects that default |
+| `--user USER` | A user that exists, in place of `_nobby-agent-NAME`. No prompt |
 | `--ro PATH`, `--rw PATH` | Paths the agent reads, and paths it writes. Repeatable |
 | `--model SERVICE`, `--no-model` | The model service |
 | `--network limited`, `--network open` | Egress allowlist or none. Default `limited` (`private-network.md`) |
@@ -42,22 +41,61 @@ timer, leaves the timer disabled, and runs the agent once in its sandbox.
 
 ## In place, or from a copy
 
-| | `--in-place` | `--copy` |
+The agent runs as a Unix user of its own, `_nobby-agent-NAME`, which `adopt` creates, or as
+the user given with `--user USER`. Its settings directory `/etc/nobby-agents/NAME` is `root`
+and the agent's group, mode 0750.
+
+| | In place (default) | `--copy` |
 |---|---|---|
-| Unix user | The invoking user | `_nobby-agent-NAME`, which `adopt` creates, or the user given with `--user USER` |
-| Settings directory `/etc/nobby-agents/NAME` | Mode 0755 | `root` and the agent's group, mode 0750 |
-| Code | Where it is | Copied to `/usr/local/share/nobby-agents/NAME`, owned by the invoking user |
-| Home directory in the sandbox | Empty and writable; discarded when the unit stops | Not applicable |
-| State | Paths granted with `--rw` | A state directory created for the agent |
+| Code | Where it is, with its owner | Copied to `/usr/local/share/nobby-agents/NAME`, owned by the invoking user, in the agent's group |
+| Home directory in the sandbox | That of the owner of the code, empty and writable; discarded when the unit stops | Not applicable |
+| State | Paths granted with `--rw`, where they are | A state directory created for the agent |
 | Original code | Used | Not modified |
 
-Use `--in-place` for a Python virtual environment, which cannot be relocated. In both modes
-the agent reads only the paths the unit grants.
+Leave a Python virtual environment in place: it cannot be relocated. In both modes the agent
+reads only the paths the unit grants.
 
-`adopt --copy` creates the user after the confirmation prompt and before it writes anything
-else. A NAME longer than 18 characters is refused before the first prompt unless `--user USER`
-is given, as is a user `_nobby-agent-NAME` that exists and that the harness did not create.
-With `--in-place`, `--user` is refused.
+### What `adopt` writes for an agent in place
+
+The code directory and each granted path stay owned by their owner. For each one the agent's
+user cannot use, `adopt` writes a systemd mount unit and binds its mount over the path inside
+the agent's unit (`design/agent-identity.md`, "An agent adopted in place").
+
+| File or line | Content |
+|---|---|
+| `/etc/systemd/system/run-nobby\x2dagents\x2dharness-idmap-NAME-N.mount` | A bind mount of the path at `/run/nobby-agents-harness/idmap/NAME/N`, with `nosuid,nodev` and `X-mount.idmap=`: the path's owner and group are mapped to the agent's user and group |
+| `RequiresMountsFor=` in the agent's unit | systemd starts those mounts before the agent, at boot too |
+| `BindPaths=` | Each mount, over the path it maps |
+| `TemporaryFileSystem=` | An empty directory over the first directory above a mapped path that the agent's user cannot enter, such as a home directory of mode 0750 |
+| `Environment=HOME=` | The home directory of the owner of the code |
+
+- On disk no owner, group or ACL changes. A file the agent creates there is its owner's.
+- A path is mapped when its owner is neither `root` nor the agent's user and the agent's user
+  cannot read it, for `--ro`, or write it, for `--rw`. A path inside a mapped directory gets
+  no mount of its own. A file is mapped as a directory is.
+- One owner and one group are mapped for each mount. Through the mount the agent cannot
+  change an entry that has another owner or group, and it reads one that another user owns
+  only where every user can. `adopt` counts those entries and prints the first of them before
+  the confirmation prompt. `chgrp` or `chown` on them, by their owner, removes the limit.
+- A path that `root` owns is not mapped, and `--rw` for one is refused. The group `root` is
+  not mapped: the owner's primary group is.
+- `/run/nobby-agents-harness/idmap` is mode 0700 and `root`'s. Outside the agent's unit no
+  other user reaches a mount.
+- `adopt` starts the mount units and reads each mount back. On a filesystem that does not
+  support an ID-mapped mount it removes the mount units, writes no unit for the agent, and
+  names the alternatives: `--copy`, and `--user OWNER`.
+- `--user OWNER`, with the owner of the directories, runs the agent as that user with no
+  mount, as release 0.8.3 did. The kernel then does not separate the agent from that user.
+- `sudo nobby run NAME -- COMMAND` starts the mounts for its transient unit.
+- `nobby remove` stops the agent, stops and removes its mount units, and leaves the
+  directories as they are.
+
+The user is created after the confirmation prompt and before anything else is written. A NAME
+longer than 18 characters is refused before the first prompt unless `--user USER` is given,
+as is a user `_nobby-agent-NAME` that exists and that the harness did not create.
+
+An agent adopted in place by release 0.8.3 or earlier runs as the person who adopted it and is
+not changed by an upgrade.
 
 ## Model service
 
