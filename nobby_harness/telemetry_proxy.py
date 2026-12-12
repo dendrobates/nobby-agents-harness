@@ -194,16 +194,8 @@ def not_allowed(sender, stated, dirs=UNIT_DIRS):
 
 def identifies(of=None):
     """None when this process can determine the unit of the sender of a loopback TCP connection, else
-    the reason it cannot. One connection to a listener of its own is looked up."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as l:
-            l.settimeout(WAIT); l.bind((HOST, 0)); l.listen(1)
-            with socket.create_connection(l.getsockname(), timeout=WAIT):
-                a, _ = l.accept()
-                with a: (of or peers.of)(a)
-    except peers.Unknown as e: return str(e)
-    except OSError as e: return e.strerror or type(e).__name__
-    return None
+    the reason it cannot (peer.check())."""
+    return peers.check(of)
 
 def span_ids(doc):
     """The (traceId, spanId) of every span in an OTLP/JSON document."""

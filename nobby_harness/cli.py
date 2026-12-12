@@ -82,6 +82,8 @@ def check(out, err):
                       'no notification settings that this user can read; sudo nobby check reads the owner\'s', file=out); continue
             except config.ConfigError: pass             # settings that exist and cannot be parsed: its own check reports the error
         worst = max(worst, 1 if module.main(argv, out, err) else 0)
+    print('== key proxy', file=out)
+    worst = max(worst, 1 if keys_cli.check(out) else 0)
     print('== telemetry', file=out)
     worst = max(worst, 1 if telemetry_read.check(out) else 0)
     return worst

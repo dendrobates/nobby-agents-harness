@@ -5,12 +5,19 @@ holds a per-agent token. The agent's HTTP client sends its requests to the key p
 the token; the key proxy replaces the token with the API key and forwards the request to the
 model service.
 
+The key proxy serves an agent's own systemd unit only. It reads the unit of each caller from
+the kernel when the connection is accepted (`design/agent-identity.md`), and a request must
+carry a token of the agent whose unit sent it. A program started from a shell is in no
+agent's unit and is refused, also with a valid token. Run it inside the agent:
+
+    sudo nobby exec AGENT -- COMMAND
+
 Without the key proxy, an agent granted a model service with `--model` has the API key in
 its environment (`model-access.md`).
 
 | | API key in the agent | Token |
 |---|---|---|
-| Accepted by | The provider, from any host | `nobby-key-proxy.service` only |
+| Accepted by | The provider, from any host | `nobby-key-proxy.service` only, from the unit of its agent only |
 | Scope | Everything the key permits | One model service |
 | Limit | The provider's | A daily request count per agent |
 | Revoked by | Rotating the key at the provider | `sudo nobby keys revoke AGENT` |
@@ -60,10 +67,14 @@ files can use it directly.
 
 Nothing is forwarded for any of these:
 
+- A connection from a process that is in no agent's unit, or from the unit of an agent that
+  has no token. It is answered 403 when it is accepted, before a request is read.
 - No token, or a token the key proxy did not issue.
+- A token issued to another agent than the one whose unit sent the request. The journald
+  entry names both agents.
 - A token issued for another model service.
 - A request beyond the agent's daily limit.
-- More than 16 requests in progress from one agent.
+- More than 16 requests in progress from one agent, or more than 32 connections.
 - A body larger than 32 MB.
 - A `Transfer-Encoding` header, or two different `Content-Length` values.
 - A folded header line.
@@ -80,24 +91,38 @@ not model tokens and not cost.
 | Limit | Default | Setting in `/etc/nobby-agents/key-proxy.conf` |
 |---|---|---|
 | Requests in progress per agent | 16 | `requests` |
+| Connections per agent | 32 | `agent_connections` |
 | Connections in total | 256 | `connections` |
+| Connections waiting to be accepted | 128 | None |
 | Time to send the request line and headers | 60 s | None |
 
-The per-agent limit keeps one agent from using the total for all agents.
+- The per-agent limits keep one agent from using the total for all agents. A connection is
+  counted for its agent from the moment it is accepted, and until its response is written.
+- Measured with a mock model service that answers at once, in one virtual machine with 4
+  CPUs: about 1,100 requests per second in total, from 1 client, from 16, and from 64 in four
+  agents (`trials/agent-identity.md`). The key proxy is one process and uses one CPU. With a
+  real model service the service's response time and rate limit set the rate.
+- A package upgrade does not restart the key proxy. It runs the earlier release's code, and
+  accepts a token from any sender, until `sudo systemctl restart nobby-key-proxy.service`.
+- When the key proxy cannot determine the unit of a connection of its own at start, it exits
+  with status 4, and the unit is `failed` and is not restarted.
 
 ## journald entries
 
 One entry per request: agent, model service, path, status, sizes and time. No API key,
-token, header or body.
+token, header or body. The agent is the one whose unit sent the request. Connections refused
+before a request is read are counted in one entry for each agent, reason and unit, at most
+every 10 s. `nobby keys list` and `sudo nobby check` print the counts.
 
 ## Threats not mitigated
 
 - The agent using the API key through the key proxy, up to its daily limit.
-- A process running as the agent's Unix user reading the agent's token.
+- A process that runs inside the agent's unit using the agent's token: it is the agent. A
+  process outside that unit that reads the token cannot use it.
 - An agent with no egress allowlist connecting to any host directly, without the key proxy
   (`private-network.md`).
-- A local process holding connections open without sending a request, up to the connection
-  total, for 60 s each.
+- An agent holding its own connections open without sending a request, up to its limit of
+  32, for 60 s each.
 
 ## Test coverage
 

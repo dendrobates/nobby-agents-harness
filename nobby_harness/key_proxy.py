@@ -6,12 +6,22 @@ An agent's own client is pointed at http://127.0.0.1:PORT/SERVICE, where SERVICE
 service (docs/model-access.md), and is given a token in place of the key. The proxy receives a
 request for /SERVICE/..., looks the token up, and forwards the request to the service's own
 URL with the real key added by the service's API module. The agent never holds the real key: what
-it stores is a token that this proxy alone accepts, on this machine alone, for one agent and,
-when it was issued for one, for one model service.
+it stores is a token that this proxy alone accepts, on this machine alone, from the unit of one
+agent and, when it was issued for one, for one model service.
+
+Who the caller is (docs/design/agent-identity.md). The systemd unit of the peer is read from the
+kernel when a connection is accepted (peer.py), before anything is read from it. The caller is
+the agent NAME when that unit is agent-NAME.service or a transient unit of `nobby run NAME`; a
+command of `sudo nobby exec NAME` is a process of that unit. The token no longer identifies the
+caller: it is a second thing the request must carry, and it must be a token of that agent.
 
 What it does:
+  - A connection that does not come from the unit of an agent that has a token is answered 403
+    at once and closed. Nothing is read from it but what it sends in the next LINGER seconds,
+    which is discarded so that the answer arrives.
   - A request without a token the proxy issued is refused, and nothing is forwarded. So is one
-    for a model service other than the one the token was issued for.
+    whose token was issued to another agent than the caller, and one for a model service other
+    than the one the token was issued for.
   - A request goes only to the URL in the service's file, and only under that URL's path.
   - Each agent may have a daily request limit; past it, requests are refused. A request is
     counted before it is forwarded. One the service answers with 404 or 405, an unknown path
@@ -22,8 +32,10 @@ What it does:
   - A token is stored only as its SHA-256. The token itself is shown once, when it is created.
   - What one agent can take from the others is bounded. An agent has a limit of requests in
     progress at once (16, or `requests` in the settings); one more is refused immediately and
-    is not counted. The proxy has a limit of connections (256, or `connections`); one more is
-    refused immediately. The request line and headers, which carry the token, have a minute to
+    is not counted. An agent has a limit of connections (32, or `agent_connections`), counted
+    from the moment one is accepted, and the proxy has a limit for all agents together (256, or
+    `connections`); one more is refused immediately. A connection is counted until its response
+    is written, or until it is closed without one. The request line and headers, which carry the token, have a minute to
     arrive from the moment the connection is accepted, however slowly they are sent: a
     connection whose headers have not arrived by then is closed. A connection carries one
     request and is closed after its response. The body of a request is forwarded as it arrives
@@ -32,19 +44,19 @@ What it does:
   - A request gives its length once, with Content-Length. One with Transfer-Encoding, with two
     different Content-Length values, or with a folded header line is refused.
 
-What it does not prevent: the agent spending the key through the proxy, up to its limit; a
-program that runs as the same user as the agent reading the agent's token; and an agent
-bypassing the proxy to reach any host, which it can do until its network is limited. Nor a
-program on this machine holding connections open without sending a request, up to the proxy's
-connection limit, a minute each, and opening them again: the caller is identified only by the
-token, which arrives with the request. The count of a day's requests is stored in the file
+What it does not prevent: the agent spending the key through the proxy, up to its limit; and
+an agent bypassing the proxy to reach any host, which it can do until its network is limited.
+Nor a process that root or the agent's own unit starts inside that unit using the agent's token:
+it is the agent. An agent can hold its own connections open without sending a request, a minute
+each, up to its own limit and no other agent's. The count of a day's requests is stored in the file
 "counts" in the proxy's state directory, so that a restart of the proxy does not reset it;
 where that file cannot be written the count is held in memory only, and a log line says so.
 
 It runs as a service of its own, nobby-key-proxy.service, as its own user. run() is that
 service: it reads its settings, [key-proxy] in /etc/nobby-agents/key-proxy.conf (port, services
-and, optionally, cap, requests and connections), and its tokens, the file "tokens" in its state
-directory. The keys reach it as systemd credentials of its unit. nobby keys (keys_cli.py) is the
+and, optionally, cap, requests, agent_connections and connections), and its tokens, the file
+"tokens" in its state directory. Before it serves it looks up one connection of its own; when
+that fails it exits with status UNIDENTIFIED, and the unit has failed and is not restarted. The keys reach it as systemd credentials of its unit. nobby keys (keys_cli.py) is the
 command for a person.
 
     python3 -m nobby_harness.key_proxy serve --port PORT --tokens FILE [--cap N] SERVICE...
@@ -52,12 +64,18 @@ command for a person.
     python3 -m nobby_harness.key_proxy revoke --tokens FILE AGENT
 """
 import hashlib, http.client, http.server, json, os, re, secrets, socket, socketserver, sys, threading, time, urllib.parse
-from . import config, model, paths
+from . import config, model, paths, peer as peers
 
 MAX_BODY = 32 << 20          # the most bytes in one request
 WAIT = 60                    # seconds a request's headers may take to arrive, and the timeout of one write
 REQUESTS = 16                # the requests one agent may have in progress at once, unless the settings set another number
 CONNECTIONS = 256            # the connections the proxy holds at once, unless the settings set another number
+AGENT_CONNECTIONS = 32       # the connections one agent may have at once, unless the settings set another number
+BACKLOG = 128                # the connections that wait to be accepted
+LINGER = 1                   # seconds a connection that is turned away has to read its answer
+TELL = 10                    # seconds between lines that count the connections turned away
+KINDS = 16                   # the distinct lines of one such interval; the rest are counted in one
+UNIDENTIFIED = 4             # run()'s status when it cannot determine the unit of a connection's peer
 NOT_COUNTED = (404, 405)     # the statuses the service returns for an unknown path or method
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 # Headers of the agent's request that are not forwarded: the ones that name the agent's token, and
@@ -68,13 +86,13 @@ NOT_RETURNED = {'transfer-encoding', 'content-length', 'connection', 'keep-alive
 
 STATE = os.environ.get('NOBBY_KEY_PROXY_STATE') or '/var/lib/nobby-agents-harness/key-proxy'
 SETTINGS = 'key-proxy'         # its settings file, and the one section in it
-ACCEPTS = {'port': 'required', 'services': 'required', 'cap': 'optional', 'requests': 'optional', 'connections': 'optional'}
+ACCEPTS = {'port': 'required', 'services': 'required', 'cap': 'optional', 'requests': 'optional', 'connections': 'optional', 'agent_connections': 'optional'}
 
 def tokens_file(): return os.path.join(STATE, 'tokens')
 
 def settings():
-    """The proxy's settings, checked -> {port, services, cap, requests, connections, source, given}.
-    given: the lines for requests and connections that the file holds, as written, for add to
+    """The proxy's settings, checked -> {port, services, cap, requests, connections, agent_connections, source, given}.
+    given: the lines for requests, connections and agent_connections that the file holds, as written, for add to
     keep. config.ConfigError when the file does not exist, cannot be parsed, or has a value the
     proxy cannot use."""
     source = paths.etc(SETTINGS + '.conf')
@@ -96,21 +114,27 @@ def settings():
     return {'port': number('port', 1024, 65535), 'services': names, 'cap': number('cap', 1, 10 ** 9) if got.get('cap') else None,
             'requests': number('requests', 1, 4096) if got.get('requests') else REQUESTS,
             'connections': number('connections', 1, 65536) if got.get('connections') else CONNECTIONS,
-            'source': source, 'given': {k: got[k] for k in ('requests', 'connections') if got.get(k)}}
+            'agent_connections': number('agent_connections', 1, 65536) if got.get('agent_connections') else AGENT_CONNECTIONS,
+            'source': source, 'given': {k: got[k] for k in ('requests', 'connections', 'agent_connections') if got.get(k)}}
 
 def run():
     """The service: nobby-key-proxy.service starts this. Exit status 2 when its settings, a model
-    service or a key is wrong, and the unit does not restart it."""
+    service or a key is wrong, UNIDENTIFIED when it cannot determine the unit of a connection's
+    peer. The unit restarts it after neither."""
     try:
         s = settings()
-        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'])
+        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'], connections=s['agent_connections'])
+        why = peers.check()
+        if why is not None:
+            print(f'key-proxy: the unit of a connection\'s peer cannot be determined ({why}), so no request could be accepted, and this service does not start', file=sys.stderr)
+            return UNIDENTIFIED
         listening = server(proxy, s['port'], s['connections'])
     except (config.ConfigError, model.Error) as e:
         print(f'key-proxy: {e}', file=sys.stderr); return 2
     except OSError as e:
         print(f'key-proxy: cannot listen ({e.strerror})', file=sys.stderr); return 2
     proxy.log(f'serving {" ".join(s["services"])} on 127.0.0.1:{s["port"]}' + (f', {s["cap"]} requests a day for each agent' if s['cap'] else '')
-              + f', {s["requests"]} at once for each agent, {s["connections"]} connections')
+              + f', {s["requests"]} requests at once and {s["agent_connections"]} connections for each agent, {s["connections"]} connections')
     listening.serve_forever()
 
 class Refused(Exception):
@@ -174,7 +198,7 @@ def made_for(path):
 class Proxy:
     """The rules, apart from the sockets. services: the names of the model services it serves;
     their keys are read once, here. cap: the most requests an agent may make in a day, or None."""
-    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time, counts_file=None, requests=REQUESTS):
+    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time, counts_file=None, requests=REQUESTS, connections=AGENT_CONNECTIONS, peer=None):
         self.services, self.keys = {}, {}
         for name in services:
             svc = model.service(name)
@@ -183,6 +207,8 @@ class Proxy:
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self._tokens, self._seen, self._lock = {}, None, threading.Lock()
         self.requests, self._under_way = requests, {}
+        self.peer = peer or peers.of                    # a connection -> peer.Peer, or peer.Unknown
+        self.connections, self._open = connections, {}  # the connections one agent may have at once, and how many each has
         # The day and each agent's count for it. They are stored separately: "day" is a name an agent can have.
         self._day, self._counts = None, {}
         # The day's counts as they were left, so that a restart does not reset them. A
@@ -199,6 +225,16 @@ class Proxy:
                         self._day, self._counts = kept['day'], dict(counts)
             except (OSError, ValueError, RecursionError): pass
 
+    def _read(self):
+        """The tokens, read again whenever the file's inode, size or modification time changes: a token
+        that was revoked is refused at the next request, also when it was revoked within one clock tick.
+        The file is read once: a token's agent and its service come from the same lines. Read twice, a
+        token revoked between the two reads was still its agent's and valid for every service.
+        Called with the lock held."""
+        try: st = os.stat(self.tokens_file); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
+        except OSError: seen = None
+        if seen != self._seen: self._tokens, self._seen = {h: (agent, service) for h, agent, service in _lines(self.tokens_file)}, seen
+
     def agent(self, headers):
         """The agent a request's token was issued to, and the model service the token is valid for
         (None: every one) -> (agent, service). Refused when there is none."""
@@ -206,17 +242,38 @@ class Proxy:
         auth = headers.get('authorization') or ''
         if not token and auth[:7].lower() == 'bearer ': token = auth[7:].strip()
         if not token: raise Refused(401, 'missing-token', 'this request carries no key')
-        # The file is re-read whenever its inode, size or modification time changes: a token
-        # that was revoked is refused at the next request, also when it was revoked within one clock tick.
-        # It is read once: a token's agent and its service come from the same lines. Read
-        # twice, a token revoked between the two reads was still its agent's and valid for every service.
         with self._lock:
-            try: st = os.stat(self.tokens_file); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
-            except OSError: seen = None
-            if seen != self._seen: self._tokens, self._seen = {h: (agent, service) for h, agent, service in _lines(self.tokens_file)}, seen
+            self._read()
             agent, only = self._tokens.get(_hash(token), (None, None))
         if not agent: raise Refused(401, 'invalid-token', 'this key is not a token the proxy issued')
         return agent, only
+
+    def caller(self, connection):
+        """The agent whose unit the peer of an accepted connection is in, with one more connection
+        counted for it -> the agent. Refused when the unit cannot be determined, is no agent's, is
+        that of an agent with no token, or the agent is at its limit of connections. gone() ends the count."""
+        try: who = self.peer(connection)
+        except peers.Unknown as e: raise Refused(503, 'unidentified', 'the key proxy could not determine the systemd unit this connection comes from') from None
+        if who.agent is None:
+            e = Refused(403, 'no-agent-unit', 'this connection does not come from the unit of an agent. The key proxy serves an agent\'s own unit only. '
+                                               'To run a command inside an agent: sudo nobby exec AGENT -- COMMAND')
+            e.unit = who.unit or '-'; raise e
+        with self._lock:
+            self._read()
+            if not any(agent == who.agent for agent, _ in self._tokens.values()):
+                e = Refused(403, 'no-token', f'the agent "{who.agent}" has no token. Give it one: sudo nobby keys grant {who.agent} SERVICE'); e.agent = who.agent; raise e
+            n = self._open.get(who.agent, 0)
+            if n >= self.connections:
+                e = Refused(429, 'connection-limit-exceeded', 'this agent has reached its limit of connections'); e.agent = who.agent; raise e
+            self._open[who.agent] = n + 1
+        return who.agent
+
+    def gone(self, agent):
+        """One connection of this agent fewer."""
+        with self._lock:
+            n = self._open.get(agent, 0) - 1
+            if n > 0: self._open[agent] = n
+            else: self._open.pop(agent, None)
 
     def enter(self, agent):
         """One more request of this agent is in progress. Refused when it is at its limit."""
@@ -311,6 +368,40 @@ def _handler(proxy):
         def log_message(self, *a): pass
         def log_error(self, *a): pass  # a request that did not arrive: nothing of it is logged
 
+        def setup(self):
+            # Who the caller is, once for the connection and before anything is read from it.
+            super().setup()
+            self.caller, self.early = None, None
+            try: self.caller = proxy.caller(self.connection)
+            except Refused as e: self.early = e
+            except Exception as e: self.early = Refused(503, 'unidentified', 'the key proxy could not determine the systemd unit this connection comes from')
+
+        def handle(self):
+            if self.early is None: return super().handle()
+            # Turned away before a request is read. The answer is written, the sending side is closed, and
+            # what the peer sends in the next LINGER seconds is discarded: closing with bytes unread would
+            # reset the connection, and the peer would not receive the answer.
+            e = self.early
+            body = json.dumps({'type': 'error', 'error': {'type': 'nobby_key_proxy', 'message': f'nobby key proxy: {e.why}'}}).encode()
+            try:
+                self.connection.settimeout(LINGER)
+                self.connection.sendall(b'HTTP/1.1 %d Refused\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % (e.status, len(body)) + body)
+                self.connection.shutdown(socket.SHUT_WR)
+                self.server.turned(getattr(e, 'agent', '-'), e.kind, e.status, getattr(e, 'unit', None)); e = None
+                until = time.monotonic() + LINGER
+                while time.monotonic() < until and self.connection.recv(65536): pass
+            except OSError: pass
+            if e is not None: self.server.turned(getattr(e, 'agent', '-'), e.kind, e.status, getattr(e, 'unit', None))
+
+        def finish(self):
+            try: super().finish()
+            finally: self.over()
+
+        def over(self):
+            """The connection is no longer counted: its response is written, or it is closed."""
+            if self.caller is not None: proxy.gone(self.caller); self.caller = None
+            self.server.free(self.connection)
+
         def handle_one_request(self):
             # The request line and headers have until then to arrive, however slowly it is sent: the
             # timeout above is for one read, and headers sent a byte at a time would never exceed it.
@@ -323,15 +414,19 @@ def _handler(proxy):
             self.send_response(e.status); self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body))); self.send_header('Connection', 'close'); self.end_headers()
             self.wfile.write(body); self.close_connection = True
-            proxy.log(f'agent={agent} refused={e.kind} {self.command} {urllib.parse.urlsplit(self.path).path} {e.status}')
+            proxy.log(f'agent={agent} refused={e.kind} {self.command} {urllib.parse.urlsplit(self.path).path} {e.status}' + getattr(e, 'more', ''))
+            self.over()
 
         def forward(self):
             self.server.arrived(self.connection)          # its headers have arrived
             self.close_connection = True                  # one request for each connection
-            started, agent = time.monotonic(), '-'
+            started, agent = time.monotonic(), self.caller          # the agent is its unit's, whatever the token says
             try:
                 sent = {k.lower(): v for k, v in self.headers.items()}
-                agent, only = proxy.agent(sent)
+                of, only = proxy.agent(sent)
+                if of != agent:
+                    e = Refused(403, 'token-of-another-agent', 'this token was issued to another agent than the one whose unit sent the request')
+                    e.more = f' token-of={of}'; raise e
                 svc, url, rest = proxy.route(self.path)
                 if only is not None and only != svc['name']: raise Refused(403, 'wrong-service', 'this token was issued for another model service')
                 # How long the request is has to be said once and plainly: that many bytes are forwarded.
@@ -371,6 +466,7 @@ def _handler(proxy):
                     if not chunk: break
                     self.wfile.write(b'%x\r\n%s\r\n' % (len(chunk), chunk)); self.wfile.flush(); out += len(chunk)
                 self.wfile.write(b'0\r\n\r\n'); self.wfile.flush(); status = r.status
+                self.over()
             except (OSError, http.client.HTTPException) as e:
                 status = f'failed:{type(e).__name__}'; self.close_connection = True
                 if not begun:            # a response that has started is aborted, not started a second time
@@ -387,6 +483,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """slots: the connections it holds at once; one more is refused immediately, with a line logged at
     most every ten seconds, so that the journal cannot be filled that way."""
     daemon_threads = True; allow_reuse_address = True
+    request_queue_size = BACKLOG
     note, slots, _told = None, None, 0.0
     def handle_error(self, request, client_address):
         # An agent that closes its connection early, or anything else that goes wrong in one
@@ -400,14 +497,40 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             if self.note and time.monotonic() - self._told >= 10:
                 self._told = time.monotonic(); self.note('agent=- refused=too-many-connections - / 503')
             return
+        with self._heads: self._held.add(request)
         try: super().process_request(request, client_address)
         except BaseException:                 # no thread could be started for it: its slot is released
-            if self.slots is not None: self.slots.release()
+            self.free(request)
             raise
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request, client_address)
-        finally:
-            if self.slots is not None: self.slots.release()
+        finally: self.free(request)
+    def free(self, request):
+        """The connection no longer holds one of the proxy's slots. Called when its response is written,
+        and again when its thread ends: the second call does nothing. A client that has its response
+        opens its next connection before this one's thread has ended."""
+        with self._heads:
+            if request not in self._held: return
+            self._held.discard(request)
+        if self.slots is not None: self.slots.release()
+
+    def turned(self, agent, kind, status, unit=None):
+        """Counts one connection turned away before a request was read. A line for each distinct agent,
+        reason and unit is logged at most every TELL seconds, with the count, so that a program that
+        opens connections in a loop cannot fill the journal."""
+        key = (agent, kind, status, unit)
+        with self._heads:
+            if key in self._turned or len(self._turned) < KINDS: self._turned[key] = self._turned.get(key, 0) + 1
+            else: self._more += 1
+    def tell(self, now=False):
+        """Logs the connections turned away since the last lines, when TELL seconds have passed or now is set."""
+        with self._heads:
+            if not (self._turned or self._more) or (not now and time.monotonic() - self._said < TELL): return
+            turned, more, self._turned, self._more, self._said = self._turned, self._more, {}, 0, time.monotonic()
+        if not self.note: return
+        for (agent, kind, status, unit), n in sorted(turned.items(), key=str):
+            self.note(f'agent={agent} refused={kind} - / {status} n={n}' + (f' unit={unit}' if unit else ''))
+        if more: self.note(f'agent=- refused=turned-away - / 403 n={more}')
 
     # Connections whose request line and headers have not arrived, each with its deadline. The caller is
     # not identified before the headers arrive, so this is the only bound on how long one program can hold the
@@ -418,18 +541,20 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         with self._heads: self._until.pop(connection, None)
     def _late(self):
         while not self._shut.wait(min(1.0, WAIT / 4)):
+            self.tell()
             with self._heads: late = [c for c, until in self._until.items() if until <= time.monotonic()]
             for c in late:
                 self.arrived(c)
                 try: c.shutdown(socket.SHUT_RDWR)        # its thread, blocked in a read, sees EOF and releases its slot
                 except OSError: pass
     def server_close(self):
-        self._shut.set(); super().server_close()
+        self._shut.set(); self.tell(now=True); super().server_close()
 
 def server(proxy, port, connections=CONNECTIONS):
     """The proxy's server, on 127.0.0.1 only. serve_forever() runs it."""
     s = _Server(('127.0.0.1', port), _handler(proxy)); s.note, s.slots = proxy.log, threading.BoundedSemaphore(connections)
     s._heads, s._until, s._shut = threading.Lock(), {}, threading.Event()
+    s._held, s._turned, s._more, s._said = set(), {}, 0, 0.0
     threading.Thread(target=s._late, daemon=True).start()
     return s
 

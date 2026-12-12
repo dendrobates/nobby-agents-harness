@@ -15,9 +15,14 @@ add writes the proxy's settings, /etc/nobby-agents/key-proxy.conf, and the drop-
 the keys of the named services into its unit as systemd credentials. Each SERVICE is an existing
 model service (nobby model list). --cap is the number of requests each agent may make in a day.
 A request the service answers with 404 or 405, an unknown path or method, is not counted.
-It starts and enables nothing, and prints the command that does. Two more settings may be added
-to the file by hand, and add keeps them: requests, the most requests one agent may have in
-progress at once (16), and connections, the most connections the proxy holds at once (256).
+It starts and enables nothing, and prints the command that does. Three more settings may be
+added to the file by hand, and add keeps them: requests, the most requests one agent may have in
+progress at once (16); agent_connections, the most connections one agent may have at once (32);
+and connections, the most connections the proxy holds at once (256).
+
+The proxy serves the unit of an agent only. It reads the systemd unit of each caller from the
+kernel, and a request must come from the unit of the agent its token was issued to. A program
+started by hand is in no agent's unit: run it inside the agent with sudo nobby exec AGENT -- COMMAND.
 
 grant --show creates a token for an agent and prints it once, with the address to give the
 agent's client. Only the token's SHA-256 is stored. The token starts with the prefix that keys
@@ -39,8 +44,8 @@ revoke invalidates every token of an agent. The proxy refuses the agent's next r
 
 list reads the proxy's journal lines for today. For each agent: how many requests the model
 service answered; how many the service refused or did not respond, by HTTP status; and how many
-the proxy refused and did not forward, by reason. Then the requests that carried no token the
-proxy issued. A status from the service is the HTTP status the service returned, which the agent
+the proxy refused and did not forward, by reason. Then the connections and requests it refused
+that came from no agent's unit, or carried no token it issued. A status from the service is the HTTP status the service returned, which the agent
 also received: 401 or 403, the key; 400, the request or the account; 429, rate limited; 404, a
 path the service does not have.
 
@@ -231,6 +236,7 @@ def revoke(agent, out):
     return 0
 
 LINE = re.compile(r'agent=(\S+) (?:service=(\S+)|refused=(\S+)) \S+ (\S+) (\S+)')
+COUNT = re.compile(r' n=(\d+)(?: |$)')
 
 def tally(text):
     """The proxy's lines -> {agent: {service: {'answered': n, 'service': {status: n}, 'here': {why: n}}}}.
@@ -245,7 +251,8 @@ def tally(text):
         agent, service, why, path, status = m.groups()
         if why: service = path.lstrip('/').split('/')[0] or '-'
         row = out.setdefault(agent, {}).setdefault(service, {'answered': 0, 'service': {}, 'here': {}})
-        if why: row['here'][why] = row['here'].get(why, 0) + 1
+        many = COUNT.search(line)                       # a line for connections turned away before a request counts several
+        if why: row['here'][why] = row['here'].get(why, 0) + (int(many.group(1)) if many else 1)
         elif status[:1] in '23' and status.isdigit(): row['answered'] += 1
         else: row['service'][status] = row['service'].get(status, 0) + 1
     return out
@@ -276,7 +283,30 @@ def list_(out):
     none = {}
     for row in today.get('-', {}).values():
         for why, n in row['here'].items(): none[why] = none.get(why, 0) + n
-    if none: print(f'  requests today with no token the proxy issued, refused: {_by(none)}', file=out)
+    if none: print(f'  refused today, from no agent\'s unit or with no token the proxy issued: {_by(none)}', file=out)
+    return 0
+
+OUTSIDE = ('no-agent-unit', 'token-of-another-agent', 'unidentified')
+
+def check(out):
+    """The key proxy's lines of nobby check -> 0 when nothing is wrong, 1 when the proxy is set up and
+    does not run. What it refused today because of where it came from is counted, and does not change the status."""
+    try: key_proxy.settings()
+    except config.Missing:
+        print('not set up: there are no settings for the key proxy, so no agent calls a model service through it', file=out); return 0
+    except config.ConfigError as e:
+        print(f'WRONG  the settings of the key proxy cannot be used: {e}', file=out); return 1
+    if _systemctl('is-active', '--quiet', UNIT).returncode != 0:
+        print(f'WRONG  the key proxy is set up and is not running, so every agent that calls a model service through it is refused. See: systemctl status {UNIT}', file=out); return 1
+    found = {}
+    for agent, services in tally(_journal()).items():
+        for row in services.values():
+            for why, n in row['here'].items():
+                if why in OUTSIDE: found[why] = found.get(why, 0) + n
+    said = 'the key proxy is running'
+    if found: said += ('; refused today for where a connection or a token came from: ' + _by(found) +
+                       f'. The units and agents: journalctl -u {UNIT} --since today | grep refused=')
+    print(said, file=out)
     return 0
 
 def main(argv, out=None, err=None):

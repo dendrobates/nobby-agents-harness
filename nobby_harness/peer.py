@@ -19,7 +19,8 @@ both. A unit under user@UID.service is never an agent: its first such component 
 user@UID.service.
 
 A lookup that cannot be completed raises Unknown, and the caller refuses the connection.
-Nothing here returns a default. A service that calls of() for a TCP connection needs AF_NETLINK
+Nothing here returns a default. check() makes one lookup of a connection of the caller's own, for
+a service to find at its start whether it can identify a peer at all. A service that calls of() for a TCP connection needs AF_NETLINK
 in its unit's RestrictAddressFamilies=.
 
 Python standard library only.
@@ -198,3 +199,17 @@ def of(conn):
     else: raise Unknown('neither AF_UNIX nor TCP')
     unit = unit_of(cgroup)
     return Peer(unit, agent_of(unit), uid, cgroup, invocation(cgroup, unit))
+
+def check(of_=None):
+    """None when this process can determine the unit of the peer of a loopback TCP connection, else
+    the reason it cannot. One connection to a listener of its own is looked up. A service calls it
+    once before it serves: a service that can identify no peer refuses every connection."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as l:
+            l.settimeout(WAIT); l.bind(('127.0.0.1', 0)); l.listen(1)
+            with socket.create_connection(l.getsockname(), timeout=WAIT):
+                a, _ = l.accept()
+                with a: (of_ or of)(a)
+    except Unknown as e: return str(e)
+    except OSError as e: return e.strerror or type(e).__name__
+    return None

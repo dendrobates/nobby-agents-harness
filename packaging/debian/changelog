@@ -1,5 +1,22 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby-key-proxy.service serves the systemd unit of an agent only. It
+    reads the unit of each caller from the kernel when a connection is
+    accepted (nobby_harness/peer.py), and a request must carry a token of
+    the agent whose unit sent it. A connection from a process in no agent's
+    unit, or from an agent with no token, is answered 403 before a request
+    is read; a token of another agent is refused, and the journal line
+    names both agents. A program started from a shell with an agent's token
+    is refused: run it with sudo nobby exec AGENT -- COMMAND. An agent has
+    at most 32 connections (agent_connections), counted from accept, under
+    the total of 256, so a program that holds connections open can no
+    longer take them from every agent (#4). The listen backlog is 128, not
+    5, and a connection is counted until its response is written, not until
+    its thread ends (#70). The unit adds AF_NETLINK to
+    RestrictAddressFamilies=; when the service cannot determine the unit of
+    a connection of its own at start it exits with status 4. nobby check
+    has a key proxy section, and nobby keys list counts the connections
+    refused. Implementation step 7 of docs/design/agent-identity.md.
   * nobby-telemetry-proxy.service applies the check of gen_ai.agent.name,
     and the refusal of nobby.source, to every request on TCP port 4318:
     OTLP/protobuf as well as OTLP/JSON, and logs and metrics as well as

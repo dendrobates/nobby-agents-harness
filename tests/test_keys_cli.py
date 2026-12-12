@@ -50,7 +50,7 @@ class Setup(Base):
     def test_it_writes_the_settings_and_one_line_for_each_key_and_starts_nothing(self):
         status, out, err = self.keys('add', 'anthropic', 'local', '--cap', '300')
         self.assertEqual((status, err), (0, ''))
-        self.assertEqual(key_proxy.settings(), {'port': 9400, 'services': ['anthropic', 'local'], 'cap': 300, 'requests': 16, 'connections': 256,
+        self.assertEqual(key_proxy.settings(), {'port': 9400, 'services': ['anthropic', 'local'], 'cap': 300, 'requests': 16, 'connections': 256, 'agent_connections': 32,
                                                 'source': os.path.join(ETC, 'key-proxy.conf'), 'given': {}})
         d = self.read(keys_cli.dropin())
         self.assertIn(f'[Service]\nLoadCredential=model-anthropic:{ETC}/private/model-anthropic\n', d)
@@ -160,7 +160,25 @@ class List(Base):
         self.assertRegex(out, r'  bot +1 token, for anthropic\n      anthropic +today: 2 answered\n +the model service refused or did not respond: 4 \(400: 2, 404: 1, failed:TimeoutError: 1\)\n'
                               r' +the proxy refused, and forwarded nothing: 1 \(daily-limit-exceeded: 1\)\n')
         self.assertRegex(out, r'  gone +0 tokens, revoked\n      anthropic +today: 1 answered\n')
-        self.assertIn('requests today with no token the proxy issued, refused: 2 (invalid-token: 1, missing-token: 1)\n', out)
+        self.assertIn('refused today, from no agent\'s unit or with no token the proxy issued: 2 (invalid-token: 1, missing-token: 1)\n', out)
+
+    def test_a_line_for_connections_turned_away_counts_as_many_as_it_says(self):
+        got = keys_cli.tally('agent=- refused=no-agent-unit - / 403 n=12 unit=user@1000.service\nagent=- refused=no-agent-unit - / 403 n=3 unit=cron.service\n'
+                             'agent=bot refused=connection-limit-exceeded - / 429 n=4\nagent=bot refused=token-of-another-agent POST /anthropic/v1/messages 403 token-of=mail\n')
+        self.assertEqual(got['-']['-']['here'], {'no-agent-unit': 15})
+        self.assertEqual(got['bot']['-']['here'], {'connection-limit-exceeded': 4}); self.assertEqual(got['bot']['anthropic']['here'], {'token-of-another-agent': 1})
+
+    def test_check_says_whether_the_proxy_runs_and_counts_what_it_refused_for_where_it_came_from(self):
+        import io
+        out = io.StringIO(); self.assertEqual(keys_cli.check(out), 0); self.assertIn('not set up', out.getvalue())
+        self.keys('add', 'anthropic'); self.active = True
+        self.journal = ('agent=- refused=no-agent-unit - / 403 n=12 unit=user@1000.service\nagent=bot refused=token-of-another-agent POST /anthropic/v1/messages 403 token-of=mail\n'
+                        'agent=bot refused=invalid-token POST /anthropic/v1/messages 401\nagent=bot service=anthropic POST /v1/messages 200 in=1 out=2 ms=3\n')
+        out = io.StringIO(); self.assertEqual(keys_cli.check(out), 0)
+        self.assertIn('the key proxy is running; refused today for where a connection or a token came from: 13 (no-agent-unit: 12, token-of-another-agent: 1).', out.getvalue())
+        self.journal = ''; out = io.StringIO(); self.assertEqual(keys_cli.check(out), 0); self.assertEqual(out.getvalue(), 'the key proxy is running\n')
+        self.active = False
+        out = io.StringIO(); self.assertEqual(keys_cli.check(out), 1); self.assertIn('WRONG  the key proxy is set up and is not running', out.getvalue())
 
     def test_a_request_the_service_refused_is_not_counted_as_answered(self):
         self.assertEqual(keys_cli.tally('agent=bot service=anthropic POST /v1/messages 400 in=1 out=2 ms=3\n'),
@@ -199,6 +217,16 @@ class Settings(Base):
         finally:
             sys.stderr = old; os.environ.pop('CREDENTIALS_DIRECTORY', None)
         self.assertEqual(err.getvalue().count('key-proxy: '), 3); self.assertNotIn(REAL, err.getvalue())
+
+    def test_the_service_does_not_start_when_it_cannot_determine_the_unit_of_a_connection(self):
+        self.keys('add', 'anthropic'); os.makedirs(os.path.join(TOP, 'held'), exist_ok=True); self.write(os.path.join(TOP, 'held', 'model-anthropic'), 'a-real-key\n')
+        err, old = io.StringIO(), sys.stderr
+        self.addCleanup(setattr, key_proxy.peers, 'check', key_proxy.peers.check); key_proxy.peers.check = lambda: 'NETLINK_SOCK_DIAG: Address family not supported by protocol'
+        try:
+            sys.stderr = err; os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'held')
+            self.assertEqual(key_proxy.run(), key_proxy.UNIDENTIFIED)
+        finally: sys.stderr = old; os.environ.pop('CREDENTIALS_DIRECTORY', None)
+        self.assertIn('cannot be determined (NETLINK_SOCK_DIAG', err.getvalue()); self.assertIn('does not start', err.getvalue())
 
 class Give(Base):
     """nobby keys grant: the agent's own commands are a mock that records what it was run with."""

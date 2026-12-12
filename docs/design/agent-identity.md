@@ -1,8 +1,8 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation steps 1 to 6 are built; steps 7 to 10 are not.
-Decisions 1 to 32 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
+written 2026-12-11. Implementation steps 1 to 7 are built; steps 8 to 10 are not.
+Decisions 1 to 33 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
 changes it is built.
@@ -495,6 +495,21 @@ and the run's trace id from the same lookup that authorizes the request.
     reconsidered after step 6
     ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)).
 
+2026-12-12:
+
+33. In implementation step 7 the key proxy requires the unit and the token: a request must
+    come from the unit of the agent its token was issued to, and the tokens file is the list
+    of grants until step 10 writes `[grants]`. Nothing is written for an installed agent. A
+    valid token from any other sender is refused from this step on, not from step 10: until
+    it is, a token read from an agent's files is a usable credential. Three arrangements
+    that release 0.8.3 served stop with it: the owner running an agent's own program from a
+    shell with the agent's settings, a program given a token with `nobby keys grant --show`
+    that is not run as `agent-NAME.service`, and two agents with one token. The refusal
+    names `sudo nobby exec AGENT -- COMMAND`, and `nobby check` and `nobby keys list` count
+    the refusals. An agent has at most 32 connections, counted from accept, under the total
+    of 256 ([#4](https://github.com/dendrobates/nobby-agents-harness/issues/4),
+    [#70](https://github.com/dendrobates/nobby-agents-harness/issues/70)).
+
 ## Unresolved design decisions
 
 None.
@@ -530,7 +545,8 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    entries. Built for traces (`trials/agent-identity.md`).
 6. The OTLP/protobuf decoder; logs and metrics; tests with malformed input. Built
    (`trials/agent-identity.md`).
-7. `nobby-key-proxy.service`: the unit check; a grant is required beside the token.
+7. `nobby-key-proxy.service`: the unit check; a grant is required beside the token. Built
+   (decision 33; `trials/agent-identity.md`).
 8. `nobby-host-proxy.service`: the unit check on each agent's listener.
 9. `harness.sock` admission.
 10. `nobby upgrade`, and the removals of decision 24: one socket for a shared service, grants
@@ -581,6 +597,14 @@ and metrics and on OTLP/JSON logs and metrics, with requests encoded by the test
 with the OpenTelemetry SDK and OTLP/HTTP exporter that Ubuntu packages, versions 1.39.1 and
 1.44.0; the cost of the decoder on 4 MiB requests; and the decoder's fields against the
 descriptors of `python3-opentelemetry-proto`.
+
+Run on 2026-12-12 in the same two virtual machines, with the same results, for
+implementation step 7 (`trials/agent-identity.md`): the key proxy with a mock model service,
+from an agent's unit with its own token, another agent's and none, from `nobby run`, from a
+shell and from a system unit that is no agent's; the limit of connections for each agent;
+1,100 calls per second with 64 clients in four agents; the unit without `AF_NETLINK`. On
+Ubuntu 26.04.1, a turn of Hermes Agent and of OpenClaw through the key proxy with the tokens
+release 0.8.3 gave them.
 
 Not tested:
 

@@ -1235,3 +1235,95 @@ both machines.
 - Claude Code's logs and metrics, and OpenClaw.
 - A request with a field that a version of OTLP later than 1.44.0 adds.
 - The upgrade from the released 0.8.3 package.
+
+## Test run: the key proxy serves the unit of an agent only (2026-12-12)
+
+The same two virtual machines, a test build of the tree of implementation step 7. On Ubuntu
+26.10 the key proxy was not set up; on Ubuntu 26.04.1 it served `anthropic` and `deepseek`
+for Hermes Agent and OpenClaw, as release 0.8.3 set it up. In each machine a mock model
+service on `127.0.0.1`, `s7mock`, was added with `sudo nobby keys add`, and four agents were
+created with `sudo nobby new`, `s7a` to `s7d`. Tokens were made with
+`sudo nobby keys grant AGENT s7mock --show`. The results were the same on both machines
+except where a line names one. The package upgrade did not restart the key proxy, as the
+package intends; it was restarted by hand.
+
+### Who is served
+
+| Sender | Token | Status |
+|---|---|---|
+| `agent-s7a.service` | Of `s7a` | 200 |
+| `agent-s7a.service` | Of `s7b` | 403, "issued to another agent" |
+| `agent-s7a.service` | None | 401 |
+| `sudo nobby run s7a -- COMMAND` | Of `s7a` | 200 |
+| A root shell, `sudo` over `ssh` | Of `s7a`; none | 403 each, with `sudo nobby exec AGENT -- COMMAND` in the message |
+| `systemd-run`, a system unit that is no agent's | Of `s7a` | 403 |
+| `agent-s7c.service`, an agent with no token | Of `s7a` | 403, with `sudo nobby keys grant s7c SERVICE` in the message |
+
+The mock model service received every forwarded request with the real key and, in the 50
+requests it inspected, no agent's token.
+
+### Connections
+
+40 connections opened from `s7a` that sent nothing: after 5 s, 32 were held with nothing
+answered and 8 had been answered 429. A request of `s7b` during that time was answered 200.
+
+### Rate
+
+The clients ran in agents' units with `sudo nobby run`, the key proxy in its own unit, and
+the mock answered at once. Each client made one call after another on a new connection.
+
+| Clients | Calls per second answered 200, Ubuntu 26.04.1 | Ubuntu 26.10 | Other answers |
+|---|---|---|---|
+| 1 agent, 1 client | 1,132 | 1,124 | None |
+| 1 agent, 16 clients | 1,204 | 1,132 | None |
+| 4 agents, 16 clients each | 1,150 in total | 1,099 in total | None |
+
+The unit's `MemoryPeak` after it was 32 MB and 30 MB. Before this step, with the key proxy,
+the mock and the clients in one process, 64 clients had connections reset and 192 clients
+were answered 503 below the limit of 256
+([#70](https://github.com/dendrobates/nobby-agents-harness/issues/70)). A run with the
+listen backlog at 128 in place of 5 had no reset. 192 clients in other processes than the
+proxy's were not run.
+
+### Reports
+
+- The journal had one line for each request refused after it was read, with the agent of the
+  unit: `agent=s7a refused=token-of-another-agent ... 403 token-of=s7b` and
+  `agent=s7a refused=missing-token`. Connections turned away before a request had one line
+  for each agent, reason and unit, with a count: `no-agent-unit` with `unit=-` for the shell
+  and the transient unit's name for `systemd-run`, `no-token` for `s7c`, and
+  `connection-limit-exceeded` for `s7a`. The counts summed to 14. No line held a token.
+- `nobby keys list` had the refusals under each agent and one line for those from no agent's
+  unit. `sudo nobby check` had a key proxy section with the same counts and exited 0.
+
+### The unit without `AF_NETLINK`
+
+With a drop-in that set `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, the unit was
+`failed` with exit status 4 and 0 restarts, and the same 33 s later. A request from `s7a`
+then failed to connect, and `sudo nobby check` exited 1 with a `WRONG` line. With the drop-in
+removed the unit was `active` and the request was answered 200.
+
+### Hermes Agent and OpenClaw, Ubuntu 26.04.1
+
+Both as release 0.8.3 adopted them, with no change to a unit, a token or a setting, after the
+key proxy's settings and drop-in were put back as they were.
+
+- Hermes Agent: one turn through its API server answered `done`. The key proxy's lines for it
+  had `agent=hermes service=deepseek`.
+- OpenClaw: one turn asked with `openclaw agent -m` by its owner from a shell, which sends
+  the turn to the gateway in `agent-openclaw.service`, answered `done`. The key proxy had two
+  lines `agent=openclaw service=anthropic POST /v1/messages 200`.
+
+`tests/` passed on the host, 37 files, with the final tree. At the end of each run the mock,
+the four agents, their users and their tokens were removed, and the key proxy was as before
+the run on both machines.
+
+### Not tested in this run
+
+- An agent's own program started by its owner from a shell that calls the model service
+  itself, such as Hermes Agent's command line. The refusal of a shell was shown with the
+  test program.
+- Two agents with one token.
+- A request answered 503 because the unit of its sender could not be determined.
+- More than 64 clients against the key proxy in its unit.
+- The upgrade from the released 0.8.3 package.

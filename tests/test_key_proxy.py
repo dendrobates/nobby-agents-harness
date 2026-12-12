@@ -10,7 +10,7 @@ ETC = os.path.join(TOP, 'etc')
 os.environ['NOBBY_AGENTS_ETC'] = ETC
 os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'granted')
 sys.path.insert(0, REPO)
-from nobby_harness import key_proxy
+from nobby_harness import key_proxy, peer
 
 REAL = 'the-real-key-0123456789'
 
@@ -46,7 +46,10 @@ class Base(unittest.TestCase):
         self.write(os.path.join(os.environ['CREDENTIALS_DIRECTORY'], 'model-a'), REAL + '\n')
         self.tokens = os.path.join(TOP, f'tokens-{id(self)}')
         self.lines = []
-        self.proxy = key_proxy.Proxy(['anthropic', 'openai', 'older'], self.tokens, cap=self.cap, log=self.lines.append)
+        # The caller's unit is a value the test sets: `who` for a connection, or the agent of the token
+        # ask() sends, by the port the connection comes from. None is a caller in no agent's unit.
+        self.who, self.callers = 'bot', {}
+        self.proxy = key_proxy.Proxy(['anthropic', 'openai', 'older'], self.tokens, cap=self.cap, log=self.lines.append, peer=self.unit_of)
         self.server = key_proxy.server(self.proxy, 0)
         self.addCleanup(self.server.server_close); threading.Thread(target=self.server.serve_forever, daemon=True).start(); self.addCleanup(self.server.shutdown)
         self.token = key_proxy.issue(self.tokens, 'bot', 'sk-test-')
@@ -54,9 +57,25 @@ class Base(unittest.TestCase):
     def write(self, path, text):
         with open(path, 'w') as f: f.write(text)
 
-    def ask(self, path, headers=None, body=b'{"q": "secret words"}', method='POST'):
-        c = http.client.HTTPConnection('127.0.0.1', self.server.server_address[1], timeout=20)
-        c.request(method, path, body, headers if headers is not None else {'x-api-key': self.token})
+    def unit_of(self, conn):
+        try: agent = self.callers.get(conn.getpeername()[1], self.who)
+        except OSError: raise peer.Unknown('the peer has disconnected') from None
+        if isinstance(agent, Exception): raise agent
+        try: conn.getpeername()
+        except OSError: raise peer.Unknown('the peer has disconnected') from None
+        if agent is None: return peer.Peer('user@1000.service', None, 1000, '/user.slice/user-1000.slice/user@1000.service', None)
+        return peer.Peer(f'agent-{agent}.service', agent, 980, f'/system.slice/agent-{agent}.service', None)
+
+    def ask(self, path, headers=None, body=b'{"q": "secret words"}', method='POST', port=None, of=...):
+        """One request. It comes from the unit of the agent its token was issued to, unless `of` names another."""
+        headers = headers if headers is not None else {'x-api-key': self.token}
+        if of is ...:
+            token = headers.get('x-api-key') or headers.get('api-key') or (headers.get('Authorization') or '')[7:]
+            of = key_proxy.known(self.tokens).get(key_proxy._hash(token), self.who)
+        s = socket.socket(); s.bind(('127.0.0.1', 0)); self.callers[s.getsockname()[1]] = of
+        s.settimeout(20); s.connect(('127.0.0.1', port or self.server.server_address[1]))
+        c = http.client.HTTPConnection('127.0.0.1', port or self.server.server_address[1], timeout=20); c.sock = s
+        c.request(method, path, body, headers)
         r = c.getresponse(); text = r.read(); c.close()
         return r.status, text
 
@@ -93,8 +112,8 @@ class Forwards(Base):
         self.assertEqual(Upstream.seen[0]['path'], '/v1/models?limit=5')
 
 class Refuses(Base):
-    def refused(self, path, headers=None, status=401):
-        got, text = self.ask(path, headers)
+    def refused(self, path, headers=None, status=401, of=...):
+        got, text = self.ask(path, headers, of=of)
         self.assertEqual(got, status); self.assertEqual(Upstream.seen, [], 'nothing was forwarded')
         self.assertIn('nobby key proxy', json.loads(text)['error']['message'])
 
@@ -104,9 +123,12 @@ class Refuses(Base):
         self.refused('/anthropic/v1/messages', {'x-api-key': REAL})
 
     def test_a_token_that_was_revoked(self):
+        second = key_proxy.issue(self.tokens, 'bot')
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200); Upstream.seen.clear()
+        self.assertEqual(key_proxy.revoke(self.tokens, 'bot', only=self.token), 1)
+        self.refused('/anthropic/v1/messages', of='bot')                        # the agent has another token: the request is read, and refused for its token
         self.assertEqual(key_proxy.revoke(self.tokens, 'bot'), 1)
-        self.refused('/anthropic/v1/messages')
+        self.refused('/anthropic/v1/messages', {'x-api-key': second}, status=403, of='bot')      # an agent with no token is turned away before a request is read
 
     def test_a_service_that_is_not_served_and_a_path_outside_the_services_own_url(self):
         self.refused('/other/v1/messages', status=404)
@@ -168,6 +190,110 @@ class Limits(Base):
         now[0] += 86400
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
 
+def until(what, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if what(): return True
+        time.sleep(0.02)
+    return False
+
+class Caller(Base):
+    """Who the caller is: the unit of the connection's peer (docs/design/agent-identity.md). The unit is a
+    value the test sets, so these test what the proxy does with a unit, not that the kernel reports
+    the right one (tests/test_peer.py, and the runs in docs/trials/agent-identity.md)."""
+    def raw(self, of, send=b''):
+        """One connection from the unit of `of` -> what it is answered, to the end of the connection."""
+        s = socket.socket(); s.bind(('127.0.0.1', 0)); self.callers[s.getsockname()[1]] = of
+        s.settimeout(5); s.connect(('127.0.0.1', self.server.server_address[1])); self.addCleanup(s.close)
+        if send: s.sendall(send)
+        got = b''
+        while True:
+            more = s.recv(65536)
+            if not more: return got
+            got += more
+
+    def turned(self, before, after=''):
+        """The sum of the counts in the lines for connections turned away, which are those lines and no others."""
+        self.server.tell(now=True)
+        for l in self.lines: self.assertTrue(l.startswith(before) and l.endswith(after), l)
+        return sum(int(l[len(before):len(l) - len(after)]) for l in self.lines)
+
+    def test_a_connection_from_no_agents_unit_is_answered_403_before_it_sends_anything_and_nothing_is_forwarded(self):
+        began = time.monotonic(); got = self.raw(None)
+        self.assertTrue(got.startswith(b'HTTP/1.1 403 ')); self.assertIn(b'sudo nobby exec AGENT -- COMMAND', got); self.assertLess(time.monotonic() - began, 3)
+        whole = b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 4000\r\n\r\n' + b'x' * 4000
+        got = self.raw(None, whole)                                             # a valid token, a whole request: the answer still arrives
+        self.assertTrue(got.startswith(b'HTTP/1.1 403 ')); self.assertIn(b'does not come from the unit of an agent', got)
+        self.assertEqual(Upstream.seen, []); self.assertEqual(self.proxy._counts, {})
+        self.assertEqual(self.turned('agent=- refused=no-agent-unit - / 403 n=', ' unit=user@1000.service'), 2)
+
+    def test_a_token_of_another_agent_is_refused_and_the_line_names_both_agents(self):
+        key_proxy.issue(self.tokens, 'other')
+        status, text = self.ask('/anthropic/v1/messages', of='other')           # the token of bot, from the unit of other
+        self.assertEqual(status, 403); self.assertIn(b'issued to another agent', text)
+        self.assertEqual(Upstream.seen, []); self.assertEqual(self.proxy._counts, {})
+        self.assertTrue(until(lambda: self.lines))
+        self.assertEqual(self.lines, ['agent=other refused=token-of-another-agent POST /anthropic/v1/messages 403 token-of=bot'])
+        self.assertNotIn(self.token, self.lines[0])
+
+    def test_an_agent_with_no_token_is_turned_away_and_told_the_command_that_gives_it_one(self):
+        got = self.raw('new')
+        self.assertTrue(got.startswith(b'HTTP/1.1 403 ')); self.assertIn(b'sudo nobby keys grant new SERVICE', got)
+        self.server.tell(now=True); self.assertEqual(self.lines, ['agent=new refused=no-token - / 403 n=1'])
+
+    def test_a_caller_whose_unit_cannot_be_determined_is_answered_503(self):
+        for failure in (peer.Unknown('the peer\'s socket was not found'), RuntimeError('x')):
+            got = self.raw(failure); self.assertTrue(got.startswith(b'HTTP/1.1 503 ')); self.assertIn(b'could not determine the systemd unit', got)
+        self.assertEqual(self.turned('agent=- refused=unidentified - / 503 n='), 2); self.assertEqual(Upstream.seen, [])
+
+    def test_the_agent_of_a_request_is_its_units_for_the_count_the_limit_and_the_line(self):
+        self.proxy.cap = 1
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
+        self.assertEqual(self.proxy._counts, {'bot': 1})
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 429)
+        self.assertEqual(self.ask('/anthropic/v1/messages', {}, of='bot')[0], 401)             # no token: refused as before, and the line has its unit's agent
+        self.assertTrue(until(lambda: any('missing-token' in l for l in self.lines)))
+        self.assertIn('agent=bot refused=missing-token POST /anthropic/v1/messages 401', self.lines)
+
+    def test_an_agent_has_no_more_connections_than_it_may_counted_from_accept_and_another_agent_is_not_refused(self):
+        self.proxy.connections = 2; other = key_proxy.issue(self.tokens, 'other')
+        held = []
+        for _ in range(2):
+            s = socket.socket(); s.bind(('127.0.0.1', 0)); self.callers[s.getsockname()[1]] = 'bot'; s.connect(('127.0.0.1', self.server.server_address[1])); held.append(s); self.addCleanup(s.close)
+        self.assertTrue(until(lambda: self.proxy._open.get('bot') == 2), 'each is counted when it is accepted, with nothing sent')
+        got = self.raw('bot'); self.assertTrue(got.startswith(b'HTTP/1.1 429 ')); self.assertIn(b'limit of connections', got)
+        self.assertEqual(self.ask('/anthropic/v1/messages', {'x-api-key': other})[0], 200)
+        for s in held: s.close()
+        self.assertTrue(until(lambda: 'bot' not in self.proxy._open)); self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
+        self.server.tell(now=True); self.assertIn('agent=bot refused=connection-limit-exceeded - / 429 n=1', self.lines)
+
+    def test_a_connection_is_counted_until_its_response_is_written_not_until_its_client_closes(self):
+        s = socket.socket(); s.bind(('127.0.0.1', 0)); self.callers[s.getsockname()[1]] = 'bot'; s.settimeout(5)
+        s.connect(('127.0.0.1', self.server.server_address[1])); self.addCleanup(s.close)
+        self.assertTrue(until(lambda: self.proxy._open.get('bot') == 1 and len(self.server._held) == 1))
+        s.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 2\r\n\r\n{}')
+        got = b''
+        while b'0\r\n\r\n' not in got: got += s.recv(4096)
+        self.assertTrue(until(lambda: not self.proxy._open and not self.server._held), 'the client has its response and has not closed')
+        status, _ = self.ask('/anthropic/v1/messages', {}, of='bot'); self.assertEqual(status, 401)
+        self.assertTrue(until(lambda: not self.proxy._open and not self.server._held), 'a refusal is a response too')
+
+    def test_connections_turned_away_are_logged_as_counts_and_the_kinds_above_the_limit_as_one(self):
+        for i in range(key_proxy.KINDS + 3): self.server.turned('-', 'no-agent-unit', 403, f'u{i:02}.service')
+        for _ in range(4): self.server.turned('-', 'no-agent-unit', 403, 'u00.service')
+        self.server.tell(); self.assertEqual(len(self.lines), key_proxy.KINDS + 1)
+        self.assertEqual(self.lines[0], 'agent=- refused=no-agent-unit - / 403 n=5 unit=u00.service'); self.assertEqual(self.lines[-1], 'agent=- refused=turned-away - / 403 n=3')
+        self.server.turned('-', 'no-agent-unit', 403, 'u.service'); self.server.tell()
+        self.assertEqual(len(self.lines), key_proxy.KINDS + 1, 'no more lines until the interval has passed')
+        self.server.tell(now=True); self.assertEqual(len(self.lines), key_proxy.KINDS + 2)
+
+    def test_the_caller_is_the_kernels_answer_unless_a_test_gives_another_and_connections_wait_in_a_backlog_of_128(self):
+        self.assertIs(key_proxy.Proxy(['anthropic'], self.tokens).peer, peer.of)
+        self.assertEqual(key_proxy._Server.request_queue_size, 128)
+        with open(os.path.join(REPO, 'units', 'nobby-key-proxy.service')) as f: unit = f.read()
+        self.assertIn('\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\n', unit)
+        self.assertIn(f'\nRestartPreventExitStatus=2 {key_proxy.UNIDENTIFIED}\n', unit)
+
 class OneAgentAndTheOthers(Base):
     """What one agent can take from the others is bounded."""
     def another(self, **settings):
@@ -185,7 +311,7 @@ class OneAgentAndTheOthers(Base):
         self.addCleanup(setattr, key_proxy, '_lines', key_proxy._lines)
         key_proxy._lines = lambda path: (readings.append(1), [(h, 'bot', 'anthropic')] if len(readings) == 1 else [])[1]
         self.proxy._seen = 'another file'
-        status, _ = self.ask('/openai/v1/chat/completions')
+        status, _ = self.ask('/openai/v1/chat/completions', of='bot')
         self.assertEqual(status, 403, 'read twice, the token was its agent\'s by the first reading and good for every service by the second')
         self.assertEqual(Upstream.seen, []); self.assertEqual(len(readings), 1)
 
@@ -338,7 +464,7 @@ class KeepsNoSecret(Base):
             time.sleep(0.1)
         lines = sorted(self.lines)
         self.assertEqual(len(lines), 2)
-        self.assertEqual(lines[0], 'agent=- refused=invalid-token POST /anthropic/v1/messages 401')
+        self.assertEqual(lines[0], 'agent=bot refused=invalid-token POST /anthropic/v1/messages 401')       # the agent is its unit's, whatever it sends as a token
         self.assertRegex(lines[1], r'^agent=bot service=anthropic POST /v1/messages 200 in=21 out=13 ms=\d+$')
         for word in (REAL, self.token, 'secret', 'not-given'): self.assertNotIn(word, '\n'.join(self.lines))
 
@@ -346,6 +472,7 @@ class KeepsNoSecret(Base):
         import socket, time
         c = socket.create_connection(('127.0.0.1', self.server.server_address[1]))
         c.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + b'\r\nContent-Length: 50\r\n\r\nhalf')
+        time.sleep(0.3)                             # its unit was read when the connection was accepted
         c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, __import__('struct').pack('ii', 1, 0)); c.close()
         for _ in range(50):
             if self.lines: break
@@ -363,7 +490,7 @@ class CountsOutlastARestart(Base):
     cap = 2
     def again(self):
         """A second proxy over the same files, as after a restart."""
-        return key_proxy.Proxy(['anthropic'], self.tokens, cap=2, log=self.lines.append, counts_file=self.counts, clock=self.proxy.clock)
+        return key_proxy.Proxy(['anthropic'], self.tokens, cap=2, log=self.lines.append, counts_file=self.counts, clock=self.proxy.clock, peer=self.unit_of)
 
     def setUp(self):
         super().setUp()

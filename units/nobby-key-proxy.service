@@ -19,7 +19,9 @@ Group=nobby-keys
 ExecStart=/usr/libexec/nobby-agents-harness/key-proxy
 Restart=on-failure
 RestartSec=30
-RestartPreventExitStatus=2
+# Status 2: its settings, a model service or a key is wrong. Status 4: it cannot determine the unit
+# of a connection's peer. Another start changes neither.
+RestartPreventExitStatus=2 4
 ProtectSystem=strict
 ReadWritePaths=/var/lib/nobby-agents-harness/key-proxy
 ProtectHome=yes
@@ -30,7 +32,9 @@ CapabilityBoundingSet=
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# AF_NETLINK: the unit of each caller is read from the kernel over NETLINK_SOCK_DIAG
+# (nobby_harness/peer.py). A netlink socket reaches the kernel and no address.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=yes
 LockPersonality=yes
 SystemCallArchitectures=native

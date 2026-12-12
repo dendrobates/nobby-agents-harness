@@ -55,14 +55,21 @@ is the number of requests each agent may make in a day; without it there is no l
 stored in a file, so that a restart of the proxy does not reset it. The count resets at the
 UTC day boundary. A request the service answers with 404 or 405, an unknown path or method, is not
 counted.
-Two more settings may be added to the file by hand, and
+Three more settings may be added to the file by hand, and
 .B add
 keeps them:
 .B requests
-is the most requests one agent may have in progress at once, 16 unless set, and
+is the most requests one agent may have in progress at once, 16 unless set;
+.B agent_connections
+is the most connections one agent may have at once, 32 unless set; and
 .B connections
-is the most connections the proxy holds at once, 256 unless set. One more of either is refused
+is the most connections the proxy holds at once, 256 unless set. One more of any is refused
 at once.
+.IP
+The proxy serves the systemd unit of an agent only. It reads the unit of each caller from the
+kernel, and a request must come from the unit of the agent its token was issued to. A program
+started from a shell is in no agent's unit and is refused, also with a valid token: run it with
+.BR "sudo nobby exec AGENT \-\- COMMAND" .
 .TP
 .BI grant " AGENT SERVICE"
 Creates a token for an agent of a kind the harness knows

@@ -8,7 +8,7 @@ Decided by the maintainer 2026-12-01. Released in 0.8.1. Guide: `key-proxy.md`. 
 | Subject | Decision | Rationale |
 |---|---|---|
 | What comes first, holding keys or limiting hosts | Holding keys | A key an agent holds can be copied and used anywhere |
-| How the key proxy identifies an agent | A token for each agent, sent in place of the key, to a local port | The agent's own client needs no change but an address and a key |
+| How the key proxy identifies an agent | A token for each agent, sent in place of the key, to a local port. Amended 2026-12-12 by `design/agent-identity.md`, decisions 14 and 33: the agent is the one whose systemd unit the connection comes from, and the token is a second thing the request must carry | The agent's own client needs no change but an address and a key |
 | What is stored of a token | Its SHA-256. The token is shown once, or never when `nobby keys grant` passes it to the agent | The key proxy's files give nobody a usable token |
 | What a token authorizes | One agent and one model service | A token for one service cannot spend another's key |
 | A second `nobby keys grant` | Replaces the agent's older tokens for that service | Old tokens do not accumulate |
