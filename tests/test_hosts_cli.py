@@ -159,6 +159,24 @@ class Limit(Base):
             self.assertNotIn('did not restart', out); self.assertNotIn('It was stopped', out)
             self.assertEqual(len(self.did('restart')), 1); self.calls.clear()
 
+    def test_the_test_of_the_machine_on_a_kernel_without_ipv6_tests_127_0_0_1_alone(self):
+        import errno, socket, subprocess, types
+        real = socket.socket
+        def no_ipv6(family=socket.AF_INET, *a, **k):
+            if family == socket.AF_INET6: raise OSError(self.error, 'no socket')
+            return real(family, *a, **k)
+        self.addCleanup(setattr, hosts_cli.socket, 'socket', real); hosts_cli.socket.socket = no_ipv6
+        runs = []
+        def run(argv, **k):
+            runs.append(argv); return types.SimpleNamespace(stdout='reached\n' if len(runs) == 1 else 'no-answer\n', returncode=0)
+        self.addCleanup(setattr, hosts_cli.subprocess, 'run', subprocess.run); hosts_cli.subprocess.run = run
+        self.error = errno.EAFNOSUPPORT
+        self.assertIs(ENFORCED(), True)
+        self.assertEqual(runs[0][runs[0].index(hosts_cli.TRY) + 1], '127.0.0.1'); self.assertEqual(len(runs[0]) - runs[0].index(hosts_cli.TRY) - 1, 2)
+        # Any other failure to create the socket leaves the result unknown, and no unit is started.
+        runs.clear(); self.error = errno.EMFILE
+        self.assertIs(ENFORCED(), None); self.assertEqual(runs, [])
+
     def test_the_test_of_the_machine_takes_only_no_answer_or_not_permitted_at_every_address_as_blocked(self):
         import subprocess, types
         runs = []

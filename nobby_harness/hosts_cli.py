@@ -66,7 +66,7 @@ variables reaches no other machine at all.
 Run them as root; list may be run by anyone who may read the journal. Exit status: 1 when
 something could not be done, 2 when the command line is wrong.
 """
-import ipaddress, os, re, shlex, socket, subprocess, sys, time
+import ipaddress, os, re, shlex, socket, subprocess, sys, time, errno
 from . import agents, config, host_proxy, paths
 
 USAGE = __doc__.split('\n\n')[1]
@@ -205,7 +205,12 @@ def _enforced():
     listeners, asked = [], []
     try:
         for family, address in ((socket.AF_INET, '127.0.0.1'), (socket.AF_INET6, '::1')):
-            s = socket.socket(family)
+            # A kernel without IPv6 refuses the socket itself (EAFNOSUPPORT): there is no ::1 to test.
+            # Any other failure to create a socket leaves the result unknown.
+            try: s = socket.socket(family)
+            except OSError as e:
+                if family == socket.AF_INET6 and e.errno == errno.EAFNOSUPPORT: continue
+                return None
             try: s.bind((address, 0)); s.listen(8)
             except OSError:
                 s.close()
