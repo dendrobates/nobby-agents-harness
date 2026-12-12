@@ -936,11 +936,11 @@ class Adopt(Base):
 class Telemetry(Adopt):
     """Telemetry from inside an agent of a kind the harness has a plugin for: adopt offers it,
     remove removes it, and show reports its state. nobby telemetry on and off are mocks
-    here; their own tests are in test_telemetry_feature.py."""
+    here; their own tests are in test_telemetry_cli.py."""
     def setUp(self):
         super().setUp()
-        from nobby_harness import telemetry_feature
-        self.feature = telemetry_feature
+        from nobby_harness import telemetry_cli
+        self.feature = telemetry_cli
         self.own = os.path.join(self.proj, '.hermes'); os.makedirs(self.own)
         self.plugin = os.path.join(self.own, 'plugins', 'nobby')
         self.calls, self.result = [], 0
@@ -952,9 +952,9 @@ class Telemetry(Adopt):
             self.calls.append(('off', agent, self.lines(self.asked))); print('TELEMETRY OFF', file=out)
             if isinstance(self.result, Exception): raise self.result
             return 0
-        saved = (telemetry_feature.on, telemetry_feature.off)
-        self.addCleanup(lambda: (setattr(telemetry_feature, 'on', saved[0]), setattr(telemetry_feature, 'off', saved[1])))
-        telemetry_feature.on, telemetry_feature.off = on, off
+        saved = (telemetry_cli.on, telemetry_cli.off)
+        self.addCleanup(lambda: (setattr(telemetry_cli, 'on', saved[0]), setattr(telemetry_cli, 'off', saved[1])))
+        telemetry_cli.on, telemetry_cli.off = on, off
 
     def hermes(self, *options, typed='', name='bot'):
         return self.agent('adopt', name, '--in-place', '--no-model', '--long-running', '--kind', 'hermes', '--rw', self.own, *options, *self.command, typed=typed)

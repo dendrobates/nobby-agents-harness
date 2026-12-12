@@ -6,5 +6,5 @@
 # nobby-agent (docs/design/commands.md).
 # -P: do not look for modules in the current directory.
 exec /usr/bin/python3 -P -c 'import sys
-from nobby_harness import telemetry_cli
-sys.exit(telemetry_cli.main(sys.argv[1:]))' "$@"
+from nobby_harness import agent_command
+sys.exit(agent_command.record(sys.argv[1:]))' "$@"

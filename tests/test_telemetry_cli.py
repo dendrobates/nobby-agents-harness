@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Tests of nobby telemetry on and off (nobby_harness/telemetry_feature.py): the harness's
+"""Tests of nobby telemetry on and off (nobby_harness/telemetry_cli.py): the harness's
 plugin installed in an adopted agent of a kind that takes one, and removed
 (docs/design/commands.md, docs/design/hermes-plugin.md).
 
 Hermes Agent is a mock: a directory created here is its own directory, and its own commands are a
 function that changes that directory's settings the way Hermes Agent 0.23.5 did in the trial
 machine. systemd is a mock that records each request. Nothing leaves this
-machine. Run: python3 tests/test_telemetry_feature.py
+machine. Run: python3 tests/test_telemetry_cli.py
 """
 import io, os, shutil, sys, tempfile, unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO)
-from nobby_harness import agent_cli, agents, keys_cli, telemetry_feature as feature, unit_file
+from nobby_harness import agent_cli, agents, keys_cli, telemetry_cli as feature, unit_file
 
 class Base(unittest.TestCase):
     def setUp(self):

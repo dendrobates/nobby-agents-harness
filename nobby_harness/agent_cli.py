@@ -734,9 +734,9 @@ def adopt(name, command, given, out, stdin):
                     not_yet(); return 1
             if telemetry:
                 say()
-                from . import telemetry_feature
-                try: failed = telemetry_feature.on(name, kind, out)
-                except telemetry_feature.Refused as e:
+                from . import telemetry_cli
+                try: failed = telemetry_cli.on(name, kind, out)
+                except telemetry_cli.Refused as e:
                     say(f'It is adopted and runs. Telemetry from inside it was not turned on: {e}')
                     say(f'To try again:  sudo nobby telemetry on {name}'); failed = 1
                 if failed: return 1
@@ -921,7 +921,7 @@ def listing(out):
     """Every agent on this machine, one line each: its name, its kind when the harness knows
     one, whether it is long-running or scheduled, what systemd says of it, whether its
     network is limited, and whether telemetry from inside it is on (for a kind that has a plugin). An agent is a unit agent-NAME.service where the owner's units are."""
-    from . import agents, hosts_cli, telemetry_feature
+    from . import agents, hosts_cli, telemetry_cli
     try: names = sorted(f[len('agent-'):-len('.service')] for f in os.listdir(UNITS) if f.startswith('agent-') and f.endswith('.service'))
     except OSError: names = []
     names = [n for n in names if NAME.match(n)]
@@ -933,7 +933,7 @@ def listing(out):
         try: limited = 'limited' if hosts_cli.state(name) else 'open'
         except Exception: limited = 'not known'          # its list exists and cannot be read by this user, or cannot be parsed
         rows.append((name, agents.kind_of(name, UNITS) or '-', 'long-running' if _stays(unit) else 'scheduled',
-                     _state(f'agent-{name}.service') or 'not known', limited, telemetry_feature.status(name, UNITS)))
+                     _state(f'agent-{name}.service') or 'not known', limited, telemetry_cli.status(name, UNITS)))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for r in rows: print('  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip(), file=out)
     print(f'One of them in full: nobby show AGENT    Its log: journalctl -u agent-AGENT.service', file=out)
@@ -941,13 +941,13 @@ def listing(out):
 
 def about(name):
     """What is on for one agent, for nobby show -> lines, and none for a name with no unit."""
-    from . import agents, approve_cli, hosts_cli, telemetry_feature
+    from . import agents, approve_cli, hosts_cli, telemetry_cli
     service = f'agent-{name}.service'
     unit = os.path.join(UNITS, service)
     if not os.path.exists(unit): return []
     try: limited = 'limited' if hosts_cli.state(name) else 'open'
     except Exception: limited = 'not known'
-    kind, telemetry = agents.kind_of(name, UNITS), telemetry_feature.status(name, UNITS)
+    kind, telemetry = agents.kind_of(name, UNITS), telemetry_cli.status(name, UNITS)
     rows = [('agent', name, f'{kind or "no supported kind"}, {"long-running" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
             ('network', limited, f'nobby network show {name}'),
             ('telemetry', telemetry, 'the harness has no plugin for this agent' if telemetry == '-' else f'sudo nobby telemetry on {name}    sudo nobby telemetry off {name}'),
@@ -994,8 +994,8 @@ def remove(name, purge, sure, out, stdin):
     except OSError: pass
 
     # The harness's telemetry plugin in the agent's own directory, when any part of it exists.
-    from . import telemetry_feature
-    plugin = telemetry_feature.directory(name, UNITS)
+    from . import telemetry_cli
+    plugin = telemetry_cli.directory(name, UNITS)
 
     say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
@@ -1015,8 +1015,8 @@ def remove(name, purge, sure, out, stdin):
             return 1
     # The plugin is removed while the agent is still running: the agent's own command removes it from the agent's settings.
     if plugin:
-        try: telemetry_feature.off(name, out)
-        except telemetry_feature.Refused as e: say(f'The telemetry plugin was not removed: {e}. It is left in {plugin}.')
+        try: telemetry_cli.off(name, out)
+        except telemetry_cli.Refused as e: say(f'The telemetry plugin was not removed: {e}. It is left in {plugin}.')
         say()
     # It is stopped first, and nothing is deleted until systemd reports that neither it nor its
     # timer is running: its unit, its code and its state are not removed while a process still

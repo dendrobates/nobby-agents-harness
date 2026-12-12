@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """nobby telemetry export: where the telemetry proxy exports the telemetry agents send it
-(docs/design/telemetry-delivery.md). telemetry_feature.py dispatches the subcommand here.
+(docs/design/telemetry-delivery.md). telemetry_cli.py dispatches the subcommand here.
 
     nobby telemetry export                    where telemetry is exported, and the available backends
     nobby telemetry export BACKEND            export it to that backend; asks for its key (root)

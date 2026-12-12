@@ -231,7 +231,7 @@ discussion, an integration report, a bug or a proposal.
   - the `nobby` command: `cli.py` implements no command and dispatches to `agent_cli.py` and
     to one module for each command group: `hosts_cli.py` (`network`), `keys_cli.py`,
     `model_cli.py`, `approve_cli.py` (`approvals`), `service_cli.py` (`services`),
-    `telemetry_feature.py` (`telemetry`), `notify_cli.py`
+    `telemetry_cli.py` (`telemetry`), `user_cli.py` (`user`), `notify_cli.py`
   - the `nobby-agent` command: `agent_command.py`
   - the programs the harness's units run: `key_proxy.py`, `host_proxy.py`,
     `telemetry_proxy.py`, `approval_service.py`, `run_span.py`

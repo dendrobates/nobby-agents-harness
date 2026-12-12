@@ -12,7 +12,7 @@ An agent says what it is doing in one line, and writes no other telemetry code:
     otel.note('skipped', reason='nothing-new')      # one point in time
 
 A shell script, or an agent in any other language, uses the command nobby-agent for the same
-two things (telemetry_cli.py). Model calls made through the library record themselves:
+two things (agent_command.py). Model calls made through the library record themselves:
 
 claude_call.run() and local_call.chat() call span() right after they log, and model.ask() calls it
 for every call it makes, so every Claude call, every local-model call and every call to a model
@@ -268,7 +268,7 @@ def trace_id():
 
 def top():
     """The parent of a span with no enclosing step, for a sender that is not the run itself
-    (telemetry_cli.py): the span the caller named, else the run span, else None."""
+    (agent_command.py): the span the caller named, else the run span, else None."""
     return _parent or _run_span
 
 

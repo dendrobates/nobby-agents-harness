@@ -317,7 +317,7 @@ When another process holds TCP port 4318, such as an OpenTelemetry Collector:
 
 Offline tests: `tests/test_telemetry.py`, `tests/test_telemetry_proxy.py`,
 `tests/test_telemetry_export.py`, `tests/test_telemetry_read.py`, `tests/test_run_span.py`,
-`tests/test_hermes_plugin.py`, `tests/test_telemetry_feature.py`.
+`tests/test_hermes_plugin.py`, `tests/test_telemetry_cli.py`.
 
 Run as root in one virtual machine, Ubuntu 26.04.1, systemd 259:
 

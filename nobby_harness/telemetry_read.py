@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 """nobby telemetry list and show: what the telemetry proxy stored in the journal
-(docs/design/telemetry-delivery.md). telemetry_feature.py dispatches the two subcommands here.
+(docs/design/telemetry-delivery.md). telemetry_cli.py dispatches the two subcommands here.
 
     nobby telemetry list [--since WHEN]                      each agent: its traces, how many failed, tokens, the last one
     nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each

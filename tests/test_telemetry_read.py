@@ -7,7 +7,7 @@ commands count and print from entries of that form, not that journalctl gives th
 import io, json, os, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from nobby_harness import hosts_cli, telemetry_feature, telemetry_read as tr
+from nobby_harness import hosts_cli, telemetry_cli, telemetry_read as tr
 
 DAY = 1796000000 * 10**9           # a time in nanoseconds; the tests only compare times
 
@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         tr._holder = lambda: ''
         self.may = True; tr._may = lambda: self.may
         self.out, self.err = io.StringIO(), io.StringIO()
-    def nobby(self, *argv): return telemetry_feature.main(list(argv), self.out, self.err)
+    def nobby(self, *argv): return telemetry_cli.main(list(argv), self.out, self.err)
     def lines(self): return self.out.getvalue().splitlines()
 
 class OwnEndpoint(Base):

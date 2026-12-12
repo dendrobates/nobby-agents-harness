@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of what an agent records about its own work: otel.step and otel.note, and the command
-nobby-agent (nobby_harness/telemetry_cli.py).
+nobby-agent (nobby_harness/agent_command.py).
 
 The first two groups run in this process and collect the spans in place of sending them. The
 third runs bin/nobby-agent itself, the way an agent does, against a collector started here
@@ -10,7 +10,7 @@ import atexit, http.server, importlib, io, json, os, signal, subprocess, sys, te
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO)
-from nobby_harness import otel, telemetry_cli
+from nobby_harness import agent_command, otel
 
 COMMAND = os.path.join(REPO, 'bin', 'nobby-agent')
 VARS = ('AGENT_TRACE_ID', 'AGENT_PARENT_SPAN', 'INVOCATION_ID', 'NOBBY_RUN_SPAN', 'NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_ENDPOINT',
@@ -261,12 +261,12 @@ class Child(Base):
 class Cli(Base):
     def cli(self, *argv):
         self.err = io.StringIO()
-        return telemetry_cli.main(list(argv), err=self.err)
+        return agent_command.record(list(argv), err=self.err)
 
     def test_values_read_as_numbers_and_true_or_false_and_otherwise_as_text(self):
-        self.assertEqual(telemetry_cli.values(['n=14', 'f=0.5', 'neg=-2', 'yes=true', 'no=false', 't=nothing new', 'e=', 'v=1.2.3', 'a.b=x=y']),
+        self.assertEqual(agent_command.values(['n=14', 'f=0.5', 'neg=-2', 'yes=true', 'no=false', 't=nothing new', 'e=', 'v=1.2.3', 'a.b=x=y']),
                          {'n': 14, 'f': 0.5, 'neg': -2, 'yes': True, 'no': False, 't': 'nothing new', 'e': '', 'v': '1.2.3', 'a.b': 'x=y'})
-        for bad in ('novalue', '=x', '1n=2', 'a b=c'): self.assertIsNone(telemetry_cli.values([bad]), bad)
+        for bad in ('novalue', '=x', '1n=2', 'a b=c'): self.assertIsNone(agent_command.values([bad]), bad)
 
     def test_note_records_one_moment_and_is_always_exit_0(self):
         self.load(NOBBY_AGENT='watcher')

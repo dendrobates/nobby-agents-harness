@@ -13,9 +13,9 @@ import io, os, re, subprocess, sys, tempfile, unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO)
 import nobby_harness
-from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature, user_cli
+from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, user_cli
 
-PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_feature, user_cli)
+PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, user_cli)
 
 class Base(unittest.TestCase):
     """Each part's main is replaced by one that records what it was passed and returns 0."""
@@ -48,10 +48,10 @@ class Owner(Base):
                                    (('approvals', 'approve', 'ab12'), 'approve_cli', ['approve', 'ab12']),
                                    (('approvals', 'deny', 'ab12', 'not', 'now'), 'approve_cli', ['deny', 'ab12', 'not', 'now']),
                                    (('approvals', 'on', 'mail'), 'approve_cli', ['on', 'mail']), (('approvals', 'off', 'mail'), 'approve_cli', ['off', 'mail']),
-                                   (('services', 'add', 'echo'), 'service_cli', ['add', 'echo']), (('telemetry', 'on', 'hermes'), 'telemetry_feature', ['on', 'hermes']),
-                                   (('telemetry', 'off', 'hermes'), 'telemetry_feature', ['off', 'hermes']),
-                                   (('telemetry', 'list'), 'telemetry_feature', ['list']),
-                                   (('telemetry', 'show', 'hermes', '--since', 'yesterday'), 'telemetry_feature', ['show', 'hermes', '--since', 'yesterday']),
+                                   (('services', 'add', 'echo'), 'service_cli', ['add', 'echo']), (('telemetry', 'on', 'hermes'), 'telemetry_cli', ['on', 'hermes']),
+                                   (('telemetry', 'off', 'hermes'), 'telemetry_cli', ['off', 'hermes']),
+                                   (('telemetry', 'list'), 'telemetry_cli', ['list']),
+                                   (('telemetry', 'show', 'hermes', '--since', 'yesterday'), 'telemetry_cli', ['show', 'hermes', '--since', 'yesterday']),
                                    (('notify', 'test', '4'), 'notify_cli', ['--test', '4'])):
             self.handed.clear()
             self.assertEqual(self.nobby(*typed), 0, typed)
@@ -206,8 +206,11 @@ class Kind(unittest.TestCase):
 
 class AgentsOwn(Base):
     def test_each_command_reaches_its_part(self):
-        for typed, part, known in ((('step', 'fetch', '--', '/bin/true'), 'telemetry_cli', ['step', 'fetch', '--', '/bin/true']),
-                                   (('note', 'done', 'n=1'), 'telemetry_cli', ['note', 'done', 'n=1']),
+        # step and note are the command's own (agent_command.record); the other two are parts the owner's command has too.
+        self.addCleanup(setattr, agent_command, 'record', agent_command.record)
+        agent_command.record = lambda argv, err=None: self.handed.append(('agent_command', list(argv))) or 0
+        for typed, part, known in ((('step', 'fetch', '--', '/bin/true'), 'agent_command', ['step', 'fetch', '--', '/bin/true']),
+                                   (('note', 'done', 'n=1'), 'agent_command', ['note', 'done', 'n=1']),
                                    (('notify', 'Title', 'Message', '4'), 'notify_cli', ['Title', 'Message', '4']),
                                    (('ask', 'local', 'Hello'), 'model_cli', ['ask', 'local', 'Hello'])):
             self.handed.clear()

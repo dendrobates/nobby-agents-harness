@@ -10,7 +10,7 @@ TOP = tempfile.mkdtemp(prefix='nobby-telemetry-export-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 os.environ['NOBBY_HARNESS_TELEMETRY_BACKENDS'] = os.path.join(TOP, 'shipped')
 sys.path.insert(0, REPO)
-from nobby_harness import host_proxy, hosts_cli, telemetry_export as te, telemetry_feature, telemetry_proxy as tp
+from nobby_harness import host_proxy, hosts_cli, telemetry_export as te, telemetry_cli, telemetry_proxy as tp
 
 class Backend:
     def __init__(self, status=200):
@@ -145,8 +145,8 @@ class Export(Base):
 
     def test_nobby_telemetry_dispatches_the_subcommand_here_and_the_package_ships_a_backend_that_parses(self):
         out, err = io.StringIO(), io.StringIO()
-        self.assertEqual(telemetry_feature.main(['export'], out, err), 0); self.assertIn('Nothing is exported.', out.getvalue())
-        self.assertIn('nobby telemetry export', telemetry_feature.USAGE)
+        self.assertEqual(telemetry_cli.main(['export'], out, err), 0); self.assertIn('Nothing is exported.', out.getvalue())
+        self.assertIn('nobby telemetry export', telemetry_cli.USAGE)
         os.environ['NOBBY_HARNESS_TELEMETRY_BACKENDS'] = os.path.join(REPO, 'examples', 'telemetry-backends')
         try: b = tp.backend('honeycomb')
         finally: os.environ['NOBBY_HARNESS_TELEMETRY_BACKENDS'] = os.path.join(TOP, 'shipped')

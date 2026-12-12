@@ -79,6 +79,11 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
   * nobby approvals check compares the owner of an agent's requests
     directory only when the agent has a unit: the retained directory of a
     removed agent is no longer reported.
+  * The module of nobby telemetry is nobby_harness/telemetry_cli.py, named
+    as the module of every other command group is, in place of
+    telemetry_feature.py. nobby-agent step and nobby-agent note, which had
+    that file name, are in nobby_harness/agent_command.py, the module of
+    nobby-agent. No command changes.
   * nobby adopt leaves an agent's code where it is and runs it as a Unix
     user of its own, in place of the person who ran the command. It asks
     no question about that; --copy copies the code as before. For the code
