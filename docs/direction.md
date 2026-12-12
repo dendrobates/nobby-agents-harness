@@ -167,7 +167,10 @@ Still open inside the sandbox:
 
 ## The next release
 
-The maintainer has not listed the features of the release after 0.8.3.
+The release after 0.8.3 is 0.8.4. It has one feature, listed by the maintainer on 2026-12-12: a
+Unix user for each agent, and the calling agent identified by its systemd unit
+([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Release notes:
+`releases/0.8.4.md`.
 
 Built on `main` and not released: a Unix user for each agent, and the calling agent
 identified by its systemd unit ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
