@@ -122,8 +122,13 @@ answers with 200 to the backend, with the body unchanged and the API key header 
 
 - The API key is stored in `/etc/nobby-agents/private/telemetry-key` (root, 0600) and loaded
   into the unit as the systemd credential `telemetry-key`. It is in no agent's environment.
-- Before the restart, the command sends one test request with the key and reports the
-  backend's status. A rejected key gives exit status 1.
+- When `nobby-telemetry-proxy.service` starts with a backend selected, it sends the backend
+  one test request with the key and writes the result to the journal
+  (`NOBBY_TELEMETRY=export-check`, `NOBBY_EXPORT_CHECK`, `NOBBY_EXPORT_STATUS`). The command
+  restarts the service, waits for that entry and prints the result. A rejected key gives
+  exit status 1. The command does not send the request itself:
+  `nobby-host-proxy.service` serves the telemetry proxy's address to
+  `nobby-telemetry-proxy.service` only.
 - A backend on another host is reached through `nobby-host-proxy.service` (the egress
   proxy), with an egress allowlist of that host only.
 - An OpenTelemetry Collector on the same host:

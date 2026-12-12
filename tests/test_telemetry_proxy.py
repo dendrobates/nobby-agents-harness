@@ -206,6 +206,9 @@ class Backend:
                 self.send_response(me.status)
                 if me.to: self.send_header('Location', me.to)
                 self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b'{}')
+            def do_GET(self):
+                me.got.append((self.path, {k.lower(): v for k, v in self.headers.items()}, b'GET'))
+                self.send_response(me.status); self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b'{}')
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', port), H); self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
     def close(self): self.server.shutdown(); self.server.server_close()
@@ -227,6 +230,26 @@ class SendingOn(Base):
         s = tp.Sender(self.to(port), again=(0.1,), wait=3, **how); self.addCleanup(s.close); self.proxy.sender = s; return s
     def backend(self, **how):
         b = Backend(**how); self.addCleanup(b.close); return b
+
+    def test_the_test_request_is_one_with_no_span_or_one_at_the_backends_check_path_and_has_the_key(self):
+        b = self.backend()
+        self.assertEqual(tp.check(self.to(b.port), tries=1), ('sent', 200))
+        self.assertEqual([(p, h['x-mock-key'], sent) for p, h, sent in b.got], [('/v1/traces', self.KEY, tp.EMPTY)])
+        del b.got[:]; self.assertEqual(tp.check(self.to(b.port, check='/auth'), tries=1), ('sent', 200))
+        self.assertEqual([(p, h['x-mock-key'], sent) for p, h, sent in b.got], [('/auth', self.KEY, b'GET')])
+        b.status = 401; self.assertEqual(tp.check(self.to(b.port), tries=3, gap=0), ('refused', 401)); self.assertEqual(len(b.got), 2)   # not sent again
+        b.status = 503; self.assertEqual(tp.check(self.to(b.port), tries=3, gap=0), ('later', 503))
+        del b.got[:]; port = a_free_port()
+        self.assertEqual(tp.check(self.to(port), tries=2, gap=0, wait=2), ('later', None)); self.assertEqual(b.got, [])
+
+    def test_the_entry_for_the_test_request_has_its_result_and_never_the_key(self):
+        to = self.to(1)
+        e = tp.checked(to, 'sent', 200)
+        self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_BACKEND'], e['NOBBY_EXPORT_CHECK'], e['NOBBY_EXPORT_STATUS'], e['PRIORITY']), ('export-check', 'mock', 'sent', '200', '6'))
+        self.assertIn('accepted it (status 200)', e['MESSAGE'])
+        e = tp.checked(to, 'refused', 401); self.assertEqual((e['NOBBY_EXPORT_CHECK'], e['NOBBY_EXPORT_STATUS'], e['PRIORITY']), ('refused', '401', '4')); self.assertIn('refused it, with status 401', e['MESSAGE'])
+        e = tp.checked(to, 'later', None); self.assertEqual((e['NOBBY_EXPORT_CHECK'], e['NOBBY_EXPORT_STATUS']), ('later', '')); self.assertIn('did not respond (no response)', e['MESSAGE'])
+        for how, status in (('sent', 200), ('refused', 401), ('later', None)): self.assertNotIn(self.KEY, json.dumps(tp.checked(to, how, status)))
 
     def test_every_request_it_accepts_is_forwarded_unchanged_with_the_key_added_and_spans_are_still_stored(self):
         b = self.backend(); self.sender(b.port)
@@ -616,6 +639,21 @@ class Service(unittest.TestCase):
         got = {e['NOBBY_TELEMETRY']: e for e in (parse(there.recv(1 << 20)) for _ in range(2))}
         self.assertEqual(got['not-stored']['NOBBY_NOT_STORED_TRACES_PROTOBUF'], '1')
         self.assertEqual((got['rejected']['NOBBY_REJECTED_NAME'], got['rejected']['NOBBY_REJECTED_COUNT']), ('mail', '1'))
+
+    def test_started_with_a_backend_set_it_sends_the_test_request_itself_and_writes_the_result(self):
+        import subprocess
+        b = Backend(); self.addCleanup(b.close)
+        etc, held = tempfile.mkdtemp(dir=TOP), tempfile.mkdtemp(dir=TOP); os.makedirs(os.path.join(etc, 'telemetry-backends'))
+        with open(os.path.join(etc, 'telemetry-backends', 'mock.conf'), 'w') as f: f.write(f'[backend]\naddress = http://127.0.0.1:{b.port}\nheader = x-mock-key\n')
+        with open(os.path.join(etc, 'telemetry.conf'), 'w') as f: f.write('[export]\nbackend = mock\n')
+        with open(os.path.join(held, tp.CREDENTIAL), 'w') as f: f.write('SECRET-key-0123\n')
+        path = os.path.join(TOP, f'journal-{time.monotonic_ns()}'); there = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); there.bind(path); there.settimeout(15); self.addCleanup(there.close)
+        code = f'import sys; sys.path.insert(0, {REPO!r}); from nobby_harness import telemetry_proxy as tp; sys.exit(tp.run(("127.0.0.1", {a_free_port()}), journal=tp.Journal({path!r}), path={os.path.join(TOP, "check.sock")!r}))'
+        p = subprocess.Popen([sys.executable, '-c', code], stderr=subprocess.DEVNULL, env={**os.environ, 'NOBBY_AGENTS_ETC': etc, 'CREDENTIALS_DIRECTORY': held}); self.addCleanup(p.kill)
+        self.assertEqual(parse(there.recv(1 << 20))['NOBBY_TELEMETRY'], 'started')
+        e = parse(there.recv(1 << 20))
+        self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_BACKEND'], e['NOBBY_EXPORT_CHECK'], e['NOBBY_EXPORT_STATUS']), ('export-check', 'mock', 'sent', '200'))
+        self.assertEqual([(p_, h['x-mock-key'], sent) for p_, h, sent in b.got], [('/v1/traces', 'SECRET-key-0123', tp.EMPTY)])
 
     def test_the_unit_may_open_a_netlink_socket_and_is_not_restarted_and_has_failed_after_that_status(self):
         with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: unit = f.read()

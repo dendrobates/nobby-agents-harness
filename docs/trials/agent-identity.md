@@ -1328,6 +1328,130 @@ the run on both machines.
 - More than 64 clients against the key proxy in its unit.
 - The upgrade from the released 0.8.3 package.
 
+## Test run: the egress proxy serves the unit of an agent only (2026-12-12)
+
+The same two virtual machines, a test build of the tree of implementation step 8. Ubuntu
+26.10 has 2 CPUs and the egress proxy was not in use; Ubuntu 26.04.1 has 4 CPUs and the
+egress proxy served Hermes Agent and OpenClaw, as release 0.8.3 set it up. In each machine
+five agents were created with `sudo nobby new`, `s8a` to `s8e`, and four of them, all but
+`s8c`, were given an egress allowlist with `sudo nobby network limit AGENT ADDRESS:PORT`. The
+one host listed was a mock HTTP server on the machine's own address that is not a loopback
+address. The results were the same on both machines except where a line names one. The
+package upgrade did not restart the egress proxy, as the package intends; it was restarted
+by hand.
+
+### Who is served at the address of `s8a`
+
+| Sender | Request | Result |
+|---|---|---|
+| `agent-s8a.service` | `CONNECT` to the listed host, and a request through the tunnel | 200, 200 |
+| `agent-s8a.service` | `GET http://HOST/` | 200 |
+| `agent-s8a.service` | `CONNECT` to a port that is not listed | 403, `host-not-allowed` |
+| `agent-s8a.service` | A connection to the listed host without the proxy | Timeout: `IPAddressDeny=` of the unit |
+| `sudo nobby run s8a -- COMMAND` | `CONNECT` to the listed host | 200, 200 |
+| `sudo nobby run s8c -- COMMAND`, an agent with no egress allowlist | `CONNECT`, `GET` | 403 each, "the unit of another agent" |
+| `sudo nobby run s8b -- COMMAND`, an agent with an egress allowlist | `CONNECT` | Timeout: `IPAddressAllow=` of its unit holds its own address only |
+| A root shell, `sudo` over `ssh` | `CONNECT`, `GET` | 403 each, with `sudo nobby exec AGENT -- COMMAND` in the message |
+| `systemd-run`, a system unit that is no agent's | `CONNECT` | 403 |
+
+The journal had one line for each agent, reason and unit of the connections turned away
+before a request was read, with a count: `refused=no-agent-unit n=2 unit=-` for the shell,
+`n=1` with the transient unit's name for `systemd-run`, and
+`refused=unit-of-another-agent n=2 unit=agent-s8c.cmd-ID.service`. `nobby network list`
+had 3 allowed and 6 refused for `s8a`.
+
+### Connections held open
+
+Each client opened tunnels to the mock host one after another, held them for 10 s, and then
+sent one request through each.
+
+| Settings | Tunnels opened | Established | Carried a request after 10 s | Egress proxy: threads, memory, open files |
+|---|---|---|---|---|
+| As shipped: 128 for each agent, 1,024 in total | 128 from each of four agents | 512 | 512 | 517 to 519, 48 to 49 MB, 1,031 to 1,033 |
+| As shipped | 140 from one agent | 128; 12 answered 503 | 128 | |
+| `connections = 400`, `total = 1258` | 314 from each of four agents | 1,256 | 1,256 | 1,261 to 1,263, 105 MB, 2,519 to 2,521 |
+
+1,258 is the most the service accepts as `total` with `LimitNOFILE=4096` of its unit. Memory
+was about 80 KB for each tunnel, against `MemoryMax=256M`.
+
+### Rate and bytes
+
+The clients ran in agents' units with `sudo nobby run`. The mock host and the clients were
+on the machine the egress proxy ran on, so they used the same CPUs.
+
+| Measure | Ubuntu 26.04.1, 4 CPUs | Ubuntu 26.10, 2 CPUs |
+|---|---|---|
+| A tunnel, one request through it and a close; 1 client | 1,640 per second | 1,759 per second |
+| The same; 16 clients in each of four agents | 1,608 per second in total | 1,995 per second in total |
+| 4,000 MiB from the mock host without the proxy | 13,101 MiB per second | 10,762 MiB per second |
+| 4,000 MiB through one tunnel | 2,376 MiB per second | 4,254 MiB per second |
+| 4,000 MiB through one tunnel of each of four agents, at once | 4,521 MiB per second in total | 6,291 MiB per second in total |
+
+No request had another result than 200. The unit's `MemoryPeak` was 18 to 24 MB in these
+runs.
+
+### The unit without `AF_NETLINK`
+
+With a drop-in that set `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, the unit was
+`failed` with exit status 4 and 0 restarts, and the same 33 s later. A connection from `s8a`
+was then refused by the kernel. With the drop-in removed the unit was `active` and the
+tunnel was established.
+
+### `nobby telemetry export`
+
+The first run of this step found that `sudo nobby telemetry export BACKEND` reported "The
+backend did not respond" on Ubuntu 26.04.1 with a backend that accepted the telemetry
+proxy's own requests: the command sent its test request from the shell through the egress
+proxy at the telemetry proxy's address, and was refused as `no-agent-unit`. The unit tests
+replaced that request. The step then moved the test request into
+`nobby-telemetry-proxy.service`, and the runs above and below are of that build.
+
+A mock backend on the machine's own address that is not a loopback address, defined with
+`--address http://ADDRESS:PORT --header x-s8-key`:
+
+- The command printed "The backend accepted a request with no span (status 200)" and exited
+  0 within 2 s. The mock received one `POST /v1/traces` of 20 bytes with the key. The journal
+  had the telemetry proxy's entry and the egress proxy's line
+  `agent=nobby-telemetry host=ADDRESS:PORT allowed`.
+- A root shell at the telemetry proxy's address at the egress proxy was answered 403.
+- After `sudo nobby new s8t`, which runs the agent once, the mock received the agent's
+  requests with the key, 2 on Ubuntu 26.10 and 4 on Ubuntu 26.04.1.
+- With the mock answering 401, the command printed "The backend refused the key, with
+  status 401" and exited 1.
+- With the mock stopped, the command printed "The backend refused the key, with status 403"
+  and exited 1. The 403 is the egress proxy's answer for a listed host that does not accept
+  the connection
+  ([#72](https://github.com/dendrobates/nobby-agents-harness/issues/72)).
+
+On Ubuntu 26.04.1, `sudo nobby telemetry export honeycomb` with the key that machine held
+from an earlier run printed "The backend accepted the key (status 200)" and exited 0, with
+the line `agent=nobby-telemetry host=api.honeycomb.io:443 allowed`.
+
+### Hermes Agent, Ubuntu 26.04.1
+
+As release 0.8.3 adopted it, with no change to a unit or its egress allowlist: one turn
+through its API server answered `done`. The egress proxy's lines for it were two
+`refused=host-not-allowed`, for hosts that are not on its list, so its unit was served as
+the agent `hermes`. Its model calls go to the key proxy on a loopback address and not
+through the egress proxy.
+
+`tests/` passed on the host, 37 files, with the final tree. At the end of each run the mock
+servers, the six agents, their users, their egress allowlists and the export were removed,
+and the egress proxy was as before the run on both machines.
+
+### Not tested in this run
+
+- A connection through the egress proxy that an adopted agent's list allows: Hermes Agent's
+  turn made none.
+- OpenClaw.
+- A remote host: the listed host was on the same machine, so the rates and bytes do not
+  include a network.
+- A tunnel held for minutes, and a streamed response.
+- A connection answered 503 because the unit of its sender could not be determined.
+- More than 64 clients, and more than four agents at once.
+- An entry of the telemetry proxy for a test request when `LoadCredential=` gives no key.
+- The upgrade from the released 0.8.3 package.
+
 ## Measurement: model calls held in progress through the key proxy (2026-12-12)
 
 One virtual machine, Ubuntu 26.10, systemd 261.3, 2 CPUs, 3.9 GB, the build of implementation
@@ -1373,5 +1497,6 @@ was `active`. On Ubuntu 26.04.1 the key proxy as release 0.8.3 set it up had 1,0
 files after the package upgrade and 65,536 after `systemctl restart`.
 
 Not measured: a streamed response, a call held for minutes, calls held in progress on
-Ubuntu 26.04.1, and `nobby-host-proxy.service`, which a call to a remote model service also
-passes through for an agent with an egress allowlist.
+Ubuntu 26.04.1, and a call that also passes through `nobby-host-proxy.service`, as a call to a
+remote model service does for an agent with an egress allowlist. The egress proxy alone is
+measured in the test run of implementation step 8.

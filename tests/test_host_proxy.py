@@ -9,7 +9,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-host-proxy-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
-from nobby_harness import config, host_proxy
+from nobby_harness import config, host_proxy, peer
 
 class There(http.server.BaseHTTPRequestHandler):
     """The mock host: returns the request it received."""
@@ -50,13 +50,24 @@ class Base(unittest.TestCase):
             if host == 'gone.test': raise socket.gaierror('none')
             return ['10.0.0.7' if host in self.inside else '203.0.113.5']     # a documentation address (TEST-NET-3) represents a public one
         def connect(address, port): return socket.create_connection(self.there.server_address, timeout=10)
+        # The caller's unit is a value the test sets. Unless `who` names another, a connection comes from
+        # the unit of the agent whose address it arrived at. None is a caller in no agent's unit.
+        self.who, self.addresses = ..., {}
         self.out = host_proxy.Out(port=0, log=self.lines.append, clock=lambda: self.now[0], resolve=resolve, connect=connect,
-                                  outside=lambda a: a.startswith('203.0.113.'))
+                                  outside=lambda a: a.startswith('203.0.113.'), peer=self.unit_of)
         self.addCleanup(self.out.close)
         self.agent('bot', '127.0.1.21', 'site.test *.wide.test other.test:8443 203.0.113.9')
         self.agent('narrow', '127.0.1.22', 'only.test')
 
+    def unit_of(self, conn):
+        who = self.addresses.get(conn.getsockname()[0]) if self.who is ... else self.who
+        if isinstance(who, Exception): raise who
+        if who is None: return peer.Peer('user@1000.service', None, 1000, '/user.slice/user-1000.slice/user@1000.service', None)
+        if who.endswith('.service'): return peer.Peer(who, peer.agent_of(who), 980, f'/system.slice/{who}', None)
+        return peer.Peer(f'agent-{who}.service', who, 980, f'/system.slice/agent-{who}.service', None)
+
     def agent(self, name, address, names='', watch=None):
+        self.addresses[address] = name
         with open(host_proxy.file_of(name), 'w') as f: f.write(f'[hosts]\naddress = {address}\nnames = {names}\n' + (f'watch = {watch}\n' if watch else ''))
         self.out.scan()
 
@@ -326,7 +337,7 @@ class OneAgentAndTheOthers(Base):
     def test_no_more_connections_are_accepted_than_its_open_file_limit_allows(self):
         import resource
         files = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
-        self.assertEqual(host_proxy.Out(port=0, total=10 ** 6).total, (files - 320) // 2, 'two files for each connection, and room for the listeners')
+        self.assertEqual(host_proxy.Out(port=0, total=10 ** 6).total, (files - 320) // 3, 'three files for each connection, and room for the listeners')
         self.assertEqual(host_proxy.Out(port=0, total=7).total, 7)
 
     def test_all_agents_together_hold_no_more_connections_than_they_may(self):
@@ -358,6 +369,90 @@ class OneAgentAndTheOthers(Base):
             s.sendall(f'POST http://site.test/put HTTP/1.1\r\nHost: site.test\r\n{head}\r\n\r\nbody'.encode())
             self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), head); s.close()
         self.assertEqual(self.looked_up, []); self.assertTrue(all(l == 'agent=bot host=site.test:80 refused=framing' for l in self.said(4)))
+
+def until(what, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if what(): return True
+        time.sleep(0.02)
+    return False
+
+class Caller(Base):
+    """Who the caller is: the unit of the connection's peer (docs/design/agent-identity.md). The unit is a
+    value the test sets, so these test what the proxy does with a unit, not that the kernel reports
+    the right one (tests/test_peer.py, and the runs in docs/trials/agent-identity.md)."""
+    def raw(self, agent, send=b''):
+        """One connection to the agent's address -> what it is answered, to the end of the connection."""
+        s = socket.create_connection(self.at(agent), timeout=5); self.addCleanup(s.close)
+        if send: s.sendall(send)
+        got = b''
+        while True:
+            more = s.recv(65536)
+            if not more: return got
+            got += more
+
+    def turned(self):
+        self.out.tell(now=True); return [l for l in self.lines if ' n=' in l]
+
+    def test_a_connection_from_no_agents_unit_is_answered_403_before_it_sends_anything_and_reaches_no_host(self):
+        self.who = None; began = time.monotonic()
+        got = self.raw('bot'); self.assertTrue(got.startswith(b'HTTP/1.1 403 ')); self.assertIn(b'sudo nobby exec AGENT -- COMMAND', got); self.assertLess(time.monotonic() - began, 3)
+        got = self.raw('bot', b'CONNECT site.test:443 HTTP/1.1\r\nHost: site.test:443\r\n\r\n' + b'x' * 4000)     # a host on the list, a whole request: the answer still arrives
+        self.assertTrue(got.startswith(b'HTTP/1.1 403 ')); self.assertIn(b'does not come from the unit of the agent "bot"', got)
+        self.assertEqual(self.looked_up, [])
+        self.assertEqual(self.turned(), ['agent=bot host=- refused=no-agent-unit n=2 unit=user@1000.service'])
+
+    def test_a_connection_from_the_unit_of_another_agent_is_refused_and_the_line_names_its_unit(self):
+        self.who = 'narrow'                                                     # narrow has a list of its own; bot's address is not its
+        got = self.raw('bot', b'CONNECT site.test:443 HTTP/1.1\r\n\r\n')
+        self.assertTrue(got.startswith(b'HTTP/1.1 403 ')); self.assertIn(b'comes from the unit of another agent than "bot"', got)
+        self.assertEqual(self.looked_up, [])
+        self.assertEqual(self.turned(), ['agent=bot host=- refused=unit-of-another-agent n=1 unit=agent-narrow.service'])
+
+    def test_the_agents_own_unit_and_its_transient_units_are_served(self):
+        for unit in ('agent-bot.service', 'agent-bot.run-0123456789abcdef.service', 'agent-bot.cmd-0123456789abcdef.service'):
+            self.who = unit; self.assertEqual(self.get('bot', 'http://site.test/a')[0], 200, unit)
+        self.assertEqual(self.turned(), [])
+
+    def test_the_telemetry_proxys_list_is_served_for_its_unit_and_for_no_agent(self):
+        self.agent('nobby-telemetry', '127.0.1.23', 'site.test')
+        self.who = 'nobby-telemetry-proxy.service'; self.assertEqual(self.get('nobby-telemetry', 'http://site.test/a')[0], 200)
+        for who in ('agent-nobby-telemetry.service', 'bot', None, 'nobby-key-proxy.service'):
+            self.who = who; self.assertTrue(self.raw('nobby-telemetry').startswith(b'HTTP/1.1 403 '), who)
+        self.who = 'nobby-telemetry-proxy.service'; self.assertTrue(self.raw('bot').startswith(b'HTTP/1.1 403 '))    # and its unit at no agent's address
+
+    def test_a_caller_whose_unit_cannot_be_determined_is_answered_503(self):
+        for failure in (peer.Unknown('the peer\'s socket was not found'), RuntimeError('x')):
+            self.who = failure; got = self.raw('bot'); self.assertTrue(got.startswith(b'HTTP/1.1 503 ')); self.assertIn(b'could not determine the systemd unit', got)
+        self.assertEqual(self.turned(), ['agent=bot host=- refused=unidentified n=2'])
+
+    def test_a_caller_that_is_turned_away_holds_none_of_the_agents_connections(self):
+        self.out.close(); self.out.connections = 1; self.out.scan()             # one connection at once for each agent
+        self.who = None
+        s = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(s.close)       # turned away, and it does not close
+        self.assertTrue(s.recv(100).startswith(b'HTTP/1.1 403 '))
+        self.who = ...; self.assertEqual(self.get('bot', 'http://site.test/a')[0], 200)
+        s.close(); self.assertTrue(until(lambda: self.out.listeners['bot'].slots._value == 1 and not self.out.listeners['bot']._others))
+        self.assertEqual(self.get('bot', 'http://site.test/a')[0], 200)
+
+    def test_connections_turned_away_are_logged_as_counts_and_the_kinds_above_the_limit_as_one(self):
+        for i in range(host_proxy.KINDS + 3): self.out.turned('bot', 'no-agent-unit', f'u{i:02}.service')
+        for _ in range(4): self.out.turned('bot', 'no-agent-unit', 'u00.service')
+        self.out.tell(); self.assertEqual(len(self.lines), host_proxy.KINDS + 1)
+        self.assertEqual(self.lines[0], 'agent=bot host=- refused=no-agent-unit n=5 unit=u00.service'); self.assertEqual(self.lines[-1], 'agent=- host=- refused=turned-away n=3')
+        self.out.turned('bot', 'no-agent-unit', 'u.service'); self.out.tell()
+        self.assertEqual(len(self.lines), host_proxy.KINDS + 1, 'no more lines until the interval has passed')
+        self.out.tell(now=True); self.assertEqual(len(self.lines), host_proxy.KINDS + 2)
+
+    def test_the_caller_is_the_kernels_answer_unless_a_test_gives_another_and_the_service_does_not_start_without_it(self):
+        import contextlib, io
+        self.assertIs(host_proxy.Out(port=0).peer, peer.of); self.assertEqual(host_proxy._Server.request_queue_size, 128)
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'units', 'nobby-host-proxy.service')) as f: unit = f.read()
+        self.assertIn('\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\n', unit); self.assertIn(f'\nRestartPreventExitStatus=2 {host_proxy.UNIDENTIFIED}\n', unit)
+        self.addCleanup(setattr, host_proxy.peers, 'check', host_proxy.peers.check); host_proxy.peers.check = lambda: 'NETLINK_SOCK_DIAG: Address family not supported by protocol'
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said): self.assertEqual(host_proxy.run(), host_proxy.UNIDENTIFIED)
+        self.assertIn('cannot be determined (NETLINK_SOCK_DIAG', said.getvalue()); self.assertIn('does not start', said.getvalue())
 
 class Inside(unittest.TestCase):
     def test_loopback_and_private_addresses_are_not_public(self):

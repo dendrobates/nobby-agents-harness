@@ -25,26 +25,30 @@ What setting a backend writes, and `off` removes:
 A backend on this machine, such as the owner's collector, needs no entry at the egress proxy and often no key.
 The telemetry proxy's unit reaches only loopback addresses, whatever is set here.
 
-Before the telemetry proxy is restarted, the backend is sent one test request, with the key, the way
-the telemetry proxy will send: at the path its file names as `check`, when it names one, and
-otherwise an OTLP request with no span. So a key the backend rejects, or a backend
-that cannot be reached, is reported immediately. A backend with no `check` may reject a request with no
-span though it accepts the key; that is reported as such. The settings are written
-regardless.
+The command restarts the telemetry proxy. When the telemetry proxy starts with a backend set, it
+sends the backend one test request, with the key: at the path the backend's file names as `check`,
+when it names one, and otherwise an OTLP request with no span. It writes the result to the journal
+(NOBBY_TELEMETRY=export-check), and the command waits for that entry and prints it. So a key the
+backend rejects, or a backend that cannot be reached, is reported immediately, and the request is sent
+from the unit that exports, through the egress proxy when the backend is on another machine. The
+command does not send the request itself: the egress proxy serves the telemetry proxy's address to
+nobby-telemetry-proxy.service only. A backend with no `check` may reject a request with no span
+though it accepts the key; that is reported as such. The settings are written regardless.
 
 Spans are stored in the journal whatever is set. A backend's own file is not removed by
 `off`: only the export to it stops.
 
 Exit status: 0 done, 1 not done or the backend did not accept the request, 2 the command line is wrong.
 """
-import getpass, ipaddress, os, sys, time, urllib.error, urllib.request
+import getpass, ipaddress, json, os, subprocess, sys, time
 from . import config, host_proxy, hosts_cli, paths, telemetry_proxy as tp
 
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-telemetry-proxy.service'
 NAME = 'nobby-telemetry'               # the telemetry proxy's name at the egress proxy; no agent can have it
 DROPIN = '20-export.conf'
-EMPTY = b'{"resourceSpans":[]}'        # the test request for a backend: OTLP with no span in it
+EMPTY = tp.EMPTY
+REPORT = 75                          # seconds the command waits for the telemetry proxy's entry about its test request
 
 class Refused(Exception): pass
 
@@ -117,26 +121,29 @@ def _ask(name, out, stdin):
     if not key.isascii() or not key.isprintable(): raise Refused('a key is one line of printable ASCII characters. Nothing was changed')
     return key
 
-def _try(to):
-    """One test request to the backend, the way the telemetry proxy sends -> ('sent' | 'refused' | 'later', status).
-    At its `check` path when it has one, and otherwise with a request that holds no span."""
-    s = tp.Sender(to, wait=10)
-    def ask():
-        if not to.get('check'): return s._post(('/v1/traces', 'application/json', '', EMPTY))
-        try:
-            request = urllib.request.Request(to['address'] + to['check'], headers={to['header']: to['key']} if to.get('key') else {}, method='GET')
-            with s.opener.open(request, timeout=s.wait) as r: r.read(1024); return 'sent', r.status
-        except urllib.error.HTTPError as e:
-            status = e.code; e.close()
-            return ('later' if status in (408, 429) or status >= 500 else 'refused'), status
-        except Exception: return 'later', None
-    try:
-        for attempt in range(6):                                # the egress proxy re-reads its lists every few seconds
-            how, status = ask()
-            if how != 'later' or status: return how, status
-            time.sleep(1.5)
-        return how, status
-    finally: s.close()
+def _journalctl(invocation):
+    return subprocess.run(['journalctl', '--no-pager', '-o', 'json', '--output-fields=MESSAGE,NOBBY_TELEMETRY,NOBBY_EXPORT_CHECK,NOBBY_EXPORT_STATUS',
+                           f'_SYSTEMD_INVOCATION_ID={invocation}', 'NOBBY_TELEMETRY=export-check', 'NOBBY_TELEMETRY=settings'], capture_output=True, text=True).stdout
+
+def _checked(wait=REPORT, gap=0.5):
+    """The result of the test request the telemetry proxy sent when it was started just now, read from its
+    journal entry -> ('sent' | 'refused' | 'later', status), ('settings', the reason it exports nothing),
+    or ('unreported', None) when it wrote no such entry within `wait` seconds."""
+    invocation = hosts_cli._property(UNIT, 'InvocationID')
+    end = time.monotonic() + wait
+    while invocation:
+        try: lines = _journalctl(invocation).splitlines()
+        except OSError: break
+        for line in lines:
+            try: e = json.loads(line)
+            except ValueError: continue
+            if e.get('NOBBY_TELEMETRY') == 'settings': return 'settings', str(e.get('MESSAGE') or '')
+            if e.get('NOBBY_EXPORT_CHECK') in ('sent', 'refused', 'later'):
+                status = str(e.get('NOBBY_EXPORT_STATUS') or '')
+                return e['NOBBY_EXPORT_CHECK'], int(status) if status.isdigit() else None
+        if time.monotonic() >= end: break
+        time.sleep(gap)
+    return 'unreported', None
 
 def set_(name, address, header, out, stdin):
     if not hosts_cli._root(): raise Refused('setting a backend writes the telemetry proxy\'s settings, its key and its unit: run it with sudo')
@@ -172,9 +179,9 @@ def set_(name, address, header, out, stdin):
     if key: _write(dropin(), '# Written by nobby telemetry export: the backend\'s key, as a secret of the unit.\n[Service]\n' + f'LoadCredential={tp.CREDENTIAL}:{key_file()}\n')
     else: _remove(dropin())
     way = through is None or hosts_cli._active(hosts_cli.UNIT)
-    how, status = _try({**to, 'through': through, 'key': key}) if way else ('later', None)
     hosts_cli._systemctl('daemon-reload'); hosts_cli._systemctl('restart', UNIT)
     runs = hosts_cli._property(UNIT, 'ActiveState') == 'active'
+    how, status = _checked() if way and runs else ('later', None)
     print(f'Telemetry is set to be exported to "{name}", at {to["host"]}.', file=out)
     print(f'  backend   {to["source"]}    {to["address"]}' + (f', its key in the header {to["header"]}' if to['header'] else ', no key'), file=out)
     if key: print(f'  key       {key_file()}    a secret of the telemetry proxy\'s unit', file=out)
@@ -182,6 +189,9 @@ def set_(name, address, header, out, stdin):
     print(f'  settings  {settings()}', file=out)
     ok = True
     if not way: ok = False; print(f'The egress proxy is not running, so nothing reaches the backend. See: systemctl status {hosts_cli.UNIT}', file=out)
+    elif not runs: pass
+    elif how == 'settings': ok = False; print(f'The telemetry proxy reports: {status}', file=out)
+    elif how == 'unreported': ok = False; print(f'The telemetry proxy did not report the result of its test request within {REPORT} seconds. See: journalctl -u {UNIT} NOBBY_TELEMETRY=export-check', file=out)
     elif how == 'sent': print((f'The backend accepted the key (status {status}).' if key else f'The backend responded (status {status}).') if to['check'] else f'The backend accepted a request with no span (status {status}).', file=out)
     elif how == 'refused' and (to['check'] or status in (401, 403)):
         ok = False

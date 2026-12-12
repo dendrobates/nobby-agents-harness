@@ -73,6 +73,10 @@ reported is written when the service is stopped with SIGTERM. run() makes one lo
 its own before it serves; when that fails it exits with status UNIDENTIFIED and the unit does not
 restart it.
 
+When run() starts with a backend set, it sends the backend one test request, check(), and writes
+the result as one entry, NOBBY_TELEMETRY=export-check with NOBBY_BACKEND, NOBBY_EXPORT_CHECK
+(sent, refused or later) and NOBBY_EXPORT_STATUS. nobby telemetry export reads that entry.
+
 A body that cannot be read, as JSON or as protobuf, is answered 400 for every signal.
 
 What it does not prevent: an attribute in a protobuf field that otlp_protobuf.TREES does not
@@ -453,6 +457,35 @@ class Sender:
         with self.cv: self.ended = True; self.cv.notify()
         self.pause.set()
 
+EMPTY = b'{"resourceSpans":[]}'        # the test request for a backend with no `check` path: OTLP with no span in it
+
+def check(to, tries=6, gap=1.5, wait=10):
+    """One test request to the backend, sent as every exported request is -> ('sent' | 'refused' | 'later', status).
+    At its `check` path when it has one, and otherwise with a request that holds no span."""
+    s = Sender(to, wait=wait)
+    def ask():
+        if not to.get('check'): return s._post(('/v1/traces', 'application/json', '', EMPTY))
+        try:
+            request = urllib.request.Request(to['address'] + to['check'], headers={to['header']: to['key']} if to.get('key') else {}, method='GET')
+            with s.opener.open(request, timeout=s.wait) as r: r.read(1024); return 'sent', r.status
+        except urllib.error.HTTPError as e:
+            status = e.code; e.close()
+            return ('later' if status in (408, 429) or status >= 500 else 'refused'), status
+        except Exception: return 'later', None
+    try:
+        for attempt in range(tries):                            # the egress proxy re-reads its lists every few seconds
+            how, status = ask()
+            if how != 'later' or status: return how, status
+            if attempt + 1 < tries: time.sleep(gap)
+        return how, status
+    finally: s.close()
+
+def checked(to, how, status):
+    """The journal entry for the result of check()."""
+    said = {'sent': f'accepted it (status {status})', 'refused': f'refused it, with status {status}'}.get(how, f'did not respond ({"status " + str(status) if status else "no response"})')
+    return {'MESSAGE': f'the test request sent to {to["name"]} at start: the backend {said}', 'PRIORITY': '6' if how == 'sent' else '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry',
+            'NOBBY_TELEMETRY': 'export-check', 'NOBBY_BACKEND': to['name'], 'NOBBY_EXPORT_CHECK': how, 'NOBBY_EXPORT_STATUS': str(status) if status else ''}
+
 class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -738,6 +771,9 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
         journal.write({'MESSAGE': f'nothing is exported, because the settings for it cannot be parsed: {problem}', 'PRIORITY': '3', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'settings'})
         print(f'telemetry-proxy: {problem}', file=sys.stderr)
     threading.Thread(target=proxy.serve, daemon=True).start()
+    # nobby telemetry export waits for this entry and prints its result: the request is sent from this
+    # unit, with the key systemd loaded into it, which is the only unit the egress proxy serves at this address.
+    if to: threading.Thread(target=lambda: journal.write(checked(to, *check(to))), daemon=True).start()
     # systemd stops the unit with SIGTERM, also when nobby telemetry export restarts it. What was counted
     # since the last entries is written before the process ends.
     try: signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))

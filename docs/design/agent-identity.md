@@ -1,7 +1,7 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation steps 1 to 7 are built; steps 8 to 10 are not.
+written 2026-12-11. Implementation steps 1 to 8 are built; steps 9 and 10 are not.
 Decisions 1 to 33 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -547,7 +547,12 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    (`trials/agent-identity.md`).
 7. `nobby-key-proxy.service`: the unit check; a grant is required beside the token. Built
    (decision 33; `trials/agent-identity.md`).
-8. `nobby-host-proxy.service`: the unit check on each agent's listener.
+8. `nobby-host-proxy.service`: the unit check on each agent's listener. Built: a connection
+   at the address of the agent NAME is served from NAME's unit, the address of
+   `nobby-telemetry` from `nobby-telemetry-proxy.service`, and every other is answered 403
+   (`trials/agent-identity.md`). `nobby telemetry export` no longer sends the test request
+   to a backend: `nobby-telemetry-proxy.service` sends it when it starts and writes the
+   result to the journal, and the command prints that result.
 9. `harness.sock` admission.
 10. `nobby upgrade`, and the removals of decision 24: one socket for a shared service, grants
     in place of tokens, one listener of the egress proxy, the group `nobby-callers` on an
@@ -606,10 +611,19 @@ shell and from a system unit that is no agent's; the limit of connections for ea
 Ubuntu 26.04.1, a turn of Hermes Agent and of OpenClaw through the key proxy with the tokens
 release 0.8.3 gave them.
 
+Run on 2026-12-12 in the same two virtual machines, with the same results, for
+implementation step 8 (`trials/agent-identity.md`): the egress proxy with a mock host, from
+an agent's unit, from `nobby run`, from the unit of another agent, from a shell and from a
+system unit that is no agent's; 512 tunnels held open as shipped and 1,256 with the settings
+raised; 1,600 to 2,000 tunnels opened per second with 64 clients in four agents; the unit
+without `AF_NETLINK`; and `nobby telemetry export` with the test request sent by the
+telemetry proxy, to a mock backend through the egress proxy. On Ubuntu 26.04.1, a turn of
+Hermes Agent, and the export to a remote backend with a key it accepted.
+
 Not tested:
 
 - `nobby exec` in an agent with `Delegate=yes` on Ubuntu 26.10.
-- A kernel without `SO_PEERPIDFD`, and an address of `127.0.0.0/8` other than `127.0.0.1`.
+- A kernel without `SO_PEERPIDFD`.
 - A user supplied by authd in `User=`, at boot and with the identity provider unreachable.
 - A home directory on its own filesystem, on a network filesystem, or supplied by authd,
   with the mount unit of decision 22.

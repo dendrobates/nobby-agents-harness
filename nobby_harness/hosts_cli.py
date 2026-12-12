@@ -393,6 +393,7 @@ def watch(agent, hours, stop, out):
     return 0
 
 LINE = re.compile(r'agent=(\S+) host=(\S+) (allowed|watched|refused=(\S+))')
+COUNT = re.compile(r' n=(\d+)(?: |$)')
 
 def tally(text):
     """The egress proxy's lines -> {agent: {'allowed': {host: n}, 'watched': {host: n}, 'refused': {host: {why: n}}}}."""
@@ -402,7 +403,8 @@ def tally(text):
         if not m: continue
         agent, host, what, why = m.groups()
         row = found.setdefault(agent, {'allowed': {}, 'watched': {}, 'refused': {}})
-        if why: by = row['refused'].setdefault(host, {}); by[why] = by.get(why, 0) + 1
+        many = COUNT.search(line)                           # a line for connections turned away before a request counts several
+        if why: by = row['refused'].setdefault(host, {}); by[why] = by.get(why, 0) + (int(many.group(1)) if many else 1)
         else: row[what][host] = row[what].get(host, 0) + 1
     return found
 

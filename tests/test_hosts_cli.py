@@ -298,6 +298,9 @@ class List(Base):
 
     def test_the_lines_are_counted_by_agent_and_host(self):
         t = hosts_cli.tally(self.LINES)
+        many = hosts_cli.tally('agent=bot host=- refused=no-agent-unit n=12 unit=user@1000.service\nagent=bot host=- refused=no-agent-unit n=3 unit=cron.service\n'
+                               'agent=bot host=- refused=unit-of-another-agent n=1 unit=agent-mail.service\nagent=bot host=a.test:443 refused=host-not-allowed\n')
+        self.assertEqual(many['bot']['refused'], {'-': {'no-agent-unit': 15, 'unit-of-another-agent': 1}, 'a.test:443': {'host-not-allowed': 1}})
         self.assertEqual(t['bot'], {'allowed': {'example.com:443': 2}, 'watched': {'models.dev:443': 1, 'example.com:80': 1},
                                     'refused': {'pypi.org:443': {'host-not-allowed': 2}, '10.0.0.5:443': {'ip-address-not-allowed': 1}}})
         self.assertEqual(t['other']['allowed'], {'example.org:443': 1})

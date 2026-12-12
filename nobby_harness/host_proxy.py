@@ -6,9 +6,16 @@ An agent whose unit may reach loopback addresses and nothing else (nobby network
 this proxy through the proxy variables, and reaches a host only through it. The proxy forwards
 a request when the host is on that agent's list, and refuses it otherwise.
 
-The agent is identified by the address the request arrived at. Every address in 127.0.0.0/8 is
-this machine; each agent has one of its own for the proxy, and its unit may reach that one and
-no other agent's. So an agent cannot use another agent's list, and cannot be logged as another.
+Who the caller is (docs/design/agent-identity.md). The systemd unit of the peer is read from the
+kernel when a connection is accepted (peer.py), before anything is read from it. Each agent has
+an address of its own in 127.0.0.0/8 for the proxy, and its unit may reach that one and no other
+agent's. A connection at the address of the agent NAME is served when it comes from
+agent-NAME.service or a transient unit of `nobby run NAME`; a command of `sudo nobby exec NAME`
+is a process of that unit. The address of the telemetry proxy's list, nobby-telemetry, is served
+for nobby-telemetry-proxy.service alone. Every other connection is answered 403 at once and
+closed: one from a process in no agent's unit, and one from the unit of another agent than the
+address's. So the address no longer identifies the caller, and a process that can reach an
+agent's address cannot use that agent's list.
 
 An agent's file, /etc/nobby-agents/hosts/AGENT.conf, section [hosts]:
     address = 127.0.1.5              the address the proxy listens at for this agent
@@ -40,23 +47,30 @@ a minute, which is the timeout of one read or one write.
 What one agent can take from the others is bounded. Each agent has its own listener and a limit
 of connections at once (128, or `connections` in the settings); one more is refused immediately.
 All agents together may hold 1024 (`total`), and no more than the service's open file limit
-allows, two file descriptors for each connection; so it takes several agents at their limit to
-fill it, never one. A connection that is silent for half a minute while its request arrives is
+allows, three file descriptors for each connection: its own, the one to the host, and one that
+the lookup of its caller's unit opens for a moment. So it takes several agents at their limit to
+fill it, never one. BACKLOG connections wait to be accepted at each address. A connection that is silent for half a minute while its request arrives is
 dropped; an agent that sends its request slowly occupies one of its own connections and no
 other agent's. The body of a plain request is forwarded in chunks as it arrives and is never
 buffered whole. A plain request gives its length once, with Content-Length: one with
 Transfer-Encoding, with two different Content-Length values, or with a folded header line is
 refused.
 
-What it does not prevent: a program that is not an agent under the harness connecting to any of
-the addresses; an agent sending what it holds to a host on its own list; and, where the owner
-allowed DNS for an agent, that agent exfiltrating data in DNS queries.
+Connections turned away before a request is read are logged as counts, one line for each agent,
+reason and unit at most every TELL seconds, so that a program that connects in a loop cannot fill
+the journal.
+
+What it does not prevent: an agent sending what it holds to a host on its own list; a process
+that root or the agent's own unit starts inside that unit using the agent's list: it is the
+agent; and, where the owner allowed DNS for an agent, that agent exfiltrating data in DNS queries.
 
 run() is the service, nobby-host-proxy.service: it reads [host-proxy] port, connections and total
-in /etc/nobby-agents/host-proxy.conf. nobby network (hosts_cli.py) is the command for a person.
+in /etc/nobby-agents/host-proxy.conf. Before it serves it looks up one connection of its own;
+when that fails it exits with status UNIDENTIFIED, and the unit has failed and is not restarted.
+nobby network (hosts_cli.py) is the command for a person.
 """
 import http.server, ipaddress, os, re, resource, select, socket, socketserver, sys, threading, time, urllib.parse
-from . import config, paths
+from . import config, paths, peer as peers
 
 PORT = 9401
 PORTS = (443, 80)              # the ports a listed host is reached on, unless the entry names one
@@ -70,6 +84,12 @@ WAIT = 30                      # seconds a request may take to arrive, and the t
 CONNECTIONS = 128              # the connections one agent may hold at once, unless the settings set another number
 TOTAL = 1024                   # the connections all agents together may hold, unless the settings set another number
 PIECE = 65536                  # the bytes of a request's body buffered at a time
+BACKLOG = 128                  # the connections that wait to be accepted at one agent's address
+LINGER = 1                     # seconds a connection that is turned away has to read its answer
+TELL = 10                      # seconds between lines that count the connections turned away
+KINDS = 16                     # the distinct lines of one such interval; the rest are counted in one
+UNIDENTIFIED = 4               # run()'s status when it cannot determine the unit of a connection's peer
+SERVICES = {'nobby-telemetry': 'nobby-telemetry-proxy.service'}    # a list that is no agent's -> the one unit it is served for
 
 class Refused(Exception):
     def __init__(self, why): super().__init__(why); self.why = why
@@ -143,11 +163,14 @@ def _outside(address):
 
 class Out:
     """The rules and the listeners. port: the port at each agent's address (0: any, for a test)."""
-    def __init__(self, port=PORT, log=None, clock=time.time, resolve=None, connect=None, outside=None, connections=CONNECTIONS, total=TOTAL):
+    def __init__(self, port=PORT, log=None, clock=time.time, resolve=None, connect=None, outside=None, connections=CONNECTIONS, total=TOTAL, peer=None):
         self.port, self.clock, self.connections = port, clock, connections
-        # A connection takes two file descriptors, its own and the one to the host. No more are accepted
-        # than the service's open file limit allows, with room left for the listeners.
-        self.total = max(1, min(total, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 320) // 2))
+        self.peer = peer or peers.of            # a connection -> peer.Peer, or peer.Unknown
+        self._turned, self._more, self._told = {}, 0, 0.0
+        # A connection takes three file descriptors: its own, the one to the host, and for a moment the
+        # one that looks up its caller's unit. No more are accepted than the service's open file limit
+        # allows, with room left for the listeners.
+        self.total = max(1, min(total, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 320) // 3))
         self.room = threading.BoundedSemaphore(self.total)
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self.resolve = resolve or (lambda host, port: [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)])
@@ -168,6 +191,32 @@ class Out:
                     self.log(f'agent={agent} unread={type(e).__name__}')
                 self._files[agent] = (seen, got)
             return self._files[agent][1]
+
+    def caller(self, agent, connection):
+        """Refused unless the peer of a connection accepted at this agent's address is in this agent's
+        unit, or, for a list in SERVICES, in that unit."""
+        try: who = self.peer(connection)
+        except Exception: raise Refused('unidentified') from None       # peer.Unknown, and any other failure of the lookup
+        if agent in SERVICES: mine = who.unit == SERVICES[agent]
+        else: mine = who.agent == agent
+        if mine: return
+        e = Refused('unit-of-another-agent' if who.agent is not None else 'no-agent-unit'); e.unit = who.unit or '-'; raise e
+
+    def turned(self, agent, why, unit=None):
+        """Counts one connection turned away before a request was read."""
+        key = (agent, why, unit)
+        with self._lock:
+            if key in self._turned or len(self._turned) < KINDS: self._turned[key] = self._turned.get(key, 0) + 1
+            else: self._more += 1
+
+    def tell(self, now=False):
+        """Logs the connections turned away since the last lines, when TELL seconds have passed or now is set."""
+        with self._lock:
+            if not (self._turned or self._more) or (not now and time.monotonic() - self._told < TELL): return
+            turned, more, self._turned, self._more, self._told = self._turned, self._more, {}, 0, time.monotonic()
+        for (agent, why, unit), n in sorted(turned.items(), key=str):
+            self.log(f'agent={agent} host=- refused={why} n={n}' + (f' unit={unit}' if unit else ''))
+        if more: self.log(f'agent=- host=- refused=turned-away n={more}')
 
     def decide(self, agent, host, port):
         """Whether this agent may reach this host and port now -> ('allowed' or 'watched', the
@@ -213,6 +262,7 @@ class Out:
                 if self._said.get(agent) != address: self.log(f'agent={agent} unheard={type(e).__name__}')
                 self._said[agent] = address; continue
             self._said.pop(agent, None); server.note, server.agent = self.log, agent
+            server._lock, server._others = threading.Lock(), set()
             server.slots, server.room = threading.BoundedSemaphore(self.connections), self.room
             self.listeners[agent] = server
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -220,6 +270,7 @@ class Out:
     def close(self):
         for server in self.listeners.values(): server.shutdown(); server.server_close()
         self.listeners = {}
+        self.tell(now=True)
 
 def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic):
     """Relay bytes both ways until either side closes, both are silent too long, or still() says the host
@@ -255,6 +306,33 @@ def _handler(out, agent):
         timeout = WAIT                 # a request that does not arrive in this time is dropped
         def log_error(self, *a): pass  # a request that did not arrive: nothing of it is logged
         def log_message(self, *a): pass
+
+        def setup(self):
+            # Whether the caller is this address's agent, once for the connection and before anything is read from it.
+            super().setup()
+            self.early = None
+            try: out.caller(agent, self.connection)
+            except Refused as e: self.early = e
+
+        def handle(self):
+            if self.early is None: return super().handle()
+            # Turned away before a request is read. The answer is written, the sending side is closed, and
+            # what the peer sends in the next LINGER seconds is discarded: closing with bytes unread would
+            # reset the connection, and the peer would not receive the answer.
+            e = self.early
+            said = {'unidentified': 'the egress proxy could not determine the systemd unit this connection comes from',
+                    'no-agent-unit': f'this connection does not come from the unit of the agent "{agent}", whose address this is. To run a command inside an agent: sudo nobby exec AGENT -- COMMAND',
+                    'unit-of-another-agent': f'this connection comes from the unit of another agent than "{agent}", whose address this is'}[e.why]
+            body = f'nobby: {said}\n'.encode()
+            out.turned(agent, e.why, getattr(e, 'unit', None))
+            self.server.not_the_agents(self.connection)     # it holds none of this agent's connections while it is answered
+            try:
+                self.connection.settimeout(LINGER)
+                self.connection.sendall(b'HTTP/1.1 %d Refused\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % (503 if e.why == 'unidentified' else 403, len(body)) + body)
+                self.connection.shutdown(socket.SHUT_WR)
+                until = time.monotonic() + LINGER
+                while time.monotonic() < until and self.connection.recv(65536): pass
+            except OSError: pass
 
         def carry(self, verdict, up, where, host, port):
             """Relay bytes both ways for as long as the host is allowed, and log the line."""
@@ -335,6 +413,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     """One agent's listener. slots: the connections it may hold at once; one more is refused
     immediately, with a line logged at most every ten seconds, so that an agent cannot fill the journal."""
     daemon_threads = True; allow_reuse_address = True
+    request_queue_size = BACKLOG
     note, agent, slots, room, _told = None, '-', None, None, 0.0
     def handle_error(self, request, client_address):
         if self.note: self.note(f'agent=- ended={sys.exc_info()[0].__name__}')
@@ -344,9 +423,19 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.shutdown_request(request)
         if self.note and time.monotonic() - self._told >= 10:
             self._told = time.monotonic(); self.note(f'agent={self.agent} host=- refused={why}')
-    def give_back(self):
-        for held in (self.slots, self.room):
+    def give_back(self, request=None):
+        with self._lock:
+            mine = request not in self._others; self._others.discard(request)
+        for held in ((self.slots, self.room) if mine else (self.room,)):
             if held is not None: held.release()
+    def not_the_agents(self, request):
+        """A connection that is turned away because its caller is not this address's agent gives the
+        agent's slot back at once, so that a process outside the agent cannot hold the agent's
+        connections. It still holds one of the proxy's until it is closed."""
+        with self._lock:
+            if request in self._others: return
+            self._others.add(request)
+        if self.slots is not None: self.slots.release()
     def process_request(self, request, client_address):
         if self.slots is not None and not self.slots.acquire(blocking=False): return self.turn_away(request, 'too-many-connections')
         if self.room is not None and not self.room.acquire(blocking=False):
@@ -354,10 +443,10 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             return self.turn_away(request, 'too-many-connections-total')
         try: super().process_request(request, client_address)
         except BaseException:                 # no thread could be started for it: its slot is released
-            self.give_back(); raise
+            self.give_back(request); raise
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request, client_address)
-        finally: self.give_back()
+        finally: self.give_back(request)
 
 def _settings():
     """[host-proxy] in /etc/nobby-agents/host-proxy.conf -> {port, connections, total}; each with its default
@@ -380,13 +469,18 @@ def settings():
     return _settings()['port']
 
 def run():
-    """The service. Exit status 2 when its settings are wrong, and the unit does not restart it."""
+    """The service. Exit status 2 when its settings are wrong, UNIDENTIFIED when it cannot determine the
+    unit of a connection's peer. The unit restarts it after neither."""
     try: s = _settings(); out = Out(s['port'], connections=s['connections'], total=s['total'])
     except config.ConfigError as e:
         print(f'host-proxy: {e}', file=sys.stderr); return 2
+    why = peers.check()
+    if why is not None:
+        print(f'host-proxy: the unit of a connection\'s peer cannot be determined ({why}), so no connection could be accepted, and this service does not start', file=sys.stderr)
+        return UNIDENTIFIED
     out.log(f'the egress proxy, on port {out.port} at each agent\'s own address, {out.connections} connections at once for each agent, {out.total} for all'
             + (f' ({s["total"]} were requested; its open file limit allows no more)' if out.total < s['total'] else ''))
     while True:
-        out.scan(); time.sleep(2)
+        out.scan(); out.tell(); time.sleep(2)
 
 if __name__ == '__main__': sys.exit(run())

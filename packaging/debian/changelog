@@ -1,5 +1,24 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby-host-proxy.service serves the systemd unit of an agent only. It
+    reads the unit of each caller from the kernel when a connection is
+    accepted (nobby_harness/peer.py). A connection at an agent's address is
+    served from that agent's unit, the address of the telemetry proxy's
+    list from nobby-telemetry-proxy.service, and every other is answered
+    403 before a request is read: from a shell, another service, or another
+    agent's unit. Before, any process that could reach an agent's address
+    used that agent's list. Connections turned away are logged as counts,
+    and hold none of the agent's connections. The listen backlog is 128,
+    not 5. The unit adds AF_NETLINK to RestrictAddressFamilies=; when the
+    service cannot determine the unit of a connection of its own at start
+    it exits with status 4. Implementation step 8 of
+    docs/design/agent-identity.md.
+  * nobby-telemetry-proxy.service sends the test request to a backend
+    itself when it starts with one set, and writes the result to the
+    journal (NOBBY_TELEMETRY=export-check). nobby telemetry export restarts
+    the service and prints that result. Before, the command sent the
+    request, from the shell, through the egress proxy at the telemetry
+    proxy's address, which the egress proxy no longer serves to a shell.
   * nobby-key-proxy.service has LimitNOFILE=65536. With the default of
     1024 it ran out of open files near 510 requests in progress, whatever
     connections in key-proxy.conf allowed: it then refused and dropped

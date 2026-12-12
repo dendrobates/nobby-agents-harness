@@ -9,6 +9,14 @@ egress allowlist can connect to loopback addresses and to the hosts on its allow
 
 Design decisions: `design/private-network.md`. Test record: `trials/private-network.md`.
 
+The egress proxy serves an agent's own systemd unit only. It reads the unit of each caller
+from the kernel when a connection is accepted (`design/agent-identity.md`). A connection at
+an agent's `127.0.1.N` address is served when it comes from that agent's unit, and is
+answered 403 otherwise: from a shell, from another service, or from another agent's unit.
+To use an agent's allowlist from a shell, run the command inside the agent:
+
+    sudo nobby exec AGENT -- COMMAND
+
 ## Commands
 
 | Command | Effect |
@@ -77,15 +85,27 @@ agent adopted before 0.8.2, pass `--kind openclaw` or `--kind hermes` to `limit`
 | Limit | Default | Setting in `/etc/nobby-agents/host-proxy.conf` |
 |---|---|---|
 | Connections per agent | 128 | `connections` |
-| Connections in total | 1024 | `total` |
+| Connections in total | 1024 | `total`, at most what the unit's `LimitNOFILE=4096` allows at three open files for each connection: 1,258 |
+| Connections waiting to be accepted at one address | 128 | None |
 | Idle time while a request is being received | 30 s, then the connection is closed | None |
 
-The per-agent limit keeps one agent from using the total for all agents.
+- The per-agent limit keeps one agent from using the total for all agents. A connection that
+  is turned away because its caller is not the address's agent holds none of that agent's
+  connections.
+- When the egress proxy cannot determine the unit of a connection of its own at start, it
+  exits with status 4, and the unit is `failed` and is not restarted.
+- A package upgrade does not restart the egress proxy. It runs the earlier release's code,
+  and serves any caller at an agent's address, until
+  `sudo systemctl restart nobby-host-proxy.service`. A restart closes the connections that
+  are open through it.
 
 ## journald entries
 
 One entry per connection: agent, host, port, and whether it was allowed, watched or refused,
-with the reason. No path, header or body.
+with the reason. No path, header or body. Connections refused before a request is read are
+counted in one entry for each agent, reason and unit, at most every 10 s:
+`agent=NAME host=- refused=no-agent-unit n=COUNT unit=UNIT`. `nobby network list` counts
+them among the refused.
 
 ## Threats not mitigated
 
@@ -101,8 +121,8 @@ with the reason. No path, header or body.
   process of the agent unit. Run with `sudo`, it is, and the allowlist applies.
 - An agent with DNS allowed exfiltrating data in DNS queries.
 - An agent with an egress allowlist connecting to any listener on `127.0.0.1`.
-- A local process that is not an agent connecting to the egress proxy at an agent's
-  `127.0.1.N` address.
+- A process that root or the agent's own unit starts inside that unit using the agent's
+  allowlist: it is the agent.
 
 ## Test coverage
 

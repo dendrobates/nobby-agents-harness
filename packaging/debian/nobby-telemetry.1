@@ -188,7 +188,11 @@ and, when it takes a key,
 .BR \-\-header .
 The command prompts for the key and does not echo it. It is stored as a secret that the proxy's unit loads as a systemd credential. A backend
 on another machine is reached through the egress proxy, which lets the telemetry proxy reach
-that backend's host and no other.
+that backend's host and no other. When the proxy starts with a backend set, it sends the backend
+one test request with the key and writes the result to the journal
+.RB ( NOBBY_TELEMETRY=export\-check ).
+The command restarts the proxy, waits for that entry and prints the result; it exits 1 when the
+backend refused the key or did not respond.
 .PP
 With no argument it says where telemetry is exported and lists the backends.
 .B nobby telemetry export off

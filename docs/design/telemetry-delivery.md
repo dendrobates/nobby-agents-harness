@@ -206,7 +206,7 @@ array and kvlist as compact JSON. Span events and span links are in `NOBBY_SPAN_
 |---|---|
 | `nobby telemetry list [--since WHEN]` | Per agent: `TRACES`, `FAILED`, `TOKENS IN`, `TOKENS OUT`, `LAST` |
 | `nobby telemetry show AGENT [--since WHEN]` | The agent's traces, latest first, each as a span tree |
-| `sudo nobby telemetry export BACKEND` | Selects BACKEND, which must have a definition file. Prompts for the API key, without echo, if the definition has `header`. Writes `telemetry.conf`, the key file, the drop-in and the egress allowlist, sends one test request, and restarts the service |
+| `sudo nobby telemetry export BACKEND` | Selects BACKEND, which must have a definition file. Prompts for the API key, without echo, if the definition has `header`. Writes `telemetry.conf`, the key file, the drop-in and the egress allowlist, restarts the service, and prints the result of the test request the service sends when it starts (journal entry `NOBBY_TELEMETRY=export-check`) |
 | `sudo nobby telemetry export BACKEND --address URL [--header HEADER]` | Writes `/etc/nobby-agents/telemetry-backends/BACKEND.conf`, then does the same |
 | `nobby telemetry export` | Prints the selected backend and every definition file found |
 | `sudo nobby telemetry export off` | Removes the `[export]` settings, the key, the drop-in and the allowlist. Storage is unaffected |

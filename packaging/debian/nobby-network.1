@@ -37,8 +37,10 @@ which forwards a request when the host is on that agent's list and refuses it ot
 The agent's programs find the egress proxy through the proxy variables (HTTPS_PROXY,
 HTTP_PROXY, NO_PROXY and their lower-case forms, and NODE_USE_ENV_PROXY).
 .PP
-The egress proxy runs as its own user, holds no key, and may write nowhere. It identifies the agent
-by the address the request arrived at, and an agent's unit may reach no other agent's address.
+The egress proxy runs as its own user, holds no key, and may write nowhere. It reads the systemd unit
+of each caller from the kernel, and serves a connection at an agent's address only when it comes from
+that agent's unit. A program started from a shell is in no agent's unit and is refused: run it with
+.BR "sudo nobby exec AGENT \-\- COMMAND" .
 .SH COMMANDS
 .TP
 .B limit
@@ -120,8 +122,7 @@ or refused and why. Never a path, a header or any content.
 A command run inside the agent with
 .B nobby exec
 by the agent's user, without root, is not one of the unit's processes and is not limited. An agent sending what it holds to a host
-on its own list. A program on this machine that is not a limited agent connecting to an agent's
-address. A program that ignores the proxy variables has no other route: it reaches
+on its own list. A program that ignores the proxy variables has no other route: it reaches
 no other machine.
 .SH EXIT STATUS
 1 when something could not be done, 2 when the command line is wrong.

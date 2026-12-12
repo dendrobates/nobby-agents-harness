@@ -2,9 +2,11 @@
 # Copyright 2026 Rick Clark
 """nobby telemetry export (nobby_harness/telemetry_export.py). systemd is a mock that records
 each request, the backend is a mock server on this machine, and the directories are
-temporary. Nothing leaves the machine. So these test what the command writes, requests and prints,
-not that a unit is restarted or that a real backend accepts a key."""
-import http.server, io, os, shutil, stat, sys, tempfile, threading, unittest
+temporary. Nothing leaves the machine. The telemetry proxy's test request at start is made here by
+calling telemetry_proxy.check() with the settings the command wrote, in place of the journal entry
+the command reads. So these test what the command writes, requests and prints, not that a unit is
+restarted, that the entry is read from the real journal or that a real backend accepts a key."""
+import http.server, io, json, os, shutil, stat, sys, tempfile, threading, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-telemetry-export-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
@@ -44,6 +46,9 @@ class Base(unittest.TestCase):
         hosts_cli._systemctl = lambda *argv: (self.asked.append(argv), Done())[1]
         hosts_cli._active = lambda name: self.up; hosts_cli._property = lambda name, which: 'active' if self.up else 'failed'
         hosts_cli._free = lambda: '127.0.1.7'
+        checked = te._checked; self.addCleanup(lambda: setattr(te, '_checked', checked))
+        self.reader = checked                                                                     # the command's own reader of the journal
+        te._checked = lambda: tp.check(tp.export(os.path.dirname(te.key_file())), tries=1)       # what the service does when it starts
         self.b = Backend(); self.addCleanup(self.b.close)
         self.ship('mock', f'[backend]\naddress = http://127.0.0.1:{self.b.port}\nheader = x-mock-key\n')
     def ship(self, name, text):
@@ -76,8 +81,7 @@ class Export(Base):
         self.assertIn('Telemetry is exported to "mock", at 127.0.0.1.', self.run_it()[1])
 
     def test_a_backend_on_another_machine_is_allowed_through_the_egress_proxy_to_its_host_alone(self):
-        tried = []
-        was = te._try; te._try = lambda to: (tried.append(to), ('sent', 200))[1]; self.addCleanup(lambda: setattr(te, '_try', was))
+        te._checked = lambda: ('sent', 200)
         status, out, err = self.run_it('mine', '--address', 'https://telemetry.example.com:8443', '--header', 'x-mine')
         self.assertEqual((status, err), (0, ''), out)
         self.assertIn('address = https://telemetry.example.com:8443\nheader = x-mine\n', self.read(te.own_file('mine')))
@@ -85,7 +89,8 @@ class Export(Base):
         self.assertEqual((got['address'], got['rules'].lines, got['watch'], got['resolver']), ('127.0.1.7', [('telemetry.example.com', 8443)], 0, False))
         self.assertIn(f'through = 127.0.1.7:{host_proxy.PORT}\n', self.read(te.settings()))
         self.assertIn(('enable', '--now', hosts_cli.UNIT), self.asked)
-        self.assertEqual((tried[0]['through'], tried[0]['key'], tried[0]['host']), (f'127.0.1.7:{host_proxy.PORT}', self.KEY, 'telemetry.example.com'))
+        to = tp.export(os.path.dirname(te.key_file()))                                                    # what the telemetry proxy reads at start
+        self.assertEqual((to['through'], to['key'], to['host']), (f'127.0.1.7:{host_proxy.PORT}', self.KEY, 'telemetry.example.com'))
         self.assertIn('to telemetry.example.com and no other host', out)
         status, out, err = self.run_it('other', '--address', 'https://other.example.com')                # the usual port, and no key
         self.assertEqual((status, host_proxy.read(te.NAME)['rules'].lines, os.path.exists(te.key_file()), os.path.exists(te.dropin())), (0, [('other.example.com', None)], False, False))
@@ -110,12 +115,39 @@ class Export(Base):
 
     def test_when_the_egress_proxy_or_the_telemetry_proxy_is_not_running_it_says_so(self):
         self.up = False
-        was = te._try; te._try = lambda to: self.fail('nothing is tried without an egress proxy'); self.addCleanup(lambda: setattr(te, '_try', was))
+        te._checked = lambda: self.fail('no entry is waited for when a service is not running')
         status, out, err = self.run_it('mine', '--address', 'https://telemetry.example.com')
         self.assertEqual(status, 1); self.assertIn('The egress proxy is not running', out); self.assertIn('The telemetry proxy is not running', out)
 
+    def test_the_result_is_read_from_the_entry_the_telemetry_proxy_wrote_since_it_was_restarted(self):
+        was = (te._journalctl, hosts_cli._property); self.addCleanup(lambda: (setattr(te, '_journalctl', was[0]), setattr(hosts_cli, '_property', was[1])))
+        hosts_cli._property = lambda name, which: 'abc123' if which == 'InvocationID' else 'active'
+        asked, lines = [], []
+        te._journalctl = lambda invocation: (asked.append(invocation), '\n'.join(lines))[1]
+        read = self.reader
+        def entry(**fields): return json.dumps({'MESSAGE': 'm', **fields})
+        lines[:] = ['not json', entry(NOBBY_TELEMETRY='export-check', NOBBY_EXPORT_CHECK='sent', NOBBY_EXPORT_STATUS='200')]
+        self.assertEqual((read(), asked[0]), (('sent', 200), 'abc123'))
+        lines[:] = [entry(NOBBY_TELEMETRY='export-check', NOBBY_EXPORT_CHECK='refused', NOBBY_EXPORT_STATUS='401')]; self.assertEqual(read(), ('refused', 401))
+        lines[:] = [entry(NOBBY_TELEMETRY='export-check', NOBBY_EXPORT_CHECK='later', NOBBY_EXPORT_STATUS='')]; self.assertEqual(read(), ('later', None))
+        lines[:] = [json.dumps({'MESSAGE': 'the backend takes a key, and this service holds none', 'NOBBY_TELEMETRY': 'settings'})]
+        self.assertEqual(read(), ('settings', 'the backend takes a key, and this service holds none'))
+        lines[:] = []; n = len(asked); self.assertEqual(read(wait=0.3, gap=0.1), ('unreported', None)); self.assertGreater(len(asked) - n, 1)
+        hosts_cli._property = lambda name, which: None; self.assertEqual(read(wait=0.3, gap=0.1), ('unreported', None))
+
+    def test_what_the_telemetry_proxy_reports_instead_of_a_result_is_printed_and_the_status_is_1(self):
+        te._checked = lambda: ('settings', 'nothing is exported, because the settings for it cannot be parsed: the backend "mock" takes a key, and this service holds none it can send')
+        status, out, err = self.run_it('mock')
+        self.assertEqual(status, 1); self.assertIn('The telemetry proxy reports: nothing is exported, because', out)
+        te._checked = lambda: ('unreported', None)
+        status, out, err = self.run_it('mock')
+        self.assertEqual(status, 1); self.assertIn(f'did not report the result of its test request within {te.REPORT} seconds', out)
+        te._checked = lambda: ('later', None)
+        status, out, err = self.run_it('mock')
+        self.assertEqual(status, 1); self.assertIn('The backend did not respond (no response).', out)
+
     def test_off_removes_what_was_written_and_keeps_the_backends_own_file(self):
-        was = te._try; te._try = lambda to: ('sent', 200); self.addCleanup(lambda: setattr(te, '_try', was))
+        te._checked = lambda: ('sent', 200)
         self.run_it('mine', '--address', 'https://telemetry.example.com', '--header', 'x-mine'); self.asked.clear()
         status, out, err = self.run_it('off')
         self.assertEqual((status, err), (0, '')); self.assertIn('the export to "mine" is stopped', out)
@@ -135,7 +167,7 @@ class Export(Base):
             status, out, err = self.run_it(*argv); self.assertEqual(status, 1); self.assertIn('run it with sudo', err); self.assertEqual(self.written(), [])
 
     def test_an_owners_backend_that_is_defined_again_wrongly_is_left_as_it_was(self):
-        was = te._try; te._try = lambda to: ('sent', 200); self.addCleanup(lambda: setattr(te, '_try', was))
+        te._checked = lambda: ('sent', 200)
         self.run_it('mine', '--address', 'https://telemetry.example.com'); before = self.read(te.own_file('mine'))
         self.assertEqual(self.run_it('mine', '--address', 'ftp://telemetry.example.com')[0], 1); self.assertEqual(self.read(te.own_file('mine')), before)
 
