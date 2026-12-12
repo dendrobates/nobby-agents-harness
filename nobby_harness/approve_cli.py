@@ -53,6 +53,15 @@ def _group():
     try: g = grp.getgrnam(GROUP); return g.gr_gid, list(g.gr_mem)
     except KeyError: return None
 
+def _approver(name, group):
+    """Whether the Unix user `name` is a member of the approvers group, `group` being what
+    _group() returned: named in the group's member list, or the group is the user's primary
+    group. systemd gives a unit both for its User=."""
+    if group is None: return False
+    if name in group[1]: return True
+    try: return pwd.getpwnam(name).pw_gid == group[0]
+    except KeyError: return False
+
 def _owner(path): return os.stat(path).st_uid
 
 def who():
@@ -238,6 +247,12 @@ def check(out):
         elif unit is not None and _user_of(agent)[1] is not None and _owner(req) != _user_of(agent)[1]:
             bad(f'{req} is not owned by {_user_of(agent)[0]}, the user of the agent, so the agent cannot ask (sudo nobby approvals on {agent})')
         if unit is not None:
+            # The decisions directory is writable by the approvers group. A unit whose User= is a member
+            # runs the agent with that group, and then the kernel's file permissions allow the write.
+            name = _user_of(agent)[0]
+            if _approver(name, group):
+                bad(f'{agent}: its unit runs as {name}, a member of the group {GROUP}. File permissions allow that user to write {approval.directory(agent, "decisions")}, '
+                    f'and only the read-only mount of the sandbox keeps the agent from answering its own requests (sudo nobby user set {agent}, or sudo gpasswd -d {name} {GROUP})')
             if f'--rw {req}' not in unit: bad(f'{agent}: its unit does not grant --rw {req}, so it cannot ask')
             if os.path.exists(paths.etc(RULES)) and paths.etc(RULES) not in unit:
                 bad(f'{agent}: its unit does not grant it {paths.etc(RULES)}, so it sees no rules and a deny meant for it becomes ask')

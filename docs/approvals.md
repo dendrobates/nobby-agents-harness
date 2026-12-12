@@ -26,12 +26,15 @@ Members of `nobby-approvers` answer requests without root. The user the harness 
 an agent, `_nobby-agent-NAME`, and `nobby-agents` are never members, so such an agent cannot
 answer a request. An agent whose unit runs as a person who is a member, with
 `nobby adopt --user` or as release 0.8.3 adopted it in place, is kept from the decisions
-directory by the sandbox's read-only view only, and `nobby check` does not report it
-([#75](https://github.com/dendrobates/nobby-agents-harness/issues/75)). Do not run an
-agent as a member of `nobby-approvers`.
+directory by the sandbox's read-only view only. `nobby check` prints `WRONG` for such an
+agent and exits with status 1; `nobby adopt`, `nobby user set` and `nobby approvals on` do
+not refuse the user ([#75](https://github.com/dendrobates/nobby-agents-harness/issues/75)).
+Do not run an agent as a member of `nobby-approvers`: `sudo nobby user set AGENT` gives it a
+user of its own.
 
 `nobby check` reports, for approvals: a missing group or directory, a decisions directory an
-agent can write, a rules file that does not parse, an agent unit without its grants.
+agent can write, an agent whose user is a member of `nobby-approvers`, a rules file that
+does not parse, an agent unit without its grants.
 
 ## Rules file
 

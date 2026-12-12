@@ -1,5 +1,10 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby check: an agent whose unit's User= is a member of the group
+    nobby-approvers is WRONG. The file permissions of its decisions
+    directory allow that user to write an answer, and only the read-only
+    mount of the sandbox prevents the agent (#75). nobby adopt, nobby user
+    set and nobby approvals on still accept such a user.
   * nobby-host-proxy.service answers 502 when a host on the agent's list
     does not accept the connection, and 504 when the attempt times out
     after 30 s. It answered 403, which a client of a plain HTTP request

@@ -337,6 +337,27 @@ class Checking(Cli):
         approve_cli.users.every = lambda: {None: ['rootly'], 'no-such-user-here': ['gone']}
         self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())           # a unit with no user, and one whose user is not there, add no uid
 
+    def test_check_reports_an_agent_whose_unit_runs_as_a_member_of_the_approvers_group(self):
+        # An agent adopted in place by release 0.8.3 runs as the person who adopted it, and the guide
+        # tells that person to join nobby-approvers.
+        approve_cli._unit = lambda agent: f'--rw {approval.directory(agent, "requests")} \\\n --ro {paths.etc("approvals.conf")} \\\n'
+        approve_cli._user_of = lambda agent: ('owner', 555) if agent == 'mailer' else ('_nobby-agent-' + agent, 555)
+        self.assertEqual(self.run_cli('check'), 1)
+        text = self.out.getvalue()
+        self.assertIn(f'WRONG  mailer: its unit runs as owner, a member of the group nobby-approvers. File permissions allow that user to write {approval.directory("mailer", "decisions")}', text)
+        self.assertIn('(sudo nobby user set mailer, or sudo gpasswd -d owner nobby-approvers)', text)
+        self.assertNotIn('scheduler: its unit runs as', text); self.assertIn('1 thing(s) wrong', text)
+
+    def test_a_user_whose_primary_group_is_the_approvers_group_is_a_member_and_an_agent_without_a_unit_is_not_checked(self):
+        import pwd
+        me = pwd.getpwuid(os.getuid())
+        self.assertTrue(approve_cli._approver(me.pw_name, (me.pw_gid, [])))
+        self.assertFalse(approve_cli._approver(me.pw_name, (me.pw_gid + 1, [])))
+        self.assertTrue(approve_cli._approver('no-such-user-here', (1, ['no-such-user-here'])))
+        self.assertFalse(approve_cli._approver('no-such-user-here', (1, []))); self.assertFalse(approve_cli._approver(me.pw_name, None))
+        approve_cli._user_of = lambda agent: ('owner', 555)                     # every agent's user is an approver, and no agent has a unit
+        self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
+
     def test_a_clean_setup_checks_clean(self):
         self.assertEqual(self.run_cli('check'), 0)
         self.assertIn('ok     group nobby-approvers: owner', self.out.getvalue()); self.assertTrue(self.out.getvalue().endswith('nothing wrong found\n'))
