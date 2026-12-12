@@ -227,11 +227,11 @@ and the run's trace id from the same lookup that authorizes the request.
 |---|---|
 | `sudo nobby new NAME [--user USER]` | Creates the agent with a user of its own, or as USER |
 | `sudo nobby adopt NAME [--user USER] [--copy] -- COMMAND` | Adopts in place as the agent's own user. `--copy`: from a copy |
-| `sudo nobby user set AGENT [--user USER]` | Changes the user of one agent: stops the unit and its timer; creates `_nobby-agent-AGENT` or takes USER; rewrites `User=` and `Group=`; changes the group of `/etc/nobby-agents/AGENT` and the owner of `requests/`; sets up or removes the ID-mapped mount; starts the unit if it was running. Changes nothing else |
+| `sudo nobby user set AGENT [--user USER] [--yes]` | Changes the user of one agent, after a confirmation: creates `_nobby-agent-AGENT` or takes USER; stops the unit and its timer; changes the group of `/etc/nobby-agents/AGENT`, the group of a copy made by `adopt --copy` and the owner of `requests/`; replaces the 0.8.3 `tmpfiles.d` line of a shared service the unit grants (decision 26); rewrites `User=` and `Group=`; starts what it stopped. `--user nobby-agents` sets the user of release 0.8.3 again. An agent adopted in place is refused until step 4, which adds the ID-mapped mount |
 | `nobby user list` | Each agent, its user, and the agents that share a user; each user the harness created whose agent was removed |
 | `sudo nobby upgrade AGENT`, `sudo nobby upgrade --all` | Brings a unit written by an earlier release to the current one: the steps of `nobby user set AGENT`, and the unit's service grants, key-proxy grant and egress drop-in |
 | `sudo nobby remove AGENT [--purge]` | Never deletes the agent's user or its `sysusers.d` file, and says so (decision 17) |
-| `nobby check` | Reports: an agent in a user that holds more than one; a unit that `nobby upgrade` would change; a `requests/` directory whose owner is not the unit's `User=`; a state directory with access for other users |
+| `nobby check` | Reports: a user that holds more than one agent, as a `note` (decision 27); a unit that names no user or a user the machine does not have; a `requests/` directory whose owner is not the unit's `User=`; a state directory with access for other users under a state root they can pass; a shared service with the 0.8.3 `tmpfiles.d` line that serves an agent with a user of its own. From step 10: a unit that `nobby upgrade` would change |
 
 - `nobby user set` and `nobby upgrade` change a unit the harness wrote. For a unit written by
   hand they print the lines and change nothing.
@@ -239,7 +239,14 @@ and the run's trace id from the same lookup that authorizes the request.
   not change it. A unit that grants `/var/lib/nobby-agents/harness` writes the usage logs of
   `claude_call.py` or `local_call.py`; the command says that the agent loses that access with
   a user of its own.
-- A failure before the unit is restarted leaves the unit as it was.
+- A failure before the unit is started puts back the unit, the settings directory, the copy
+  and `requests/`, and starts what was running. The user that was created, the mode of the
+  state root and a replaced `tmpfiles.d` line are not put back: each is a state the current
+  release creates, and none stops an agent of release 0.8.3. When the unit does not start
+  as the new user, the unit keeps it and the command prints the one that sets the earlier
+  user again.
+- `nobby user set` refuses while a transient unit of `nobby run AGENT` is running, and when
+  a drop-in of the unit sets `User=`.
 - An upgrade of the package changes no agent.
 - An agent created only for a short time, under a generated name, leaves one user for each
   name. systemd's `DynamicUser=` is the mechanism for that case and is not used: no such
@@ -400,6 +407,24 @@ and the run's trace id from the same lookup that authorizes the request.
     unit an earlier release wrote, and no agent's unit file is edited. The alternative, a
     `StateDirectoryMode=` line written into each unit, leaves every unit of an earlier
     release open until its owner runs a command for it.
+26. `nobby user set` replaces the `tmpfiles.d` line release 0.8.3 wrote for each shared service
+    the unit grants, where the agent's user is not `nobby-agents`, and applies it. That line
+    gives the socket directory to the group `nobby-callers`, and an agent whose user is not a
+    member cannot start
+    ([#69](https://github.com/dendrobates/nobby-agents-harness/issues/69)). The service
+    admits a caller by its unit (decision 23), so a directory open to every user admits
+    nobody new. The alternative, a refusal that names `nobby services add`, leaves the owner
+    a second command for a change that has one correct outcome. `nobby check` reports the
+    line when an agent the service serves has a user other than `nobby-agents`.
+27. `nobby check` prints a user that runs more than one agent on a line that starts `note`,
+    and the exit status does not count it. The setup is valid: it is what release 0.8.3
+    installed, and `--user` selects it. A `WRONG` line means that something does not work
+    as configured.
+28. `nobby user set` does not change the owner of the state directory: systemd gives a
+    `StateDirectory=` to the unit's `User=`, recursively, at the unit's next start. A run on
+    systemd 259 and 261 showed it for nested directories and files of modes 0644, 0640 and
+    0600 (`trials/agent-identity.md`). Until that start the directory stays the earlier
+    user's, mode 0750.
 
 ## Unresolved design decisions
 
@@ -420,8 +445,11 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
 3. The user of an agent, in three parts. Built: `sysusers.d`, `nobby new`, `nobby user
    list`, the owner of an approval requests directory, the state root of a fresh install
    (`trials/agent-identity.md`); `nobby adopt --copy`, the message of `nobby remove` and the
-   removal of the harness's `sysusers.d` files at package purge. Not built: `nobby user set`, the state root of an upgraded machine in that command, and
-   `nobby check`.
+   removal of the harness's `sysusers.d` files at package purge; `nobby user set` for an
+   agent with a state directory, the state root of an upgraded machine in that command, the
+   users section of `nobby check`, and
+   [#69](https://github.com/dendrobates/nobby-agents-harness/issues/69). `nobby user set`
+   for an agent adopted in place is part of step 4.
 4. `nobby adopt` in place with the ID-mapped mount, and the detection of a filesystem that
    does not support one. Runs: a turn, a model call and a tool call of OpenClaw and of Hermes
    Agent; the Hermes Agent plugin; an egress allowlist; an agent that updates its own code; a
@@ -477,5 +505,5 @@ Not tested:
   with the mount unit of decision 22.
 - Hermes Agent and OpenClaw through a mount unit. They ran through a mount made by hand.
 - The run span sent for a start that failed on its dependency.
-- `nobby user set` and `nobby upgrade`.
+- `nobby upgrade`, and `nobby user set` for an agent adopted in place.
 - arm64.

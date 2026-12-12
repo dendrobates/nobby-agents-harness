@@ -191,6 +191,31 @@ class Check(Cli):
         with open(self.tmpfile(), 'w') as f: f.write(f'd {folder} 2750 nobby-svc-echo another-group -\n')
         self.wrong(f'echo: {self.tmpfile()} does not create its socket directory, so the service cannot start after a boot (sudo nobby services add echo)')
 
+    def test_that_file_is_wrong_once_an_agent_it_serves_has_a_user_other_than_nobby_agents(self):
+        # The group nobby-callers has nobby-agents and no other user: the agent's sandbox cannot enter the directory.
+        from nobby_harness import users
+        self.in_order()
+        folder = os.path.join(self.tmp.name, 'run', 'echo')
+        with open(self.tmpfile(), 'w') as f: f.write(f'd {folder} 2750 nobby-svc-echo nobby-callers -\n')
+        self.addCleanup(setattr, users, 'of', users.of)
+        users.of = lambda agent, units=None: 'nobby-agents'
+        self.assertEqual(self.run_cli('check'), 0, self.out.getvalue())
+        users.of = lambda agent, units=None: '_nobby-agent-scheduler'
+        self.wrong(f'echo: {self.tmpfile()} gives the socket directory to the group nobby-callers, and scheduler (_nobby-agent-scheduler) does not run as a member of it, '
+                   'so it cannot start (sudo nobby services add echo)')
+
+    def test_open_directory_replaces_the_file_of_0_8_3_and_no_other(self):
+        self.in_order(); self.did.clear()
+        self.assertFalse(service_cli.open_directory('echo')); self.assertEqual(self.did, [])            # the current file
+        folder = os.path.join(self.tmp.name, 'run', 'echo')
+        with open(self.tmpfile(), 'w') as f: f.write(f'd {folder} 2750 nobby-svc-echo another-group -\n')
+        self.assertFalse(service_cli.open_directory('echo'))                                              # one the owner changed
+        with open(self.tmpfile(), 'w') as f: f.write(f'd {folder} 2750 nobby-svc-echo nobby-callers -\n')
+        self.assertTrue(service_cli.open_directory('echo'))
+        with open(self.tmpfile()) as f: self.assertEqual(f.read(), service_cli._tmpfile_text('echo'))
+        self.assertEqual(self.did, [['systemd-tmpfiles', '--create', self.tmpfile()]])
+        self.assertFalse(service_cli.open_directory('no-such-service'))
+
     def test_a_service_with_no_user(self):
         self.in_order(); self.users.clear()
         self.wrong('echo: there is no user nobby-svc-echo (sudo nobby services add echo)')

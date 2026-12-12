@@ -744,3 +744,97 @@ The runs above this one used `nobby-agent-NAME`. Both virtual machines: Ubuntu 2
 - An agent with the new name and a shared service, the key proxy or the Hermes Agent
   telemetry plugin.
 - A reboot with a `sysusers.d` file whose name starts with an underscore.
+
+## Test run: `nobby user set` and the users section of `nobby check` (2026-12-11)
+
+The third part of implementation step 3 of `design/agent-identity.md`. Both virtual machines:
+Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3). The results were the same on
+both, except that the first has three agents adopted earlier, which `nobby check` and `nobby
+user list` also printed.
+
+Each machine was first put in the state release 0.8.3 leaves:
+
+- `/var/lib/nobby-agents` at mode 0750.
+- `old1` and `old3`, scheduled agents with `User=nobby-agents` and settings directories
+  `root:root` 0755. The program of each wrote three files in its state directory, modes 0644,
+  0600 and 0640, two of them in nested directories, and called the shared service.
+- `old2`, a long-running agent from `adopt --copy`, running as `nobby-agents`, its copy in
+  the group `nobby-agents`.
+- The example shared service, running, with the `tmpfiles.d` line of 0.8.3 (socket directory
+  `nobby-svc-echo:nobby-callers` 2750), serving `old1`. Approvals on for `old1`.
+
+### `nobby check` before any change
+
+The users section printed one `note` line for `nobby-agents` with its three agents and the
+command `sudo nobby user set AGENT`, and `nothing wrong found`.
+
+### Refused, with nothing changed
+
+- An agent that does not exist: exit 1.
+- An agent adopted in place: exit 1, with the user it runs as.
+- While `sudo nobby run old1 -- sleep` was running: exit 1, with the name of the transient
+  unit.
+- `n` at the prompt: exit 1, the unit unchanged, no user created.
+
+### `sudo nobby user set old1 --yes`, a scheduled agent that was not running
+
+- The unit has `User=_nobby-agent-old1` and `Group=_nobby-agent-old1`.
+- `/var/lib/nobby-agents` became 0751. `/etc/nobby-agents/old1`: `root:_nobby-agent-old1` 750.
+  The approval requests directory: `_nobby-agent-old1:nobby-approvers` 2750.
+- The `tmpfiles.d` line of the shared service was replaced and its socket directory became
+  `nobby-svc-echo:nobby-svc-echo` 755. The service was not restarted: 0 restarts and the same
+  start time afterwards.
+- After the command the state directory and its files were still owned by `nobby-agents`.
+- `sudo systemctl start agent-old1.service`: exit 0. The program ran with the new UID, the
+  shared service answered `old1`, and the state directory, both nested directories and all
+  three files were owned by `_nobby-agent-old1`, with their modes unchanged.
+  `sudo nobby run old1`: exit 0.
+
+### `sudo nobby user set old2 --yes`, a long-running agent that was running
+
+- The unit was stopped and started: `active` afterwards, a new main process, running as
+  `_nobby-agent-old2`.
+- The state directory was the new user's at once, since the unit started. The copy and its
+  file kept their owner and got the group `_nobby-agent-old2`.
+
+### A failure before the unit is changed
+
+`/etc/nobby-agents/old3` was made immutable with `chattr +i`. `sudo nobby user set old3
+--yes` printed the path and `Operation not permitted`, and exited 1. The unit still had
+`User=nobby-agents`, the settings directory was `root:root` 755, and the agent started as
+before. The user `_nobby-agent-old3` had been created and stayed.
+
+### A shared service with the line of 0.8.3 and an agent with a user of its own
+
+- `old4`, made by `nobby new` with a user of its own and granted the service, with the 0.8.3
+  line put back by hand: the unit failed to start, `bwrap: Can't find source path ...:
+  Permission denied`. `nobby check` printed a `WRONG` line that names the file, the group and
+  the agents, with the command `sudo nobby services add echo`.
+- `sudo nobby user set old4 --yes`, for the user the agent already had: it replaced the line
+  and left the unit as it was. The agent then started and the service answered `old4`.
+
+### `sudo nobby user set old1 --user nobby-agents --yes`
+
+The unit had `User=nobby-agents` again. At the next start the program ran with that UID, the
+service answered `old1`, and the state directory and its files were owned by `nobby-agents`.
+The settings directory was `root:nobby-agents` 750 and the requests directory
+`nobby-agents:nobby-approvers`.
+
+### `nobby check` at the end
+
+Exit 0. The users section printed a `note` line for each user with more than one agent, and
+no `WRONG` line. No agent unit was left failed.
+
+`tests/` passed on the host, 35 files, with the final tree.
+
+### Not tested in this run
+
+- A unit that does not start as its new user: no such unit was built. The tests cover the
+  messages with a `systemctl` that fails.
+- A machine with the released 0.8.3 installed and then upgraded. The state was made by hand.
+- An agent with a timer that is active, a key proxy token, an egress allowlist with hosts on
+  it, or the Hermes Agent telemetry plugin, through `nobby user set`.
+- `--user` with a user from a directory service.
+- A state directory with many files: how long systemd takes to change their owner at the
+  start, against the unit's `TimeoutStartSec=`.
+- A filesystem for the state directory other than ext4.

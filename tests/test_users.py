@@ -320,7 +320,7 @@ class List(Base):
         self.assertEqual((sorted(os.listdir(self.top)), self.asked()), (before, []))
 
     def test_any_other_command_line_is_the_usage_and_status_2(self):
-        for argv in ((), ('list', 'x'), ('set', 'mail'), ('--all',)):
+        for argv in ((), ('list', 'x'), ('set',), ('set', 'a', 'b'), ('set', 'mail', '--fast'), ('set', 'Mail'), ('--all',)):
             status, out, err = self.listed(*argv)
             self.assertEqual((status, out), (2, ''), argv); self.assertIn('nobby user list', err)
 

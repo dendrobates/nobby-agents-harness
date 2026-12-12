@@ -79,6 +79,26 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
   * nobby approvals check compares the owner of an agent's requests
     directory only when the agent has a unit: the retained directory of a
     removed agent is no longer reported.
+  * New command nobby user set AGENT [--user USER] [--yes]: gives an
+    installed agent the user nobby new gives a new one, or USER. It stops
+    the unit and its timer, gives the settings directory, a copy made by
+    adopt --copy and the approval requests to the new user or its group,
+    sets User= and Group= in the unit and starts what it stopped. systemd
+    gives the state directory to the new user at the unit's next start. A
+    failure before the start puts back what was changed. --user
+    nobby-agents sets the user of 0.8.3 again. An agent adopted in place
+    is refused. New module nobby_harness/user_set.py. Third part of
+    implementation step 3 of docs/design/agent-identity.md. (#46)
+  * nobby user set replaces the tmpfiles.d line 0.8.3 wrote for a shared
+    service the unit grants, which gave the socket directory to the group
+    nobby-callers: an agent whose user is not nobby-agents could not
+    start. nobby check reports such a line when the service serves an
+    agent with a user of its own. (#69)
+  * nobby check has a section for the agents' users: a unit that names no
+    user or one the machine does not have, and a state directory other
+    users can enter, are reported as wrong; a user that runs more than one
+    agent is printed on a line that starts "note" and does not change the
+    exit status.
   * An agent made by an earlier release keeps the user nobby-agents and is
     not changed. On a machine upgraded from 0.8.3, the first nobby new
     removes all access for other users from every entry directly under

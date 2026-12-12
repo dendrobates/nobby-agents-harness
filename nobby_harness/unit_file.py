@@ -74,6 +74,39 @@ def add(agent, option, value, units=None):
     return 'added'
 
 
+def state_directory(agent, units=None):
+    """Whether the unit has a StateDirectory= line: nobby new and nobby adopt --copy write one,
+    and an agent adopted in place has none."""
+    try:
+        with open(path(agent, units)) as f: return any(l.startswith('StateDirectory=') for l in f)
+    except OSError: return False
+
+
+def set_user(agent, user, group, units=None):
+    """Set User= and Group= of the unit -> the text it had before, for put_back(); '' when it has
+    both values already; None when the unit is not one to change: it does not have the form
+    the harness writes, or it has no User= line or more than one. Then nothing is written.
+    A Group= line is added after User= when the unit has none."""
+    got = _read(agent, units)
+    if got is None: return None
+    lines = got[0]
+    before = '\n'.join(lines)
+    at = [i for i, l in enumerate(lines) if l.startswith('User=')]
+    groups = [i for i, l in enumerate(lines) if l.startswith('Group=')]
+    if len(at) != 1 or len(groups) > 1: return None
+    lines[at[0]] = f'User={user}'
+    if groups: lines[groups[0]] = f'Group={group}'
+    else: lines.insert(at[0] + 1, f'Group={group}')
+    if '\n'.join(lines) == before: return ''
+    _write(agent, units, lines)
+    return before
+
+
+def put_back(agent, text, units=None):
+    """Write the unit's earlier text again, as set_user() returned it."""
+    _write(agent, units, text.split('\n'))
+
+
 def remove(agent, option, value, units=None):
     """Remove one grant. -> 'removed', 'absent' when the unit has none such, None when the
     unit is not one to change; then nothing is written."""

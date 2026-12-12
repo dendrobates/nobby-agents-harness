@@ -71,7 +71,7 @@ class Owner(Base):
     def test_check_runs_every_parts_own_check_and_is_1_when_one_finds_something(self):
         self.addCleanup(setattr, cli.notify, 'settings', cli.notify.settings); cli.notify.settings = lambda: ({}, 'notify')
         self.assertEqual(self.nobby('check'), 0)
-        self.assertEqual(self.handed, [('approve_cli', ['check']), ('service_cli', ['check']), ('notify_cli', ['--check'])])
+        self.assertEqual(self.handed, [('user_cli', ['check']), ('approve_cli', ['check']), ('service_cli', ['check']), ('notify_cli', ['--check'])])
         service_cli.main = lambda argv, *more: 1
         self.assertEqual(self.nobby('check'), 1)
         self.assertEqual(self.nobby('check', 'more'), 2)
@@ -88,7 +88,7 @@ class Owner(Base):
         def missing(): raise cli.config.Missing('no settings named "notify"')
         self.addCleanup(setattr, cli.notify, 'settings', cli.notify.settings); cli.notify.settings = missing
         self.assertEqual(self.nobby('check'), 0)
-        self.assertEqual(self.handed, [('approve_cli', ['check']), ('service_cli', ['check'])])
+        self.assertEqual(self.handed, [('user_cli', ['check']), ('approve_cli', ['check']), ('service_cli', ['check'])])
         self.assertIn('notification settings', self.out.getvalue()); self.assertNotIn('WRONG', self.out.getvalue())
 
     def test_list_is_every_agent_with_its_kind_how_it_runs_its_state_and_its_network(self):

@@ -29,6 +29,44 @@ class Base(unittest.TestCase):
 
     def written(self): self.write(agent_cli.unit_text('mail', '/usr/bin/python3 agent.py', None))
 
+class TheUser(Base):
+    """User= and Group=, set by nobby user set."""
+    def test_both_lines_are_set_and_nothing_else_changes_and_the_earlier_text_puts_it_back(self):
+        self.written(); before = self.read()
+        self.assertEqual(unit_file.set_user('mail', '_nobby-agent-mail', 'g'), before)
+        self.assertEqual(self.read(), before.replace('User=nobby-agents', 'User=_nobby-agent-mail').replace('Group=nobby-agents', 'Group=g'))
+        unit_file.put_back('mail', before)
+        self.assertEqual(self.read(), before)
+
+    def test_the_values_it_has_already_write_nothing(self):
+        self.written(); os.chmod(self.unit, 0o444); at = os.stat(self.unit).st_mtime_ns
+        self.assertEqual(unit_file.set_user('mail', 'nobby-agents', 'nobby-agents'), '')
+        self.assertEqual(os.stat(self.unit).st_mtime_ns, at)
+
+    def test_a_unit_without_a_group_line_gets_one_after_the_user(self):
+        self.written(); self.write(self.read().replace('Group=nobby-agents\n', ''))
+        self.assertIsNotNone(unit_file.set_user('mail', 'u', 'g'))
+        self.assertIn('User=u\nGroup=g\n', self.read())
+
+    def test_a_unit_the_harness_did_not_write_or_with_no_user_line_or_two_is_left(self):
+        for text in ('[Service]\nUser=x\nExecStart=/usr/bin/true\n', None):
+            if text: self.write(text)
+            self.assertIsNone(unit_file.set_user('mail', 'u', 'g'))
+        self.written(); whole = self.read()
+        for text in (whole.replace('User=nobby-agents\n', ''), whole.replace('User=nobby-agents\n', 'User=a\nUser=b\n')):
+            self.write(text); self.assertIsNone(unit_file.set_user('mail', 'u', 'g')); self.assertEqual(self.read(), text)
+
+    def test_the_mode_of_the_unit_is_kept(self):
+        self.written(); os.chmod(self.unit, 0o640)
+        unit_file.set_user('mail', 'u', 'g')
+        self.assertEqual(os.stat(self.unit).st_mode & 0o777, 0o640)
+
+    def test_whether_the_unit_has_a_state_directory(self):
+        self.written(); self.assertTrue(unit_file.state_directory('mail'))
+        self.write(agent_cli.unit_text('mail', '/usr/bin/true', None, state=False)); self.assertFalse(unit_file.state_directory('mail'))
+        self.assertFalse(unit_file.state_directory('no-such-agent'))
+
+
 class Grants(Base):
     def test_a_grant_is_added_last_before_the_command_and_nothing_else_changes(self):
         self.written(); before = self.read()

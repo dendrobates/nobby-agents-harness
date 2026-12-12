@@ -31,7 +31,7 @@ GROUPS = {
     'model': (model_cli, {'add': 'add', 'list': 'list', 'ask': 'ask'}, 'model services'),
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'approve', 'deny': 'deny', 'on': 'on', 'off': 'off'}, 'requests agents file before they act'),
     'services': (service_cli, {'list': 'list', 'add': 'add'}, 'shared services'),
-    'user': (user_cli, {'list': 'list'}, 'the Unix user each agent runs as'),
+    'user': (user_cli, {'list': 'list', 'set': 'set'}, 'the Unix user each agent runs as'),
     'telemetry': (telemetry_feature, {'list': 'list', 'show': 'show', 'on': 'on', 'off': 'off', 'export': 'export'},
                   'what agents sent, telemetry from inside an adopted agent, and where telemetry is exported'),
 }
@@ -71,7 +71,7 @@ def kind_of(agent):
 def check(out, err):
     """Every module's own check, in sequence -> 0 when none found a problem, else 1."""
     worst = 0
-    for title, module, argv in (('approvals', approve_cli, ['check']), ('shared services', service_cli, ['check']),
+    for title, module, argv in (('agents\' users', user_cli, ['check']), ('approvals', approve_cli, ['check']), ('shared services', service_cli, ['check']),
                                 ('notifications', notify_cli, ['--check'])):
         print(f'== {title}', file=out)
         if module is notify_cli:
@@ -135,6 +135,6 @@ def main(argv, out=None, err=None, stdin=None):
             else: words = [*words, '--show']
         else:
             known = verbs[verb]
-        if module in (model_cli,): return module.main([known, *words], out, err, stdin)
+        if module in (model_cli, user_cli): return module.main([known, *words], out, err, stdin)
         return module.main([known, *words], out, err)
     return wrong(overview())

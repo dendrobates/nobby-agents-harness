@@ -3,6 +3,12 @@
 nobby-user \- nobby user: see the Unix user each agent runs as
 .SH SYNOPSIS
 .B nobby user list
+.br
+.B nobby user set
+.I AGENT
+.RB [ \-\-user
+.IR USER ]
+.RB [ \-\-yes ]
 .SH DESCRIPTION
 An agent runs as a Unix user of its own,
 .BI _nobby-agent- AGENT\fR,
@@ -27,8 +33,49 @@ owner's, and the harness never alters or removes it. The kernel does not
 separate agents of one user from each other, so a user with more than one agent
 is named again below the table, and so is a user that a unit names and the
 machine does not have. It changes nothing and needs no root.
+.TP
+.BI set " AGENT"
+Gives an installed agent the user
+.BI _nobby-agent- AGENT\fR,\fP
+which it creates, or with
+.BI \-\-user " USER"
+a user that exists. It lists what it will change and asks for confirmation;
+.B \-\-yes
+skips the question. It stops the agent's unit and its timer; gives the agent's
+settings directory to root and the new group, mode 0750; gives a copy made by
+.B nobby adopt \-\-copy
+to the new group, and the approval requests directory to the new user; sets
+.B User=
+and
+.B Group=
+in the unit; and starts what it stopped. A run in progress of a scheduled agent
+is stopped and not restarted. systemd gives the state directory to the new
+user when the unit next starts. A path the unit grants with
+.B \-\-rw
+outside the state directory is listed with its owner and not changed.
+.IP
+A shared service the unit grants that has the
+.BR tmpfiles.d (5)
+line of release 0.8.3 gets the current line, which opens its socket directory to
+every user: the service admits a caller by its systemd unit. The service is not
+restarted.
+.IP
+When a step fails before the unit is started, the unit, the settings directory,
+the copy and the approval requests are put back, and what was running is
+restarted. When the unit does not start as the new user, it keeps that user, and the
+exit status is 1.
+.B \-\-user nobby-agents
+sets the user of release 0.8.3 again.
+.IP
+Nothing is changed for an agent adopted in place, for a unit the harness did not
+write, for a unit with a drop-in that sets
+.BR User= ,
+or while a command of
+.B nobby run
+.I AGENT
+is running.
 .SH EXIT STATUS
-0 listed. 2 when the command line is invalid.
+0 done. 1 not done. 2 when the command line is invalid.
 .SH FILES
 .TP
 .IR /etc/sysusers.d/_nobby-agent- AGENT .conf

@@ -4,6 +4,7 @@
 (docs/design/agent-identity.md, "The Unix user of an agent").
 
     nobby user list                                          every agent's Unix user, and the agents that share one
+    nobby user set AGENT [--user USER] [--yes]               change the user of one agent, after a yes (root)
 
 list prints one line for each user that an agent's unit names, and for each user the harness
 created whose agent was removed: the user, its UID, who created it, and its agents. The harness created a user when /etc/sysusers.d has its file; the package
@@ -12,11 +13,25 @@ the owner's, and the harness never alters or removes it. The kernel does not sep
 of one user from each other, so a user with more than one agent is named again below the
 table. It changes nothing and needs no root.
 
-Exit status: 0 listed, 2 a wrong command line.
-"""
-import sys
+set gives an installed agent the user nobby new gives a new one, _nobby-agent-AGENT, or with
+--user USER a user that exists. An agent of release 0.8.3 or earlier runs as nobby-agents with
+every other such agent; set separates one of them from the rest. It lists what it will change
+and asks. It stops the agent and its timer, sets User= and Group= in the unit, gives the
+settings directory, a copy made by nobby adopt --copy and the approval requests directory to
+the new user or its group, and starts what it stopped. systemd gives the state directory to
+the new user when the unit next starts. A path the unit grants with --rw outside the state
+directory is listed with its owner and not changed. A shared service the unit grants that
+still has the tmpfiles.d line of release 0.8.3 gets the current line, which opens its socket
+directory to every user; the service admits a caller by its systemd unit. When a step fails
+before the unit is started, everything is put back and what was running is restarted.
+--user nobby-agents sets the user of release 0.8.3 again. It does not change an agent adopted
+in place, or a unit the harness did not write.
 
-from . import users
+Exit status: 0 done, 1 not done, 2 a wrong command line.
+"""
+import os, stat, sys
+
+from . import paths, unit_file, users
 
 USAGE = __doc__.split('\n\n')[1]
 
@@ -64,8 +79,58 @@ def listing(out):
     return 0
 
 
+def agent_cli_name(agent):
+    from . import agent_cli
+    return agent_cli.NAME.match(agent)
+
+
+def check(out):
+    """What nobby check reports of the agents' users -> whether nothing is wrong. Several agents
+    in one user is a valid setup and is printed as a note: it is what release 0.8.3 installed,
+    and the owner may choose it with --user."""
+    wrong = []
+    def ok(text): print(f'ok     {text}', file=out)
+    def note(text): print(f'note   {text}', file=out)
+    def bad(text): wrong.append(text); print(f'WRONG  {text}', file=out)
+    found = users.every()
+    if not found: ok('no agent is installed')
+    for user, agents in sorted(found.items(), key=lambda item: (item[0] is None, item[0] or '')):
+        if user is None: bad(f'the unit of {", ".join(agents)} names no user, so systemd runs it as root'); continue
+        if not users.exists(user): bad(f'there is no user {user}: the unit{"s" if len(agents) > 1 else ""} of {", ".join(agents)} cannot start'); continue
+        if len(agents) > 1:
+            # nobby user set changes an agent that has a state directory, not one adopted in place.
+            can = any(unit_file.state_directory(a, users.UNITS) for a in agents)
+            note(f'{user} runs {len(agents)} agents ({", ".join(agents)}). The kernel does not separate them from each other.'
+                 + (' To give one a user of its own: sudo nobby user set AGENT' if can else ''))
+    # A state directory other users can enter, under a state root other users can pass.
+    try: passable = stat.S_IMODE(os.stat(paths.STATE).st_mode) & 0o001
+    except OSError: passable = 0
+    for agents in found.values():
+        for agent in agents:
+            try: mode = stat.S_IMODE(os.stat(paths.state(agent)).st_mode)
+            except OSError: continue
+            if passable and mode & 0o007: bad(f'{paths.state(agent)} is mode {mode:04o}: every user of this machine can enter it. It is set to 0750 when its unit next starts')
+    if found and not wrong: ok(f'{sum(len(a) for a in found.values())} agent(s), {len(found)} user(s); each unit names a user this machine has')
+    print('nothing wrong found' if not wrong else f'{len(wrong)} thing(s) wrong', file=out)
+    return not wrong
+
+
 def main(argv, out=None, err=None, stdin=None):
     out, err = out or sys.stdout, err or sys.stderr
     if argv == ['list']: return listing(out)
+    if argv == ['check']: return 0 if check(out) else 1
+    if argv and argv[0] == 'set':
+        from . import user_set
+        words, agent, user, sure = list(argv[1:]), None, None, False
+        while words:
+            word = words.pop(0)
+            if word == '--yes': sure = True
+            elif word == '--user' and words and user is None: user = words.pop(0)
+            elif word.startswith('--user=') and user is None: user = word[len('--user='):]
+            elif not word.startswith('-') and agent is None: agent = word
+            else: agent = None; break
+        if not agent or user == '' or not agent_cli_name(agent): print(USAGE, file=err); return 2
+        try: return user_set.run(agent, user, sure, out, stdin or sys.stdin)
+        except user_set.Refused as e: print(f'nobby: {e}', file=err); return 1
     print(USAGE, file=err)
     return 2

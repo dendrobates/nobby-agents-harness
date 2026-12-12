@@ -142,6 +142,23 @@ def _tmpfile_earlier(text, name):
     lines = [l for l in (text or '').splitlines() if l.strip() and not l.startswith('#')]
     return lines == [f'd {paths.service("run", name)} 2750 {user(name)} {EARLIER_GROUP} -']
 
+def open_directory(name):
+    """Replace the tmpfiles.d line release 0.8.3 or earlier wrote for the service, which gives its
+    socket directory to the group nobby-callers, with the current one, and apply it -> whether
+    it was replaced. An agent whose user is not in that group cannot start while the directory
+    is closed to it; the service admits a caller by its systemd unit, so the directory
+    needs no group. The service is not restarted."""
+    lines = tmpfile(name)
+    try:
+        with open(lines) as f: text = f.read()
+    except OSError: return False
+    if not _tmpfile_earlier(text, name): return False
+    with open(lines + '.new', 'w') as f: f.write(_tmpfile_text(name))
+    os.chmod(lines + '.new', 0o644); os.replace(lines + '.new', lines)
+    _do(['systemd-tmpfiles', '--create', lines])
+    return True
+
+
 def add(name, out):
     """Create what the service needs before its unit can start: its user, its socket directory, and
     the drop-in that grants it the secret its declaration names. Starts and enables nothing."""
@@ -216,6 +233,12 @@ def check(out):
         try: agents = service.served(name)
         except config.ConfigError as e: bad(str(e)); agents = []
         root = paths.service('run', name)
+        if _tmpfile_earlier(lines, name):
+            # The line of release 0.8.3 gives the socket directory to the group nobby-callers. An agent
+            # whose user is not nobby-agents is not in it, and its sandbox then fails to start.
+            from . import users
+            shut = [f'{agent} ({users.of(agent)})' for agent in agents if users.of(agent) not in (None, users.SHARED)]
+            if shut: bad(f'{name}: {tmpfile(name)} gives the socket directory to the group {EARLIER_GROUP}, and {", ".join(shut)} {"does" if len(shut) == 1 else "do"} not run as a member of it, so {"it" if len(shut) == 1 else "they"} cannot start (sudo nobby services add {name})')
         for agent in agents:
             if agent not in units: bad(f'{name}: {agent} is listed, and there is no unit agent-{agent}.service to grant it the socket')
             elif strict(name, agent) in units[agent]:

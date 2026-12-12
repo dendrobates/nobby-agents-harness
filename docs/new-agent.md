@@ -60,6 +60,41 @@ which only `nobby-agents` passes. The first `nobby new` there removes all access
 users from every entry directly under it, then sets it to 0751, and prints what it changed.
 Agents made by the earlier release keep the user `nobby-agents` and are not changed.
 
+### Change the user of an installed agent
+
+    sudo nobby user set AGENT
+    sudo nobby user set AGENT --user USER
+
+Gives an installed agent the user `_nobby-agent-AGENT`, or USER. It lists what it changes and
+prompts; `--yes` skips the prompt.
+
+| Step | Change |
+|---|---|
+| 1 | Creates the user, or resolves USER |
+| 2 | Stops the unit and its timer |
+| 3 | Sets `/var/lib/nobby-agents` to 0751, as `nobby new` does on an upgraded machine |
+| 4 | `/etc/nobby-agents/AGENT`: `root` and the new group, mode 0750 |
+| 5 | A copy made by `nobby adopt --copy`: the new group, on each file the old group has |
+| 6 | The approval requests directory and the requests in it: the new owner |
+| 7 | A shared service the unit grants that has the `tmpfiles.d` line of release 0.8.3: the current line, applied. The service is not restarted |
+| 8 | `User=` and `Group=` in the unit; `systemctl daemon-reload` |
+| 9 | Starts what step 2 stopped. A run in progress of a scheduled agent is not restarted |
+
+- The state directory is not changed by the command. systemd gives it to the new user,
+  recursively, when the unit next starts.
+- A path the unit grants with `--rw` outside the state directory is listed with its owner and
+  not changed.
+- A failure in steps 4 to 8 puts back the unit, the settings directory, the copy and the
+  requests directory, and starts what was running. The created user, the mode of
+  `/var/lib/nobby-agents` and a replaced `tmpfiles.d` line stay.
+- When the unit does not start as the new user, it keeps that user and the command exits 1.
+  `sudo nobby user set AGENT --user nobby-agents` sets the user of release 0.8.3 again.
+- Refused, with nothing changed: an agent adopted in place; a unit the harness did not
+  write, for which it prints the two lines to set; a unit with a drop-in that sets `User=`;
+  a command of `nobby run AGENT` that is still running.
+- `nobby check` prints a user that runs more than one agent on a `note` line. The exit
+  status does not count it.
+
 ## The `python` starter
 
     from nobby_harness import model, otel, paths
