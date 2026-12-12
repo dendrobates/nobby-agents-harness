@@ -27,7 +27,8 @@ How it works
     is then a plain rule: no coined phrase anywhere.
 
 What is scanned
-    Every file `git ls-files` names, except this file, the baseline, images and licence texts.
+    Every file `git ls-files` names, and every file that is untracked and not ignored, except
+    this file, the baseline, images and licence texts.
     - Python (a .py file, or a script whose first line names python): comments, docstrings and
       string literals. Identifiers are not scanned, so a function named folder() is not a match.
       Renaming an identifier changes an interface and is decided separately.
@@ -147,11 +148,13 @@ def matches(path, text):
     return sorted(out)
 
 def tracked():
-    """The tracked files that are scanned -> [path], or None when this is not a git checkout."""
-    try: got = subprocess.run(['git', '-C', REPO, 'ls-files', '-z'], capture_output=True, timeout=30)
+    """The files that are scanned -> [path], or None when this is not a git checkout: the tracked
+    files, and the files that are untracked and not ignored. A new file is then scanned by the
+    run before the commit that adds it, and not first by the run after."""
+    try: got = subprocess.run(['git', '-C', REPO, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError): return None
     if got.returncode != 0: return None
-    paths = [p for p in got.stdout.decode('utf-8', 'surrogateescape').split('\0') if p]
+    paths = [p for p in set(got.stdout.decode('utf-8', 'surrogateescape').split('\0')) if p and os.path.isfile(os.path.join(REPO, p))]
     return sorted(p for p in paths if p not in NOT_SCANNED and not p.endswith(NOT_SCANNED_ENDINGS))
 
 def scan():
@@ -301,6 +304,14 @@ class Repository(unittest.TestCase):
     def setUp(self):
         self.found = scan()
         if self.found is None: self.skipTest('not a git checkout: the tracked files are not known')
+
+    def test_a_file_that_is_not_yet_tracked_is_scanned_and_one_that_is_deleted_is_not(self):
+        if tracked() is None: self.skipTest('not a git checkout')
+        path = f'tests/not-tracked-{os.getpid()}.md'
+        with open(os.path.join(REPO, path), 'w') as f: f.write('A new document.\n')
+        try: self.assertIn(path, tracked())
+        finally: os.unlink(os.path.join(REPO, path))
+        self.assertNotIn(path, tracked())
 
     def test_no_file_has_more_matches_of_a_coined_phrase_than_the_baseline_allows(self):
         added, _ = compare(self.found, read_baseline())

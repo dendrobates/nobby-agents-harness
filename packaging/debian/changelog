@@ -1,5 +1,7 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * tests/test_terminology.py also scans files that are untracked and not
+    ignored, so a new file is scanned before the commit that adds it (#67).
   * nobby network limit, on a kernel without IPv6: the test of whether the
     machine enforces IPAddressDeny= raised OSError when it created the
     AF_INET6 socket. It now tests 127.0.0.1 alone there (#16).
