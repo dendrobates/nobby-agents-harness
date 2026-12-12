@@ -152,7 +152,10 @@ Python with `-I`.
   `nobby.source`.
 
 The key proxy and the egress proxy use the same socket when they send spans
-([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
+([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). Until that is
+built the socket accepts a peer with UID 0 only, and its directory is mode 0700; the
+admission of those two units is decision 18 of `design/agent-identity.md`, built with that
+issue.
 
 ## `gen_ai.agent.name`
 
@@ -287,9 +290,10 @@ transient unit's name. It is omitted from every other run span.
   other traces. No query on those spans can filter by these attributes. Spans from the key
   proxy and the egress proxy
   ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)) are sent on the same
-  socket and can have them. Whether the telemetry proxy adds them to every span of an agent,
-  once it can identify the client of a request by UID, is part of the design for
-  [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46).
+  socket and can have them. The telemetry proxy now identifies the sender of a request by its
+  systemd unit (`design/agent-identity.md`). Adding these attributes to every span of an
+  agent needs the proxy to rewrite requests, and is
+  [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43), not built.
 - A unit with `RestartMode=direct` does not pass through `failed` or `inactive` on restart,
   and systemd skips `OnSuccess=` and `OnFailure=`. Such a unit gets a run span only when it
   finally stops.
@@ -398,7 +402,9 @@ Not run:
 - The attributes of decision 5 on systemd 261. That systemd reports `MemoryPeak` and
   `CPUUsageNSec` for a unit that has stopped was shown on systemd 259 only.
 - A unit that names more than one model service, and a unit whose `watch` has ended.
-- systemd 261, on Ubuntu 26.10.
+- The attributes of the run span on systemd 261. On Ubuntu 26.10 a run span was stored for
+  each run of an agent from `nobby new` and of a unit written by hand
+  (`trials/agent-identity.md`); its attributes were not read there.
 - Whether a given OpenTelemetry SDK reads `TRACEPARENT` from its environment. Claude Code
   does. No SDK was run in an agent with the `TRACEPARENT` that `libexec/sandbox` sets.
 - A user unit, and a long-running Python agent that uses `otel.step`.

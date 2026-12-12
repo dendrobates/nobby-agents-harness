@@ -1,6 +1,9 @@
 # Telemetry proxy: OTLP/HTTP receiver, journald storage, export
 
-Status: built, in 0.8.3 (unreleased). Proposal for
+Status: built, released in 0.8.3. Amended 2026-12-11 and 2026-12-12 by
+`design/agent-identity.md`, implementation steps 5, 6 and 8, which are on `main` and not
+released: the check of `gen_ai.agent.name` against the sender's unit, the reader of
+OTLP/protobuf, and the test request the service sends for `nobby telemetry export`. Proposal for
 [#23](https://github.com/dendrobates/nobby-agents-harness/issues/23), 2026-12-07. Decisions 1
 to 9 are final; 10 and 11 are unresolved. Guide: `telemetry.md`. Test records:
 `trials/telemetry-proxy.md`, `trials/honeycomb.md`.
@@ -301,7 +304,8 @@ that must be replaced before first use. Supported as a backend.
    ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27)). Amended
    2026-12-08: [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28) is not
    in 0.8.3; it follows
-   [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46).
+   [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). It is built on
+   `main` with implementation steps 5 and 6 of `design/agent-identity.md`.
 6. No protobuf parser. The harness's clients send OTLP/JSON, and `otel.child_env` sets
    `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` for a `claude -p` child. Unparsed requests are
    counted and forwarded. The parsers exposed to agent-supplied bytes are the standard
@@ -312,7 +316,12 @@ that must be replaced before first use. Supported as a backend.
 8. Egress to a backend goes through the egress proxy with a one-host allowlist; the unit's
    `IPAddressDeny=any` stays. The process parses agent-supplied bytes and holds the API key,
    so its reach is bounded outside the process. Costs: export depends on the egress proxy,
-   and `nobby-telemetry` is a reserved client name there.
+   and `nobby-telemetry` is a reserved client name there. Amended 2026-12-12: the egress
+   proxy serves that list to `nobby-telemetry-proxy.service` only. So the service sends the
+   test request to a backend when it starts with one set, and writes the result to the
+   journal (`NOBBY_TELEMETRY=export-check`); `nobby telemetry export` restarts the service
+   and prints that result. The request then also uses the key as systemd loaded it into the
+   unit. Cost: one request to the backend at every start of the service.
 
 2026-12-08:
 
@@ -350,6 +359,14 @@ Not tested:
 - One stored trace with the run span, the agent's spans and a `claude -p` child's spans.
 - `list` and `show` over more than one day, or over thousands of spans.
 - Agent delay when nothing listens on 4318. `nobby_harness.otel` uses a 2 s timeout.
-- Install on a machine that never had the harness; upgrade from released 0.8.2; `apt purge`
-  with a backend set.
-- Ubuntu 26.10 (systemd 261); arm64.
+- Install on a machine that never had the harness; upgrade from released 0.8.2.
+- On Ubuntu 26.10 (systemd 261): export to Honeycomb and the Hermes Agent plugin.
+- arm64.
+
+Run on 2026-12-11 and 2026-12-12 in two virtual machines, Ubuntu 26.04.1 and Ubuntu 26.10
+(`trials/agent-identity.md`): the check of `gen_ai.agent.name` in OTLP/JSON and
+OTLP/protobuf, with the OpenTelemetry SDK that Ubuntu packages; storage and export to a mock
+backend through the egress proxy; the test request sent by the service, with a backend that
+accepts, one that refuses the key and one that is stopped; the upgrade from the released
+0.8.3 package with a backend set; and `apt purge` with a backend set, which leaves
+`hosts/nobby-telemetry.conf` ([#74](https://github.com/dendrobates/nobby-agents-harness/issues/74)).

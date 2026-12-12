@@ -1,7 +1,9 @@
 # Egress allowlist (`nobby network`, `nobby-host-proxy.service`): design decisions
 
 Decided by the maintainer 2026-12-02. Released in 0.8.1. Guide: `private-network.md`. Test
-record: `trials/private-network.md`.
+record: `trials/private-network.md`. Amended 2026-12-12 by `design/agent-identity.md`,
+implementation step 8, which is on `main` and not released; its test record is
+`trials/agent-identity.md`.
 
 ## Design decisions
 
@@ -17,6 +19,8 @@ record: `trials/private-network.md`.
 | Ports | 443 and 80 for a listed host; another port is listed with the host | |
 | A numeric address | Allowed only when listed explicitly | |
 | A name that resolves to a private address | Refused | Otherwise a listed name could be pointed at a machine on the private network |
+| A list that is no agent's, added 2026-12-12 | The list `nobby-telemetry`, which `nobby telemetry export` writes, is served for `nobby-telemetry-proxy.service` and no other unit | The telemetry proxy's export is the one use of the egress proxy by the harness itself. The command that sets it up runs in a shell and is refused, so the telemetry proxy sends the test request (`design/telemetry-delivery.md`, decision 8) |
+| A connection turned away for its unit, added 2026-12-12 | Answered 403 before a request is read, counted in the journal by agent, reason and unit, and it holds none of the agent's connections | A process outside the agent cannot use up the agent's limit of connections |
 
 ## Per-kind agent files in `nobby_harness/agents`
 

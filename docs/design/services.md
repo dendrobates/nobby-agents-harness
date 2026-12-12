@@ -359,6 +359,16 @@ On the same machine, 2026-11-23, a test build with the socket directory made by 
   service's user, the group `nobby-callers` and the bit that gives that group to what is made
   inside. The enabled unit starts on its own. The example agent is answered by both operations.
 
+In two virtual machines, Ubuntu 26.04.1 and Ubuntu 26.10, 2026-12-11 and 2026-12-12
+(`trials/agent-identity.md`):
+
+- The caller identified by its unit: an agent's own unit, the transient units of
+  `sudo nobby run`, another agent's unit, a process in no agent's unit, and an agent with a
+  user of its own.
+- The example service set up by release 0.8.3, through an upgrade of the package, a restart
+  of the service and a reboot, with the `tmpfiles.d` line of release 0.8.3; and after
+  `sudo nobby user set`, which replaces that line.
+
 ## Not tested
 
 - A real machine with Ubuntu 24.04.

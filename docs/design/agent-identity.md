@@ -5,8 +5,8 @@ written 2026-12-11. Implementation steps 1 to 8 are built. Step 9 is built with
 [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18). Of step 10,
 `nobby upgrade` and the removals of decision 24 are
 [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73); the upgrade
-from the released 0.8.3 package is run and the guides are revised; the amended design
-notes are not done.
+from the released 0.8.3 package is run, and the guides and the five amended design notes
+are revised. Nothing of this note remains to be built.
 Decisions 1 to 33 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -579,8 +579,9 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
     both machines, with lintian, remove and purge (`trials/agent-identity.md`;
     [#74](https://github.com/dendrobates/nobby-agents-harness/issues/74)). Done:
     the guides, `threat-model.md` and the statements of `direction.md` about what is built
-    ([#75](https://github.com/dendrobates/nobby-agents-harness/issues/75)). Not done: the
-    five amended design notes. `nobby upgrade` and the removals of decision 24 (one
+    ([#75](https://github.com/dendrobates/nobby-agents-harness/issues/75)). Done: the
+    five amended design notes, each with the date of its amendment, what it changes and
+    the test record. `nobby upgrade` and the removals of decision 24 (one
     socket for a shared service, grants in place of tokens, one listener of the egress
     proxy, the group `nobby-callers` on an upgraded machine) are
     [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73).

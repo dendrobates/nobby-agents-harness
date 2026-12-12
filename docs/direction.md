@@ -175,7 +175,7 @@ identified by its systemd unit ([#46](https://github.com/dendrobates/nobby-agent
 steps 1 to 8 of the note, and a run of the upgrade from the released 0.8.3 package: an agent
 that release 0.8.3 installed keeps working with no action by its owner.
 
-Remaining in that issue: the five amended design notes. Moved out of it:
+Nothing remains in that issue. Moved out of it:
 
 - The admission of the key proxy and the egress proxy on `harness.sock`, to
   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13), where its first senders
