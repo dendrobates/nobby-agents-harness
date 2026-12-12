@@ -1457,9 +1457,10 @@ and the egress proxy was as before the run on both machines.
 Two new virtual machines, made for this run from the distributions' cloud images: Ubuntu
 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), 2 CPUs and 4 GB each. The results
 were the same on both. Release 0.8.3 was installed with `apt-get install` of the two package
-files of the release build, `nobby-agents-harness_0.8.3-0ppa1_all.deb` and
-`python3-nobby-harness_0.8.3-0ppa1_all.deb`. On that day the PPA offered 0.8.1 as its newest
-version for Ubuntu 26.04 and listed no series for Ubuntu 26.10.
+files of the release, `nobby-agents-harness_0.8.3-0ppa1_all.deb` and
+`python3-nobby-harness_0.8.3-0ppa1_all.deb`. Each has the SHA-256 of the file of that name
+that the PPA of `README.md` serves. They were installed as files and not from the PPA's
+index: the PPA has a series for Ubuntu 26.04 and none for Ubuntu 26.10.
 
 ### The machine before the upgrade
 
@@ -1538,8 +1539,9 @@ After the upgrade the socket directory of `echo` still had mode 2750 and the gro
 
 ### Not tested in this run
 
-- An install of release 0.8.3 from the PPA: it was installed from the release build's
-  package files.
+- `add-apt-repository` and an install of release 0.8.3 from the PPA's index. The package
+  files are the ones the PPA serves; `trials/install.md` has a run of those commands for an
+  earlier release.
 - Hermes Agent and OpenClaw adopted under the released 0.8.3 package and then upgraded.
   They were adopted under release 0.8.3 on the machine of the earlier runs, whose package
   was upgraded through test builds.

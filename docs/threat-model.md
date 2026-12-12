@@ -1,7 +1,9 @@
 # The threat model
 
-Status: decided by the maintainer 2026-11-20. It describes `main` as it stands; the
-shared-service contract is noted where it changes an answer.
+Status: decided by the maintainer 2026-11-20, and amended 2026-12-12 for
+`design/agent-identity.md`: a Unix user for each agent, and the calling agent identified by
+its systemd unit. It describes `main` as it stands; the shared-service contract is noted
+where it changes an answer.
 
 ## Scope of this document
 
@@ -58,6 +60,10 @@ A property marked enforced holds only if these can be trusted:
 - The owner's unit files and settings. A grant written there is given.
 - Each shared service's code, with that service's secret and with everything agents send it.
 - The key proxy, with the keys it holds, and the egress proxy, with each agent's egress allowlist.
+- systemd's placement of every process of a unit in that unit's cgroup, and the kernel
+  interfaces `nobby_harness/peer.py` reads the cgroup of a connection's peer from
+  (`SO_PEERPIDFD`, `NETLINK_SOCK_DIAG`). Every service of the harness identifies its caller
+  with them.
 - The telemetry proxy, with the key of the backend it exports to and with every span agents send
   it; and `run-span`, which runs as UID 0 in a unit of the harness when an agent's unit stops.
 - The login of every person who may answer an approval.
@@ -84,13 +90,14 @@ A property marked enforced holds only if these can be trusted:
 |---|---|---|---|
 | An agent reaches only the files it was granted | Enforced inside the sandbox | The sandbox's file view | Nothing inside the sandbox: the state and configuration roots are hidden whether or not the unit names them (`design/measured-baseline.md`). The approvals root is not hidden; that is in the row on another agent's state. |
 | An agent cannot reach a socket under `/run` it was not granted, or see the host's processes | Enforced inside the sandbox, except where a unit adds a path back or keeps the host's PID namespace | An empty `/run` and the agent's own PID and IPC namespaces | Nothing beyond those stated exceptions. |
-| An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. An egress allowlist does not change this: an agent with an egress allowlist still reaches 127.0.0.1. |
-| An agent reaches only the outside hosts it was granted | Enforced for an agent with an egress allowlist. Open for an agent without one. | The unit's `IPAddressDeny=` and `IPAddressAllow=` settings, which systemd enforces, and the egress proxy (`private-network.md`) | An agent has an egress allowlist only when its owner sets one: `nobby adopt` does unless told otherwise, `nobby new` does not. An agent can send any data it holds to a host on its allowlist. For a `CONNECT` request the egress proxy authorizes the TCP destination only: it does not see the TLS server name or the HTTP `Host` header inside the tunnel, so an agent can reach another host at the same address as a listed host where the server allows it. A command run with `nobby exec` has no egress allowlist. An agent with DNS allowed can exfiltrate data in DNS queries. |
-| An agent cannot read another agent's state or secrets | Enforced by the sandbox only | The sandbox's file view | All agents run as one user, so the kernel's file permissions separate nothing. Anything running outside the sandbox as that user, and anything it can be asked to do over a local port, is not separated at all. Approval requests are not separated even inside the sandbox: every agent's requests directory belongs to the shared user and the sandbox does not hide the approvals root, so any agent can read another agent's pending requests, the text of outgoing mail included. The shared model sign-in is writable by every agent that calls the model, so one agent can change the credential the others use; that does not enlarge what the credential permits. |
+| An agent cannot reach a local service it was not granted | Open | Nothing | Agents share the host's network namespace. Every localhost port and every abstract socket is reachable, so a local service with no authentication of its own is open to every agent. An egress allowlist does not change this: an agent with an egress allowlist still reaches 127.0.0.1. The harness's own services are reachable and are not open in this way: each answers by the caller's unit, as the next row states. |
+| An agent cannot call a service of the harness as another agent, or as the harness | Enforced | The key proxy, the egress proxy, the telemetry proxy and every shared service read the systemd unit of a connection's peer from the kernel (`design/agent-identity.md`). The key proxy also requires a token issued to that unit's agent. A service that cannot determine a peer's unit refuses the connection, and one that cannot determine any does not start | A connection is attributed to the unit whose process created the socket: an agent that passes a connected socket to another process gives that process its identity for that connection. A command of `sudo nobby exec AGENT` is the agent to every service. An agent run as a user unit, and a process in no unit, are identified as no agent: the key proxy, the egress proxy and a shared service refuse them, and the telemetry proxy accepts their spans under any name that is not an installed agent's. When another program has TCP port 4318, no name on telemetry is verified. |
+| An agent reaches only the outside hosts it was granted | Enforced for an agent with an egress allowlist. Open for an agent without one. | The unit's `IPAddressDeny=` and `IPAddressAllow=` settings, which systemd enforces, and the egress proxy (`private-network.md`) | An agent has an egress allowlist only when its owner sets one: `nobby adopt` does unless told otherwise, `nobby new` does not. An agent can send any data it holds to a host on its allowlist. For a `CONNECT` request the egress proxy authorizes the TCP destination only: it does not see the TLS server name or the HTTP `Host` header inside the tunnel, so an agent can reach another host at the same address as a listed host where the server allows it. A command of `sudo nobby exec` is a process of the agent's unit and has the agent's egress allowlist; a command run with `nobby exec` by the agent's Unix user, without root, is not and has none. The egress proxy serves an agent's address to that agent's unit only. An agent with DNS allowed can exfiltrate data in DNS queries. |
+| An agent cannot read another agent's state or secrets | Enforced by the kernel's file permissions and by the sandbox, between agents with different Unix users. Enforced by the sandbox only, between agents of one user | The owner and mode of each agent's state directory (0750), settings directory and approval requests directory; and the sandbox's file view | `nobby new` and `nobby adopt` give each agent a user of its own. Agents share a user in three cases: an agent installed by release 0.8.3 runs as `nobby-agents` until its owner runs `sudo nobby user set AGENT`; the owner names one user for several agents with `--user`; and agents that use the usage logs or the model sign-in in the home of `nobby-agents` stay in that user. Between agents of one user the kernel's file permissions separate nothing: anything running outside the sandbox as that user, and anything it can be asked to do over a local port, is not separated, and the sandbox does not hide the approvals root, so each can read the other's pending approval requests, the text of outgoing mail included. `nobby check` reports a user that holds more than one agent. The shared model sign-in is writable by every agent of `nobby-agents` that calls the model, so one agent can change the credential the others use; that does not enlarge what the credential permits. An agent whose user is a person's (`--user P`) is not separated from that person's other processes, which own its files. No user is deleted when an agent is removed, so that a reused UID cannot inherit files. |
 | An agent cannot widen its own authority | Enforced, with one exception | Unit files and the secrets directory (`/etc/nobby-agents/private`) belong to root; units set no-new-privileges | Code that another unit runs, where a unit makes it writable to an agent: that agent gains the other unit's grants. The probe reports writable code; the sandbox does not refuse it. |
 | An agent cannot change its own code | Enforced where the code is under the read-only system view. Open where a unit makes it writable. | The sandbox's read-only view | Writable code gives the agent no new access. It changes what the agent attempts, and it lets a prompt injection persist after the run. |
 | An agent cannot act on a protected operation without the control | Open | Nothing | An agent that holds a credential and the network can act without asking. Approvals on `main` are cooperative. This is enforced only where a shared service holds the credential and checks the decision itself. No such service exists yet. |
-| An agent cannot answer its own request | Enforced | Decisions are written under a directory root owns, by a group the agents' user is never in | Verified on a machine by `nobby check`. No automated test runs as two users. |
+| An agent cannot answer its own request | Enforced | Decisions are written under a directory root owns, by a group no agent's user is ever in | Verified on a machine by `nobby check`. No automated test runs as two users. |
 | An approval covers exactly what was approved | Cooperative | The hash in the decision, checked by the library the agent calls. The hash a decision carries is worked out by `nobby approvals` or the approval service from what the person was shown, never taken from the agent's file | The check that a decision fits what the agent then does runs in the agent. An agent can also change its request's expiration time. Enforced only where the service that acts checks the hash over what it is about to do. |
 | An approval is used once | Cooperative | A marker file in the agent's own directory | The agent can remove the marker. It prevents a duplicate run. It does not stop a prompt-injected agent. |
 | An agent cannot change the record of what it asked and what was answered | Decisions: enforced. Requests: open. | File ownership, for decisions | An agent owns its requests directory and can rewrite its own request. Nothing prevents it. |
@@ -129,15 +136,21 @@ is on no command line. An agent that is not granted a service gets nothing. That
 cannot read another's key rests on the sandbox, as for every secret. Keeping a key away
 from the agent that uses it is the key proxy's work (`key-proxy.md`, in 0.8.1). An agent given a
 token in place of the key needs no key: it can call that one model service through
-`nobby-key-proxy.service`, up to a daily request limit, until its owner revokes the token. A key it held before is
+`nobby-key-proxy.service`, up to a daily request limit, until its owner revokes the token. The
+key proxy accepts the token only from the unit of the agent it was issued to: read from the
+agent's files and sent from a shell, from another service or from another agent's unit, it is
+refused. A key it held before is
 still in its files until its owner rotates that key with the provider. An agent granted the
 service with `--model` still holds the key.
 
 ## Not tested
 
 - Everything in the table is from reading the code and the units. Nothing has been run beyond
-  what `design/confinement-baseline.md`, `trials/approvals.md` and `trials/private-network.md` record as
-  tested.
+  what `design/confinement-baseline.md`, `trials/approvals.md`, `trials/private-network.md`
+  and `trials/agent-identity.md` record as tested.
+- That one agent with a user of its own cannot read another's state directory, settings
+  directory or approval requests directory. The owner and mode of each were read in the runs
+  of `trials/agent-identity.md`; no run made the attempt from one agent against another.
 - That a local service outside the sandbox can be used to read files across agents. It follows
   from the layout and has not been tried.
 - Whether an agent outside its sandbox can read another running agent's systemd credentials.

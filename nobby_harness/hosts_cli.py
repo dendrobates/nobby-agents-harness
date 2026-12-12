@@ -58,9 +58,10 @@ reaches any host, as before limit.
 
 list reads the egress proxy's journal lines for today.
 
-What the limit covers: the processes of the agent's unit. A command run inside the agent with
-nobby exec is not one of them and is not limited. A program that ignores the proxy variables
-reaches no other machine at all.
+What the limit covers: the processes of the agent's unit. A command of sudo nobby exec is one
+of them and is limited. A command run inside the agent with nobby exec by the agent's own
+user, without root, is not one of them and is not limited. A program that ignores the proxy
+variables reaches no other machine at all.
 
 Run them as root; list may be run by anyone who may read the journal. Exit status: 1 when
 something could not be done, 2 when the command line is wrong.
@@ -331,7 +332,7 @@ def limit(agent, words, resolver, out, kind=None, own=True):
                 print(f'{recipe.SUMMARY}\'s own components were not configured for the egress proxy, and reach no other machine: {e}', file=out)
                 print(f'To try again:  sudo nobby network limit {agent}', file=out)
         else: print(f'{recipe.SUMMARY}\'s own components are configured for the egress proxy with its own commands while it runs. Once it runs:  sudo nobby network limit {agent}', file=out)
-    print('A command run inside it with nobby exec is not limited.', file=out)
+    print('A command of sudo nobby exec is limited too. One run with nobby exec by the agent\'s own user, without root, is not.', file=out)
     print(file=out)
     print(f'Add a host:                          sudo nobby network allow {agent} HOST...', file=out)
     print(f'See what it asks for, and refused:   nobby network show {agent}', file=out)

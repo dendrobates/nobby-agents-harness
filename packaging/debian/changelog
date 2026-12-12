@@ -1,5 +1,9 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby network limit said that a command run with nobby exec is not
+    limited. Since sudo nobby exec puts the command in the agent's unit, it
+    is limited; only nobby exec by the agent's own user, without root, is
+    not. The message and the command's help say so.
   * nobby-host-proxy.service serves the systemd unit of an agent only. It
     reads the unit of each caller from the kernel when a connection is
     accepted (nobby_harness/peer.py). A connection at an agent's address is

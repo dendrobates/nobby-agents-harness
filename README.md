@@ -20,14 +20,25 @@ agent's actions at run time, and the model's input includes text the owner did n
 - **Confines the agent's processes in a bubblewrap sandbox.** The sandbox has its own PID, IPC,
   UTS and cgroup namespaces and an empty `/run`. The unit lists every path, socket and
   credential the agent is granted. The owner changes a grant by editing the unit, not the agent.
+- **Runs each agent as a Unix user of its own.** `nobby new` and `nobby adopt` create the user
+  `_nobby-agent-NAME`, so the kernel's file permissions separate one agent's files and
+  processes from another's, in addition to the sandbox. An agent adopted in place keeps its
+  files where they are and owned by their owner: the unit reaches them through ID-mapped
+  mounts.
+- **Identifies the calling agent by its systemd unit.** The key proxy, the egress proxy, the
+  telemetry proxy and every shared service read the unit of a connection's peer from the
+  kernel. The agent's name is that unit's name. It is not a name, a token or an address the
+  caller supplies.
 - **Holds the model API key outside the sandbox.** When the owner enables the key proxy
-  (`nobby-key-proxy.service`), it holds the provider's API key. The agent holds a token that `nobby-key-proxy.service` accepts for one model
-  service, up to a daily request limit, until the owner revokes it. A compromised agent can
-  spend its limit. It cannot copy the key.
+  (`nobby-key-proxy.service`), it holds the provider's API key. The agent holds a token that
+  `nobby-key-proxy.service` accepts for one model service, from that agent's unit and no other
+  sender, up to a daily request limit, until the owner revokes it. A compromised agent can
+  spend its limit. It cannot copy the key, and its token is refused from any other unit or
+  from a shell.
 - **Enforces an egress allowlist for each agent.** A limited agent's unit sets
   `IPAddressDeny=any`, so systemd blocks its direct connections. The egress proxy forwards a
-  connection only to a host on that agent's allowlist, and it resolves DNS so that the agent
-  does not.
+  connection only to a host on that agent's allowlist, only for that agent's unit, and it
+  resolves DNS so that the agent does not.
 - **Logs each model API request and each outbound connection from outside the sandbox.** The
   key proxy and the egress proxy write one journald entry for each. They run as their own
   users, and the agent cannot write an entry as either of them. The agent's own process sends
@@ -43,6 +54,10 @@ agent's actions at run time, and the model's input includes text the owner did n
   for the run, its exit status, peak memory and CPU time. It is sent for an agent in any
   language, and for a run ended by a signal, an OOM kill or a timeout. It has the attribute
   `nobby.source=harness`, which the telemetry proxy rejects in a request from an agent.
+- **Verifies the agent name on telemetry.** The telemetry proxy rejects a request whose
+  `gen_ai.agent.name` is not the name of the sender's unit, in OTLP/JSON and OTLP/protobuf,
+  for traces, logs and metrics. A stored span with an installed agent's name came from that
+  agent's unit.
 
 ## Architecture
 
@@ -68,7 +83,9 @@ flowchart LR
 ```
 
 Only the agent runs inside the sandbox. The key proxy and the egress proxy run outside it, as
-their own users, and write a journald entry for each request and connection they forward. The
+their own users, and write a journald entry for each request and connection they forward. Each
+service answers a connection by the systemd unit of its peer, which it reads from the kernel
+(`nobby_harness/peer.py`). The
 agent's own process sends its spans as OTLP over HTTP to `127.0.0.1:4318`, where
 `nobby-telemetry-proxy.service` writes them to journald. When the agent's unit stops, systemd
 starts a unit of the harness that sends the run span to the telemetry proxy over a Unix domain
@@ -80,6 +97,8 @@ socket.
 |---|---|
 | Scheduling, restart and resource limits | systemd units, timers and resource controls |
 | Filesystem and process confinement | bubblewrap and Linux namespaces |
+| A Unix user for each agent | `nobby new`, `nobby adopt`, `nobby user`, `systemd-sysusers`, and ID-mapped mounts for an agent adopted in place |
+| The calling agent identified by its unit | `nobby_harness/peer.py`: the cgroup of a connection's peer, from `SO_PEERPIDFD` for a Unix domain socket and `NETLINK_SOCK_DIAG` for loopback TCP |
 | An egress allowlist for each agent | `nobby network`, `IPAddressDeny=` on the agent's unit, and the egress proxy (`nobby-host-proxy.service`) |
 | Model access with no URL and no key in the agent's code | `nobby model` and a named model service |
 | The model API key held outside the sandbox | `nobby keys` and the key proxy (`nobby-key-proxy.service`), when the owner enables it |
@@ -197,15 +216,26 @@ Release 0.8.3 is packaged for Ubuntu 26.04. The author runs his own agents on it
 
 - Tested with OpenClaw and Hermes Agent, in one virtual machine. Each guide ends with what was
   tested and what was not.
-- Telemetry storage, export and the run span were tested in one virtual machine, Ubuntu
-  26.04.1 with systemd 259, and with one backend, Honeycomb. Not tested: Ubuntu 26.10.
+- Telemetry storage, export and the run span were tested in virtual machines, Ubuntu 26.04.1
+  with systemd 259 and Ubuntu 26.10 with systemd 261. Export was tested with one backend,
+  Honeycomb, on Ubuntu 26.04.1 only.
 - Approvals are not enforced. A service that holds the capability and enforces the answer is
   planned ([approvals](docs/approvals.md)).
 - The proxies write journald entries, not spans. Spans from both proxies, in the agent's trace,
   are proposed ([issue #13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
-- All agents run as one Unix user, `nobby-agents`. A separate Unix user for each agent is
-  required and planned. Its design is not written
-  ([issue #46](https://github.com/dendrobates/nobby-agents-harness/issues/46)).
+- On `main` and not in release 0.8.3: a Unix user for each agent, and the calling agent
+  identified by its systemd unit ([issue #46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
+  [design](docs/design/agent-identity.md), [test record](docs/trials/agent-identity.md)). In
+  release 0.8.3 all agents run as one Unix user, `nobby-agents`.
+- An agent installed by release 0.8.3 keeps working after the upgrade with no action, and
+  keeps the user `nobby-agents` until its owner runs `sudo nobby user set AGENT`.
+- A program started from a shell is in no agent's unit, so the key proxy, the egress proxy
+  and a shared service refuse it. Run it inside the agent:
+  `sudo nobby exec AGENT -- COMMAND`.
+- One socket for each agent of a shared service, the key proxy's token and one loopback
+  address for each agent with an egress allowlist remain as release 0.8.3 wrote them. None
+  identifies an agent any more. Their removal is
+  [issue #73](https://github.com/dendrobates/nobby-agents-harness/issues/73).
 
 [Project direction](docs/direction.md) has what is decided and what is next.
 
@@ -235,6 +265,8 @@ discussion, an integration report, a bug or a proposal.
   - the `nobby-agent` command: `agent_command.py`
   - the programs the harness's units run: `key_proxy.py`, `host_proxy.py`,
     `telemetry_proxy.py`, `approval_service.py`, `run_span.py`
+  - what those programs share: `peer.py`, the systemd unit of a connection's peer, and
+    `otlp_protobuf.py`, the attribute keys of an OTLP/protobuf request
 - `libexec/` the executables that units start: `sandbox`, `sandbox-probe`, `run-agent`,
   `run-span`, `run-service`, `notify.sh`, `approval-service`, `key-proxy`, `host-proxy`,
   `telemetry-proxy`
@@ -256,7 +288,7 @@ discussion, an integration report, a bug or a proposal.
   what is open
 - `docs/design/` the decisions behind each feature, and `docs/trials/` the dated test runs.
   `docs/design/oversight.md` is a proposal, not built
-- `tests/` 31 test files, `test_*.py`. Each runs by itself: `python3 tests/test_key_proxy.py`.
+- `tests/` 37 test files, `test_*.py`. Each runs by itself: `python3 tests/test_key_proxy.py`.
   They run offline
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian
   and Ubuntu. It is not part of the source tarball; see `packaging/README.md`

@@ -91,7 +91,7 @@ class Limit(Base):
         self.assertIn('NO_PROXY=127.0.0.1,localhost', d); self.assertIn('NODE_USE_ENV_PROXY=1', d)
         self.assertNotIn('127.0.0.53', d)
         self.assertEqual(self.did('daemon-reload', 'enable', 'restart'), [('daemon-reload',), ('enable', '--now', hosts_cli.UNIT)], 'an agent that is not running is not started')
-        for said in ('none: it reaches no other machine', 'blocked for it', 'limited from its next start', 'nobby exec is not limited'): self.assertIn(said, out)
+        for said in ('none: it reaches no other machine', 'blocked for it', 'limited from its next start', 'A command of sudo nobby exec is limited too', 'without root, is not.'): self.assertIn(said, out)
         self.assertEqual(os.stat(host_proxy.file_of('bot')).st_mode & 0o777, 0o644)
 
     def test_a_running_agent_is_restarted_and_names_given_are_its_list(self):
