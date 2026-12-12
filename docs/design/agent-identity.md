@@ -1,7 +1,8 @@
 # Agent identity: a Unix user for each agent, and the calling agent identified by its systemd unit
 
 Status: design for [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46),
-written 2026-12-11. Implementation steps 1 to 8 are built; steps 9 and 10 are not.
+written 2026-12-11. Implementation steps 1 to 8 are built; step 10 is not. Step 9 is built with
+[#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18).
 Decisions 1 to 33 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that
@@ -197,7 +198,7 @@ reason.
 | Shared service | One socket and directory per agent; the group `nobby-callers` | One socket, `/run/nobby-agents-harness/services/<name>/socket`, mode 0666. A peer whose agent is not listed for the service in `/etc/nobby-agents/services.conf` receives `denied`. The unit grant is `--ro-try /run/nobby-agents-harness/services/<name>` |
 | `nobby-key-proxy.service` | The token, the file `tokens`, `nobby keys grant --show`, `nobby keys revoke` of tokens | A grant is a line of the section `[grants]` in `/etc/nobby-agents/key-proxy.conf`: `AGENT = SERVICE...`. The agent's client is given the key prefix of that model service followed by `nobby`, which is not a secret. A request from a unit with no grant for the model service is answered 403. A connection from a peer that is not an agent unit with a grant is closed when it is accepted. The limit on open connections is for each agent, counted from accept, under a total for all agents ([#4](https://github.com/dendrobates/nobby-agents-harness/issues/4)) |
 | `nobby-host-proxy.service` | One listener and one `127.0.1.N` address per agent | One listener, `127.0.0.1:PORT`. The egress allowlist of `agent-NAME.service` is `/etc/nobby-agents/hosts/NAME.conf`; that of `nobby-telemetry-proxy.service` is `nobby-telemetry.conf`. The key `address` is ignored. The drop-in of every agent with an egress allowlist has the same `IPAddressAllow=` |
-| `nobby-telemetry-proxy.service`, `harness.sock` | Mode 0700 on the directory | Directory 0755, socket 0666. Accepted: a peer with UID 0, or a peer whose unit is `nobby-key-proxy.service` or `nobby-host-proxy.service` |
+| `nobby-telemetry-proxy.service`, `harness.sock` | Nothing in this note's steps | Unchanged: directory 0700, a peer with UID 0. With [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13): directory 0755, socket 0666; accepted: a peer with UID 0, or a peer whose unit is `nobby-key-proxy.service` or `nobby-host-proxy.service` |
 
 Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)) take the agent's name
@@ -407,7 +408,11 @@ and the run's trace id from the same lookup that authorizes the request.
     search of the paths the harness knows finds every such file. Debian packages keep their
     system users for this reason, and the administrator has `userdel`.
 18. `harness.sock` accepts UID 0 or the units of the key proxy and the egress proxy. Their
-    spans keep `nobby.source=harness`.
+    spans keep `nobby.source=harness`. Amended 2026-12-12: this is built with
+    [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) and not as a step
+    of this note. Neither service sends a span before that issue is built, so the admission
+    would have no sender to be tested with, and the socket would be open to every local
+    process for no use. Until then `harness.sock` is as release 0.8.3 has it.
 19. Two commands: `nobby upgrade` for a unit of an earlier release, `nobby user set` for the
     user alone.
 20. The TCP lookup is one exact `sock_diag` request. It returns `INET_DIAG_CGROUP_ID` to an
@@ -553,7 +558,8 @@ Each step ends with the maintainer's review, and each is run on Ubuntu 26.04 and
    (`trials/agent-identity.md`). `nobby telemetry export` no longer sends the test request
    to a backend: `nobby-telemetry-proxy.service` sends it when it starts and writes the
    result to the journal, and the command prints that result.
-9. `harness.sock` admission.
+9. `harness.sock` admission. Not a step of this note: built with
+   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) (decision 18).
 10. `nobby upgrade`, and the removals of decision 24: one socket for a shared service, grants
     in place of tokens, one listener of the egress proxy, the group `nobby-callers` on an
     upgraded machine; packaging, lintian, install and purge; the guides, `threat-model.md`

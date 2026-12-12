@@ -398,15 +398,14 @@ def _handler(proxy):
             # reset the connection, and the peer would not receive the answer.
             e = self.early
             body = json.dumps({'type': 'error', 'error': {'type': 'nobby_key_proxy', 'message': f'nobby key proxy: {e.why}'}}).encode()
+            self.server.turned(getattr(e, 'agent', '-'), e.kind, e.status, getattr(e, 'unit', None))    # counted before it is answered
             try:
                 self.connection.settimeout(LINGER)
                 self.connection.sendall(b'HTTP/1.1 %d Refused\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % (e.status, len(body)) + body)
                 self.connection.shutdown(socket.SHUT_WR)
-                self.server.turned(getattr(e, 'agent', '-'), e.kind, e.status, getattr(e, 'unit', None)); e = None
                 until = time.monotonic() + LINGER
                 while time.monotonic() < until and self.connection.recv(65536): pass
             except OSError: pass
-            if e is not None: self.server.turned(getattr(e, 'agent', '-'), e.kind, e.status, getattr(e, 'unit', None))
 
         def finish(self):
             try: super().finish()
