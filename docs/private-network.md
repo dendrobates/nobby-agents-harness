@@ -13,6 +13,8 @@ The egress proxy serves an agent's own systemd unit only. It reads the unit of e
 from the kernel when a connection is accepted (`design/agent-identity.md`). A connection at
 an agent's `127.0.1.N` address is served when it comes from that agent's unit, and is
 answered 403 otherwise: from a shell, from another service, or from another agent's unit.
+A host on the allowlist that does not accept the connection is answered 502, or 504 when the
+attempt times out after 30 s; a host that is not on the allowlist is answered 403.
 To use an agent's allowlist from a shell, run the command inside the agent:
 
     sudo nobby exec AGENT -- COMMAND

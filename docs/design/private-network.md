@@ -20,6 +20,7 @@ implementation step 8, which is on `main` and not released; its test record is
 | A numeric address | Allowed only when listed explicitly | |
 | A name that resolves to a private address | Refused | Otherwise a listed name could be pointed at a machine on the private network |
 | A list that is no agent's, added 2026-12-12 | The list `nobby-telemetry`, which `nobby telemetry export` writes, is served for `nobby-telemetry-proxy.service` and no other unit | The telemetry proxy's export is the one use of the egress proxy by the harness itself. The command that sets it up runs in a shell and is refused, so the telemetry proxy sends the test request (`design/telemetry-delivery.md`, decision 8) |
+| A listed host that does not accept the connection, amended 2026-12-12 ([#72](https://github.com/dendrobates/nobby-agents-harness/issues/72)) | Answered 502, or 504 when the connection attempt timed out after 30 s. The journal line is `refused=no-answer`, as before. Release 0.8.3 answered 403 | For a plain HTTP request a client cannot tell a 403 of `nobby-host-proxy.service` from a 403 of the host. `nobby-telemetry-proxy.service` retries a request answered 500 or more and drops one answered 403 |
 | A connection turned away for its unit, added 2026-12-12 | Answered 403 before a request is read, counted in the journal by agent, reason and unit, and it holds none of the agent's connections | A process outside the agent cannot use up the agent's limit of connections |
 
 ## Per-kind agent files in `nobby_harness/agents`

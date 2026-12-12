@@ -1,5 +1,12 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * nobby-host-proxy.service answers 502 when a host on the agent's list
+    does not accept the connection, and 504 when the attempt times out
+    after 30 s. It answered 403, which a client of a plain HTTP request
+    read as the host's own answer, and nobby telemetry export printed that
+    the backend refused the key. 403 remains the answer for a host that is
+    not on the list and for a caller outside the agent's unit. The journal
+    line is refused=no-answer, as before (#72).
   * nobby remove runs systemctl reset-failed for the agent's unit and
     timer after it removes them. A unit that had failed stayed loaded and
     in systemctl --failed until a reboot (#68).

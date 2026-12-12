@@ -351,8 +351,12 @@ def _handler(out, agent):
             where = f'{host.lower().rstrip(".")}:{port}'
             try: verdict, address = out.decide(agent, host, port)
             except Refused as e: return self.refuse(e.why, where)
+            # The host is one the agent may reach, and the connection to it failed. That is answered
+            # 502, or 504 when it timed out, and never 403: a client of a plain HTTP request
+            # would read a 403 as the host's own answer.
             try: return verdict, out.connect(address, port), where
-            except OSError: return self.refuse('no-answer', where)
+            except TimeoutError: return self.refuse('no-answer', where, 504, f'nobby: the agent "{agent}" may reach {where}, and the host did not accept the connection before the timeout.\n')
+            except OSError as e: return self.refuse('no-answer', where, 502, f'nobby: the agent "{agent}" may reach {where}, and the connection to the host failed ({e.strerror or type(e).__name__}).\n')
 
         def do_CONNECT(self):
             host, _, port = self.path.rpartition(':')

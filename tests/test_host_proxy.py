@@ -201,6 +201,29 @@ class Refuses(Base):
         self.no('bot', 'site.test:443', 'no-list'); self.no('bot', 'site.test:443', 'no-list')
         self.assertEqual(len([l for l in self.lines if 'unread' in l]), 1)
 
+class HostThatDoesNotAccept(Base):
+    def fails(self, error):
+        def connect(address, port): raise error
+        self.out.connect = connect
+
+    def test_a_listed_host_that_refuses_the_connection_is_answered_502_and_the_text_says_the_host_is_allowed(self):
+        self.fails(ConnectionRefusedError(111, 'Connection refused'))
+        status, text = self.get('bot', 'http://site.test/x')
+        self.assertEqual(status, 502); self.assertIn('may reach site.test:80, and the connection to the host failed (Connection refused)', text)
+        self.assertNotIn('may not reach', text)
+        self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 502)
+        self.assertEqual(self.said(2), ['agent=bot host=site.test:80 refused=no-answer', 'agent=bot host=site.test:443 refused=no-answer'])
+
+    def test_a_listed_host_that_does_not_accept_before_the_timeout_is_answered_504(self):
+        self.fails(socket.timeout('timed out'))
+        status, text = self.get('bot', 'http://site.test/x')
+        self.assertEqual(status, 504); self.assertIn('did not accept the connection before the timeout', text)
+        self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 504)
+
+    def test_a_host_that_is_not_listed_is_still_answered_403_and_no_connection_is_attempted(self):
+        self.fails(AssertionError('connect was called'))
+        self.assertEqual(self.get('bot', 'http://only.test/x')[0], 403); self.assertEqual(self.tunnel('bot', 'only.test:443')[0], 403)
+
 class Watches(Base):
     def test_while_it_watches_every_host_is_allowed_and_logged_as_watched_and_then_it_ends_by_itself(self):
         self.agent('narrow', '127.0.1.22', 'only.test', watch=2000)
