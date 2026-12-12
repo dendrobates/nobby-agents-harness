@@ -12,9 +12,37 @@
 # files in /etc/sysusers.d that the harness wrote for them are removed, so that systemd-sysusers does
 # not create a user of a removed package again, and no user is deleted. A file there that the
 # harness did not write is left.
+# Files a nobby command wrote for a unit of this package are removed, each only when its first
+# line names the command that wrote it: the drop-in, the tmpfiles.d file and the enablement of
+# each shared service (nobby services add), the key proxy's settings and drop-in (nobby keys add),
+# and the telemetry proxy's list of hosts at the egress proxy (nobby telemetry export). A file at
+# one of those paths that the harness did not write is left.
 set -e
 
+# Whether the first line of the file $1 matches the pattern $2.
+written() { [ -f "$1" ] && head -n 1 "$1" | grep -q "$2"; }
+
 if [ "$1" = "purge" ]; then
+    # Shared services. dh_installsystemd does not disable the instances of a template: the links
+    # an owner made with systemctl enable nobby-service@NAME.service are removed here.
+    for l in /etc/systemd/system/*.wants/nobby-service@*.service /etc/systemd/system/*.requires/nobby-service@*.service; do
+        if [ -L "$l" ]; then rm -f "$l"; fi
+    done
+    for d in /etc/systemd/system/nobby-service@*.service.d; do
+        if written "$d/10-private-item.conf" '^# Written by nobby[- ]services\{0,1\} '; then rm -f "$d/10-private-item.conf"; fi
+        if [ -d "$d" ]; then rmdir --ignore-fail-on-non-empty "$d"; fi
+    done
+    for f in /etc/tmpfiles.d/nobby-service-*.conf; do
+        if written "$f" '^# Written by nobby[- ]services\{0,1\} '; then rm -f "$f"; fi
+    done
+    # The key proxy.
+    if written /etc/systemd/system/nobby-key-proxy.service.d/10-keys.conf '^# Written by nobby[- ]keys '; then
+        rm -f /etc/systemd/system/nobby-key-proxy.service.d/10-keys.conf
+    fi
+    if [ -d /etc/systemd/system/nobby-key-proxy.service.d ]; then rmdir --ignore-fail-on-non-empty /etc/systemd/system/nobby-key-proxy.service.d; fi
+    if written /etc/nobby-agents/key-proxy.conf '^# Written by nobby[- ]keys '; then rm -f /etc/nobby-agents/key-proxy.conf; fi
+    # The telemetry proxy's list of hosts. No agent can have the name nobby-telemetry.
+    if written /etc/nobby-agents/hosts/nobby-telemetry.conf '^# Written by nobby network'; then rm -f /etc/nobby-agents/hosts/nobby-telemetry.conf; fi
     rm -rf /var/lib/nobby-agents/harness
     if [ -d /var/lib/nobby-agents ]; then
         find /var/lib/nobby-agents -mindepth 1 -maxdepth 1 -name '.*' -exec rm -rf {} +

@@ -1,0 +1,13 @@
+#!/bin/sh
+# On removal, every running instance of nobby-service@.service is stopped. dh_installsystemd stops
+# the named units of the package and not the instances of a template, so a shared service would
+# keep running, with its code removed, until the next boot. On an upgrade nothing is stopped: a
+# shared service keeps running the earlier code until its owner restarts it
+# (--no-stop-on-upgrade in packaging/debian/rules).
+set -e
+
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    systemctl stop 'nobby-service@*.service' >/dev/null 2>&1 || true
+fi
+
+#DEBHELPER#

@@ -1,5 +1,13 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
+  * apt-get remove stops every running nobby-service@NAME.service: new
+    prerm. apt-get purge removes the links that enable a shared service,
+    and the files nobby services add, nobby keys add and nobby telemetry
+    export wrote for units of the package (10-private-item.conf,
+    10-keys.conf, /etc/tmpfiles.d/nobby-service-NAME.conf, key-proxy.conf,
+    hosts/nobby-telemetry.conf), each only when its first line names the
+    command that wrote it (#74). New tests/test_package_purge.py runs the
+    postrm under a temporary root.
   * tests/test_terminology.py also scans files that are untracked and not
     ignored, so a new file is scanned before the commit that adds it (#67).
   * nobby network limit, on a kernel without IPv6: the test of whether the
