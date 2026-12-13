@@ -6,7 +6,7 @@ written 2026-12-11. Implementation steps 1 to 8 are built. Step 9 is built with
 `nobby upgrade` and the removals of decision 24 are
 [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73); the upgrade
 from the released 0.8.3 package is run, and the guides and the five amended design notes
-are revised. Nothing of this note remains to be built.
+are revised. Nothing of this note remains to be built. Released in 0.8.4.
 Decisions 1 to 33 are final; none is unresolved. Test record: `trials/agent-identity.md`. This note amends
 `design/services.md`, `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/run-span.md`; each is rewritten when the step that

@@ -2,7 +2,7 @@
 
 Decided by the maintainer 2026-12-01. Released in 0.8.1. Guide: `key-proxy.md`. Test record:
 `trials/key-proxy.md`. Amended 2026-12-12 by `design/agent-identity.md`, implementation step
-7, which is on `main` and not released; its test record is `trials/agent-identity.md`.
+7, released in 0.8.4; its test record is `trials/agent-identity.md`.
 
 ## Design decisions
 

@@ -88,10 +88,10 @@ confirmed by the maintainer).
   the harness owns. Agents call it over a socket under `/run` that their unit adds back, one
   socket per agent. See `design/services.md`.
 - Each agent runs as a Unix user of its own, and a harness service identifies the calling
-  agent by the peer's systemd unit, read from its cgroup. That replaces the socket for each
-  agent, the key-proxy token and the loopback address for each agent, which three services
-  use today. Decided by the maintainer, 2026-12-09 to 2026-12-11; not built. See
-  `design/agent-identity.md`.
+  agent by the peer's systemd unit, read from its cgroup. Released in 0.8.4. The socket for
+  each agent, the key-proxy token and the loopback address for each agent remain and identify
+  no agent; their removal is [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73). Decided by the maintainer, 2026-12-09 to
+  2026-12-12. See `design/agent-identity.md`.
 - The sandbox hides the state and configuration roots whether or not a unit names them. A unit
   adds back what its agent needs. See `design/measured-baseline.md`.
 
@@ -167,18 +167,10 @@ Still open inside the sandbox:
 
 ## The next release
 
-The release after 0.8.3 is 0.8.4. It has one feature, listed by the maintainer on 2026-12-12: a
-Unix user for each agent, and the calling agent identified by its systemd unit
-([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46)). Release notes:
-`releases/0.8.4.md`.
+The maintainer has not listed the features of the release after 0.8.4.
 
-Built on `main` and not released: a Unix user for each agent, and the calling agent
-identified by its systemd unit ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
-`design/agent-identity.md`, test record `trials/agent-identity.md`). That is implementation
-steps 1 to 8 of the note, and a run of the upgrade from the released 0.8.3 package: an agent
-that release 0.8.3 installed keeps working with no action by its owner.
-
-Nothing remains in that issue. Moved out of it:
+Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
+out of that issue, and not built:
 
 - The admission of the key proxy and the egress proxy on `harness.sock`, to
   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13), where its first senders
@@ -198,6 +190,13 @@ the telemetry proxy against the peer's unit.
 
 ## Released
 
+- 0.8.4: a Unix user for each agent, `_nobby-agent-NAME`, created by `nobby new` and `nobby
+  adopt`; `nobby user set` and `nobby user list`; and shared services,
+  `nobby-telemetry-proxy.service`, `nobby-key-proxy.service` and `nobby-host-proxy.service`
+  identify the calling agent by its systemd unit
+  ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46), `design/agent-identity.md`,
+  `new-agent.md`, `existing-agent.md`). An agent that release 0.8.3 installed keeps working
+  after the upgrade with no action by its owner (`trials/agent-identity.md`).
 - 0.8.3: `nobby-telemetry-proxy.service`, which stores each span in journald with no
   configuration; `nobby telemetry list`, `show` and `export`
   ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23), `telemetry.md`, `design/telemetry-delivery.md`); and the run span, sent from
@@ -278,7 +277,7 @@ Built, in 0.8.3 ([#27](https://github.com/dendrobates/nobby-agents-harness/issue
   attribute `nobby.source=harness`. It has systemd's result for the run and the unit's
   settings, and it is the root span of the trace of the agent's own spans.
 
-Built on `main`, not released ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
+Built, in 0.8.4 ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
 implementation steps 5 and 6 of `design/agent-identity.md`): the telemetry proxy verifies
 `gen_ai.agent.name` against the systemd unit of the sender, in OTLP/JSON and OTLP/protobuf.
 A stored span with an installed agent's name came from that agent's unit.

@@ -2,7 +2,7 @@
 
 Decided by the maintainer 2026-12-02. Released in 0.8.1. Guide: `private-network.md`. Test
 record: `trials/private-network.md`. Amended 2026-12-12 by `design/agent-identity.md`,
-implementation step 8, which is on `main` and not released; its test record is
+implementation step 8, released in 0.8.4; its test record is
 `trials/agent-identity.md`.
 
 ## Design decisions

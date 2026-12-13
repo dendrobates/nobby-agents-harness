@@ -1,8 +1,7 @@
 # Telemetry proxy: OTLP/HTTP receiver, journald storage, export
 
 Status: built, released in 0.8.3. Amended 2026-12-11 and 2026-12-12 by
-`design/agent-identity.md`, implementation steps 5, 6 and 8, which are on `main` and not
-released: the check of `gen_ai.agent.name` against the sender's unit, the reader of
+`design/agent-identity.md`, implementation steps 5, 6 and 8, released in 0.8.4: the check of `gen_ai.agent.name` against the sender's unit, the reader of
 OTLP/protobuf, and the test request the service sends for `nobby telemetry export`. Proposal for
 [#23](https://github.com/dendrobates/nobby-agents-harness/issues/23), 2026-12-07. Decisions 1
 to 9 are final; 10 and 11 are unresolved. Guide: `telemetry.md`. Test records:

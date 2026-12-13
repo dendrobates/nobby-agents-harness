@@ -212,7 +212,7 @@ cooperation, and what is open.
 
 ## Status
 
-Release 0.8.3 is packaged for Ubuntu 26.04. The author runs his own agents on it.
+Release 0.8.4 is packaged for Ubuntu 26.04. The author runs his own agents on it.
 
 - Tested with OpenClaw and Hermes Agent, in one virtual machine. Each guide ends with what was
   tested and what was not.
@@ -223,10 +223,11 @@ Release 0.8.3 is packaged for Ubuntu 26.04. The author runs his own agents on it
   planned ([approvals](docs/approvals.md)).
 - The proxies write journald entries, not spans. Spans from both proxies, in the agent's trace,
   are proposed ([issue #13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
-- On `main` and not in release 0.8.3: a Unix user for each agent, and the calling agent
-  identified by its systemd unit ([issue #46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
-  [design](docs/design/agent-identity.md), [test record](docs/trials/agent-identity.md)). In
-  release 0.8.3 all agents run as one Unix user, `nobby-agents`.
+- Since release 0.8.4 a new agent runs as a Unix user of its own, and each service of the
+  harness identifies the calling agent by its systemd unit
+  ([issue #46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
+  [design](docs/design/agent-identity.md), [test record](docs/trials/agent-identity.md)).
+  Through release 0.8.3 all agents ran as one Unix user, `nobby-agents`.
 - An agent installed by release 0.8.3 keeps working after the upgrade with no action, and
   keeps the user `nobby-agents` until its owner runs `sudo nobby user set AGENT`.
 - A program started from a shell is in no agent's unit, so the key proxy, the egress proxy
