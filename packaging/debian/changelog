@@ -1,5 +1,11 @@
 nobby-agents-harness (0.8.4-0ppa1) resolute; urgency=medium
 
+  * packaging/release.sh, step 5: the four agents of the check as root
+    have fixed names of at most 18 characters (rel-new, rel-inplace,
+    rel-copy, rel-long), and each check expects the agent to run as
+    _nobby-agent-NAME. The names had the process ID in them and were too
+    long for nobby new, and the checks expected the person and
+    nobby-agents. New mode verify: step 5 alone, on the installed build.
   * apt-get remove stops every running nobby-service@NAME.service: new
     prerm, which calls deb-systemd-invoke. apt-get purge removes the links
     that enable a shared service,

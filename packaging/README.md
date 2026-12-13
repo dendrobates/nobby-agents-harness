@@ -81,6 +81,13 @@ installed. An upload cannot be undone: Launchpad never allows a version to be us
 `bash packaging/release.sh check` runs the tests and reports what a release would do, and changes
 nothing.
 
+`bash packaging/release.sh verify` runs step 5 alone, on the build that is installed, and tags,
+builds and uploads nothing. It needs neither `PPA=` nor `KEY=`, and it runs with uncommitted
+changes in the checkout. Step 5 leaves four users, `_nobby-agent-rel-new`,
+`_nobby-agent-rel-inplace`, `_nobby-agent-rel-copy` and `_nobby-agent-rel-long`: the names of its
+four agents are fixed, and `nobby remove` never deletes a user, so every release uses the same
+four.
+
 Without `docs/releases/<upstream version>.md` neither runs: a release is not created without
 its notes.
 
