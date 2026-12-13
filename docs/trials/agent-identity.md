@@ -1735,3 +1735,54 @@ Not measured: a streamed response, a call held for minutes, calls held in progre
 Ubuntu 26.04.1, and a call that also passes through `nobby-host-proxy.service`, as a call to a
 remote model service does for an agent with an egress allowlist. The egress proxy alone is
 measured in the test run of implementation step 8.
+
+## Test run: `nobby user set` with a unit in `reloading`, and with a `--rw` path that does not exist (2026-12-12)
+
+One virtual machine, Ubuntu 26.04.1 (systemd 259.9), as root, with a test build of bce6139
+installed. Its `nobby_harness/user_set.py` is byte-identical to that of the tag `v0.8.4`. The
+code under test, commit cb8f578, was copied to `/tmp/fix76` and run with `PYTHONPATH` set to
+that directory; the installed package was not changed. Each case was run with the installed
+code and then with the code under test. The units, the users and the directories the run
+made were removed at its end. Issues:
+[#76](https://github.com/dendrobates/nobby-agents-harness/issues/76),
+[#77](https://github.com/dendrobates/nobby-agents-harness/issues/77).
+
+### A unit whose `ActiveState` is `reloading`
+
+`agent-rl.service` was written by `agent_cli.unit_text()` in the form of release 0.8.3
+(`User=nobby-agents`, `--long-running`), with a drop-in `ExecReload=/usr/bin/sleep 25`. For
+each run: `systemctl start agent-rl.service`, `systemctl reload --no-block
+agent-rl.service`, then `nobby user set rl --yes` 2 s later.
+
+| Code | Exit status | Last line about the service | `ActiveState` 2 s later | The main process runs as |
+|---|---|---|---|---|
+| Release 0.8.4 | 0 | `agent-rl.service was not running. systemd gives /var/lib/nobby-agents/rl to _nobby-agent-rl when it next starts.` | `failed` | no main process |
+| cb8f578 | 0 | `agent-rl.service was restarted.` | `active` | `_nobby-agent-rl` |
+| cb8f578, with the first `systemctl daemon-reload` of the command made to exit 1 | 1 | `The unit, its settings, its copy and its approval requests are as they were. What was running was restarted.` | `active` | `User=nobby-agents` in the unit |
+
+Both runs printed `agent-rl.service    stopped, then started` before the change.
+
+### An agent adopted in place, with a last `--rw` path that does not exist
+
+`agent-hm.service` was written by `agent_cli.unit_text()` in the form release 0.8.3 writes for
+an agent adopted in place: `User=pers`, no `StateDirectory=`, `WorkingDirectory=/home/pers/proj`,
+`--ro /home/pers/proj`, `--rw /home/pers/data`, `--rw /home/pers/gone`. `/home/pers/gone` did
+not exist. Both runs of `nobby user set hm --yes` exited 0, wrote two mount units and printed
+`/home/pers/gone    not there`.
+
+| Code | `Environment=HOME=` in the unit afterwards |
+|---|---|
+| Release 0.8.4 | none |
+| cb8f578 | `Environment=HOME=/home/pers` |
+
+`/home/pers/gone` was then created, owned by `pers`, mode 0700, and `systemctl start
+agent-hm.service` failed after both runs: `bwrap: Can't find source path /home/pers/gone: No
+such file or directory`. The cause was not investigated in this run.
+
+### Not tested in this run
+
+- Ubuntu 26.10.
+- An agent whose code directory the new user owns, with a `--rw` path that exists and gets
+  no mount. `tests/test_user_set.py` covers it against mocks.
+- A run of an agent with the corrected `Environment=HOME=`.
+- A unit that reaches `reloading` through `Type=notify-reload`.

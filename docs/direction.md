@@ -167,7 +167,11 @@ Still open inside the sandbox:
 
 ## The next release
 
-The maintainer has not listed the features of the release after 0.8.4.
+The next release is 0.8.4.1. It has no feature. It holds fixes to defects of release 0.8.4:
+[#76](https://github.com/dendrobates/nobby-agents-harness/issues/76),
+[#77](https://github.com/dendrobates/nobby-agents-harness/issues/77)
+and the defects found before it is made. The maintainer has not listed the features of the
+release after it.
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
 out of that issue, and not built:

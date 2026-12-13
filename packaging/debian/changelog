@@ -1,3 +1,18 @@
+nobby-agents-harness (0.8.4.1-0ppa1) UNRELEASED; urgency=medium
+
+  * nobby user set restarts a unit whose ActiveState was reloading. It
+    stopped the unit, did not start it, printed "was not running" and
+    exited 0; the same after a failure that restores the earlier user. One
+    value now decides the restart for the lines printed before the
+    question, the start and the report (#76).
+  * nobby user set, for an agent adopted in place: Environment=HOME= is
+    decided from the owner of the code directory. It was decided from the
+    last --rw path listed as not changed: with a path that is not there
+    the line was not written, and with a path that exists it was written
+    also when the new user owns the code directory (#77).
+
+ -- Rick Clark <dendrocloud@gmail.com>  Sun, 13 Dec 2026 00:01:00 -0500
+
 nobby-agents-harness (0.8.4-0ppa1) resolute; urgency=medium
 
   * packaging/release.sh, step 5: the four agents of the check as root
