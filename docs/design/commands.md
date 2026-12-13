@@ -168,7 +168,7 @@ running.
 | A collector for telemetry ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23)) | `nobby telemetry setup` |
 | Approvals for an adopted agent ([#34](https://github.com/dendrobates/nobby-agents-harness/issues/34)) | `nobby approvals ask AGENT TOOL...` |
 | Another kind of agent | nothing new: `--kind` at `adopt` |
-| Output for scripts | `--json` on every `list` and `show` |
+| Output for scripts | `--json` on every `list` and `show`. Release 0.8.5 adds it to `nobby list`, `nobby show AGENT`, `nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`); the others follow |
 | Completion in the shell | a completion file the package installs |
 
 ## Order of work

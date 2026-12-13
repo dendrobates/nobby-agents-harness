@@ -77,6 +77,13 @@ confirmed by the maintainer).
   or a unit; an addition is a new file, not an edit to the core; one shared settings loader, not
   a parser per feature. First applied in `design/notifications.md`.
 - No dashboard in the core. It may become an optional add-on.
+- `nobby-desktop` is the graphical interface for configuring and managing agents on one
+  machine. It is a separate, optional package and a client of the `nobby` command: every
+  operation it offers is a `nobby` command with the same validation and authorization, and
+  the command line stays complete without it. It holds no state and runs no service. The
+  agent's unit remains the only place its policy is stored, and systemd starts, restarts and
+  stops agents. Release 0.8.5 has its read-only views. Decided by the maintainer, 2026-12-13.
+  See `design/desktop.md`.
 - bwrap is kept, beside systemd's own confinement.
 - The harness's shared services stay consistent with the direction of a declarative way to
   state what an agent may do: the owner states what, the platform honours it. Settings are
@@ -170,8 +177,12 @@ Still open inside the sandbox:
 The next release is 0.8.4.1. It has no feature. It holds fixes to defects of release 0.8.4:
 [#76](https://github.com/dendrobates/nobby-agents-harness/issues/76),
 [#77](https://github.com/dendrobates/nobby-agents-harness/issues/77)
-and the defects found before it is made. The maintainer has not listed the features of the
-release after it.
+and the defects found before it is made.
+
+The release after it is 0.8.5. It has one feature,
+[#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
+with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
+`nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`). Not built.
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
 out of that issue, and not built:
