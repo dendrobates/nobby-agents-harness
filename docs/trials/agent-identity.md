@@ -1786,3 +1786,57 @@ such file or directory`. The cause was not investigated in this run.
   no mount. `tests/test_user_set.py` covers it against mocks.
 - A run of an agent with the corrected `Environment=HOME=`.
 - A unit that reaches `reloading` through `Type=notify-reload`.
+
+## Test run: the two `nobby user set` fixes on Ubuntu 26.10, with a built package (2026-12-13)
+
+One virtual machine made for this run from the distribution's cloud image: Ubuntu 26.10,
+systemd 261 (261.3-0ubuntu3), as root. Issues:
+[#76](https://github.com/dendrobates/nobby-agents-harness/issues/76),
+[#77](https://github.com/dendrobates/nobby-agents-harness/issues/77).
+
+1. The released packages `nobby-agents-harness` and `python3-nobby-harness`, 0.8.4-0ppa1, were
+   installed from their `.deb` files. Both cases of the run of 2026-12-12 were made, with the
+   agents `rla` and `hma`.
+2. A test build of commit 2241583, `0.8.4.1-0ppa1~test202612131850`, made with
+   `packaging/build-deb.sh` from a clone of that commit, was installed over them with
+   `apt-get install`: exit status 0. Both cases were made again, with the agents `rlb` and
+   `hmb`.
+
+lintian, run by `packaging/build-deb.sh` on the test build, printed no line that begins with
+`W:` or `E:`.
+
+### A unit whose `ActiveState` is `reloading`
+
+The unit was written by `agent_cli.unit_text()` with `User=nobby-agents` and `--long-running`,
+with a drop-in `ExecReload=/usr/bin/sleep 25`. `systemctl start`, `systemctl reload
+--no-block`, then `nobby user set AGENT --yes` 2 s later, when `ActiveState` was `reloading`.
+
+| Installed | Exit status | Last line about the service | `ActiveState` 2 s later | The main process runs as |
+|---|---|---|---|---|
+| 0.8.4-0ppa1 | 0 | `agent-rla.service was not running. systemd gives /var/lib/nobby-agents/rla to _nobby-agent-rla when it next starts.` | `failed` | no main process |
+| 0.8.4.1-0ppa1~test202612131850 | 0 | `agent-rlb.service was restarted.` | `active` | `_nobby-agent-rlb` |
+
+Both runs printed `agent-AGENT.service    stopped, then started` before the change.
+
+### An agent adopted in place, with a last `--rw` path that does not exist
+
+The unit was written by `agent_cli.unit_text()` with `User=persX`, no `StateDirectory=`,
+`WorkingDirectory=/home/persX/proj`, `--ro /home/persX/proj`, `--rw /home/persX/data`,
+`--rw /home/persX/gone`; `/home/persX/gone` did not exist. Both runs of
+`nobby user set AGENT --yes` exited 0, wrote two mount units and printed
+`/home/persX/gone    not there`.
+
+| Installed | `Environment=HOME=` in the unit afterwards |
+|---|---|
+| 0.8.4-0ppa1 | none |
+| 0.8.4.1-0ppa1~test202612131850 | `Environment=HOME=/home/persb` |
+
+`systemctl start` of each unit then exited 1, `Failed with result 'exit-code'`:
+`/home/persX/gone` did not exist.
+
+### Not tested in this run
+
+- The case in which the first `systemctl daemon-reload` of the command exits 1.
+- A `--rw` path created after the command.
+- A run of an agent with the corrected `Environment=HOME=`.
+- `apt-get remove` and `purge` of the test build.
