@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.4-0ppa1) resolute; urgency=medium
 
   * apt-get remove stops every running nobby-service@NAME.service: new
     prerm, which calls deb-systemd-invoke. apt-get purge removes the links
@@ -268,7 +268,7 @@ nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
     agent's unit, and nobby check compares each one with that user, in place
     of the fixed user nobby-agents.
 
- -- Rick Clark <dendrocloud@gmail.com>  Fri, 11 Dec 2026 02:45:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Sat, 12 Dec 2026 21:03:13 -0500
 
 nobby-agents-harness (0.8.3-0ppa1) resolute; urgency=medium
 
