@@ -6,8 +6,10 @@
 # (--no-stop-on-upgrade in packaging/debian/rules).
 set -e
 
-if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-    systemctl stop 'nobby-service@*.service' >/dev/null 2>&1 || true
+# deb-systemd-invoke, as in the lines dh_installsystemd adds below: it asks policy-rc.d first, then runs
+# systemctl stop with the pattern.
+if [ -z "$DPKG_ROOT" ] && [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop 'nobby-service@*.service' >/dev/null || true
 fi
 
 #DEBHELPER#

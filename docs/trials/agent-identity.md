@@ -1551,6 +1551,82 @@ After the upgrade the socket directory of `echo` still had mode 2750 and the gro
 - A run of an agent in progress during the upgrade.
 - `apt-get purge` of release 0.8.3 with no upgrade before it.
 
+## Test run: the fixes of release 0.8.4 on an upgraded machine (2026-12-12)
+
+Two new virtual machines, made for this run from the distributions' cloud images: Ubuntu
+26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), 2 CPUs and 4 GB each. The results
+were the same on both. Each was set up as in the test run of the upgrade from the released
+0.8.3 package: release 0.8.3 from its two package files, the same three agents, key proxy,
+egress allowlist, shared service `echo` and telemetry export, made with the commands of
+release 0.8.3. The upgrade was `apt-get install` of a test build of the tree at commit
+0577b22.
+
+### The upgrade, repeated
+
+The runs of that test run were made again at the same four times: on release 0.8.3, after
+the upgrade with no other action, after `systemctl restart` of
+`nobby-key-proxy.service`, `nobby-host-proxy.service` and `nobby-service@echo.service`, and
+after a reboot.
+
+| Observed at each of the three times after the upgrade | Result |
+|---|---|
+| `agent-ua.service`, `agent-ub.service`, `agent-uh.service` | Start exit 0, result `success`, `User=nobby-agents` |
+| Mock model service | 2 requests, each with the real key |
+| Mock telemetry backend | 12 `POST /v1/traces` with the key given |
+| Spans stored in the journal | 3 from the process and 1 from the harness, for each agent |
+| The 28 recorded files | 28 unchanged |
+| `nobby check` | Exit 0: 6 `ok`, 0 `WRONG`, 1 `note` |
+| Failed units | None |
+| Refusals in the journal of the key proxy and of the egress proxy | 0 and 0 |
+
+`sudo nobby user set ua --yes` and `sudo nobby user set uh --yes` then had the results of
+the earlier test run.
+
+### The fixes
+
+Made after `nobby user set`, as root.
+
+| Issue | What was done | Observed |
+|---|---|---|
+| [#65](https://github.com/dendrobates/nobby-agents-harness/issues/65) | Every comment line of `/etc/tmpfiles.d/nobby-service-echo.conf` and of `nobby-service@echo.service.d/10-private-item.conf` replaced with a line no release writes | `nobby check` exit 0, `echo` reported `ok` |
+| [#65](https://github.com/dendrobates/nobby-agents-harness/issues/65) | Then the mode in the `d` line changed from 0755 to 0700 | `nobby check` exit 1, one `WRONG` for that file. After `sudo nobby services add echo`: exit 0 |
+| [#72](https://github.com/dendrobates/nobby-agents-harness/issues/72) | The mock host and the mock backend stopped; one run of `agent-ua.service` | The tunnel to the host on its list: `HTTP/1.1 502 Bad Gateway`. The tunnel to a port that is not on its list: `HTTP/1.1 403 Forbidden`. Journal of `nobby-host-proxy.service`: `refused=no-answer` and `refused=host-not-allowed` |
+| [#72](https://github.com/dendrobates/nobby-agents-harness/issues/72) | `sudo nobby telemetry export` with the backend stopped | Exit 1. It printed `The backend did not respond (status 502). Requests are queued, and are sent when it responds.` With the backend restarted: exit 0, `The backend accepted a request with no span (status 200).` |
+| [#68](https://github.com/dendrobates/nobby-agents-harness/issues/68) | `sudo nobby new uf`, its program replaced with one that exits with status 3, `systemctl start agent-uf.service`, then `sudo nobby remove uf --purge --yes` | Before: `agent-uf.service` in `systemctl --failed`. After: `systemctl --failed` empty, and no unit `agent-uf*` loaded |
+| [#75](https://github.com/dendrobates/nobby-agents-harness/issues/75) | `sudo nobby approvals on ub`; then `nobby-agents`, the `User=` of `agent-ub.service`, added to the group `nobby-approvers` | `nobby check` exit 0 before. With the user in the group: exit 1, one `WRONG` that names `ub`, the user and the group. With the user removed from the group: exit 0 |
+
+One run of each agent after these: the results of the earlier test run, and `nobby check`
+exit 0.
+
+### lintian, remove and purge
+
+lintian 2.129 with `--pedantic` on the test build of 0577b22 reported one warning,
+`maintainer-script-calls-systemctl [prerm:10]`, for the line that stops the instances of
+`nobby-service@.service`. The `prerm` was changed to call `deb-systemd-invoke stop
+'nobby-service@*.service'`, as the lines `dh_installsystemd` adds to the same script do. On
+the build with that change lintian reported no error and no warning. Tags of severity `I`:
+`package-contains-empty-directory` and `systemd-service-file-missing-documentation-key`.
+
+With the build of 0577b22, on the machine of the runs above, `apt-get remove` and `apt-get
+purge` exited 0. With the changed `prerm`, the build was installed again on both machines,
+`echo` was set up, enabled and started, and both commands were run again:
+
+| After | Observed |
+|---|---|
+| `apt-get remove` | `nobby-service@echo.service` inactive; no process of `nobby-svc-echo`. Before it: active, enabled, one process |
+| `apt-get purge` | Gone: the link `multi-user.target.wants/nobby-service@echo.service`, `nobby-service@echo.service.d`, `nobby-key-proxy.service.d`, `/etc/tmpfiles.d/nobby-service-echo.conf`, `/etc/nobby-agents/key-proxy.conf`, `/etc/nobby-agents/hosts/nobby-telemetry.conf`. No harness unit loaded |
+| `apt-get purge` | Left: `services.conf`, `approvals.conf`, `hosts/ua.conf`, `models/upmock.conf`, `telemetry-backends/upmock.conf`, the agents' units with the drop-in directory of `agent-ua.service`, the agents' code and state, and every user and group |
+
+### Not tested in this run
+
+- [#16](https://github.com/dendrobates/nobby-agents-harness/issues/16): `sudo nobby network limit` on a machine whose kernel has no IPv6. The change was
+  tested with `tests/test_hosts_cli.py` on such a kernel.
+- [#65](https://github.com/dendrobates/nobby-agents-harness/issues/65) on a machine upgraded from release 0.8.2, where the two files have the comment lines
+  of that release.
+- `apt-get remove` while a run of an agent is in progress, and with more than one shared
+  service running.
+- Hermes Agent or OpenClaw adopted under the released 0.8.3 package and then upgraded.
+
 ## Measurement: model calls held in progress through the key proxy (2026-12-12)
 
 One virtual machine, Ubuntu 26.10, systemd 261.3, 2 CPUs, 3.9 GB, the build of implementation

@@ -108,9 +108,9 @@ class Remove(unittest.TestCase):
 
     def test_remove_stops_every_instance_of_the_shared_service_template_and_an_upgrade_stops_none(self):
         lines = self.lines()
-        at = lines.index('if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then')
-        self.assertEqual(lines[at + 1:at + 3], ["systemctl stop 'nobby-service@*.service' >/dev/null 2>&1 || true", 'fi'])
-        self.assertEqual(sum('systemctl' in l for l in lines), 1)
+        at = lines.index('if [ -z "$DPKG_ROOT" ] && [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then')
+        self.assertEqual(lines[at + 1:at + 3], ["deb-systemd-invoke stop 'nobby-service@*.service' >/dev/null || true", 'fi'])
+        self.assertEqual(sum('deb-systemd-invoke' in l or 'systemctl' in l for l in lines), 1)
         with open(os.path.join(DEBIAN, 'nobby-agents-harness.prerm')) as f: self.assertTrue(f.read().endswith('\n#DEBHELPER#\n'))
 
 if __name__ == '__main__':

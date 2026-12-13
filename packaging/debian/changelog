@@ -1,7 +1,8 @@
 nobby-agents-harness (0.8.4-0ppa1) UNRELEASED; urgency=medium
 
   * apt-get remove stops every running nobby-service@NAME.service: new
-    prerm. apt-get purge removes the links that enable a shared service,
+    prerm, which calls deb-systemd-invoke. apt-get purge removes the links
+    that enable a shared service,
     and the files nobby services add, nobby keys add and nobby telemetry
     export wrote for units of the package (10-private-item.conf,
     10-keys.conf, /etc/tmpfiles.d/nobby-service-NAME.conf, key-proxy.conf,
