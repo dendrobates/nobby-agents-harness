@@ -1,10 +1,9 @@
 # `nobby-desktop`: the graphical interface for configuring and managing agents, and JSON output for four commands
 
-Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Not built. Decisions 1 to 10 are final; 11
-is unresolved. Guide: `desktop.md` (not written). Test record:
-`trials/desktop.md` (not written). No test in this note has been run: every statement about
-the behavior of release 0.8.4 is from reading the source at commit `abf548f`, and is marked
-"from source" where a run must confirm it.
+Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Not built. Decisions 1 to 11 are final. Guide: `desktop.md` (not written). Test record:
+`trials/desktop.md`. Implementation step 1 is run. The section "Behavior of the four commands
+in release 0.8.4" is from reading the source at commit `abf548f`; "Access of a user who is
+not root" is measured.
 
 "Owner" is the person who administers the host. "Agent unit" is `agent-NAME.service` in
 `/etc/systemd/system`. "Sandbox" is the bubblewrap sandbox that `libexec/sandbox` starts an
@@ -65,22 +64,31 @@ trace id. That is unchanged since release 0.8.1;
 
 ## Access of a user who is not root
 
-Not measured. Implementation step 1 measures it on Ubuntu 26.04 and Ubuntu 26.10, desktop
-installation, for two accounts: the account the installer creates, and an account in no
-supplementary group. The table is the expectation from source and file modes.
+Measured on 2026-12-13 in two virtual machines, Ubuntu 26.04.1 (systemd 259) and Ubuntu
+26.10 (systemd 261), with released 0.8.4 (`trials/desktop.md`). The results were the same on
+both.
 
-| Data | Source | Expected for an account in no supplementary group | Expected for an account in `adm` |
+| Data | Source | An account in neither `adm` nor `systemd-journal` | An account in `adm` |
 |---|---|---|---|
-| Agent names, kind, scheduled or long-running | Unit files, mode 0644 | Readable | Readable |
-| Unit state and last invocation | `systemctl show` | Readable | Readable |
-| Grants, Unix user, credential names, model services | Unit file | Readable | Readable |
-| Egress allowlist | `/etc/nobby-agents/hosts/AGENT.conf`, mode 0644, directory 0755 | Readable | Readable |
-| Whether the allowlist is loaded | `systemctl show -p IPAddressDeny` | Readable | Readable |
-| Hosts reached, runs, spans | System journal | Not readable | Readable |
-| What the sandbox gives the agent, measured | `libexec/sandbox-probe` in a transient unit | Not available | Not available without root |
+| Agent names, kind, scheduled or long-running | Unit files, mode 0644 | Read | Read |
+| Unit state and last invocation: `ActiveState`, `Result`, `ExecMainStatus`, `InvocationID`, `ExecMainExitTimestamp` | `systemctl show` | Read | Read |
+| Grants, Unix user, credential names, model services | Unit file | Read | Read |
+| Egress allowlist | `/etc/nobby-agents/hosts/AGENT.conf`, mode 0644 | Read | Read |
+| Whether the allowlist is loaded | `systemctl show -p IPAddressDeny` | Read | Read |
+| Hosts reached, traces, spans | System journal, ACL `group:adm:r--`, group `systemd-journal` | Not read | Read |
+| What the sandbox gives the agent, measured | `libexec/sandbox-probe` in a transient unit | Exit status 2 | Exit status 2: root only |
 
-The Ubuntu desktop installer adds the account it creates to `adm` and `sudo`. That is to be
-confirmed in step 1 on both releases.
+- Membership in `sudo` alone gives no read of the system journal.
+- The `InvocationID` that `systemctl show` gives every account is the trace id of the run
+  span, so the last invocation and its trace are the same run by identifier.
+- `nobby show AGENT`, run by an account that is not root, prints
+  `nobby run: no unit agent-AGENT.service` for a unit that exists.
+- `nobby network show AGENT`, run by an account that cannot read the system journal, printed
+  `Today: it requested no host.` with exit status 0 while the journal held a line for the
+  agent.
+
+On one machine installed from an Ubuntu 26.04 desktop image, the account created at
+installation is a member of `adm`. Not measured: an Ubuntu 26.10 desktop installation.
 
 ## JSON output
 
@@ -211,7 +219,7 @@ The text command gets the 50,000-entry limit and prints one line when it is reac
 | Property | Value |
 |---|---|
 | Language and toolkit | Python 3, PyGObject, GTK 4, libadwaita |
-| Dependencies | `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1`, `nobby-agents-harness (>= 0.8.5)`. Names and versions to be confirmed on both test targets |
+| Dependencies | `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1 (>= 1.9)`, `nobby-agents-harness (>= 0.8.5)`. In the archive: PyGObject 3.56.2, GTK 4.22.4 and libadwaita 1.9.1 on Ubuntu 26.04.1; 3.57.1, 4.24.1 and 1.10.0 on Ubuntu 26.10 (`trials/desktop.md`) |
 | Source | `desktop/` in this repository. It does not import `nobby_harness` |
 | Application ID | `dev.nobbyagents.Desktop` |
 | Installed files | `/usr/bin/nobby-desktop`, the Python package, `dev.nobbyagents.Desktop.desktop`, an icon, `dev.nobbyagents.Desktop.metainfo.xml`, `nobby-desktop(1)` |
@@ -261,7 +269,8 @@ logical pixels.
 - The measured view of the sandbox (`libexec/sandbox-probe`) in JSON.
 - The journal lines of `nobby-key-proxy.service` (decision 9).
 - Association of an egress proxy line with a trace.
-- A read for a user who cannot read the system journal.
+- A read of traces or of egress proxy counts for a user who cannot read the system journal
+  (decision 11).
 - A connection to another host. `client.py` is the only place a process is started.
 - Translation. Every string is English.
 - Automatic refresh, notifications, a tray icon, a background process.
@@ -312,16 +321,18 @@ every agent, or would need its own authentication. A GTK process has no listener
     does not call it a control plane, because `README.md` and `direction.md` use that term
     for a service Nobby does not run.
 
-## Unresolved design decisions
-
-| # | Question | Recommendation | Alternative |
-|---|---|---|---|
-| 11 | A user who cannot read the system journal | No new read in 0.8.5. The section is `unavailable`, and the guide names the groups `adm` and `systemd-journal`. To be decided after the measurement of implementation step 1 | A group with a read of the entries of `nobby-telemetry-proxy.service` only |
+11. A user who cannot read the system journal gets no new read in 0.8.5. The sections whose
+    source is the system journal are `unavailable` with `permission_denied`, and the guide
+    names the groups `adm` and `systemd-journal`. Measured in implementation step 1: such an
+    account reads the agents, the grants, the network policy and the result of the last
+    invocation, and the account of a desktop installation of Ubuntu 26.04 is a member of
+    `adm`. A read of the entries of `nobby-telemetry-proxy.service` alone needs a privileged
+    helper or a second copy of the spans.
 
 ## Implementation steps
 
-1. Access measurement on both test targets, two accounts; the JSON schemas as tested
-   fixtures; `trials/desktop.md` begun. No code in `nobby_harness`.
+1. Access measurement on both test targets; `trials/desktop.md` begun. No code in
+   `nobby_harness`. Run.
 2. `--json` on the four commands; the corrections to the text commands named above
    (`limited_not_loaded`, the unreadable journal in `nobby network show`, an unreadable unit
    directory in `nobby list`, the entry limit). Demonstrated in a virtual machine with no
@@ -334,4 +345,10 @@ every agent, or would need its own authentication. A GTK process has no listener
 
 ## Test coverage
 
-Nothing is tested.
+Run on 2026-12-13 in two virtual machines, Ubuntu 26.04.1 (systemd 259) and Ubuntu 26.10
+(systemd 261), with released 0.8.4 (`trials/desktop.md`): the four text commands, `systemctl
+show` and the files they read, as root and as three accounts; the candidate versions of the
+three dependencies.
+
+Not tested: everything this note specifies. No `--json` output exists, and no GTK program
+was run. No desktop installation of Ubuntu 26.10 was examined.
