@@ -58,7 +58,8 @@ def _systemctl(*argv, wait=150):
 
 
 def _state(name):
-    """What systemd says of a unit: active, activating, inactive, failed. None when it does not say."""
+    """The ActiveState systemd reports for a unit: active, reloading, activating, deactivating,
+    inactive, failed. None when it does not report one."""
     try: r = subprocess.run(['systemctl', 'show', name, '-p', 'ActiveState', '--value'], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError): return None
     return r.stdout.strip() or None if r.returncode == 0 else None
@@ -174,17 +175,20 @@ def run(agent, asked, sure, out, stdin):
     try: old_uid, old_gid, _ = users.resolve(now)
     except users.Refused: old_uid = old_gid = None                         # the unit names a user this machine does not have
 
-    mounts, closed, used, home, owner = [], [], [], None, None
+    mounts, closed, used, home, code_owner = [], [], [], None, None
     if in_place:
         code_at = _workdir(unit)
         used = ([('--ro', code_at)] if code_at else []) + [(o, p) for o, p in unit_file.grants(agent, UNITS) if o in ('--ro', '--rw') and p]
         try: mounts, closed = idmap.plan(used, *(users.resolve(user)[:2] if users.exists(user) else (-1, -1)))
         except idmap.Refused as e: raise Refused(f'{e}. Nothing was changed.') from None
-        owner = idmap.owner(code_at) if code_at else None
-        home = _home_of(owner[0]) if owner and owner[0] else None
+        code_owner = idmap.owner(code_at) if code_at else None
+        home = _home_of(code_owner[0]) if code_owner and code_owner[0] else None
     earlier_mounts = idmap.of(agent)
 
     was = {what: _state(what) for what in (service, timer)}
+    # Whether the service is restarted after the change: the lines printed before the question,
+    # start() and the last lines all read this. A run in progress of a scheduled agent is not.
+    restart = was[service] in ('active', 'reloading') or (was[service] == 'activating' and _stays(unit))
     etc, code, requests = paths.etc(agent), os.path.join(CODE, agent), approval.directory(agent, 'requests')
     rest, served = outside(agent), services(agent)
     rest = [(path, o) for path, o in rest if not any(path == m or path.startswith(m.rstrip('/') + '/') for m, _, _ in mounts)]
@@ -194,7 +198,7 @@ def run(agent, asked, sure, out, stdin):
     else: say(f'This changes the Unix user of the agent "{agent}" from {now} to {user}:')
     if make: say(f'  {users.record(user)}    the user {user} is created')
     if was[service] in ('active', 'activating', 'reloading'):
-        say(f'  {service}    stopped, then started' if was[service] != 'activating' or _stays(unit) else f'  {service}    its run in progress is stopped and is not restarted')
+        say(f'  {service}    stopped, then started' if restart else f'  {service}    its run in progress is stopped and is not restarted')
     if was[timer] == 'active': say(f'  {timer}    stopped, then started')
     if user != now: say(f'  {unit}    User= and Group=')
     say(f'  {etc}/    root and the group of {user}, mode 0750')
@@ -214,7 +218,7 @@ def run(agent, asked, sure, out, stdin):
     elif in_place: say(f'Its directories need no mount: {user} can use each path the unit grants.')
     if rest:
         say('It does not change these, which the unit grants with --rw:')
-        for path, owner in rest: say(f'  {path}    ' + (f'owned by {owner}' if owner else 'not there'))
+        for path, path_owner in rest: say(f'  {path}    ' + (f'owned by {path_owner}' if path_owner else 'not there'))
         if any(path == paths.state('harness') or path.startswith(paths.state('harness') + '/') for path, _ in rest) and user != users.SHARED:
             say(f'  {paths.state("harness")} holds the usage logs of claude_call.py and local_call.py, which {users.SHARED} writes. As {user} the agent cannot write them.')
     beside = users.agents_of(user, UNITS, but=agent)
@@ -236,7 +240,7 @@ def run(agent, asked, sure, out, stdin):
     # 2. Stopped, and nothing is changed until systemd reports that neither is running.
     def start():
         ok = True
-        if was[service] == 'active' or (was[service] == 'activating' and _stays(unit)): ok = _systemctl('start', service)
+        if restart: ok = _systemctl('start', service)
         if was[timer] == 'active': ok = _systemctl('start', timer) and ok
         return ok
     if was[timer] == 'active': _systemctl('stop', timer)
@@ -278,7 +282,7 @@ def run(agent, asked, sure, out, stdin):
             say(f'The mount units written for it were removed. The unit is as it was. {"What was running was restarted." if again else f"It could not be restarted: systemctl status {service}"}')
             return 1
         ul, sl = idmap.lines(agent, mounts, closed)
-        mapped = (ul, sl, home if home and owner and owner[0] != uid else None)
+        mapped = (ul, sl, home if home and code_owner and code_owner[0] != uid else None)
 
     done, before, opened_services = [], None, []            # done: what puts back steps 4 to 6, in the order they were made
     try:
@@ -328,7 +332,7 @@ def run(agent, asked, sure, out, stdin):
         say(f'It could not be started as {user}. See: systemctl status {service}    journalctl -u {service} -n 50')
         if user != now: say(f'To set the earlier user again:  sudo nobby user set {agent} --user {now}')
         return 1
-    if was[service] == 'active' or (was[service] == 'activating' and _stays(unit)): say(f'{service} was restarted.')
+    if restart: say(f'{service} was restarted.')
     elif in_place: say(f'{service} was not running.')
     else: say(f'{service} was not running. systemd gives {paths.state(agent)} to {user} when it next starts.')
     if mounts: say(f'{len(mounts)} mount unit{"" if len(mounts) == 1 else "s"} under {idmap.UNITS} map{"s" if len(mounts) == 1 else ""} {", ".join(path for path, _, _ in mounts)} to {user}. On disk no owner changed.')

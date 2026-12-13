@@ -196,6 +196,13 @@ class Change(Base):
         self.assertEqual((status, self.lines(self.asked)), (0, ['stop agent-mail.service', 'daemon-reload']))
         self.assertIn('its run in progress is stopped and is not restarted', out)
 
+    def test_an_agent_that_is_reloading_is_stopped_first_started_last_and_reported_as_restarted(self):
+        self.agent('mail', stays=True); self.state('agent-mail.service', 'reloading')
+        status, out, _ = self.set('mail', '--yes')
+        self.assertEqual((status, self.lines(self.asked)), (0, ['stop agent-mail.service', 'daemon-reload', 'start agent-mail.service']))
+        self.assertIn('  agent-mail.service    stopped, then started\n', out); self.assertIn('agent-mail.service was restarted.\n', out)
+        self.assertNotIn('was not running', out)
+
     def test_a_copy_changes_group_where_the_old_group_has_it(self):
         copy = os.path.join(self.code, 'mail'); os.makedirs(os.path.join(copy, 'lib'))
         for f in ('run.py', 'lib/x.py'): open(os.path.join(copy, f), 'w').close()
@@ -266,9 +273,9 @@ class InPlace(Base):
         for d in (self.proj, self.data): os.makedirs(d); os.chmod(d, 0o700)
         self.place()
 
-    def place(self, user='someone', stays=False):
+    def place(self, user='someone', stays=False, more=()):
         with open(os.path.join(self.units, 'agent-mail.service'), 'w') as f:
-            f.write(agent_cli.unit_text('mail', '/usr/bin/true', None, grants=[('--ro', paths.etc('mail')), ('--ro', self.proj), ('--rw', self.data)],
+            f.write(agent_cli.unit_text('mail', '/usr/bin/true', None, grants=[('--ro', paths.etc('mail')), ('--ro', self.proj), ('--rw', self.data), *more],
                                         user=user, group='somegroup', state=False, workdir=self.proj, stays=stays))
 
     def mount(self, n): return self.lines(os.path.join(self.units, idmap.unit('mail', n)))
@@ -339,6 +346,24 @@ class InPlace(Base):
         self.assertEqual((status, self.unit(), self.lines(self.asked), self.lines(self.made_users)), (1, before, [], []))
         self.assertIn('is owned by root, and the agent may write it (--rw)', err); self.assertIn('Nothing was changed.', err)
 
+    def test_home_is_set_when_the_last_path_granted_with_rw_is_not_there(self):
+        gone = os.path.join(TOP, 'gone')
+        self.place(more=[('--rw', gone)])
+        status, out, err = self.set('mail', '--yes')
+        self.assertEqual((status, err), (0, '')); self.assertIn(f'  {gone}    not there\n', out)
+        self.assertIn('Environment=HOME=/home/someone\n', self.unit())
+
+    def test_home_is_not_set_when_the_new_user_owns_the_code_directory_and_another_path_is_listed(self):
+        kept = os.path.join(TOP, 'kept'); os.makedirs(kept)
+        self.owners[self.proj] = self.owners[kept] = (1601, 1888)            # svc-bot, group bots
+        user_set._home_of = lambda uid: {1500: '/home/someone', 1601: '/home/svc-bot'}.get(uid)
+        self.place(more=[('--rw', kept)])
+        status, out, err = self.set('mail', '--user', 'svc-bot', '--yes')
+        self.assertEqual((status, err), (0, ''))
+        self.assertIn(f'It does not change these, which the unit grants with --rw:\n  {kept}    owned by ', out)
+        self.assertIn(f'What={self.data}', self.mount(1))                    # one path is still mounted, so the unit has the lines of a mapped agent
+        self.assertNotIn('Environment=HOME=', self.unit())
+
 
 class Failures(Base):
     def test_when_it_cannot_be_stopped_nothing_is_changed(self):
@@ -357,6 +382,12 @@ class Failures(Base):
         self.assertEqual(stat.S_IMODE(os.stat(paths.etc('mail')).st_mode), stat.S_IMODE(was.st_mode))
         self.assertEqual(self.lines(self.asked)[-1], 'start agent-mail.service')
         self.assertIn('It was not changed: systemctl daemon-reload failed.', out); self.assertIn('What was running was restarted.', out)
+
+    def test_when_systemd_does_not_reload_an_agent_that_was_reloading_is_restarted(self):
+        self.agent('mail', stays=True); self.state('agent-mail.service', 'reloading'); self.state('reload-fails', 'x'); before = self.unit()
+        status, out, _ = self.set('mail', '--yes')
+        self.assertEqual((status, self.unit(), self.lines(self.asked)[-1]), (1, before, 'start agent-mail.service'))
+        self.assertIn('What was running was restarted.', out)
 
     def test_when_it_does_not_start_as_the_new_user_the_unit_stays_and_the_way_back_is_printed(self):
         self.agent('mail', stays=True); self.state('agent-mail.service', 'active'); self.state('start-fails', 'x')
