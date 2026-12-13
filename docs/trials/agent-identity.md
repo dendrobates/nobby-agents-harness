@@ -1627,6 +1627,66 @@ purge` exited 0. With the changed `prerm`, the build was installed again on both
   service running.
 - Hermes Agent or OpenClaw adopted under the released 0.8.3 package and then upgraded.
 
+## Test run: Hermes Agent and OpenClaw adopted under release 0.8.3, then upgraded (2026-12-12)
+
+One virtual machine, Ubuntu 26.04.1 (systemd 259), 4 CPUs and 8 GB, with Hermes Agent and
+OpenClaw installed in the home directory of one person. Hermes Agent calls DeepSeek and
+OpenClaw calls Anthropic, each a hosted model service whose key
+`nobby-key-proxy.service` holds. The machine's units for both agents had been written by a
+a release earlier than 0.8.3 and changed by test builds since. Both agents were removed with `sudo nobby
+remove`, the package was replaced with the two package files of release 0.8.3, and
+`nobby-key-proxy.service` and `nobby-host-proxy.service` were restarted, so that the units
+and tokens of this run are the ones release 0.8.3 writes.
+
+### Adopted with release 0.8.3
+
+| Agent | Command |
+|---|---|
+| `hermes` | `sudo nobby adopt hermes --long-running --in-place --code ~/.hermes/hermes-agent --rw ~/.hermes --no-model --kind hermes --keys deepseek --network limited --yes -- ~/.hermes/hermes-agent/.hermes/bin/hermes gateway run` |
+| `openclaw` | `sudo nobby adopt openclaw --long-running --memory 4G --cgroup gateway --in-place --code ~/.npm-global --rw ~/.openclaw --no-model --kind openclaw --keys anthropic --network limited --yes -- /usr/bin/node --max-old-space-size=3967 ~/.npm-global/lib/node_modules/openclaw/dist/index.js gateway --port 18789` |
+
+Then `sudo nobby network limit hermes example.com` and `sudo nobby network limit openclaw
+example.com --dns`. Each unit has `User=` and `Group=` of the person, each agent has one
+token of the key proxy, and each has an egress allowlist with one host. The SHA-256 of 13
+files was recorded: the two units, their drop-ins, and every file in `/etc/nobby-agents`.
+
+### One turn of each agent, at five times
+
+A turn asks the agent to run one shell command with its own tool, which writes a file in the
+agent's directory. It needs a model call through the key proxy, a tool call inside the
+sandbox, and a write to the agent's directory.
+
+| When | `hermes` | `openclaw` | Key proxy |
+|---|---|---|---|
+| On release 0.8.3 | Answered, file written | Answered, file written | Requests of both agents answered 200, none refused |
+| After `apt-get install` of a test build of the tree at commit bce6139, with both agents running and no other action | The same; the process is the one started on 0.8.3 | The same | The same; `nobby-key-proxy.service` not restarted |
+| After `systemctl restart nobby-key-proxy.service nobby-host-proxy.service` | The same | The same | The same, with the tokens release 0.8.3 gave, now accepted from the agent's unit only |
+| After `systemctl restart` of both agents | The same | The same | The same |
+| After `sudo nobby user set hermes --yes` and `sudo nobby user set openclaw --yes` | The same, as `_nobby-agent-hermes` | The same, as `_nobby-agent-openclaw` | The same |
+
+At each time after the upgrade: no failed unit, and `nobby check` exit 0 with 0 `WRONG`.
+Before `nobby user set` it printed one `note`, that the person runs two agents. The 13
+recorded files were unchanged after the upgrade and after the restarts.
+
+### `nobby user set`
+
+`sudo nobby user set` changed `User=` and `Group=` of each unit, and added
+`RequiresMountsFor=`, `TemporaryFileSystem=`, `BindPaths=` and `Environment=HOME=`. It wrote
+one mount unit for `hermes` and two for `openclaw`. After the turns as the agents' own
+users: the files the agents wrote are owned by the person on disk, no file under `~/.hermes`
+or `~/.openclaw` has another owner, and the journal of the two units has no line that reports
+a refused access. `nobby user list` shows `_nobby-agent-hermes` and `_nobby-agent-openclaw`,
+each created by the harness, with one agent each.
+
+### Not tested in this run
+
+- Ubuntu 26.10.
+- The spans of the Hermes Agent plugin after the upgrade, and approvals for either agent.
+- A request to a host on the egress allowlist by either agent. The model calls go to the key
+  proxy on a loopback address.
+- An upgrade while a turn is in progress.
+- `sudo nobby user set AGENT --user OWNER`, back to the person, for these two units.
+
 ## Measurement: model calls held in progress through the key proxy (2026-12-12)
 
 One virtual machine, Ubuntu 26.10, systemd 261.3, 2 CPUs, 3.9 GB, the build of implementation
