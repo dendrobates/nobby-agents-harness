@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.4.1-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.4.1-0ppa1) resolute; urgency=medium
 
   * nobby user set restarts a unit whose ActiveState was reloading. It
     stopped the unit, did not start it, printed "was not running" and
@@ -11,7 +11,7 @@ nobby-agents-harness (0.8.4.1-0ppa1) UNRELEASED; urgency=medium
     the line was not written, and with a path that exists it was written
     also when the new user owns the code directory (#77).
 
- -- Rick Clark <dendrocloud@gmail.com>  Sun, 13 Dec 2026 00:01:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Sun, 13 Dec 2026 19:09:42 -0500
 
 nobby-agents-harness (0.8.4-0ppa1) resolute; urgency=medium
 
