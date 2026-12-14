@@ -73,6 +73,9 @@ It does a whole release in order and stops at the first failure:
    maintainer scripts since the release before, so that they are read first.
 7. Pushes the branch and the tag, and creates a release on the code host: the notes in
    `docs/releases/<upstream version>.md`, no packages.
+8. With `COPY_TO` set, waits until Launchpad has published the build, then copies the source
+   and its binary packages to each series `COPY_TO` names (`packaging/copy-ppa.py wait`).
+   Interrupted or failed, the release is still complete.
 
 Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is deleted,
 so that the same version can be released again once the fault is fixed; the build stays
@@ -91,9 +94,19 @@ four.
 Without `docs/releases/<upstream version>.md` neither runs: a release is not created without
 its notes.
 
+`bash packaging/release.sh copy` runs step 8 alone, without the wait, for the version at the top
+of the changelog. It needs `PPA=` and `COPY_TO=`, and no `KEY=`. It fails when no series has
+that version published with its binary packages, and skips a series that already has the
+version. The copy is `copyPackage` with `include_binaries=true`: each series gets the build
+Launchpad made for the upload series, under one version. The first copy prints a Launchpad URL
+that authorizes an OAuth token with the access level "Change Non-Private Data". The token is
+stored in `~/.config/nobby-agents-harness/launchpad.credentials`, mode 0600. The copy requires
+`python3-launchpadlib`.
+
 Where it uploads, which key signs and which repository gets the release are the maintainer's
 own and are in no file here. They come from the environment, or from
-`~/.config/nobby-agents-harness/release.conf`: lines `PPA=`, `KEY=` and, optionally, `REPO=`.
+`~/.config/nobby-agents-harness/release.conf`: lines `PPA=`, `KEY=` and, optionally, `REPO=` and
+`COPY_TO=` (series names separated by spaces).
 
 The steps by hand, which is what the command runs: `RELEASE=1 bash packaging/build-deb.sh` from
 the tag; install and test; `PPA=ppa:<owner>/<name> KEY=<fingerprint> bash
@@ -104,6 +117,10 @@ tests, marked the changelog, tagged, built, installed the build, checked it as r
 after the yes and pushed. Not proven: the last step as it now is. Through 0.8.1 it attached the
 packages built in step 3 to the release. It now creates the release with notes only, and that has
 not run.
+
+The copy, run once: 2026-12-14, `packaging/copy-ppa.py wait` copied 0.8.4.1-0ppa1 from `resolute`
+to `stonking` in the maintainer's PPA, and Launchpad published it there. Not proven: step 8
+started by `release.sh`.
 
 ## The release on the code host
 

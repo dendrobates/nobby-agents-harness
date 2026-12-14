@@ -8,6 +8,9 @@
 #   bash packaging/release.sh verify   run step 5 alone, on the build that is installed; no test, no tag,
 #                                      no build, no upload. It needs neither PPA nor KEY, and it runs
 #                                      with uncommitted changes in the checkout.
+#   bash packaging/release.sh copy     run step 8 alone, without the wait: copy the version at the top of
+#                                      the changelog to the series in COPY_TO. It needs PPA and COPY_TO,
+#                                      and no KEY.
 #
 # What it does, in order, stopping at the first failure:
 #   1. runs every test file
@@ -24,6 +27,9 @@
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
 #   7. pushes the branch and the tag, and creates a release on the code host: the notes in
 #      docs/releases/<version>.md, no packages. Without that file nothing is started.
+#   8. with COPY_TO set: waits until Launchpad has published the build, then copies the source and
+#      its binary packages to each series in COPY_TO (copy-ppa.py). Interrupted or failed, the
+#      release is still complete.
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
 # deleted, so that the same version can be released again once the fault is fixed. The build
 # from step 4 stays installed. An upload cannot be undone: Launchpad never allows a version to be
@@ -35,6 +41,7 @@
 #     PPA=ppa:<owner>/<name>
 #     KEY=<fingerprint of the key registered with Launchpad>
 #     REPO=<owner>/<name>        optional; without it step 7 creates no release
+#     COPY_TO=<series> ...       optional; without it step 8 copies nothing
 set -euo pipefail
 MODE=${1:-release}
 SRC=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -45,10 +52,14 @@ step(){ printf '\n== %s\n' "$*"; }
 fail(){ echo "STOPPED: $*" >&2; exit 1; }
 CONF=${NOBBY_RELEASE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/nobby-agents-harness/release.conf}
 cfg(){ if [ -f "$CONF" ]; then sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -1 | sed 's/[[:space:]]*$//'; fi; }
-PPA=${PPA:-$(cfg PPA)}; KEY=${KEY:-$(cfg KEY)}; REPO=${REPO:-$(cfg REPO)}
+PPA=${PPA:-$(cfg PPA)}; KEY=${KEY:-$(cfg KEY)}; REPO=${REPO:-$(cfg REPO)}; COPY_TO=${COPY_TO:-$(cfg COPY_TO)}
 
-[ "$MODE" = release ] || [ "$MODE" = check ] || [ "$MODE" = verify ] || fail "the mode is check, verify, or nothing"
+[ "$MODE" = release ] || [ "$MODE" = check ] || [ "$MODE" = verify ] || [ "$MODE" = copy ] || fail "the mode is check, verify, copy, or nothing"
 [ "$(id -u)" != 0 ] || fail "run it as yourself, not as root; it asks for sudo where it needs it"
+if [ "$MODE" = copy ]; then
+  [ -n "$PPA" ] && [ -n "$COPY_TO" ] || fail "set PPA and COPY_TO, in the environment or in $CONF (the top of this file says how)"
+  PPA=$PPA COPY_TO=$COPY_TO exec python3 "$SRC/packaging/copy-ppa.py"
+fi
 [ "$MODE" = verify ] || { [ -n "$PPA" ] && [ -n "$KEY" ]; } || fail "set PPA and KEY, in the environment or in $CONF (the top of this file says how)"
 cd "$SRC"
 [ "$MODE" = verify ] || [ -z "$(git status --porcelain)" ] || fail "$SRC has uncommitted changes"
@@ -73,7 +84,7 @@ NOTES="docs/releases/$U.md"
 log=$(mktemp); trap 'rm -f "$log"' EXIT
 # verify: steps 1 to 4 are not run.
 if [ "$MODE" != verify ]; then
-step "1/7 the tests"
+step "1/8 the tests"
 for t in tests/test_*.py; do
   python3 "$t" > "$log" 2>&1 || { tail -25 "$log"; fail "$t"; }
 done
@@ -86,6 +97,7 @@ if [ "$MODE" = check ]; then
   echo "   branch      $BRANCH, at $(git log -1 --format=%h)"
   echo "   upload to   $PPA, signed by the key ending ${KEY: -8}"
   echo "   release on  ${REPO:-no repository is set, so no release would be created}"
+  echo "   copy to     ${COPY_TO:-no series is set, so nothing would be copied}"
   echo "   notes       $NOTES, $(wc -l < "$NOTES") lines"
   echo "CHECK DONE. Nothing was changed."
   exit 0
@@ -101,7 +113,7 @@ finish(){
 }
 trap finish EXIT
 
-step "2/7 the changelog and the tag"
+step "2/8 the changelog and the tag"
 if [ "$DIST" = UNRELEASED ]; then
   sed -i "1s/) UNRELEASED;/) $SERIES;/" "$C"
   line=$(grep -n '^ -- ' "$C" | head -1 | cut -d: -f1)
@@ -112,7 +124,7 @@ fi
 if [ "$HAVE_TAG" = 0 ]; then git tag "$TAG"; MADE_TAG=1; fi
 echo "   $TAG is $(git log -1 --format=%h)"
 
-step "3/7 the build"
+step "3/8 the build"
 RELEASE=1 bash packaging/build-deb.sh > "$OUT.release.log" 2>&1 || { tail -30 "$OUT.release.log"; fail "the build (full log: $OUT.release.log)"; }
 for d in "${DEBS[@]}"; do [ -f "$d" ] || fail "the build left no $d"; done
 echo "   ok ${DEBS[*]##*/}"
@@ -125,13 +137,13 @@ if [ -n "$before" ] && ! git diff --quiet "$before" "$TAG" -- "${scripts[@]}" 2>
   git --no-pager diff "$before" "$TAG" -- "${scripts[@]}" | grep -E '^[+-][^+-]' | sed 's/^/     /'
 else echo "   the maintainer scripts are unchanged since ${before:-the first release}"; fi
 
-step "4/7 install the build on this machine (sudo)"
+step "4/8 install the build on this machine (sudo)"
 sudo apt-get install -y --reinstall "${DEBS[@]}" > "$log" 2>&1 || { tail -25 "$log"; fail "the install"; }
 [ "$(dpkg-query -W -f='${Version}' "$N")" = "$V" ] || fail "$N $V is not what is installed"
 echo "   ok $N $V is installed"
 fi
 
-step "5/7 the installed build, as root: an agent is made, started by systemd, run, looked at and removed"
+step "5/8 the installed build, as root: an agent is made, started by systemd, run, looked at and removed"
 [ "$MODE" != verify ] || echo "   installed: $N $(dpkg-query -W -f='${Version}' "$N" 2>/dev/null || echo 'not installed')"
 [ "$(nobby --version)" = "nobby ${V%-*}" ] || fail "nobby --version does not say ${V%-*}"
 nobby help > "$log" 2>&1 || { tail -5 "$log"; fail "nobby help"; }
@@ -250,12 +262,12 @@ echo "   ok removed; it is not running, and the directory it was in was not touc
 echo "   left on this machine, because the harness never deletes a user: $(getent passwd "_nobby-agent-$a" "_nobby-agent-$b" "_nobby-agent-$c" "_nobby-agent-$d" | cut -d: -f1 | tr '\n' ' ')"
 if [ "$MODE" = verify ]; then echo "VERIFY DONE. Step 5 passed on the installed build. Nothing was tagged, built or uploaded."; exit 0; fi
 
-step "6/7 sign and upload to $PPA"
+step "6/8 sign and upload to $PPA"
 PPA=$PPA KEY=$KEY OUT=$OUT bash packaging/release-ppa.sh || fail "release-ppa.sh"
 [ -f "$OUT/${N}_${V}_source.ppa.upload" ] || fail "not uploaded"
 UPLOADED=1
 
-step "7/7 push, and the release on the code host"
+step "7/8 push, and the release on the code host"
 git push -q origin "$BRANCH" "$TAG" && echo "   ok pushed $BRANCH and $TAG" || echo "   COULD NOT PUSH: the upload is done; push $BRANCH and $TAG by hand"
 if [ -n "$REPO" ] && command -v gh >/dev/null; then
   # No packages are attached. The PPA builds the package from the uploaded source, and that
@@ -267,3 +279,8 @@ if [ -n "$REPO" ] && command -v gh >/dev/null; then
 else echo "   no release on the code host: ${REPO:+gh is not installed}${REPO:-no repository is set}"; fi
 echo
 echo "RELEASED $N $V. The PPA builds and publishes it later."
+if [ -n "$COPY_TO" ]; then
+  step "8/8 copy to $COPY_TO, once the PPA has published the build"
+  echo "   Ctrl-C here leaves the release complete; bash packaging/release.sh copy runs this step later"
+  PPA=$PPA COPY_TO=$COPY_TO python3 packaging/copy-ppa.py wait || echo "   NOT COPIED to $COPY_TO. The release is complete. Later: bash packaging/release.sh copy"
+else step "8/8 no copy to another series: COPY_TO is not set"; fi
