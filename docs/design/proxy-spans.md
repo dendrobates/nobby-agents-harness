@@ -1,8 +1,9 @@
 # Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 
 Status: proposal for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation step 1 is
-built; neither service sends a span. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
+2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 and 2 are
+built: the key proxy sends its span without the response body fields, and the egress proxy
+sends none. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/desktop.md`. Guide: `telemetry.md`.
 
 Terms used here:
@@ -48,9 +49,11 @@ connection has no span.
 | Service | Agent unit | `traceparent` request header | Trace ID | Parent span ID |
 |---|---|---|---|---|
 | Key proxy | Any | Valid | From the header | From the header |
-| Key proxy | Scheduled, or the transient unit of `nobby run` | Absent or invalid | The run ID | The first 16 hexadecimal digits of the run ID (the run span) |
+| Key proxy | Scheduled, or the transient unit of `nobby run NAME` | Absent or invalid | The run ID | The first 16 hexadecimal digits of the run ID (the run span) |
+| Key proxy | The transient unit of `nobby run NAME -- COMMAND` | Absent or invalid | The run ID | None: no run span is sent for that unit |
 | Key proxy | Long-running | Absent or invalid | New, random | None |
-| Egress proxy | Scheduled, or the transient unit of `nobby run` | Not applicable | The run ID | The run span |
+| Egress proxy | Scheduled, or the transient unit of `nobby run NAME` | Not applicable | The run ID | The run span |
+| Egress proxy | The transient unit of `nobby run NAME -- COMMAND` | Not applicable | The run ID | None |
 | Egress proxy | Long-running | Not applicable | New, random | None |
 
 - A long-running agent unit is one whose `ExecStart=` gives `libexec/sandbox` the option
@@ -61,8 +64,16 @@ connection has no span.
   read: the property includes the unit's drop-ins, and a unit file is in one of three
   directories. Measured under each service's
   unit settings: 3.1 to 8.9 ms (`trials/proxy-spans.md`).
-- When the property cannot be read, the span is the root span of a new trace, as for a
-  long-running agent unit: a parent span ID that no span has is not sent.
+- When the property cannot be read, or the run ID cannot, the span is the root span of a
+  new trace, as for a long-running agent unit: a parent span ID that no span has is not
+  sent. A property that could not be read is read again at the unit's next request.
+- A unit that sets `NOBBY_OTEL=off` in `Environment=` has no span from either service, as it
+  has no run span (`design/run-span.md`, decision 4). The service reads the `Environment`
+  property in the same `systemctl show`.
+- No enforcement and no accounting reads spans. A daily request limit, and any later limit
+  or account for each agent, reads the key proxy's own counts. A request can have no span:
+  the unit sets `NOBBY_OTEL=off`, the sender's queue overflowed, journald's rate limit
+  suppressed the entry, or the limit on spans for refusals was reached.
 - `traceparent` is parsed as W3C Trace Context version `00`. Any other value is ignored.
 - `traceparent`, `tracestate` and `baggage` are added to `NOT_SENT` in `key_proxy.py`: they
   are not forwarded to the model service.
@@ -91,7 +102,7 @@ Kind `CLIENT`. Sent for each request that is read from an agent unit, when the r
 | `nobby.source` | `harness` |
 | `nobby.version` | The package version |
 | `server.address`, `server.port` | The `url` of the model service's file |
-| `http.request.method`, `url.path`, `http.response.status_code` | The exchange. `url.path` has no query string |
+| `http.request.method`, `url.path`, `http.response.status_code` | The exchange. `url.path` has no query string. For a request refused before its model service is determined, it is the path as the agent sent it |
 | `http.request.body.size`, `http.response.body.size` | Bytes relayed each way |
 | `nobby.end` | `service-stopped`. Omitted otherwise |
 | `error.type` | See "Span status and `error.type`" |
@@ -148,6 +159,7 @@ The span has no `gen_ai.operation.name`. Not on the span: a path, a header, or a
 | Key proxy: response status below 400 | Unset | Absent |
 | Key proxy: response status 400 or above from the model service | `ERROR` | `http_STATUS`, as `nobby_harness.model` writes it |
 | Key proxy: the model service did not respond | `ERROR` | `no-response` |
+| Key proxy: the connection to the agent or to the model service failed after the response began | `ERROR` | The class name of the failure, such as `BrokenPipeError` |
 | Key proxy: a request refused after it is read | `ERROR` | The refusal kind in `key_proxy.py`: `daily-limit-exceeded`, `concurrency-limit-exceeded`, `wrong-service`, `token-of-another-agent`, `missing-token`, `invalid-token`, `no-service`, `path-not-allowed`, `framing`, `body-too-large`, `bad-request` |
 | Egress proxy: `allowed` or `watched` | Unset | Absent |
 | Egress proxy: `refused` | `ERROR` | The refusal reason in `host_proxy.py`, such as `host-not-allowed` or `no-answer` |
@@ -172,8 +184,8 @@ entry is unchanged.
 - The key proxy: when the response ends, or the request is refused.
 - The egress proxy: when the connection closes, or the request is refused.
 - On `SIGTERM`, each service ends the spans of its requests and connections in progress
-  with `nobby.end=service-stopped` and sends them before it exits. The time allowed is fixed
-  in implementation step 2, within the unit's `TimeoutStopSec=`.
+  with `nobby.end=service-stopped` and sends them before it exits. The key proxy's sender
+  has 3 s for what is queued (`STOP` in `key_proxy.py`).
 
 ## Sender: `nobby_harness/harness_spans.py`
 
@@ -306,7 +318,7 @@ None.
    service's unit settings on Ubuntu 26.04 and Ubuntu 26.10: the run ID and the mode of an
    agent unit read by each service's user. Built.
 2. The key proxy's span without the usage reader: trace ID and parent, refusals and their
-   limit, `SIGTERM`. Not built.
+   limit, `SIGTERM`. Built.
 3. The usage reader in `anthropic_messages.py` and `openai_chat.py`, streamed and not, and
    `usage_off`. Not built.
 4. The egress proxy's span. Not built.
@@ -327,11 +339,22 @@ units as `nobody` and as `nobby-keys`, and for a transient unit named
 from UID 0 still stored; the run ID and the `ExecStart` property of a long-running and a
 scheduled agent unit read by each service's unit.
 
-Covered by offline tests only (`tests/test_harness_spans.py`,
-`tests/test_telemetry_proxy.py`): the queue's overflow, a request not answered 200, a send
-with no answer, `close()`, and a peer whose unit cannot be determined.
+Run on 2026-12-19 in the same two machines, with the modules of implementation step 2 and a
+mock model service on the machine's loopback (`trials/proxy-spans.md`): the key proxy's span
+for requests of a scheduled agent unit, of `nobby run NAME` and of a long-running agent
+unit; a request with a `traceparent` header, and the three headers absent at the model
+service; a status of 400 from the model service; a refused request; 40 refusals in under
+10 s, with 16 spans and a count of 24; `systemctl stop` with a request in progress; a unit
+with `NOBBY_OTEL=off`.
 
-Not run: a package build with lintian, and everything of implementation steps 2 to 6.
+Covered by offline tests only (`tests/test_harness_spans.py`,
+`tests/test_telemetry_proxy.py`, `tests/test_key_proxy.py`): the queue's overflow, a request
+not answered 200, a send with no answer, `close()`, a peer whose unit cannot be determined,
+a unit whose `ExecStart` cannot be read, the transient unit of `nobby run NAME -- COMMAND`,
+a model service that does not respond, and a `traceparent` header that is not valid.
+
+Not run: a package build with lintian; a hosted model service; and everything of
+implementation steps 3 to 6.
 
 To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
 26.10:

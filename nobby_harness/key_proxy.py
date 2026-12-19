@@ -64,8 +64,8 @@ command for a person.
     python3 -m nobby_harness.key_proxy issue --tokens FILE AGENT [PREFIX]
     python3 -m nobby_harness.key_proxy revoke --tokens FILE AGENT
 """
-import hashlib, http.client, http.server, json, os, re, resource, secrets, socket, socketserver, sys, threading, time, urllib.parse
-from . import config, model, paths, peer as peers
+import hashlib, http.client, http.server, json, os, re, resource, secrets, signal, socket, socketserver, sys, threading, time, urllib.parse
+from . import __version__, config, harness_spans as hs, model, paths, peer as peers, telemetry_proxy as tp
 
 MAX_BODY = 32 << 20          # the most bytes in one request
 WAIT = 60                    # seconds a request's headers may take to arrive, and the timeout of one write
@@ -79,11 +79,13 @@ KINDS = 16                   # the distinct lines of one such interval; the rest
 UNIDENTIFIED = 4             # run()'s status when it cannot determine the unit of a connection's peer
 FILES = (3, 32)              # the open files a connection needs at most, and those the process needs besides
 NOT_COUNTED = (404, 405)     # the statuses the service returns for an unknown path or method
+STOP = 3                     # seconds the spans of the requests in progress have to be sent when the service stops
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
-# Headers of the agent's request that are not forwarded: the ones that name the agent's token, and
-# the ones that belong to its connection to the proxy.
+# Headers of the agent's request that are not forwarded: the ones that name the agent's token, the
+# ones that belong to its connection to the proxy, and the trace context, which is for this
+# proxy's span (docs/design/proxy-spans.md) and can carry content in baggage.
 NOT_SENT = {'host', 'authorization', 'x-api-key', 'api-key', 'proxy-authorization', 'content-length', 'connection',
-            'keep-alive', 'transfer-encoding', 'accept-encoding', 'te', 'upgrade'}
+            'keep-alive', 'transfer-encoding', 'accept-encoding', 'te', 'upgrade', 'traceparent', 'tracestate', 'baggage'}
 NOT_RETURNED = {'transfer-encoding', 'content-length', 'connection', 'keep-alive'}
 
 STATE = os.environ.get('NOBBY_KEY_PROXY_STATE') or '/var/lib/nobby-agents-harness/key-proxy'
@@ -136,7 +138,7 @@ def run():
     peer. The unit restarts it after neither."""
     try:
         s = settings()
-        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'], connections=s['agent_connections'])
+        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'], connections=s['agent_connections'], spans=hs.Sender())
         why = fits(s['connections'])
         if why is not None: raise config.ConfigError(f'{s["source"]} [{SETTINGS}]: {why}')
         why = peers.check()
@@ -150,7 +152,11 @@ def run():
         print(f'key-proxy: cannot listen ({e.strerror})', file=sys.stderr); return 2
     proxy.log(f'serving {" ".join(s["services"])} on 127.0.0.1:{s["port"]}' + (f', {s["cap"]} requests a day for each agent' if s['cap'] else '')
               + f', {s["requests"]} requests at once and {s["agent_connections"]} connections for each agent, {s["connections"]} connections')
-    listening.serve_forever()
+    # systemd stops the unit with SIGTERM. The spans of the requests in progress are sent before the process ends.
+    try: signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    except ValueError: pass                                     # not the main thread
+    try: listening.serve_forever()
+    finally: proxy.stop()
 
 class Refused(Exception):
     def __init__(self, status, kind, why):
@@ -213,7 +219,11 @@ def made_for(path):
 class Proxy:
     """The rules, apart from the sockets. services: the names of the model services it serves;
     their keys are read once, here. cap: the most requests an agent may make in a day, or None."""
-    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time, counts_file=None, requests=REQUESTS, connections=AGENT_CONNECTIONS, peer=None):
+    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time, counts_file=None, requests=REQUESTS, connections=AGENT_CONNECTIONS, peer=None, spans=None, units=None):
+        # spans: an hs.Sender, or None to send no span. units: an hs.Units. The requests in progress,
+        # for stop(); the limit on spans for refusals; when the sender's counts were last logged.
+        self.spans, self.units, self.limit = spans, units or hs.Units(), hs.Limit()
+        self._active, self._ticket, self._told = {}, 0, time.monotonic()
         self.services, self.keys = {}, {}
         for name in services:
             svc = model.service(name)
@@ -264,9 +274,10 @@ class Proxy:
         return agent, only
 
     def caller(self, connection):
-        """The agent whose unit the peer of an accepted connection is in, with one more connection
-        counted for it -> the agent. Refused when the unit cannot be determined, is no agent's, is
-        that of an agent with no token, or the agent is at its limit of connections. gone() ends the count."""
+        """The peer of an accepted connection, when it is in the unit of an agent, with one more
+        connection counted for that agent -> the peer.Peer; its `agent` is the agent. Refused when
+        the unit cannot be determined, is no agent's, is that of an agent with no token, or the
+        agent is at its limit of connections. gone() ends the count."""
         try: who = self.peer(connection)
         except peers.Unknown as e: raise Refused(503, 'unidentified', 'the key proxy could not determine the systemd unit this connection comes from') from None
         if who.agent is None:
@@ -281,7 +292,7 @@ class Proxy:
             if n >= self.connections:
                 e = Refused(429, 'connection-limit-exceeded', 'this agent has reached its limit of connections'); e.agent = who.agent; raise e
             self._open[who.agent] = n + 1
-        return who.agent
+        return who
 
     def gone(self, agent):
         """One connection of this agent fewer."""
@@ -354,6 +365,53 @@ class Proxy:
             if not self._unsaved: self.log(f'agent=- unsaved={type(e).__name__}')   # once, not for each request
             self._unsaved = True
 
+    def begin(self, **request):
+        """A request is in progress -> its ticket. request: the arguments of span() known at its start."""
+        with self._lock: self._ticket += 1; self._active[self._ticket] = request; return self._ticket
+
+    def end(self, ticket):
+        """The request is over -> whether it was still in progress: False when stop() has sent its span, or it has ended before."""
+        with self._lock: return self._active.pop(ticket, None) is not None
+
+    def span(self, who, began, method, path, svc=None, header=None, status=None, sizes=(None, None), error=None, refused=False, end=None):
+        """Send the span of one request (docs/design/proxy-spans.md). who: the peer.Peer. began: its
+        start, nanoseconds since the epoch. path: the request path, with or without a query.
+        header: its traceparent header. status: the HTTP status the agent was answered with.
+        sizes: the bytes of the request body and of the response body. error: error.type.
+        refused: this proxy refused it. end: nobby.end. Never raises."""
+        if self.spans is None or who is None: return
+        try:
+            mode, off = self.units.of(who.unit, who.invocation_id)
+            if off: return
+            trace, parent = hs.context(header, who.unit, who.invocation_id, mode)
+            module, url = (svc['module'], urllib.parse.urlsplit(svc['url'])) if svc else (None, None)
+            operation = module.operation(path) if module is not None and hasattr(module, 'operation') else None
+            attrs = {'gen_ai.operation.name': operation, 'gen_ai.provider.name': getattr(module, 'PROVIDER', None) if operation else None,
+                     'nobby.model.service': svc['name'] if svc else None, 'gen_ai.agent.name': who.agent, 'nobby.unit': who.unit, 'nobby.run_id': who.invocation_id,
+                     'nobby.version': __version__, 'server.address': url.hostname if url else None,
+                     'server.port': (url.port or (443 if url.scheme == 'https' else 80)) if url else None,
+                     'http.request.method': method, 'url.path': path.partition('?')[0], 'http.response.status_code': status,
+                     'http.request.body.size': sizes[0], 'http.response.body.size': sizes[1], 'nobby.end': end,
+                     'nobby.key_proxy.refused': True if refused else None, 'error.type': error}
+            self.spans.put(hs.span(operation or method or 'request', trace, began, time.time_ns(), attrs, parent=parent, error=error))
+        except Exception as e: self.log(f'agent={who.agent} span-not-built={type(e).__name__}')
+
+    def tick(self, now=False):
+        """Log the refusals that had no span, and every hs.TELL seconds the spans that were not sent."""
+        for agent, n in sorted(self.limit.skipped().items()): self.log(f'agent={agent} spans-not-sent=refusal-limit n={n}')
+        if self.spans is not None and (now or time.monotonic() - self._told >= hs.TELL):
+            self._told = time.monotonic()
+            line = hs.line(self.spans.said())
+            if line: self.log(f'agent=- {line}')
+
+    def stop(self, wait=STOP):
+        """The service stops: the span of each request in progress is sent with nobby.end, and the
+        sender has `wait` seconds for what is queued."""
+        with self._lock: left, self._active = self._active, {}
+        for request in left.values(): self.span(end=hs.STOPPED, **request)
+        if self.spans is not None: self.spans.close(wait)
+        self.tick(now=True)
+
     def headers(self, svc, sent):
         """The headers to forward: the agent's own, without its token, and the service's key."""
         out = {k: v for k, v in sent.items() if k.lower() not in NOT_SENT}
@@ -386,8 +444,9 @@ def _handler(proxy):
         def setup(self):
             # Who the caller is, once for the connection and before anything is read from it.
             super().setup()
-            self.caller, self.early = None, None
-            try: self.caller = proxy.caller(self.connection)
+            self.caller, self.early, self.who, self.ticket = None, None, None, None
+            self.began, self.svc, self.rest, self.context = time.time_ns(), None, None, None     # of the request, for its span: set again in forward()
+            try: self.who = proxy.caller(self.connection); self.caller = self.who.agent
             except Refused as e: self.early = e
             except Exception as e: self.early = Refused(503, 'unidentified', 'the key proxy could not determine the systemd unit this connection comes from')
 
@@ -430,18 +489,25 @@ def _handler(proxy):
             self.wfile.write(body); self.close_connection = True
             proxy.log(f'agent={agent} refused={e.kind} {self.command} {urllib.parse.urlsplit(self.path).path} {e.status}' + getattr(e, 'more', ''))
             self.over()
+            # Its span. The model service not responding is no refusal: it has a span whatever the limit.
+            served = e.kind == 'no-response'
+            if served or proxy.limit.allow(agent):
+                proxy.span(self.who, self.began, self.command, self.rest or self.path, svc=self.svc, header=self.context, status=e.status, error=e.kind, refused=not served)
 
         def forward(self):
             self.server.arrived(self.connection)          # its headers have arrived
             self.close_connection = True                  # one request for each connection
             started, agent = time.monotonic(), self.caller          # the agent is its unit's, whatever the token says
+            self.began, self.svc, self.rest = time.time_ns(), None, None
             try:
                 sent = {k.lower(): v for k, v in self.headers.items()}
+                self.context = sent.get('traceparent')
                 of, only = proxy.agent(sent)
                 if of != agent:
                     e = Refused(403, 'token-of-another-agent', 'this token was issued to another agent than the one whose unit sent the request')
                     e.more = f' token-of={of}'; raise e
                 svc, url, rest = proxy.route(self.path)
+                self.svc, self.rest = svc, rest
                 if only is not None and only != svc['name']: raise Refused(403, 'wrong-service', 'this token was issued for another model service')
                 # How long the request is has to be said once and plainly: that many bytes are forwarded.
                 lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
@@ -458,11 +524,13 @@ def _handler(proxy):
             except Refused as e: return self.refuse(e, agent)
             except ValueError: return self.refuse(Refused(400, 'bad-request', 'the request cannot be parsed'), agent)
             try: self.send_on(agent, svc, url, rest, size, started)
-            finally: proxy.leave(agent)
+            finally: proxy.leave(agent); proxy.end(self.ticket)
 
         def send_on(self, agent, svc, url, rest, size, started):
             try: day = proxy.count(agent)
             except Refused as e: return self.refuse(e, agent)
+            request = dict(who=self.who, began=self.began, method=self.command, path=rest, svc=svc, header=self.context)
+            self.ticket = proxy.begin(sizes=(size, None), **request)
             connect = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
             up, out, begun = connect(url.netloc, timeout=600), 0, False
             try:
@@ -484,12 +552,18 @@ def _handler(proxy):
             except (OSError, http.client.HTTPException) as e:
                 status = f'failed:{type(e).__name__}'; self.close_connection = True
                 if not begun:            # a response that has started is aborted, not started a second time
+                    if not proxy.end(self.ticket): return                                     # stop() has sent its span
                     try: self.refuse(Refused(502, 'no-response', 'the model service did not respond'), agent)
-                    except OSError: proxy.log(f'agent={agent} ended={type(e).__name__}')      # the agent has disconnected too: one line is still logged
+                    except OSError:                                                           # the agent has disconnected too: one line is still logged
+                        proxy.log(f'agent={agent} ended={type(e).__name__}')
+                        proxy.span(sizes=(size, None), error=type(e).__name__, **request)
                     return
             finally: up.close()
             proxy.log(f'agent={agent} service={svc["name"]} {self.command} {urllib.parse.urlsplit(rest).path} {status} '
                       f'in={size} out={out} ms={int((time.monotonic() - started) * 1000)}')
+            if proxy.end(self.ticket):
+                failed = status.partition(':')[2] if isinstance(status, str) else (f'http_{status}' if status >= 400 else None)
+                proxy.span(status=status if isinstance(status, int) else None, sizes=(size, out), error=failed, **request)
         do_GET = do_POST = forward
     return Handler
 
@@ -498,7 +572,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     most every ten seconds, so that the journal cannot be filled that way."""
     daemon_threads = True; allow_reuse_address = True
     request_queue_size = BACKLOG
-    note, slots, _told = None, None, 0.0
+    note, slots, _told, tick = None, None, 0.0, None
     def handle_error(self, request, client_address):
         # An agent that closes its connection early, or anything else that goes wrong in one
         # request: one line with the kind of fault, and never the request or a traceback.
@@ -556,6 +630,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     def _late(self):
         while not self._shut.wait(min(1.0, WAIT / 4)):
             self.tell()
+            if self.tick: self.tick()
             with self._heads: late = [c for c, until in self._until.items() if until <= time.monotonic()]
             for c in late:
                 self.arrived(c)
@@ -566,7 +641,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def server(proxy, port, connections=CONNECTIONS):
     """The proxy's server, on 127.0.0.1 only. serve_forever() runs it."""
-    s = _Server(('127.0.0.1', port), _handler(proxy)); s.note, s.slots = proxy.log, threading.BoundedSemaphore(connections)
+    s = _Server(('127.0.0.1', port), _handler(proxy)); s.note, s.slots, s.tick = proxy.log, threading.BoundedSemaphore(connections), proxy.tick
     s._heads, s._until, s._shut = threading.Lock(), {}, threading.Event()
     s._held, s._turned, s._more, s._said = set(), {}, 0, 0.0
     threading.Thread(target=s._late, daemon=True).start()

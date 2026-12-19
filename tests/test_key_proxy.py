@@ -10,7 +10,7 @@ ETC = os.path.join(TOP, 'etc')
 os.environ['NOBBY_AGENTS_ETC'] = ETC
 os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'granted')
 sys.path.insert(0, REPO)
-from nobby_harness import key_proxy, peer
+from nobby_harness import harness_spans as hs, key_proxy, peer
 
 REAL = 'the-real-key-0123456789'
 
@@ -537,6 +537,162 @@ class CountsOutlastARestart(Base):
         p.count('bot')
         with self.assertRaises(key_proxy.Refused): p.count('bot')
         self.assertEqual([l for l in self.lines if 'unsaved' in l], ['agent=- unsaved=FileNotFoundError'], 'said once')
+
+RUN = '4bf92f3577b34da6a3ce929d0e0e4736'           # the run ID of the agent unit in Spans
+
+def values(span):
+    """The attributes of a span -> {key: value}."""
+    def of(v): return v.get('stringValue', v.get('boolValue', int(v['intValue']) if 'intValue' in v else v.get('arrayValue')))
+    return {a['key']: of(a['value']) for a in span['attributes']}
+
+class Collected:
+    """In place of hs.Sender: keeps each span given to put()."""
+    def __init__(self): self.got, self.closed = [], None
+    def put(self, one): self.got.append(one)
+    def said(self): return {'sent': len(self.got), 'dropped': 0, 'failed': 0, 'why': '', 'waiting': 0}
+    def close(self, wait): self.closed = wait; return True
+
+class Spans(Base):
+    """The span of each request (docs/design/proxy-spans.md, implementation step 2). The sender is
+    Collected, and the unit's ExecStart= and Environment= are values the test sets: these test the
+    span the proxy builds, not that the telemetry proxy stores it or what systemctl returns."""
+    cap = 3
+    def setUp(self):
+        super().setUp()
+        self.spans, self.unit, self.shown, self.reads = Collected(), None, {'ExecStart': '{ path=/x ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --code /c -- /c/a.py ; ignore_errors=no }', 'Environment': 'NOBBY_AGENT=bot'}, 0
+        def show(unit, *properties): self.reads += 1; return dict(self.shown)
+        self.proxy.spans, self.proxy.units = self.spans, hs.Units(show=show)
+
+    def unit_of(self, conn):
+        who = super().unit_of(conn)
+        return who._replace(unit=self.unit or who.unit, invocation_id=RUN) if who.agent else who
+
+    def one(self):
+        self.assertTrue(until(lambda: len(self.spans.got) == 1), self.spans.got); return self.spans.got[0]
+
+    def test_a_model_request_of_a_scheduled_agent_unit_has_one_chat_span_in_the_runs_trace_under_the_run_span(self):
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200)
+        s = self.one(); a = values(s)
+        self.assertEqual((s['name'], s['kind'], s['traceId'], s['parentSpanId'], s['status']), ('chat', 3, RUN, RUN[:16], {}))
+        self.assertLess(int(s['startTimeUnixNano']), int(s['endTimeUnixNano']))
+        self.assertEqual(a, {'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'anthropic', 'nobby.model.service': 'anthropic', 'gen_ai.agent.name': 'bot',
+                             'nobby.unit': 'agent-bot.service', 'nobby.run_id': RUN, 'nobby.version': key_proxy.__version__, 'server.address': '127.0.0.1',
+                             'server.port': self.up.server_address[1], 'http.request.method': 'POST', 'url.path': '/v1/messages', 'http.response.status_code': 200,
+                             'http.request.body.size': 21, 'http.response.body.size': 13, 'nobby.source': 'harness'})
+        text = json.dumps(s)
+        for secret in (self.token, REAL, 'secret words', 'one two three'): self.assertNotIn(secret, text)
+
+    def test_a_long_running_agent_unit_has_each_span_as_the_root_span_of_a_trace_of_its_own(self):
+        self.shown['ExecStart'] = self.shown['ExecStart'].replace('sandbox --code', 'sandbox --long-running --code')
+        self.ask('/openai/v1/chat/completions'); self.ask('/openai/v1/chat/completions')
+        self.assertTrue(until(lambda: len(self.spans.got) == 2))
+        a, b = self.spans.got
+        self.assertNotIn('parentSpanId', a); self.assertNotIn('parentSpanId', b)
+        self.assertNotEqual(a['traceId'], b['traceId']); self.assertNotIn(RUN, (a['traceId'], b['traceId']))
+        self.assertEqual((values(a)['nobby.run_id'], values(a)['gen_ai.provider.name'], values(a)['url.path']), (RUN, 'openai', '/v1/chat/completions'))
+        self.assertEqual(self.reads, 1, 'the unit is read once for a run ID')
+
+    def test_a_unit_whose_execstart_cannot_be_read_has_a_root_span_and_is_read_again_at_the_next_request(self):
+        self.shown = {}
+        self.ask('/anthropic/v1/messages'); s = self.one()
+        self.assertNotIn('parentSpanId', s); self.assertNotEqual(s['traceId'], RUN)
+        self.ask('/anthropic/v1/messages'); self.assertTrue(until(lambda: len(self.spans.got) == 2)); self.assertEqual(self.reads, 2)
+
+    def test_a_traceparent_header_gives_the_trace_and_the_parent_and_no_trace_context_is_forwarded(self):
+        there = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'
+        self.ask('/anthropic/v1/messages', {'x-api-key': self.token, 'traceparent': there, 'tracestate': 'k=v', 'baggage': 'user=someone'})
+        s = self.one()
+        self.assertEqual((s['traceId'], s['parentSpanId']), ('0af7651916cd43dd8448eb211c80319c', 'b7ad6b7169203331'))
+        self.assertEqual(values(s)['nobby.run_id'], RUN); self.assertEqual(values(s)['gen_ai.agent.name'], 'bot')
+        sent = Upstream.seen[0]['headers']
+        for name in ('traceparent', 'tracestate', 'baggage'): self.assertNotIn(name, sent)
+        self.assertNotIn('someone', json.dumps(s))
+
+    def test_a_traceparent_header_that_is_not_valid_is_ignored(self):
+        for bad in ('01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01', '00-' + '0' * 32 + '-b7ad6b7169203331-01', 'x'):
+            self.ask('/anthropic/v1/messages', {'x-api-key': self.token, 'traceparent': bad})
+        self.assertTrue(until(lambda: len(self.spans.got) == 3))
+        self.assertEqual({(s['traceId'], s['parentSpanId']) for s in self.spans.got}, {(RUN, RUN[:16])})
+
+    def test_the_transient_unit_of_nobby_run_is_under_the_run_span_and_that_of_a_command_has_no_parent(self):
+        self.unit = 'agent-bot.run-0123456789abcdef.service'
+        self.ask('/anthropic/v1/messages'); s = self.one()
+        self.assertEqual((s['traceId'], s['parentSpanId'], values(s)['nobby.unit']), (RUN, RUN[:16], self.unit))
+        self.spans.got.clear(); self.unit = 'agent-bot.cmd-0123456789abcdef.service'
+        self.ask('/anthropic/v1/messages'); s = self.one()
+        self.assertEqual(s['traceId'], RUN); self.assertNotIn('parentSpanId', s)
+
+    def test_a_path_that_is_no_model_call_has_a_span_named_by_its_method_with_no_operation(self):
+        self.ask('/anthropic/v1/models?limit=5', method='GET', body=None)
+        s = self.one(); a = values(s)
+        self.assertEqual((s['name'], a['url.path'], a['http.request.method']), ('GET', '/v1/models', 'GET'))
+        self.assertNotIn('gen_ai.operation.name', a); self.assertNotIn('gen_ai.provider.name', a)
+        self.assertEqual(a['http.request.body.size'], 0)
+
+    def test_a_status_of_400_or_above_from_the_model_service_is_an_error_that_the_proxy_did_not_refuse(self):
+        self.assertEqual(self.ask('/anthropic/v1/bad')[0], 400)
+        s = self.one(); a = values(s)
+        self.assertEqual((s['status'], a['error.type'], a['http.response.status_code']), ({'code': 2, 'message': 'http_400'}, 'http_400', 400))
+        self.assertNotIn('nobby.key_proxy.refused', a)
+
+    def test_a_request_the_proxy_refuses_has_an_error_span_with_the_kind_and_the_refused_attribute(self):
+        self.assertEqual(self.ask('/absent/v1/messages')[0], 404)
+        s = self.one(); a = values(s)
+        self.assertEqual((s['name'], s['status'], a['error.type'], a['http.response.status_code'], a['nobby.key_proxy.refused']), ('POST', {'code': 2, 'message': 'no-service'}, 'no-service', 404, True))
+        self.assertNotIn('nobby.model.service', a); self.assertEqual((s['traceId'], s['parentSpanId']), (RUN, RUN[:16]))
+        self.spans.got.clear()
+        for _ in range(3): self.ask('/anthropic/v1/messages')                  # cap = 3: the fourth is over the daily limit
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 429)
+        self.assertTrue(until(lambda: len(self.spans.got) == 4))
+        a = values(self.spans.got[-1])
+        self.assertEqual((a['error.type'], a['http.response.status_code'], a['nobby.key_proxy.refused'], a['nobby.model.service']), ('daily-limit-exceeded', 429, True, 'anthropic'))
+
+    def test_refusals_over_sixteen_in_ten_seconds_for_one_agent_have_no_span_and_are_counted_in_one_line(self):
+        for _ in range(20): self.ask('/absent/x')
+        self.assertTrue(until(lambda: len(self.spans.got) == 16)); time.sleep(0.3); self.assertEqual(len(self.spans.got), 16)
+        self.proxy.tick()
+        self.assertIn('agent=bot spans-not-sent=refusal-limit n=4', self.lines)
+        self.assertEqual(len([l for l in self.lines if 'refused=no-service' in l]), 20, 'every refusal still has its line')
+
+    def test_a_model_service_that_does_not_respond_has_an_error_span_that_is_not_a_refusal_whatever_the_limit(self):
+        for _ in range(hs.REFUSALS): self.proxy.limit.allow('bot')
+        self.up.shutdown(); self.up.server_close()
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 502)
+        s = self.one(); a = values(s)
+        self.assertEqual((s['name'], a['error.type'], a['http.response.status_code']), ('chat', 'no-response', 502)); self.assertNotIn('nobby.key_proxy.refused', a)
+
+    def test_a_connection_refused_before_a_request_is_read_has_no_span(self):
+        self.assertEqual(self.ask('/anthropic/v1/messages', of=None)[0], 403)
+        time.sleep(0.3); self.assertEqual(self.spans.got, [])
+
+    def test_a_unit_that_sets_nobby_otel_off_has_no_span(self):
+        self.shown['Environment'] = 'NOBBY_AGENT=bot NOBBY_OTEL=off'
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200); self.assertEqual(self.ask('/absent/x')[0], 404)
+        time.sleep(0.3); self.assertEqual(self.spans.got, [])
+
+    def test_stop_sends_the_span_of_a_request_in_progress_with_the_end_reason_and_it_has_no_second_span(self):
+        Upstream.go.clear()
+        got = []
+        t = threading.Thread(target=lambda: got.append(self.ask('/anthropic/v1/slow')), daemon=True); t.start()
+        self.assertTrue(until(lambda: any(r.get('waiting') for r in Upstream.seen)))
+        self.proxy.stop(wait=1)
+        s = self.one(); a = values(s)
+        self.assertEqual((a['nobby.end'], a['url.path'], a['http.request.body.size']), ('service-stopped', '/v1/slow', 21))
+        self.assertNotIn('error.type', a); self.assertNotIn('http.response.status_code', a); self.assertEqual(s['status'], {})
+        self.assertEqual(self.spans.closed, 1)
+        Upstream.go.set(); t.join(10); self.assertEqual(got[0][0], 200)
+        time.sleep(0.3); self.assertEqual(len(self.spans.got), 1)
+
+    def test_with_no_sender_a_request_is_served_and_the_unit_is_not_read(self):
+        self.proxy.spans = None
+        self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200); self.assertEqual(self.reads, 0)
+
+def until(what, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if what(): return True
+        time.sleep(0.02)
+    return what()
 
 if __name__ == '__main__':
     try: unittest.main()

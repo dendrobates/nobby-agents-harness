@@ -10,6 +10,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-harness-spans-test-')
 sys.path.insert(0, REPO)
 from nobby_harness import harness_spans as hs, telemetry_proxy as tp
+RUN = '4bf92f3577b34da6a3ce929d0e0e4736'
 
 def until(what, seconds=5):
     end = time.monotonic() + seconds
@@ -123,6 +124,65 @@ class Sending(unittest.TestCase):
         s = hs.Sender(self.mock.path, wait=5, batch=1)
         for n in range(3): s.put(one(n))
         began = time.monotonic(); self.assertFalse(s.close(0.3)); self.assertLess(time.monotonic() - began, 1.5)
+
+class Context(unittest.TestCase):
+    def test_traceparent_takes_version_00_with_a_trace_id_and_a_span_id_that_are_not_zeros(self):
+        self.assertEqual(hs.traceparent(' 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01 '), ('0af7651916cd43dd8448eb211c80319c', 'b7ad6b7169203331'))
+        for bad in (None, '', '00-0AF7651916CD43DD8448EB211C80319C-b7ad6b7169203331-01', 'ff-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',
+                    '00-' + '0' * 32 + '-b7ad6b7169203331-01', '00-0af7651916cd43dd8448eb211c80319c-' + '0' * 16 + '-01', '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331',
+                    '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01-more'):
+            self.assertIsNone(hs.traceparent(bad), bad)
+
+    def test_context_by_the_header_then_the_kind_of_unit_then_the_mode(self):
+        header = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00'
+        self.assertEqual(hs.context(header, 'agent-a.service', RUN, 'long-running'), ('0af7651916cd43dd8448eb211c80319c', 'b7ad6b7169203331'))
+        self.assertEqual(hs.context(None, 'agent-a.service', RUN, 'scheduled'), (RUN, RUN[:16]))
+        self.assertEqual(hs.context('junk', 'agent-a.run-0123456789abcdef.service', RUN, None), (RUN, RUN[:16]))
+        self.assertEqual(hs.context(None, 'agent-a.cmd-0123456789abcdef.service', RUN, 'scheduled'), (RUN, None))
+        for unit, run, mode in (('agent-a.service', RUN, 'long-running'), ('agent-a.service', RUN, None), ('agent-a.service', None, 'scheduled'), ('agent-a.run-0123456789abcdef.service', None, None)):
+            trace, parent = hs.context(None, unit, run, mode)
+            self.assertIsNone(parent); self.assertRegex(trace, r'\A[0-9a-f]{32}\Z'); self.assertNotEqual(trace, RUN)
+
+class UnitSettings(unittest.TestCase):
+    SANDBOX = '{ path=/usr/libexec/nobby-agents-harness/sandbox ; argv[]=/usr/libexec/nobby-agents-harness/sandbox %s--code /c -- /c/a.py ; ignore_errors=no ; start_time=[n/a] }'
+    def units(self, shown):
+        self.reads = []
+        def show(unit, *properties): self.reads.append((unit, properties)); return dict(shown) if not isinstance(shown, Exception) else (_ for _ in ()).throw(shown)
+        return hs.Units(show=show, most=2)
+
+    def test_the_mode_is_from_the_options_execstart_gives_the_sandbox_and_off_from_environment(self):
+        self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'NOBBY_AGENT=a'}).of('agent-a.service', RUN), ('scheduled', False))
+        self.assertEqual(self.reads, [('agent-a.service', ('ExecStart', 'Environment'))])
+        self.assertEqual(self.units({'ExecStart': self.SANDBOX % '--long-running ', 'Environment': 'NOBBY_OTEL=off NOBBY_AGENT=a'}).of('agent-a.service', RUN), ('long-running', True))
+        self.assertEqual(self.units({'ExecStart': '{ path=/bin/true ; argv[]=/bin/true --long-running ; ignore_errors=no }'}).of('agent-a.service', RUN), ('scheduled', False))
+        self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'X=NOBBY_OTEL=off NOBBY_OTEL=offline'}).of('agent-a.service', RUN)[1], False)
+
+    def test_a_unit_is_read_once_for_a_run_id_and_again_for_the_next_run_id(self):
+        u = self.units({'ExecStart': self.SANDBOX % ''})
+        for _ in range(3): u.of('agent-a.service', RUN)
+        self.assertEqual(len(self.reads), 1)
+        u.of('agent-a.service', 'b' * 32); self.assertEqual(len(self.reads), 2)
+        u.of('agent-a.service', 'c' * 32); self.assertEqual(len(u.known), 2, 'at most `most` run IDs are remembered')
+        u.of('agent-a.service', RUN); self.assertEqual(len(self.reads), 4)
+
+    def test_a_read_that_fails_gives_no_mode_and_is_made_again_and_nothing_is_read_with_no_run_id(self):
+        for shown in ({}, {'Environment': 'NOBBY_OTEL=off'}, RuntimeError('x')):
+            u = self.units(shown)
+            self.assertIsNone(u.of('agent-a.service', RUN)[0]); u.of('agent-a.service', RUN); self.assertEqual(len(self.reads), 2)
+        u = self.units({'ExecStart': self.SANDBOX % ''})
+        self.assertEqual((u.of('agent-a.service', None), u.of(None, RUN), self.reads), ((None, False), (None, False), []))
+
+class Limiting(unittest.TestCase):
+    def test_at_most_sixteen_events_for_a_key_in_ten_seconds_and_the_rest_are_counted_once(self):
+        now = [100.0]; limit = hs.Limit(clock=lambda: now[0])
+        self.assertEqual((limit.most, limit.seconds), (16, 10))
+        self.assertEqual([limit.allow('a') for _ in range(20)], [True] * 16 + [False] * 4)
+        self.assertTrue(limit.allow('b'))                                 # another key has its own count
+        self.assertEqual(limit.skipped(), {'a': 4}); self.assertEqual(limit.skipped(), {})
+        now[0] += 9.9; self.assertFalse(limit.allow('a'))
+        now[0] += 0.2; self.assertTrue(limit.allow('a'))                  # the next window
+        self.assertEqual(limit.skipped(), {'a': 1})
+        now[0] += 60; limit.skipped(); self.assertEqual(limit.at, {})     # a key with no event in a window is forgotten
 
 if __name__ == '__main__':
     try: unittest.main()

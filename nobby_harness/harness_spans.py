@@ -14,24 +14,109 @@ of its own. That socket accepts the two units by name (telemetry_proxy.ADMITTED)
     said()    the counts since the last call. line() makes the text of one journald entry of them.
     close()   sends what is queued, for at most the seconds given, when the service stops.
 
+context() gives a span its trace ID and parent span ID (docs/design/proxy-spans.md, "Trace ID
+and parent span"). Units reads what that rule needs of an agent unit, once for each run ID.
+Limit bounds the spans a service sends for refusals: REFUSALS for each agent in WINDOW seconds.
+
 Every span has the attribute nobby.source=harness (telemetry_proxy.SOURCE), which the telemetry
 proxy accepts on that socket and rejects on TCP port 4318.
 
 Python standard library only.
 """
-import collections, http.client, json, os, socket, threading
-from . import telemetry_proxy as tp
+import collections, http.client, json, os, re, socket, threading, time
+from . import peer as peers, run_span, telemetry_proxy as tp
 
 QUEUE = 1024                   # the spans that wait to be sent
 BATCH = 64                     # the spans of one request
 SEND = 2                       # seconds one socket operation of a send may take
 TELL = 60                      # seconds between journald entries that count the spans not sent
 TEXT = 256                     # the characters sent of a text attribute's value
+RUNS = 1024                    # the run IDs whose unit settings are remembered
+REFUSALS, WINDOW = 16, 10      # the spans for refusals of one agent in that many seconds
+STOPPED = 'service-stopped'    # nobby.end on the span of a request or connection in progress when the service stops
 KIND_CLIENT, STATUS_ERROR = 3, 2
+TRACEPARENT = re.compile(r'00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}\Z')     # W3C Trace Context, version 00
 SCOPE, SERVICE = 'nobby-agents', 'agents'      # the instrumentation scope's name, and service.name, as libexec/run-span sends them
 
 def trace_id(): return os.urandom(16).hex()
 def span_id(): return os.urandom(8).hex()
+
+def traceparent(value):
+    """A traceparent header -> (trace ID, parent span ID), or None when it is absent, not version
+    00, or names a trace ID or a span ID of zeros."""
+    m = TRACEPARENT.match((value or '').strip())
+    if not m or not m.group(1).strip('0') or not m.group(2).strip('0'): return None
+    return m.group(1), m.group(2)
+
+def context(header, unit, run_id, mode):
+    """The trace ID and the parent span ID of a span for a request of an agent unit -> (trace ID,
+    parent span ID or None). header: the request's traceparent header, or None. run_id: the
+    unit's systemd invocation ID, or None. mode: Units.of()'s.
+
+        a valid header                                          the header's trace ID and parent
+        the transient unit of `nobby run NAME`                  the run ID; the run span
+        the transient unit of `nobby run NAME -- COMMAND`       the run ID; no parent: no run span is sent for it
+        a scheduled agent unit                                  the run ID; the run span
+        a long-running agent unit, or mode or run ID unknown    a new trace ID; no parent
+
+    The run span's ID is the first 16 hexadecimal digits of the run ID (nobby_harness/run_span.py)."""
+    got = traceparent(header)
+    if got: return got
+    if run_id:
+        manual = peers.manual(unit)
+        if manual: return run_id, (run_id[:16] if manual[1] == 'run' else None)
+        if mode == 'scheduled': return run_id, run_id[:16]
+    return trace_id(), None
+
+class Units:
+    """What a span needs of an agent unit, read with `systemctl show` once for each run ID."""
+    def __init__(self, show=None, most=RUNS):
+        self.show, self.most = show or run_span._show, most      # (unit, *properties) -> {property: value}, {} on failure
+        self.known, self.lock = collections.OrderedDict(), threading.Lock()
+
+    def of(self, unit, run_id):
+        """-> (mode, off). mode: 'long-running' when the unit's ExecStart= gives libexec/sandbox the
+        option --long-running, 'scheduled' when it does not or runs no sandbox, None when the
+        property cannot be read. off: the unit sets NOBBY_OTEL=off, so no span is sent for it, as
+        no run span is. With no run ID nothing is read: (None, False)."""
+        if not unit or not run_id: return None, False
+        with self.lock:                                           # one child process at a time
+            if (unit, run_id) in self.known: self.known.move_to_end((unit, run_id)); return self.known[(unit, run_id)]
+            try: got = self.show(unit, 'ExecStart', 'Environment')
+            except Exception: got = {}
+            if 'ExecStart' not in got: mode = None
+            else:
+                options = run_span.sandbox_options(got['ExecStart'])
+                mode = 'long-running' if options is not None and ('--long-running' in options or '--stays-up' in options) else 'scheduled'
+            off = 'NOBBY_OTEL=off' in (got.get('Environment') or '').split()
+            if mode is not None:                                  # a failed read is retried at the next request
+                self.known[(unit, run_id)] = (mode, off)
+                while len(self.known) > self.most: self.known.popitem(last=False)
+            return mode, off
+
+class Limit:
+    """At most `most` events for each key in `seconds`. The events over the limit are counted."""
+    def __init__(self, most=REFUSALS, seconds=WINDOW, clock=time.monotonic):
+        self.most, self.seconds, self.clock = most, seconds, clock
+        self.at, self.over, self.lock = {}, {}, threading.Lock()   # key -> [the window's start, events in it]; key -> events over the limit, not yet reported
+
+    def allow(self, key):
+        """Whether one more event of this key is within the limit. One that is not is counted."""
+        now = self.clock()
+        with self.lock:
+            w = self.at.get(key)
+            if w is None or now - w[0] >= self.seconds: w = self.at[key] = [now, 0]
+            if w[1] < self.most: w[1] += 1; return True
+            self.over[key] = self.over.get(key, 0) + 1
+            return False
+
+    def skipped(self):
+        """The events over the limit since the last call -> {key: count}."""
+        now = self.clock()
+        with self.lock:
+            out, self.over = self.over, {}
+            self.at = {k: w for k, w in self.at.items() if now - w[0] < self.seconds}
+        return out
 
 def _attr(key, value):
     if isinstance(value, bool): return {'key': key, 'value': {'boolValue': value}}

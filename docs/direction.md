@@ -179,7 +179,8 @@ The next release is 0.8.5. It has two features.
 [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13):
 `nobby-key-proxy.service` sends one span for each model API request and
 `nobby-host-proxy.service` one span for each connection, in the agent's trace, with the
-attribute `nobby.source=harness` (`design/proxy-spans.md`). Not built. It is built before
+attribute `nobby.source=harness` (`design/proxy-spans.md`). Implementation steps 1 and 2 of
+its six are built: the key proxy sends its span, without token counts. It is built before
 the package `nobby-desktop`.
 
 [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
@@ -307,8 +308,9 @@ Not built:
 
 - Spans from the key proxy and the egress proxy, in the agent's trace
   ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-  `design/proxy-spans.md`). The lookup it takes the agent's name from is built; the admission of the two
-  services on `harness.sock` is part of it. In release 0.8.5.
+  `design/proxy-spans.md`). In release 0.8.5. Built on `main`: the admission of the two
+  services on `harness.sock`, and the key proxy's span of each request. Not built: token
+  counts on that span, and the egress proxy's span.
 
 Open: a process in no agent's unit can send a span under a name that no installed agent has,
 and when another program has TCP port 4318 no name is verified (`threat-model.md`).

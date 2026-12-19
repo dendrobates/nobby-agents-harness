@@ -12,6 +12,10 @@ bearer token. Many hosted services and most local model servers use this API.
 """
 ENV = {'url': 'OPENAI_BASE_URL', 'key': 'OPENAI_API_KEY'}
 REQUIRED = ()
+PROVIDER = 'openai'         # the API's format; a service of another vendor that accepts it is sent the same value
+
+def operation(path):
+    return 'chat' if path.partition('?')[0].rstrip('/').endswith('/chat/completions') else None
 
 def headers(key):
     return {'Authorization': f'Bearer {key}'} if key else {}

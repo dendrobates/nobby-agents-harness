@@ -15,6 +15,9 @@ API is a new file in this directory and no other change. Each file has:
     answer(reply) -> (text, usage)              the text of a response, and the usage the service
                                                 reports: input_tokens, output_tokens,
                                                 response_model, finish_reasons, where present
+    PROVIDER  gen_ai.provider.name on a span for a request in this API
+    operation(path) -> name or None             gen_ai.operation.name for a request path, None for a
+                                                path that is no model call (nobby_harness/key_proxy.py)
     check(url) -> address                       a URL for a GET that shows the service is reachable
     models(reply) -> [id]                       the models listed in the response to that GET, for
                                                 `nobby model add` to offer; [] when it names none

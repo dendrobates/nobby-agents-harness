@@ -33,6 +33,19 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     with NOBBY_TELEMETRY=not-admitted. New module
     nobby_harness/harness_spans.py. Neither service sends a span yet.
     Implementation step 1 of docs/design/proxy-spans.md (#13).
+  * nobby-key-proxy.service sends one span for each request of an agent
+    unit to nobby-telemetry-proxy.service, with nobby.source=harness: the
+    agent from the systemd unit of the peer, the model service, the
+    method, path, status and sizes. No token counts yet. A request with a
+    valid traceparent header has that trace and parent; the span of a
+    scheduled agent is a child of the run span; the span of a long-running
+    agent is the root span of a new trace. A request the key proxy refuses
+    after reading it has a span, at most 16 for each agent in 10 s. A unit
+    with NOBBY_OTEL=off has no such span. On SIGTERM the spans of the
+    requests in progress are sent with nobby.end=service-stopped.
+    Implementation step 2 of docs/design/proxy-spans.md (#13).
+  * nobby-key-proxy.service no longer forwards the request headers
+    traceparent, tracestate and baggage to the model service.
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
 

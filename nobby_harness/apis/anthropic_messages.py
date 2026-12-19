@@ -25,6 +25,10 @@ the older x-api-key header, sets that in its file:
 ENV = {'url': 'ANTHROPIC_BASE_URL', 'key': 'ANTHROPIC_API_KEY'}
 REQUIRED = ('max_tokens',)
 VERSION = '2026-10-21'      # sent unless the service's file gives another under [headers]
+PROVIDER = 'anthropic'
+
+def operation(path):
+    return 'chat' if path.partition('?')[0].rstrip('/').endswith('/messages') else None
 
 def headers(key):
     return {'anthropic-version': VERSION, **({'Authorization': f'Bearer {key}'} if key else {})}

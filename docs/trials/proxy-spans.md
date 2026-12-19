@@ -91,3 +91,71 @@ took 5.6 to 8.9 ms in that run.
 - A peer whose unit cannot be determined, on a machine. Tested with a mocked lookup only.
 - Many connections from a peer that is not admitted, and the time the telemetry proxy takes
   to close them.
+
+## 2026-12-19: implementation step 2, the span of `nobby-key-proxy.service`
+
+### Environment
+
+The two machines above, with every module of `nobby_harness/` of the working tree copied
+over the packaged files. In each machine, as root:
+
+- A mock model service: a Python HTTP server on `127.0.0.1:8099` that answers every request
+  in the `anthropic-messages` format, answers 400 for a path that contains `bad`, waits 20 s
+  for a path that contains `slow`, and records which headers each request had.
+- `/etc/nobby-agents/models/mock.conf` with `api = anthropic-messages` and
+  `url = http://127.0.0.1:8099`, and its key in `/etc/nobby-agents/private/model-mock`.
+- `nobby keys add mock --cap 100`, then `systemctl restart nobby-key-proxy.service`.
+- `nobby keys grant sched mock --show` and `nobby keys grant lr mock --show`.
+
+No request left the machine, and no API key of a provider was used.
+
+### Requests
+
+- `agent-sched.service`, scheduled: its program replaced with one that sends five requests
+  to the key proxy: `POST /v1/messages`; the same with `traceparent`, `tracestate` and
+  `baggage` headers; `GET /v1/models`; `POST /v1/bad`; and a path with `%2e%2e`, which the
+  key proxy refuses. Started with `systemctl start agent-sched.service`, and again with
+  `nobby run sched`.
+- `agent-lr.service`, long-running: the same program run with `nobby exec lr`, for two
+  `POST /v1/messages`, one with the three headers, 40 refused paths in one loop, and
+  `POST /v1/slow` with `systemctl stop nobby-key-proxy.service` 3 s after it began.
+- `agent-lr.service` restarted with a drop-in `Environment=NOBBY_OTEL=off`, then one
+  `POST /v1/messages`.
+
+### Observed results, the same on both machines
+
+| Case | Spans stored, all with `NOBBY_SOURCE=harness` |
+|---|---|
+| `agent-sched.service`, `POST /v1/messages` | `chat`, trace ID equal to the run ID, parent span ID equal to the run span's ID, status unset, `http.response.status_code=200` |
+| The same, with a `traceparent` header | `chat`, the header's trace ID and parent span ID, `nobby.run_id` the run ID |
+| `GET /v1/models` | `GET`, no `gen_ai.operation.name`, under the run span |
+| `POST /v1/bad` | `POST`, status `ERROR`, `error.type=http_400`, no `nobby.key_proxy.refused` |
+| The refused path | `POST`, status `ERROR`, `error.type=path-not-allowed`, `http.response.status_code=404`, `nobby.key_proxy.refused=true` |
+| The run span of that run | `invoke_agent sched`, the root span. `nobby telemetry show sched` printed the four spans of the run's trace under it, each with `sent by the harness` |
+| `nobby run sched` | The same five spans. `nobby.unit` is `agent-sched.run-ID.service`, and the trace ID and parent are those of that run |
+| `agent-lr.service`, two `POST /v1/messages` | Two `chat` spans, each with a trace ID of its own, neither equal to the run ID, no parent span ID, `nobby.run_id` the run ID |
+| `agent-lr.service`, with a `traceparent` header | `chat`, the header's trace ID and parent span ID |
+| 40 refused paths | 16 spans. 40 journald entries of the key proxy with `refused=path-not-allowed`. One entry `agent=lr spans-not-sent=refusal-limit n=24` |
+| `systemctl stop` with `POST /v1/slow` in progress | One span, `nobby.end=service-stopped`, status unset, no `http.response.status_code`. `systemctl stop` returned in 0.03 s; `Result=success`, `ExecMainStatus=0` |
+| `NOBBY_OTEL=off` | The request was answered 200. No span |
+
+The mock model service recorded, for each request the key proxy forwarded:
+`Authorization: Bearer` with the service's key, and no `x-api-key`, `traceparent`,
+`tracestate` or `baggage` header.
+
+`nobby keys list` printed for `lr`: 4 answered, and 40 refused with `path-not-allowed`.
+
+### Test files
+
+`tests/test_key_proxy.py`, 15 tests added, with the sender replaced by a list and the unit's
+`ExecStart` and `Environment` set by the test. `tests/test_harness_spans.py`, 6 tests added.
+
+### Not run
+
+- A hosted model service, a streamed response, and a model service in the `openai-chat`
+  format.
+- Hermes Agent and OpenClaw.
+- `nobby run NAME -- COMMAND`, a model service that does not respond, and an agent that
+  closes its connection during the response. Tested offline only.
+- A package build, lintian, and an upgrade from the released packages.
+- Export to a backend.

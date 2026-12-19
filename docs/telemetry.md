@@ -154,7 +154,11 @@ answers with 200 to the backend, with the body unchanged and the API key header 
 | Model call, `chat MODEL` | `nobby_harness.model.ask`, and the older `claude_call` and `local_call` | Each call. Attributes: agent, model, provider, token counts, duration, outcome |
 | Turn, model call, tool call | The Hermes Agent plugin | See "Hermes Agent plugin" |
 
-A model call that an agent makes with its own HTTP client sends no span.
+A model call that an agent makes with its own HTTP client sends no span from the agent's
+process. When the request goes through `nobby-key-proxy.service`, the key proxy sends one
+span for it from outside the sandbox, with `nobby.source=harness`: agent, model service,
+method, path, status and sizes, and no token counts yet (`design/proxy-spans.md`,
+implementation step 2, on `main` and in no release).
 
 ## Run span attributes
 
@@ -366,8 +370,8 @@ When another process holds TCP port 4318, such as an OpenTelemetry Collector:
   1.44.0 adds.
 - A process in no agent's unit sending spans with a name that no installed agent has.
 - An agent sending false spans about itself. Spans from the agent's process are unverified.
-  The run span is the only span sent from outside the sandbox. The key proxy and the egress
-  proxy log each request and connection to journald, not as spans
+  The run span and the key proxy's span of each request are sent from outside the sandbox.
+  The egress proxy logs each connection to journald, not as a span
   ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
 - With a backend selected: an agent with an egress allowlist sending data to the owner's
   backend account in span attribute values.
