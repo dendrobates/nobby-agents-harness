@@ -1,8 +1,8 @@
 # Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 
 Status: proposal for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Nothing is built and
-nothing in this note was run. Amends `design/key-proxy.md`, `design/private-network.md`,
+2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation step 1 is
+built; neither service sends a span. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/desktop.md`. Guide: `telemetry.md`.
 
 Terms used here:
@@ -56,9 +56,13 @@ connection has no span.
 - A long-running agent unit is one whose `ExecStart=` gives `libexec/sandbox` the option
   `--long-running`, as `nobby_harness/run_span.py` decides `nobby.agent.mode`. A unit whose
   `ExecStart=` does not run `libexec/sandbox` is treated as scheduled.
-- The service reads the mode once for each run ID and keeps it for the life of that run ID.
-  How it reads it (the `ExecStart` property from `systemctl show`, or the unit file) is
-  fixed in implementation step 1, after a run under each service's unit settings.
+- The service reads the `ExecStart` property of the agent unit with `systemctl show`, once
+  for each run ID, and keeps the result for the life of that run ID. A unit file is not
+  read: the property includes the unit's drop-ins, and a unit file is in one of three
+  directories. Measured under each service's
+  unit settings: 3.1 to 8.9 ms (`trials/proxy-spans.md`).
+- When the property cannot be read, the span is the root span of a new trace, as for a
+  long-running agent unit: a parent span ID that no span has is not sent.
 - `traceparent` is parsed as W3C Trace Context version `00`. Any other value is ignored.
 - `traceparent`, `tracestate` and `baggage` are added to `NOT_SENT` in `key_proxy.py`: they
   are not forwarded to the model service.
@@ -300,7 +304,7 @@ None.
 
 1. Admission on `harness.sock`, `nobby_harness/harness_spans.py`, and a run under each
    service's unit settings on Ubuntu 26.04 and Ubuntu 26.10: the run ID and the mode of an
-   agent unit read by each service's user. Not built.
+   agent unit read by each service's user. Built.
 2. The key proxy's span without the usage reader: trace ID and parent, refusals and their
    limit, `SIGTERM`. Not built.
 3. The usage reader in `anthropic_messages.py` and `openai_chat.py`, streamed and not, and
@@ -313,7 +317,21 @@ None.
 
 ## Test coverage
 
-Nothing was run.
+Run on 2026-12-19 in two virtual machines, Ubuntu 26.04.1 (systemd 259) and Ubuntu 26.10
+(systemd 261), as root, with the modules of implementation step 1 copied over the released
+0.8.4 packages (`trials/proxy-spans.md`): the modes of `/run/nobby-telemetry` and
+`harness.sock`; one span sent with `harness_spans.Sender` from the unit of each service,
+stored with `NOBBY_SOURCE=harness`; a connection reset for a login session, for transient
+units as `nobody` and as `nobby-keys`, and for a transient unit named
+`nobby-key-proxy-2.service`; no path to the socket inside an agent's sandbox; the run span
+from UID 0 still stored; the run ID and the `ExecStart` property of a long-running and a
+scheduled agent unit read by each service's unit.
+
+Covered by offline tests only (`tests/test_harness_spans.py`,
+`tests/test_telemetry_proxy.py`): the queue's overflow, a request not answered 200, a send
+with no answer, `close()`, and a peer whose unit cannot be determined.
+
+Not run: a package build with lintian, and everything of implementation steps 2 to 6.
 
 To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
 26.10:

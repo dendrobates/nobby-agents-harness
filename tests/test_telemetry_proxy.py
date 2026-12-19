@@ -546,6 +546,43 @@ class WhoseName(Base):
         s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-protobuf\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data) + data)
         self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 415'))
 
+    def unix(self, path, doc):
+        """POST one request on the Unix domain socket -> the first bytes of the answer, b'' when the connection was closed."""
+        s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(path); self.addCleanup(s.close)
+        data = json.dumps(doc).encode()
+        try:
+            s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data) + data)
+            return s.recv(4096)
+        except OSError: return b''
+
+    def test_the_socket_of_the_harness_has_mode_0666_and_accepts_the_units_of_the_key_proxy_and_the_egress_proxy(self):
+        path = os.path.join(TOP, f'a-{time.monotonic_ns()}.sock')
+        self.proxy.trusted = (); self.proxy.listen(path)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o666)
+        threading.Thread(target=self.proxy.local.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
+        self.assertEqual(tp.ADMITTED, ('nobby-key-proxy.service', 'nobby-host-proxy.service'))
+        for n, unit in enumerate(tp.ADMITTED):
+            self.who = peer.Peer(unit, None, 981 + n, f'/system.slice/{unit}', None)
+            self.assertTrue(self.unix(path, body(span(sid=f'{n:016x}', gen_ai__agent__name='news', nobby__source='harness'))).startswith(b'HTTP/1.1 200'))
+            e = self.entry(); self.assertEqual((e['NOBBY_AGENT'], e['NOBBY_SOURCE']), ('news', 'harness')); self.assertNotIn('NOBBY_UNIT', e)
+        self.assertEqual(self.proxy.unadmitted, 0); self.assertIsNone(self.proxy.tell_unadmitted())
+
+    def test_the_socket_of_the_harness_closes_any_other_unit_and_a_peer_whose_unit_is_not_determined_and_counts_them(self):
+        path = os.path.join(TOP, f'b-{time.monotonic_ns()}.sock')
+        self.proxy.trusted = (); self.proxy.listen(path)
+        threading.Thread(target=self.proxy.local.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
+        others = (MAIL, peer.Peer('nobby-telemetry-proxy.service', None, 983, '/system.slice/nobby-telemetry-proxy.service', None),
+                  peer.Peer(None, None, 1000, '/user.slice/user-1000.slice/session-3.scope', None), peer.Unknown('the peer has no pidfd'), RuntimeError('x'))
+        for n, who in enumerate(others):
+            self.who = who
+            self.assertFalse(self.unix(path, body(span(sid=f'{n + 16:016x}', gen_ai__agent__name='news', nobby__source='harness'))).startswith(b'HTTP/1.1 200'))
+        self.assertTrue(until(lambda: self.proxy.unadmitted == len(others)))
+        self.nothing_written()
+        e = self.proxy.tell_unadmitted()
+        self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_NOT_ADMITTED_COUNT']), ('not-admitted', str(len(others))))
+        self.assertEqual(self.entry()['NOBBY_NOT_ADMITTED_COUNT'], str(len(others)))
+        self.assertIsNone(self.proxy.tell_unadmitted())
+
 class Settings(unittest.TestCase):
     def setUp(self):
         self.etc = os.environ['NOBBY_AGENTS_ETC']; shutil.rmtree(self.etc, ignore_errors=True); os.makedirs(os.path.join(self.etc, 'telemetry-backends'))

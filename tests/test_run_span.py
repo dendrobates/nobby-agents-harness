@@ -616,9 +616,9 @@ class ThePackage(unittest.TestCase):
         with open(os.path.join(REPO, 'libexec', 'run-span')) as f: self.assertIn('exec /usr/bin/python3 -I -c', f.read())
         self.assertTrue(os.access(os.path.join(REPO, 'libexec', 'run-span'), os.X_OK))
 
-    def test_the_telemetry_proxys_unit_has_a_runtime_directory_with_mode_0700_for_the_socket(self):
+    def test_the_telemetry_proxys_unit_has_a_runtime_directory_with_mode_0755_for_the_socket(self):
         with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: text = f.read()
-        self.assertIn('\nRuntimeDirectory=nobby-telemetry\nRuntimeDirectoryMode=0700\n', text)
+        self.assertIn('\nRuntimeDirectory=nobby-telemetry\nRuntimeDirectoryMode=0755\n', text)
         self.assertEqual(tp.SOCKET, '/run/nobby-telemetry/harness.sock')
 
 if __name__ == '__main__':

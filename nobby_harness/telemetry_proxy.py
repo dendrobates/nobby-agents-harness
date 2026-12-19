@@ -146,15 +146,20 @@ AGAIN = (1, 2, 5, 15, 30)      # seconds before a send is retried, the last from
 BACKEND = re.compile(r'[a-z0-9][a-z0-9-]{0,62}\Z')
 HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}\Z")
 THROUGH = re.compile(r'127\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5}\Z')
-# Spans sent by the harness itself (docs/design/run-span.md). A harness process running as UID 0,
-# outside every agent's sandbox, POSTs OTLP/JSON to the Unix domain socket SOCKET instead of the TCP
-# port. The peer's UID is read with SO_PEERCRED and must be in TRUSTED. Each span there has the
+# Spans sent by the harness itself (docs/design/run-span.md, docs/design/proxy-spans.md). A harness
+# process outside every agent's sandbox POSTs OTLP/JSON to the Unix domain socket SOCKET instead of
+# the TCP port. A peer is accepted when its UID, read with SO_PEERCRED, is in TRUSTED, or when its
+# systemd unit, from peer.of(), is in ADMITTED. SOCKET has mode SOCKET_MODE and its directory is
+# 0755 (RuntimeDirectoryMode= in the unit), so that the units in ADMITTED, which run as users of
+# their own, can connect; every other peer is closed before a request is read. Each span there has the
 # attribute SOURCE = HARNESS, and its journal entry gets the field NOBBY_SOURCE. On the TCP port an
 # OTLP/JSON request with an attribute key SOURCE anywhere is rejected with HTTP 400, so no span this
 # process could parse from an agent has it.
 SOCKET = os.environ.get('NOBBY_TELEMETRY_SOCKET') or '/run/nobby-telemetry/harness.sock'
 SOURCE, HARNESS = 'nobby.source', 'harness'
 TRUSTED = (0,)                 # the UIDs accepted on SOCKET
+ADMITTED = ('nobby-key-proxy.service', 'nobby-host-proxy.service')   # the units accepted on SOCKET, whatever their UID
+SOCKET_MODE = 0o666            # the mode of SOCKET: the unit's UMask= would leave it 0700
 REMEMBERED = 4096              # the (trace id, span id) pairs remembered, to drop a span sent on SOCKET a second time
 
 def marked(doc):
@@ -507,15 +512,22 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     def handle_error(self, request, client_address): pass       # a client that disconnects is not this service's error
 
 class _Local(_Server):
-    """The server on the Unix domain socket SOCKET. A connection is accepted only when the peer's UID,
-    from SO_PEERCRED, is in the proxy's `trusted`."""
+    """The server on the Unix domain socket SOCKET. A connection is accepted when the peer's UID,
+    from SO_PEERCRED, is in the proxy's `trusted`, or when the peer's systemd unit, from the proxy's
+    `peer`, is in its `admitted`. Any other connection is closed before a request is read and
+    counted in the proxy's `unadmitted`; so is one whose peer's unit cannot be determined."""
     address_family = socket.AF_UNIX
     allow_reuse_address = False
 
     def verify_request(self, request, client_address):
-        try: pid, uid, gid = struct.unpack('3i', request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
-        except (OSError, struct.error): return False
-        return uid in self.proxy.trusted
+        try: uid = struct.unpack('3i', request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))[1]
+        except (OSError, struct.error): uid = None
+        if uid is not None and uid in self.proxy.trusted: return True
+        try: unit = self.proxy.peer(request).unit
+        except Exception: unit = None                           # peer.Unknown, or any failure of the lookup
+        if unit is not None and unit in self.proxy.admitted: return True
+        with self.proxy.lock: self.proxy.unadmitted += 1
+        return False
 
 def _handler(proxy, harness=False):
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -611,8 +623,9 @@ def _handler(proxy, harness=False):
 
 class Proxy:
     """The listener. `write` takes one entry's fields and returns whether it was stored."""
-    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED, peer=None, units=None):
+    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED, peer=None, units=None, admitted=ADMITTED):
         self.write, self.most, self.connections, self.wait, self.sender, self.trusted = write, most, connections, wait, sender, tuple(trusted)
+        self.admitted, self.unadmitted = tuple(admitted), 0     # the units accepted on SOCKET; connections closed there since the last entry
         self.peer, self.units = peer or peers.of, tuple(UNIT_DIRS if units is None else units)   # a connection -> peer.Peer, or peer.Unknown; where an installed agent's unit file is
         self.rejected, self.more = {}, 0                        # (unit, name) -> [requests rejected for the name, the sender's agent]; and those of further pairs
         self.unknown, self.why = 0, ''                          # requests refused because the sender's unit was not determined, and the first reason
@@ -644,7 +657,7 @@ class Proxy:
         except FileNotFoundError: pass
         local = _Local(path, _handler(self, harness=True), bind_and_activate=False)
         local.proxy = self
-        try: local.server_bind(); local.server_activate()
+        try: local.server_bind(); os.chmod(path, SOCKET_MODE); local.server_activate()
         except BaseException: local.server_close(); raise
         self.local, self.path = local, path
 
@@ -707,6 +720,16 @@ class Proxy:
              'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-stored', 'NOBBY_NOT_STORED_SPANS': str(lost) if lost else '',
              'NOBBY_NOT_STORED_REFUSED': str(refused) if refused else ''}
         for (signal, form), n in unread.items(): e[f'NOBBY_NOT_STORED_{signal}_{form}'.upper()] = str(n)
+        self.write(e)
+        return e
+
+    def tell_unadmitted(self):
+        """One entry for the connections closed on SOCKET since the last one, because the peer was
+        neither a trusted UID nor an admitted unit. None when there was none."""
+        with self.lock: n, self.unadmitted = self.unadmitted, 0
+        if not n: return None
+        e = {'MESSAGE': f'connections closed on {self.path if self.local else SOCKET}: {n}. The peer was not UID {", ".join(str(u) for u in self.trusted) or "(none)"} and not in the unit {" or ".join(self.admitted) or "(none)"}',
+             'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-admitted', 'NOBBY_NOT_ADMITTED_COUNT': str(n)}
         self.write(e)
         return e
 
@@ -779,7 +802,7 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
     try: signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     except ValueError: pass                                     # not the main thread
     try:
-        while True: time.sleep(TELL); proxy.tell(); proxy.tell_rejected(); proxy.tell_sent()
-    finally: proxy.tell(); proxy.tell_rejected(); proxy.tell_sent()
+        while True: time.sleep(TELL); proxy.tell(); proxy.tell_rejected(); proxy.tell_unadmitted(); proxy.tell_sent()
+    finally: proxy.tell(); proxy.tell_rejected(); proxy.tell_unadmitted(); proxy.tell_sent()
 
 if __name__ == '__main__': sys.exit(run())

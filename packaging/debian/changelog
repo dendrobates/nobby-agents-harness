@@ -25,6 +25,14 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
   * nobby telemetry list and nobby telemetry show AGENT read at most
     50,000 journal entries, the latest, and print one line when the
     journal holds more. show reads the entries of the agent named only.
+  * nobby-telemetry-proxy.service accepts nobby-key-proxy.service and
+    nobby-host-proxy.service on /run/nobby-telemetry/harness.sock, by the
+    systemd unit of the peer. The socket has mode 0666 and its directory
+    mode 0755. A peer that is neither UID 0 nor in one of those two units
+    is closed before a request is read, and counted in a journald entry
+    with NOBBY_TELEMETRY=not-admitted. New module
+    nobby_harness/harness_spans.py. Neither service sends a span yet.
+    Implementation step 1 of docs/design/proxy-spans.md (#13).
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
 

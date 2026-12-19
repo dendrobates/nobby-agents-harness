@@ -50,7 +50,7 @@ sets an OpenTelemetry Collector as the backend.
 | Claude Code (`claude -p`), started by an agent with the environment from `nobby_harness.otel.child_env()` | A child of the agent, in the sandbox | Traces, logs, metrics. OTLP/JSON, because `child_env()` sets `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` (decision 6) | TCP `127.0.0.1:4318` |
 | An OpenTelemetry SDK that the agent's author added ([#21](https://github.com/dendrobates/nobby-agents-harness/issues/21)) | The agent, in the sandbox | Any signal, OTLP/JSON or OTLP/protobuf | TCP `127.0.0.1:4318` |
 | `libexec/run-span`, started by `nobby-run-span-success@.service` or `nobby-run-span-failure@.service` (`design/run-span.md`) | UID 0, outside the sandbox | One `invoke_agent` span per run of an agent unit, OTLP/JSON | Unix domain socket `/run/nobby-telemetry/harness.sock` |
-| `nobby-key-proxy.service`, `nobby-host-proxy.service` ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)) | Outside the sandbox | Not built | Unix domain socket `/run/nobby-telemetry/harness.sock` |
+| `nobby-key-proxy.service`, `nobby-host-proxy.service` ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13), `design/proxy-spans.md`) | Outside the sandbox | No span yet. Both units are accepted on the socket (implementation step 1 of that note) | Unix domain socket `/run/nobby-telemetry/harness.sock` |
 
 Agents reach the receiver over loopback TCP, not over a Unix domain socket per agent as
 `design/services.md` specifies for other services, because Claude Code's exporter and an
@@ -69,7 +69,7 @@ port 4318 ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46))
 | `CapabilityBoundingSet=` | Empty |
 | `NoNewPrivileges=`, `PrivateDevices=`, `RestrictNamespaces=`, `LockPersonality=` | `yes` |
 | `ProtectSystem=` | `strict`, with `ReadOnlyPaths=/run` and read-only `TemporaryFileSystem=` on `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue` |
-| `RuntimeDirectory=` | `nobby-telemetry`, mode 0700. The only writable path |
+| `RuntimeDirectory=` | `nobby-telemetry`, mode 0755. The only writable path |
 | `RestrictAddressFamilies=` | `AF_INET AF_UNIX AF_NETLINK`. `AF_NETLINK` is for the lookup of a sender's unit (`design/agent-identity.md`) |
 | `IPAddressDeny=`, `IPAddressAllow=` | `any`, `localhost`. Unchanged when a backend is set (decision 8) |
 | `MemoryMax=` | `256M` |
@@ -120,7 +120,12 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 
 ## OTLP/HTTP receiver on the Unix domain socket `/run/nobby-telemetry/harness.sock`
 
-Specified in `design/run-span.md`. Peer UID from `SO_PEERCRED` must be 0. OTLP/JSON traces
+Specified in `design/run-span.md` and `design/proxy-spans.md`. The socket has mode 0666. A
+peer is accepted when its UID from `SO_PEERCRED` is 0, or when its systemd unit, from
+`nobby_harness/peer.py`, is `nobby-key-proxy.service` or `nobby-host-proxy.service`. Any
+other connection is closed before a request is read and counted in a journald entry
+(`NOBBY_TELEMETRY=not-admitted`, `NOBBY_NOT_ADMITTED_COUNT`), written at most every 60 s
+and when the service stops. OTLP/JSON traces
 only, and every span must have `nobby.source=harness`. A request whose
 `(traceId, spanId)` pairs were all seen before is answered 200 and discarded; the last 4,096
 pairs are remembered. Accepted requests are stored and forwarded as on the TCP port.

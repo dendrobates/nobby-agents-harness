@@ -34,10 +34,13 @@ ProtectHome=yes
 # journal's socket under /run still accepts entries: a read-only mount does not block connecting to a socket.
 ReadOnlyPaths=/run
 # The one file it creates: the Unix domain socket /run/nobby-telemetry/harness.sock, on which
-# harness processes running as UID 0 send their spans (docs/design/run-span.md). Mode 0700 keeps
-# every other UID but root out of the directory.
+# harness processes send their spans: libexec/run-span as UID 0 (docs/design/run-span.md), and
+# nobby-key-proxy.service and nobby-host-proxy.service as users of their own
+# (docs/design/proxy-spans.md). Mode 0755 lets those two users reach the socket, which the
+# service sets to mode 0666. The service closes a connection whose peer is neither UID 0 nor in
+# one of those two units, before it reads a request.
 RuntimeDirectory=nobby-telemetry
-RuntimeDirectoryMode=0700
+RuntimeDirectoryMode=0755
 TemporaryFileSystem=/tmp:ro /var/tmp:ro /dev/shm:ro /dev/mqueue:ro
 PrivateDevices=yes
 NoNewPrivileges=yes

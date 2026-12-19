@@ -54,9 +54,11 @@ process is started with the agent unit's environment.
 - **`run-span` sends one span** to the telemetry proxy: `invoke_agent NAME`. Its status is
   `ERROR` unless `$MONITOR_SERVICE_RESULT` is `success`.
 - **It connects to a Unix domain socket**, `/run/nobby-telemetry/harness.sock`, and not to
-  TCP port 4318. The socket is in the telemetry proxy's `RuntimeDirectory=`, mode 0700, owned
-  by the user `nobby-telemetry`. The telemetry proxy reads the peer's UID with `SO_PEERCRED`
-  and accepts UID 0 only.
+  TCP port 4318. The socket is in the telemetry proxy's `RuntimeDirectory=`, mode 0755, owned
+  by the user `nobby-telemetry`, and has mode 0666. The telemetry proxy reads the peer's UID
+  with `SO_PEERCRED` and accepts UID 0. It also accepts a peer whose systemd unit is
+  `nobby-key-proxy.service` or `nobby-host-proxy.service` (`design/proxy-spans.md`), and
+  closes every other connection before it reads a request.
 - **No unit file is edited.** An agent created or adopted before the upgrade, and a unit
   written by hand, get the run span at their next run.
 - **`nobby run AGENT`, as root, gets one too.** It runs the unit's `ExecStart=` command in a
@@ -152,10 +154,9 @@ Python with `-I`.
   `nobby.source`.
 
 The key proxy and the egress proxy use the same socket when they send spans
-([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). Until that is
-built the socket accepts a peer with UID 0 only, and its directory is mode 0700; the
-admission of those two units is decision 18 of `design/agent-identity.md`, built with that
-issue.
+([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). The admission of
+those two units by their systemd unit is decision 18 of `design/agent-identity.md`, built as
+implementation step 1 of `design/proxy-spans.md`. Neither service sends a span yet.
 
 ## `gen_ai.agent.name`
 

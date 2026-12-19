@@ -191,7 +191,8 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
   longer holds the invocation that ended, because it restarted or was unloaded.
 - The unit's settings are read after the run ends, not at its start.
 - `nobby.source` is accepted only on the Unix domain socket
-  `/run/nobby-telemetry/harness.sock`, from a peer with UID 0. On TCP port 4318 an OTLP/JSON
+  `/run/nobby-telemetry/harness.sock`, from a peer with UID 0 or in the unit
+  `nobby-key-proxy.service` or `nobby-host-proxy.service`. On TCP port 4318 an OTLP/JSON
   request with that attribute key gets HTTP 400. The journald entry has
   `NOBBY_SOURCE=harness`.
 - `Environment=NOBBY_OTEL=off` in an agent unit disables the run span and all spans from
