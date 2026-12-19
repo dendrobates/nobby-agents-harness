@@ -13,7 +13,7 @@ import io, os, re, subprocess, sys, tempfile, unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO)
 import nobby_harness
-from nobby_harness import agent_cli, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, user_cli
+from nobby_harness import agent_cli, agent_state, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, user_cli
 
 PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, user_cli)
 
@@ -96,8 +96,8 @@ class Owner(Base):
             for name, lines in (('mail', ''), ('hermes', 'Environment=NOBBY_AGENT_KIND=hermes\n    --stays-up \\\n'), ('Not-An-Agent', '')):
                 with open(os.path.join(units, f'agent-{name}.service'), 'w') as f: f.write(f'[Service]\nEnvironment=NOBBY_AGENT={name}\n{lines}')
             with open(os.path.join(units, 'other.service'), 'w') as f: f.write('[Service]\n')
-            for part, name, to in ((agent_cli, 'UNITS', units), (agent_cli, '_state', lambda unit: {'agent-hermes.service': 'active'}.get(unit, 'inactive')),
-                                   (hosts_cli, 'state', lambda agent: {'address': '127.0.1.2'} if agent == 'hermes' else None)):
+            for part, name, to in ((agent_cli, 'UNITS', units), (agent_state, 'show', lambda unit, properties: {'ActiveState': {'agent-hermes.service': 'active'}.get(unit, 'inactive')}),
+                                   (agent_state, 'network', lambda agent, shown: 'limited' if agent == 'hermes' else 'open')):
                 self.addCleanup(setattr, part, name, getattr(part, name)); setattr(part, name, to)
             self.assertEqual(self.nobby('list'), 0)
             rows = [line.split() for line in self.out.getvalue().splitlines()]

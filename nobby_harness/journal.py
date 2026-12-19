@@ -10,9 +10,12 @@ contains a newline is sent in the length-prefixed form of the native protocol. s
 whether the datagram was handed to journald, and raises nothing: an entry that cannot be
 written does not stop the command that wanted it.
 
+readable() says whether this user can read the journal of the system, for the commands that
+read it: nobby telemetry, nobby network and nobby keys.
+
 Python standard library only.
 """
-import re, socket, struct
+import os, re, socket, struct
 
 SOCKET = '/run/systemd/journal/socket'
 FIELD = re.compile(r'[A-Z0-9][A-Z0-9_]{0,63}\Z')
@@ -37,3 +40,19 @@ def send(fields, path=None):
             s.sendto(data, path or SOCKET)
         return True
     except OSError: return False
+
+
+JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald stores the system journal, one directory per machine ID
+
+def readable(journals=None):
+    """Whether this user can read the system journal: root, or a user who can read a
+    system.journal file, which the groups adm and systemd-journal can. journalctl does not always
+    report when it cannot: a user with a user journal gets only that one, with no error, and
+    journalctl -u UNIT prints nothing. A command that reads the journal calls this first, so that
+    a journal it could not open is never reported as a journal with no entry."""
+    if os.geteuid() == 0: return True
+    for top in journals or JOURNALS:
+        try: machines = os.listdir(top)
+        except OSError: continue
+        if any(os.access(os.path.join(top, m, 'system.journal'), os.R_OK) for m in machines): return True
+    return False

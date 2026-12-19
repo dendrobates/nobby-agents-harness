@@ -6,7 +6,7 @@ in the journal (list and show: telemetry_read.py), and where telemetry is export
 telemetry_export.py). The last two are docs/design/telemetry-delivery.md.
 
     nobby telemetry list [--since WHEN]                      each agent: its traces, how many failed, tokens, the last one
-    nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each
+    nobby telemetry show AGENT [--since WHEN] [--json]       one agent's runs, and the spans of each
     nobby telemetry on AGENT [--kind KIND]                   turn on telemetry from inside the agent (root)
     nobby telemetry off AGENT                                turn it off, and remove what on installed (root)
     nobby telemetry export                                   where telemetry is exported, and the available backends

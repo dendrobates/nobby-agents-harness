@@ -3,7 +3,7 @@
 """nobby network (nobby_harness/hosts_cli.py). systemd, the journal, root and the clock are
 mocks, and every path is under a temporary directory. So these test what the command writes
 and prints, not that systemd then limits the agent: that is tested on a machine."""
-import io, os, shutil, sys, tempfile, unittest
+import json, io, os, shutil, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-hosts-cli-test-')
 ETC = os.path.join(TOP, 'etc')
@@ -56,10 +56,11 @@ class Base(unittest.TestCase):
                 if which == 'InvocationID': return Done(0, f'start-{self.began.get(name, 0)}\n' if name in self.active or name in self.under_way else '\n')
             return Done(0 if argv[0] != 'is-active' or argv[-1] in self.active else 3)
         self.enforced = True
-        saved = {n: getattr(hosts_cli, n) for n in ('_root', '_systemctl', '_journal', '_now', 'DROPINS', '_enforced')}
+        saved = {n: getattr(hosts_cli, n) for n in ('_readable', '_root', '_systemctl', '_journal', '_now', 'DROPINS', '_enforced')}
         self.addCleanup(lambda: [setattr(hosts_cli, n, v) for n, v in saved.items()])
         hosts_cli._root, hosts_cli._systemctl, hosts_cli._journal = (lambda: True), systemctl, (lambda: self.journal)
         hosts_cli._enforced = lambda: self.enforced
+        self.readable = True; hosts_cli._readable = lambda: self.readable      # whether this user reads the system journal
         hosts_cli._now, hosts_cli.DROPINS = (lambda: NOW), self.units
 
     def write(self, path, text):
@@ -313,6 +314,52 @@ class List(Base):
              'agent=bot host=pypi.org:443 refused=host-not-allowed\nagent=bot host=pypi.org:443 refused=host-not-allowed\nagent=bot host=10.0.0.5:443 refused=ip-address-not-allowed\n'
              'agent=bot host=models.dev:443 watched in=5 out=6\nagent=bot host=example.com:80 watched in=5 out=6\n'
              'agent=other host=example.org:443 allowed in=1 out=1\nagent=bot unread=ConfigError\n')
+
+    def test_a_user_who_cannot_read_the_journal_is_told_the_counts_are_not_known_and_never_that_no_host_was_requested(self):
+        self.ok('limit', 'bot', 'example.com'); self.journal = self.LINES
+        self.readable = False
+        one = self.ok('list', 'bot')
+        self.assertIn('Today: not known. This user cannot read the journal of the system', one); self.assertNotIn('it requested no host', one); self.assertNotIn('allowed  ', one)
+        self.assertIn('example.com', one)                          # its list is a file this user reads
+        every = self.ok('list')
+        self.assertIn('today: not known', every); self.assertIn('The counts are not known: this user cannot read the journal', every); self.assertNotIn('0 allowed', every)
+
+    def test_show_takes_since_and_passes_it_to_journalctl_and_list_takes_neither_since_nor_json(self):
+        self.ok('limit', 'bot', 'example.com')
+        asked = []
+        hosts_cli._journal = lambda since='today': (asked.append(since), self.LINES)[1]
+        self.assertIn('Since yesterday:', self.ok('list', 'bot', '--since', 'yesterday')); self.assertEqual(asked, ['yesterday'])
+        self.assertIn('Today:', self.ok('list', 'bot')); self.assertEqual(asked, ['yesterday', 'today'])
+        for argv in (('list', '--json'), ('list', '--since', 'yesterday'), ('list', 'bot', '--since'), ('list', 'bot', '--since', '-1h', '--bad')): self.no(*argv, status=2)
+
+    def test_show_json_has_the_policy_from_the_file_and_systemd_and_the_connections_by_host(self):
+        self.ok('limit', 'bot', 'example.com', 'pypi.org:8443'); self.journal = self.LINES + 'agent=bot host=- refused=unidentified n=3\n'
+        status, out, err = self.hosts('list', 'bot', '--json')
+        d = json.loads(out)
+        self.assertEqual((status, err, out.count('\n'), d['status'], d['command'], d['schema']), (0, '', 1, 'ok', 'network show', 1))
+        self.assertEqual(d['policy'], {'status': 'ok', 'policy': 'limited', 'address': '127.0.1.2', 'dns': False, 'watch_until': None, 'hosts': ['example.com', 'pypi.org:8443']})
+        self.assertEqual(d['connections']['since'], 'today')
+        self.assertEqual(d['connections']['hosts'], [
+            {'host': '-', 'allowed': 0, 'watched': 0, 'refused': 3, 'reasons': ['unidentified']},
+            {'host': '10.0.0.5:443', 'allowed': 0, 'watched': 0, 'refused': 1, 'reasons': ['ip-address-not-allowed']},
+            {'host': 'example.com:443', 'allowed': 2, 'watched': 0, 'refused': 0, 'reasons': []},
+            {'host': 'example.com:80', 'allowed': 0, 'watched': 1, 'refused': 0, 'reasons': []},
+            {'host': 'models.dev:443', 'allowed': 0, 'watched': 1, 'refused': 0, 'reasons': []},
+            {'host': 'pypi.org:443', 'allowed': 0, 'watched': 0, 'refused': 2, 'reasons': ['host-not-allowed']}])
+
+    def test_show_json_for_a_user_who_cannot_read_the_journal_is_partial_with_the_policy_and_connections_unavailable(self):
+        self.ok('limit', 'bot', 'example.com'); self.journal = self.LINES
+        self.readable = False
+        status, out, err = self.hosts('list', 'bot', '--json')
+        d = json.loads(out)
+        self.assertEqual((status, d['status'], d['policy']['status']), (0, 'partial', 'ok'))
+        self.assertEqual(d['connections'], {'status': 'unavailable', 'reason': 'permission_denied', 'since': None, 'hosts': None})
+
+    def test_show_json_for_an_agent_with_no_list_is_open_and_for_no_such_agent_an_error_document(self):
+        status, out, err = self.hosts('list', 'other', '--json')
+        self.assertEqual((status, json.loads(out)['policy']), (0, {'status': 'ok', 'policy': 'open', 'address': None, 'dns': None, 'watch_until': None, 'hosts': []}))
+        status, out, err = self.hosts('list', 'nobody', '--json')
+        self.assertEqual((status, json.loads(out)['error']['code']), (1, 'agent_not_found')); self.assertIn('there is no agent "nobody"', err)
 
     def test_the_lines_are_counted_by_agent_and_host(self):
         t = hosts_cli.tally(self.LINES)

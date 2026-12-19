@@ -1,3 +1,33 @@
+nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
+
+  * New option --json on nobby list, nobby show AGENT, nobby network show
+    AGENT and nobby telemetry show AGENT: one JSON object on one line,
+    with schema 1. Exit status 0 for a document with status ok or partial,
+    1 for error, 2 for an invalid command line. nobby show AGENT --json
+    requires no root and starts no process. Implementation step 2 of
+    docs/design/desktop.md (#78). The package nobby-desktop is not built.
+  * New option --since WHEN on nobby network show AGENT.
+  * nobby show AGENT, run by a user who is not root, prints its first six
+    lines, states that the probe of the sandbox requires root and exits
+    with status 1. It printed "no unit agent-AGENT.service" and exited
+    with status 2 (#79).
+  * nobby list exits with status 1 when /etc/systemd/system cannot be
+    listed. It printed "There is no agent on this machine" and exited
+    with status 0.
+  * nobby list and nobby show AGENT print "limited, not loaded" for an
+    agent that has an egress allowlist and whose unit has no
+    IPAddressDeny=. They printed "limited".
+  * nobby network show AGENT, nobby network list and nobby keys list, run
+    by a user who cannot read the system journal, state that the counts
+    are not known. They printed counts of 0 (#80). nobby keys list, run
+    by a user who cannot read the tokens file, states that. It printed
+    "No agent has a token." (#6).
+  * nobby telemetry list and nobby telemetry show AGENT read at most
+    50,000 journal entries, the latest, and print one line when the
+    journal holds more. show reads the entries of the agent named only.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
+
 nobby-agents-harness (0.8.4.1-0ppa1) resolute; urgency=medium
 
   * nobby user set restarts a unit whose ActiveState was reloading. It

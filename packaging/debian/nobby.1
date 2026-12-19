@@ -25,10 +25,11 @@ nobby \- run AI agents as system services: create or adopt an agent, run it, sho
 .RI [ ARGS ...]]
 .br
 .B nobby list
+.RB [ \-\-json ]
 .br
 .B nobby show
 .I AGENT
-.RB [ \-\-all ]
+.RB [ \-\-all " | " \-\-json ]
 .br
 .B nobby exec
 .I AGENT
@@ -178,6 +179,15 @@ identified as the agent by the harness services.
 Every agent on the machine, one line each: its name, its kind when the harness
 knows one, whether it is long-running or scheduled, the state systemd reports,
 whether its network is limited, and whether telemetry from inside it is on.
+The network is
+.B limited, not loaded
+when the agent has an egress allowlist and its unit has no
+.BR IPAddressDeny= ,
+so that systemd blocks nothing. A directory of units that the user cannot list
+is an error, with status 1.
+.B \-\-json
+prints one JSON document with the same facts and, for each agent, the result
+and the time of the last invocation of its unit.
 .TP
 .BI show " AGENT"
 One agent. First what is enabled for it: its kind and the state systemd
@@ -188,6 +198,22 @@ unit starts the agent. The local listeners and the abstract sockets, which a
 machine can have a hundred of, are counted on one line each.
 .B \-\-all
 prints every line of the probe and nothing else.
+The probe runs in a transient unit, which requires root: without root,
+.B show
+prints the first part, says so, and exits with status 1.
+.IP
+.B \-\-json
+prints one JSON document and requires no root. It starts no process. It has
+what the unit file configures (the Unix user, each sandbox grant, the names of
+the model services and of the credentials), what systemd reports of the unit's
+last invocation (its result, exit status and times, and the timer of a scheduled
+agent), and the agent's network, telemetry and approvals. A grant in it is
+configured, not measured: the probe's lines are not in the document. A section
+whose source the user cannot read has the status
+.B unavailable
+and the reason. A run made with
+.B nobby run
+is a transient unit and is not the last invocation of the agent's own unit.
 .TP
 .BI exec " AGENT " \-\- " COMMAND"
 Runs a command inside the sandbox of an agent that is running, as the agent's
@@ -398,6 +424,15 @@ not be done, there is no such agent, the answer to
 was not yes, or
 .B check
 found a problem. 2 when the command line is invalid.
+With
+.BR \-\-json :
+0 when a document with the status
+.B ok
+or
+.B partial
+was printed, 1 for a document with the status
+.BR error ,
+2 when the command line is invalid, and then no document is printed.
 .SH FILES
 .TP
 .IR /etc/systemd/system/agent- AGENT .service

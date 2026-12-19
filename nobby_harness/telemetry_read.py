@@ -4,7 +4,7 @@
 (docs/design/telemetry-delivery.md). telemetry_cli.py dispatches the two subcommands here.
 
     nobby telemetry list [--since WHEN]                      each agent: its traces, how many failed, tokens, the last one
-    nobby telemetry show AGENT [--since WHEN]                one agent's runs, and the spans of each
+    nobby telemetry show AGENT [--since WHEN] [--json]       one agent's runs, and the spans of each
 
 list is the first check: that telemetry arrives, which agents ran and which failed. show is one
 agent's runs as they were sent. Neither aggregates anything else. Every span is in the journal
@@ -21,11 +21,23 @@ run that continued is shown as failed in show, and does not mark the run as fail
 from the spans that are not the run span, so a total on the run span is not counted twice.
 
 Only entries that journald attributes to nobby-telemetry-proxy.service are read.
-A program that writes an entry with the same fields is not counted. What the telemetry proxy
-received is read as received: any program on this machine can send a span under any agent's
-name (docs/threat-model.md). A name or a message is printed without its control characters.
-The one span that an agent cannot have sent is the run span, which a process of the harness
-sends as root after the run (docs/design/run-span.md): show says "sent by the harness" on it.
+A program that writes an entry with the same fields is not counted. The telemetry proxy stores
+a span under an installed agent's name only when the sender's unit is that agent's
+(docs/design/agent-identity.md); a process in no agent's unit can send a span under a name that
+no installed agent has (docs/threat-model.md). A name or a message is printed without its
+control characters. The one span that an agent cannot have sent is the run span, which a
+process of the harness sends as root after the run (docs/design/run-span.md): show says "sent
+by the harness" on it.
+
+At most ENTRIES journal entries are read, the latest first: for list, of every agent; for show,
+of the agent named, so that the entries of one agent do not displace another's. When there are
+more, list and show say so, and what they print is of the latest ENTRIES entries.
+
+show --json prints one JSON document (docs/design/desktop.md): the agent's traces, the latest
+first, at most TRACES traces and SPANS spans, of the last 24 hours unless --since is given.
+Each span has its provenance: harness for the run span, agent_unit for a span the telemetry
+proxy received from a process in that agent's unit, unverified for any other. Of a span's
+attributes it returns the keys in the design note and no other.
 
 --since takes what journalctl takes: today (the default), yesterday, "2 days ago", a date.
 
@@ -34,15 +46,19 @@ systemd-journal. Anyone else gets an error: an empty result is never printed as 
 
 Exit status: 0 done, 1 the journal was not read, 2 the command line is wrong.
 """
-import datetime, json, os, re, shlex, subprocess, sys
-from . import hosts_cli, telemetry_proxy as tp
+import collections, datetime, json, os, re, shlex, subprocess, sys
+from . import hosts_cli, journal, telemetry_proxy as tp
 
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-telemetry-proxy.service'
 FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', 'NOBBY_PARENT_SPAN_ID', 'NOBBY_SPAN_NAME',
           'NOBBY_START_NS', 'NOBBY_END_NS', 'NOBBY_STATUS', 'NOBBY_STATUS_MESSAGE', 'NOBBY_SOURCE', 'SPAN_GEN_AI_OPERATION_NAME',
-          'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE', 'NOBBY_REJECTED_COUNT', 'NOBBY_UNIDENTIFIED_COUNT')
-JOURNALS = ('/var/log/journal', '/run/log/journal')     # where journald stores the system journal, one directory per machine ID
+          'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE', 'NOBBY_REJECTED_COUNT', 'NOBBY_UNIDENTIFIED_COUNT',
+          'NOBBY_UNIT', 'SPAN_PROCESS_EXIT_CODE', 'SPAN_NOBBY_MEMORY_PEAK', 'SPAN_NOBBY_CPU_TIME', 'SPAN_NOBBY_RESTARTS', 'SPAN_NOBBY_RUN_TRIGGER')
+JOURNALS = journal.JOURNALS
+ENTRIES = 50000                    # the journal entries read at most, the latest first
+TRACES, SPANS = 100, 5000          # show --json: the traces returned at most, and the spans of all of them
+RECENT = '24 hours ago'            # show --json: --since when none is given
 NONE = '-'                         # how an agent with no name is printed, and selected
 SHOWN = 120                        # the characters printed of a name or a message
 DEEP = 20                          # the deepest indentation of a span under its ancestors
@@ -54,12 +70,32 @@ CANNOT = ('this user cannot read the journal of the system, where the spans are 
 
 
 class Refused(Exception):
-    """The journal was not read, and the message says why."""
+    """The journal was not read, and the message says why. code: permission_denied, invalid_since or command_failed."""
+    def __init__(self, message, code='command_failed'):
+        super().__init__(message); self.code = code
 
 
-def _journalctl(since):
-    return subprocess.run(['journalctl', '--no-pager', '-o', 'json', '--output-fields=' + ','.join(FIELDS), '--since', since,
-                           f'_SYSTEMD_UNIT={UNIT}', 'SYSLOG_IDENTIFIER=nobby-telemetry'], capture_output=True, text=True, errors='replace')
+Read = collections.namedtuple('Read', 'stdout stderr returncode')
+
+def _journalctl(since, agent=None, most=None):
+    """The entries of the telemetry proxy since then, of one agent when one is named, as journalctl -o json prints them, in the order they were written:
+    at most `most` + 1 of them, the latest. journalctl is read as a stream with --reverse and ended when that many lines
+    were read, so the output of a journal with more entries is never held in memory."""
+    most = ENTRIES if most is None else most
+    match = [f'NOBBY_AGENT={agent}'] if agent and agent != NONE else []      # an entry with no agent name has no such field: all are read for "-"
+    p = subprocess.Popen(['journalctl', '--no-pager', '--reverse', '-o', 'json', '--output-fields=' + ','.join(FIELDS), '--since', since,
+                          f'_SYSTEMD_UNIT={UNIT}', 'SYSLOG_IDENTIFIER=nobby-telemetry', *match], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace')
+    lines = []
+    try:
+        for line in p.stdout:
+            lines.append(line)
+            if len(lines) > most: break
+        cut = len(lines) > most
+        if cut: p.kill()
+        err = '' if cut else p.stderr.read()
+    finally:
+        p.stdout.close(); p.stderr.close(); status = p.wait()
+    return Read(''.join(reversed(lines)), err, 0 if cut else status)
 
 DROPPED_ID = 'a596d6fe7bfa4994828e72309e95d61e'   # the MESSAGE_ID of journald's "Suppressed N messages from UNIT" entry
 JOURNALD = 'systemd-journald.service'
@@ -87,12 +123,7 @@ def dropped(since='today'):
 def _may():
     """Whether this user can read the system journal. journalctl does not always report when it
     cannot: a user with a user journal gets only that one, with no error."""
-    if os.geteuid() == 0: return True
-    for top in JOURNALS:
-        try: machines = os.listdir(top)
-        except OSError: continue
-        if any(os.access(os.path.join(top, m, 'system.journal'), os.R_OK) for m in machines): return True
-    return False
+    return journal.readable(JOURNALS)
 
 def _text(value):
     """A field as text. journalctl -o json gives a field that is not valid UTF-8 as an array of byte values, or as null."""
@@ -111,22 +142,31 @@ def plain(text, most=SHOWN):
     text = _CONTROL.sub('?', text)
     return text if len(text) <= most else text[:most - 3] + '...'
 
-def entries(since='today'):
+def entries(since='today', agent=None):
     """What the telemetry proxy wrote since then -> (spans, counts). A span is a dict of text; times are whole
     nanoseconds or None. counts: 'not-stored', the entries that reported a request that was not stored; 'rejected',
     the requests rejected for the agent name they state; 'unidentified', the requests refused because the unit of
     their sender was not determined."""
-    if not _may(): raise Refused(CANNOT)
-    try: r = _journalctl(since)
+    if not _may(): raise Refused(CANNOT, 'permission_denied')
+    try: r = _journalctl(since, agent) if agent else _journalctl(since)
     except OSError as e: raise Refused(f'journalctl could not be run ({e.strerror})')
     if r.returncode != 0:
-        raise Refused(f'journalctl did not read the journal: {plain((r.stderr or "").strip().splitlines()[-1] if (r.stderr or "").strip() else f"status {r.returncode}", 300)}')
-    if 'not seeing messages from other users' in (r.stderr or ''): raise Refused(CANNOT)
-    spans, counts = [], {'not-stored': 0, 'rejected': 0, 'unidentified': 0}
-    for line in r.stdout.splitlines():
+        said = (r.stderr or '').strip()
+        raise Refused(f'journalctl did not read the journal: {plain(said.splitlines()[-1] if said else f"status {r.returncode}", 300)}',
+                      'invalid_since' if 'parse timestamp' in said.lower() else 'command_failed')
+    if 'not seeing messages from other users' in (r.stderr or ''): raise Refused(CANNOT, 'permission_denied')
+    read = r.stdout.splitlines()
+    # More than ENTRIES entries: the earliest one read is dropped, and counts says so. 'oldest' is then the time, in
+    # nanoseconds, of the earliest entry kept: a span that began before it may have entries that were not read.
+    spans, counts = [], {'not-stored': 0, 'rejected': 0, 'unidentified': 0, 'truncated': len(read) > ENTRIES, 'oldest': None}
+    if counts['truncated']: read = read[len(read) - ENTRIES:]
+    for line in read:
         try: e = json.loads(line)
         except ValueError: continue
         if not isinstance(e, dict): continue
+        if counts['truncated'] and counts['oldest'] is None:
+            at = _whole(_text(e.get('__REALTIME_TIMESTAMP')))
+            counts['oldest'] = at * 1000 if at is not None else None
         what = _text(e.get('NOBBY_TELEMETRY'))
         if what == 'not-stored': counts[what] += 1
         if what in ('rejected', 'unidentified'): counts[what] += max(0, _whole(_text(e.get(f'NOBBY_{what.upper()}_COUNT'))) or 0)
@@ -134,8 +174,12 @@ def entries(since='today'):
         spans.append({'agent': _text(e.get('NOBBY_AGENT')), 'trace': _text(e.get('NOBBY_TRACE_ID')), 'id': _text(e.get('NOBBY_SPAN_ID')),
                       'parent': _text(e.get('NOBBY_PARENT_SPAN_ID')), 'name': _text(e.get('NOBBY_SPAN_NAME')),
                       'start': _whole(_text(e.get('NOBBY_START_NS'))), 'end': _whole(_text(e.get('NOBBY_END_NS'))),
-                      'failed': _text(e.get('NOBBY_STATUS')) == 'error',
+                      'failed': _text(e.get('NOBBY_STATUS')) == 'error', 'status': _text(e.get('NOBBY_STATUS')),
                       'said': _text(e.get('NOBBY_STATUS_MESSAGE')) or _text(e.get('SPAN_ERROR_TYPE')),
+                      'message': _text(e.get('NOBBY_STATUS_MESSAGE')), 'error_type': _text(e.get('SPAN_ERROR_TYPE')), 'unit': _text(e.get('NOBBY_UNIT')),
+                      'exit_code': _whole(_text(e.get('SPAN_PROCESS_EXIT_CODE'))), 'memory_peak': _whole(_text(e.get('SPAN_NOBBY_MEMORY_PEAK'))),
+                      'cpu_time': _text(e.get('SPAN_NOBBY_CPU_TIME')), 'restarts': _whole(_text(e.get('SPAN_NOBBY_RESTARTS'))),
+                      'trigger': _text(e.get('SPAN_NOBBY_RUN_TRIGGER')),
                       'operation': _text(e.get('SPAN_GEN_AI_OPERATION_NAME')), 'harness': _text(e.get('NOBBY_SOURCE')) == tp.HARNESS,
                       'in': _whole(_text(e.get('SPAN_GEN_AI_USAGE_INPUT_TOKENS'))), 'out': _whole(_text(e.get('SPAN_GEN_AI_USAGE_OUTPUT_TOKENS')))})
     return spans, counts
@@ -194,6 +238,9 @@ def _rest(out, since, counts=None):
               f'journalctl NOBBY_TELEMETRY=unidentified --since "{plain(since, 40)}"', file=out)
     if counts.get('not-stored'):
         print(f'Some requests were not stored (protobuf, logs or metrics): journalctl NOBBY_TELEMETRY=not-stored --since "{plain(since, 40)}"', file=out)
+    if counts.get('truncated'):
+        print(f'The journal holds more than {ENTRIES:,} entries of {UNIT} for this time. The latest {ENTRIES:,} were read: '
+              f'what is printed here is of those. A later --since reads fewer.', file=out)
     lost = dropped(since)
     if lost:
         print(f'journald\'s rate limit suppressed {lost:,} journal entries of {UNIT}. The spans in them are not stored and are not listed here: '
@@ -220,8 +267,51 @@ def listing(out, since='today'):
     _rest(out, since, counts)
     return 0
 
+def provenance(span):
+    """Who sent a span, as the telemetry proxy recorded it: harness, agent_unit or unverified."""
+    return 'harness' if span['harness'] else 'agent_unit' if span['unit'] else 'unverified'
+
+def _ms(text):
+    """Seconds as decimal text -> whole milliseconds, or None."""
+    try: return round(float(text) * 1000)
+    except (TypeError, ValueError): return None
+
+def document(agent, since=RECENT):
+    """The section "traces" of nobby telemetry show AGENT --json. Refused when the journal was not read."""
+    from . import json_document as jd
+    spans, counts = entries(since, agent)
+    mine = [r for r in runs(spans) if (r['agent'] or NONE) == agent]
+    limit = 'entries' if counts['truncated'] else None
+    if counts['truncated'] and counts['oldest'] is not None:
+        # A trace is returned whole or not at all: one with no root span read, or whose root span began before the
+        # earliest entry read, may have spans that were not read.
+        mine = [r for r in mine if any(not s['parent'] and s['start'] is not None and s['start'] >= counts['oldest'] for s in r['spans'])]
+    if len(mine) > TRACES: mine, limit = mine[:TRACES], limit or 'traces'
+    while len(mine) > 1 and sum(len(r['spans']) for r in mine) > SPANS: mine, limit = mine[:-1], 'entries' if counts['truncated'] else 'spans'
+    def one(s):
+        run = None
+        if s['harness'] and s['operation'] == 'invoke_agent':
+            run = {'exit_code': s['exit_code'], 'result': jd.plain(s['error_type']) or 'success', 'memory_peak': s['memory_peak'], 'cpu_time': _ms(s['cpu_time']),
+                   'restarts': s['restarts'], 'trigger': jd.plain(s['trigger']) or None}
+        return {'span_id': jd.plain(s['id'], 32), 'parent_span_id': jd.plain(s['parent'], 32) or None, 'name': jd.plain(s['name']),
+                'started': jd.when_ns(s['start']), 'ended': jd.when_ns(s['end']), 'status': s['status'] if s['status'] in ('ok', 'error', 'unset') else 'unset',
+                'message': jd.plain(s['message']) or None, 'operation': jd.plain(s['operation']) or None, 'error_type': jd.plain(s['error_type']) or None,
+                'tokens_in': s['in'], 'tokens_out': s['out'], 'provenance': provenance(s), 'run': run}
+    traces = [{'trace_id': jd.plain(r['trace'], 32), 'started': jd.when_ns(r['start']), 'ended': jd.when_ns(r['end']),
+               'duration': None if r['start'] is None or r['end'] is None else max(0, r['end'] - r['start']) // 1000000,
+               'failed': r['failed'], 'tokens_in': r['in'], 'tokens_out': r['out'], 'spans': [one(s) for s in r['spans']]} for r in mine]
+    return jd.ok(since=since, truncated=limit is not None, limit=limit, traces=traces)
+
+def show_json(agent, out, err, since=RECENT):
+    from . import json_document as jd
+    try: section = document(agent, since)
+    except Refused as e:
+        if e.code == 'invalid_since': return jd.write(out, jd.error('telemetry show', 'invalid_since', f'nobby telemetry show: {e}'), err)
+        section = jd.unavailable(e.code, 'since', 'truncated', 'limit', 'traces')
+    return jd.write(out, jd.document('telemetry show', {'traces': section}))
+
 def show(agent, out, since='today'):
-    spans, _ = entries(since)
+    spans, shown = entries(since, agent)
     mine = [r for r in runs(spans) if (r['agent'] or NONE) == agent]
     if not mine:
         print(f'No run of "{plain(agent, 40)}" sent a span. {_since(since)} Every agent that did: nobby telemetry list', file=out)
@@ -242,7 +332,7 @@ def show(agent, out, since='today'):
             if s['harness']: parts.append('sent by the harness')
             print(f'  {"  " * min(depth, DEEP)}{plain(s["name"]) or "(no name)"}' + ('    ' + '    '.join(p for p in parts if p) if any(parts) else ''), file=out)
             todo += [(c, depth + 1) for c in reversed(under.get(s['id'], []))]
-    _rest(out, since)
+    _rest(out, since, {'truncated': shown.get('truncated')})
     return 0
 
 def _holder():
@@ -354,7 +444,9 @@ def _check_proxy(out):
 def main(argv, out=None, err=None):
     out, err = out or sys.stdout, err or sys.stderr
     def usage(): print(USAGE, file=err); return 2
-    rest, since = list(argv), 'today'
+    rest, since = list(argv), None
+    as_json = '--json' in rest
+    rest = [w for w in rest if w != '--json']
     if '--since' in rest:
         i = rest.index('--since')
         if i + 1 >= len(rest) or not rest[i + 1].strip() or rest[i + 1].startswith('-'): return usage()
@@ -362,7 +454,9 @@ def main(argv, out=None, err=None):
     if not rest or rest[0] not in ('list', 'show'): return usage()
     words = rest[1:]
     if any(w.startswith('-') and w != NONE for w in words): return usage()
-    if (rest[0] == 'list' and words) or (rest[0] == 'show' and len(words) != 1): return usage()
+    if (rest[0] == 'list' and (words or as_json)) or (rest[0] == 'show' and len(words) != 1): return usage()
+    if as_json: return show_json(words[0], out, err, since or RECENT)
+    since = since or 'today'
     try: return listing(out, since) if rest[0] == 'list' else show(words[0], out, since)
     except Refused as e:
         print(f'nobby telemetry {rest[0]}: {e}', file=err); return 1

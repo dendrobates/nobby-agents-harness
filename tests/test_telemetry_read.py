@@ -33,14 +33,15 @@ def run_of(agent, trace, at=0, failed=False):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self.agents = []
         self.entries, self.answer, self.asked, self.up, self.suppressed, self.own, self.other = [], None, [], True, [], [], []
         was = (tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints, tr.other_names)
         def back(): tr._journalctl, hosts_cli._active, hosts_cli._property, tr._holder, tr._may, tr._journalctl_dropped, tr.own_endpoints, tr.other_names = was
         self.real_own_endpoints = tr.own_endpoints; tr.own_endpoints = lambda units=None: self.own
         self.real_other_names = tr.other_names; tr.other_names = lambda units=None: self.other
         self.addCleanup(back)
-        def journalctl(since):
-            self.asked.append(since)
+        def journalctl(since, agent=None):
+            self.asked.append(since); self.agents.append(agent)
             return self.answer or Answer('\n'.join(json.dumps(e) for e in self.entries) + '\n')
         tr._journalctl = journalctl
         tr._journalctl_dropped = lambda since: Answer('\n'.join(json.dumps(e) for e in self.suppressed) + '\n')
@@ -291,6 +292,116 @@ class Check(Base):
     def test_turned_off_by_the_owner_is_not_wrong(self):
         self.up = False; hosts_cli._property = lambda name, which: 'disabled'
         self.assertEqual(tr.check(self.out), 0); self.assertIn('turned off', self.out.getvalue())
+
+SECRET = 'SECRET-MARKER-9c1e'       # a value that no output may contain
+
+def run_span(agent, trace, at=0, failed=False, **more):
+    """The run span as libexec/run-span sends it, with the fields the telemetry proxy stores for it."""
+    e = span(agent, trace, trace[:16], f'invoke_agent {agent}', '', at, 3200, failed=failed, said='exit-code: exit status 2' if failed else '',
+             operation='invoke_agent', error_type='exit-code' if failed else '')
+    e.update({'NOBBY_SOURCE': 'harness', 'NOBBY_STATUS': 'error' if failed else 'ok', 'SPAN_NOBBY_MEMORY_PEAK': '1048576', 'SPAN_NOBBY_CPU_TIME': '0.25',
+              'SPAN_NOBBY_RESTARTS': '0'})
+    if failed: e['SPAN_PROCESS_EXIT_CODE'] = '2'
+    e.update(more)
+    return e
+
+class Json(Base):
+    def json(self, *argv):
+        self.out, self.err = io.StringIO(), io.StringIO()
+        status = self.nobby('show', *argv, '--json')
+        return status, json.loads(self.out.getvalue())
+
+    def test_show_json_is_one_document_with_the_agents_traces_the_latest_first_and_each_span_with_its_times_and_status(self):
+        t1, t2 = 'a' * 32, 'b' * 32
+        step = span('digest', t2, 's1', 'fetch', t2[:16], 61, 2100, failed=True, said='timed out', error_type='TimeoutError', tin=10, tout=2); step['NOBBY_UNIT'] = 'agent-digest.service'
+        self.entries = [run_span('digest', t1, 0), run_span('digest', t2, 60, failed=True), step, run_span('mail', 'c' * 32, 30)]
+        status, d = self.json('digest')
+        self.assertEqual((status, self.err.getvalue(), self.out.getvalue().count('\n')), (0, '', 1))
+        self.assertEqual((d['schema'], d['command'], d['status']), (1, 'telemetry show', 'ok'))
+        self.assertEqual({k: d['traces'][k] for k in ('status', 'since', 'truncated', 'limit')}, {'status': 'ok', 'since': '24 hours ago', 'truncated': False, 'limit': None})
+        self.assertEqual((self.asked, self.agents), (['24 hours ago'], ['digest']))          # journalctl is asked for that agent's entries only
+        self.assertEqual([t['trace_id'] for t in d['traces']['traces']], [t2, t1])
+        failed = d['traces']['traces'][0]
+        self.assertEqual((failed['failed'], failed['duration'], failed['tokens_in'], failed['tokens_out'], len(failed['spans'])), (True, 3200, 10, 2, 2))
+        self.assertEqual(failed['spans'][0], {
+            'span_id': t2[:16], 'parent_span_id': None, 'name': 'invoke_agent digest', 'started': '2026-11-30T00:54:20.000000000Z', 'ended': '2026-11-30T00:54:23.200000000Z',
+            'status': 'error', 'message': 'exit-code: exit status 2', 'operation': 'invoke_agent', 'error_type': 'exit-code', 'tokens_in': None, 'tokens_out': None,
+            'provenance': 'harness', 'run': {'exit_code': 2, 'result': 'exit-code', 'memory_peak': 1048576, 'cpu_time': 250, 'restarts': 0, 'trigger': None}})
+        self.assertEqual({k: failed['spans'][1][k] for k in ('parent_span_id', 'status', 'message', 'error_type', 'provenance', 'run')},
+                         {'parent_span_id': t2[:16], 'status': 'error', 'message': 'timed out', 'error_type': 'TimeoutError', 'provenance': 'agent_unit', 'run': None})
+        ok = d['traces']['traces'][1]['spans'][0]
+        self.assertEqual((ok['status'], ok['run']['result'], ok['run']['exit_code']), ('ok', 'success', None))
+
+    def test_a_spans_provenance_is_harness_agent_unit_or_unverified_and_only_a_span_the_harness_sent_has_run(self):
+        t = 'a' * 32
+        named = span('digest', t, 'x1', 'invoke_agent digest', '', 0, 5, operation='invoke_agent')      # an agent's own invoke_agent span: no run
+        named['SPAN_PROCESS_EXIT_CODE'] = '0'
+        inside = span('digest', t, 'x2', 'step', 'x1', 1, 5); inside['NOBBY_UNIT'] = 'agent-digest.service'
+        self.entries = [named, inside]
+        status, d = self.json('digest')
+        self.assertEqual([(s['provenance'], s['run']) for s in d['traces']['traces'][0]['spans']], [('unverified', None), ('agent_unit', None)])
+
+    def test_text_an_agent_supplied_is_literal_without_control_characters_and_at_most_120_characters_and_no_other_attribute_is_returned(self):
+        t = 'a' * 32
+        e = span('digest', t, 's1', '<script>alert(1)</script>\x1b[2J' + 'n' * 300, '', 0, 5, failed=True, said='m' * 300 + '\n', error_type='E\x07')
+        e.update({'SPAN_API_KEY': SECRET, 'RESOURCE_TOKEN': SECRET, 'NOBBY_SPAN_JSON': json.dumps({'span': {'attributes': [{'key': 'k', 'value': SECRET}]}}),
+                  'SPAN_GEN_AI_PROMPT': SECRET})
+        self.entries = [e]
+        status, d = self.json('digest')
+        s = d['traces']['traces'][0]['spans'][0]
+        self.assertTrue(s['name'].startswith('<script>alert(1)</script>?[2J')); self.assertEqual((len(s['name']), len(s['message'])), (120, 120))
+        self.assertEqual(s['error_type'], 'E?')
+        self.assertNotIn(SECRET, self.out.getvalue()); self.assertNotIn(SECRET, self.err.getvalue())
+        self.assertEqual(sorted(s), ['ended', 'error_type', 'message', 'name', 'operation', 'parent_span_id', 'provenance', 'run', 'span_id', 'started', 'status', 'tokens_in', 'tokens_out'])
+        self.assertNotIn('SPAN_API_KEY', tr.FIELDS); self.assertNotIn('NOBBY_SPAN_JSON', tr.FIELDS)        # journalctl is not asked for them
+
+    def test_at_most_100_traces_are_returned_the_latest_and_the_document_says_it_was_truncated_by_traces(self):
+        self.entries = [run_span('digest', f'{i:032x}', i * 10) for i in range(130)]
+        status, d = self.json('digest')
+        got = d['traces']
+        self.assertEqual((got['truncated'], got['limit'], len(got['traces'])), (True, 'traces', 100))
+        self.assertEqual((got['traces'][0]['trace_id'], got['traces'][-1]['trace_id']), (f'{129:032x}', f'{30:032x}'))
+
+    def test_at_most_5000_spans_are_returned_and_the_oldest_traces_are_dropped_whole(self):
+        self.entries = []
+        for i in range(4):
+            t = f'{i:032x}'
+            self.entries += [run_span('digest', t, i * 1000)] + [span('digest', t, f'{n:016x}', 'step', t[:16], i * 1000 + 1, 1) for n in range(1, 2000)]
+        status, d = self.json('digest')
+        got = d['traces']
+        self.assertEqual((got['truncated'], got['limit'], [t['trace_id'] for t in got['traces']]), (True, 'spans', [f'{3:032x}', f'{2:032x}']))
+        self.assertEqual([len(t['spans']) for t in got['traces']], [2000, 2000])
+
+    def test_when_the_journal_has_more_entries_than_are_read_a_trace_whose_root_span_began_before_the_earliest_entry_read_is_not_returned(self):
+        self.addCleanup(setattr, tr, 'ENTRIES', tr.ENTRIES); tr.ENTRIES = 4
+        old, new = 'a' * 32, 'b' * 32
+        def at(e, seconds): e['__REALTIME_TIMESTAMP'] = str((DAY // 1000) + seconds * 10**6); return e
+        # The journal, in the order written: a step of the old trace whose earlier spans are not read, then the new trace whole.
+        self.entries = [at(span('digest', old, 'o0', 'dropped by the limit', old[:16], 1, 1), 2), at(span('digest', old, 'o1', 'late step', old[:16], 5, 1), 6),
+                        at(run_span('digest', old, 0), 7), at(span('digest', new, 'n1', 'step', new[:16], 9, 1), 10), at(run_span('digest', new, 8), 12)]
+        status, d = self.json('digest')
+        got = d['traces']
+        self.assertEqual((got['truncated'], got['limit'], [t['trace_id'] for t in got['traces']]), (True, 'entries', [new]))
+        self.assertEqual(len(got['traces'][0]['spans']), 2)
+        self.out = io.StringIO(); self.assertEqual(self.nobby('show', 'digest'), 0)
+        self.assertIn('The journal holds more than 4 entries', self.out.getvalue())
+
+    def test_a_user_who_cannot_read_the_journal_gets_a_partial_document_with_the_section_unavailable_and_status_0(self):
+        self.may = False
+        status, d = self.json('digest')
+        self.assertEqual((status, d['status']), (0, 'partial'))
+        self.assertEqual(d['traces'], {'status': 'unavailable', 'reason': 'permission_denied', 'since': None, 'truncated': None, 'limit': None, 'traces': None})
+
+    def test_a_since_journalctl_rejects_is_an_error_document_invalid_since_and_status_1(self):
+        self.answer = Answer('', 'Failed to parse timestamp: sometime\n', 1)
+        status, d = self.json('digest', '--since', 'sometime')
+        self.assertEqual((status, d['status'], d['error']['code']), (1, 'error', 'invalid_since')); self.assertIn('Failed to parse timestamp', self.err.getvalue())
+
+    def test_an_agent_with_no_span_is_an_empty_array_and_since_is_passed_unchanged_and_list_takes_no_json(self):
+        status, d = self.json('nobody', '--since', '2 days ago')
+        self.assertEqual((status, d['status'], d['traces']['traces'], d['traces']['since'], self.asked), (0, 'ok', [], '2 days ago', ['2 days ago']))
+        self.assertEqual(self.nobby('list', '--json'), 2)
+
 
 if __name__ == '__main__':
     unittest.main()

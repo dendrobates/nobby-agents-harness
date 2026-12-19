@@ -82,6 +82,13 @@ def _property(name, which):
 def _journal():
     """The proxy's journal lines since the start of today."""
     return subprocess.run(['journalctl', '-u', UNIT, '-o', 'cat', '--no-pager', '--since', 'today'], capture_output=True, text=True).stdout
+def _readable():
+    from . import journal
+    return journal.readable()
+def _tokens_readable(path):
+    """Whether this user can read the tokens file, or see that there is none. Its directory is
+    mode 0700 and owned by the key proxy's user, so a user who is not root cannot."""
+    return os.access(path, os.R_OK) if os.path.exists(path) else os.access(os.path.dirname(path), os.X_OK) or not os.path.exists(os.path.dirname(path))
 
 def _inside(agent, argv, text):
     """Run one command inside a running agent -> (status, its output)."""
@@ -266,16 +273,19 @@ def list_(out):
     agents_, good = key_proxy.known(path), key_proxy.made_for(path)
     holders = {}                                       # agent -> the services its tokens are good for, one for each token
     for h, agent in agents_.items(): holders.setdefault(agent, []).append(good.get(h) or 'every service')
-    today = tally(_journal())
+    seen, read = _tokens_readable(path), _readable()
+    today = tally(_journal()) if read else {}
     try: s = key_proxy.settings(); head = f'serves {", ".join(s["services"])} on 127.0.0.1:{s["port"]}' + (f', {s["cap"]} requests a day for each agent' if s['cap'] else ', no limit on requests')
     except config.ConfigError as e: head = f'not set up ({e})'
     running = _systemctl('is-active', '--quiet', UNIT).returncode == 0
     print(f'The key proxy is {"running" if running else "not running"}: {head}', file=out)
     names = sorted(set(holders) | (set(today) - {'-'}))
-    if not names: print('No agent has a token.', file=out)
+    if not seen: print(f'Which agents hold a token is not known: this user cannot read {path}. Run it with sudo.', file=out)
+    elif not names: print('No agent has a token.', file=out)
+    if not read: print('The requests of today are not known: this user cannot read the journal of the system. Run it with sudo, or as a member of the group adm or systemd-journal.', file=out)
     for a in names:
         held = sorted(holders.get(a, []))
-        print(f'  {a:<24} ' + (f'{len(held)} token{"" if len(held) == 1 else "s"}, for {", ".join(held)}' if held else '0 tokens, revoked'), file=out)
+        print(f'  {a:<24} ' + (f'{len(held)} token{"" if len(held) == 1 else "s"}, for {", ".join(held)}' if held else '0 tokens, revoked' if seen else 'tokens not known'), file=out)
         for service, row in sorted(today.get(a, {}).items()):
             print(f'      {service:<20} today: {row["answered"]} answered', file=out)
             if row['service']: print(f'      {"":<20} the model service refused or did not respond: {_by(row["service"])}', file=out)

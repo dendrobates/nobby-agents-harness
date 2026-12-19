@@ -28,7 +28,7 @@ To use an agent's allowlist from a shell, run the command inside the agent:
 | `sudo nobby network deny NAME HOST...` | Removes entries |
 | `sudo nobby network watch NAME [--hours N]` | Allows every host for 24 hours, or N hours up to 168, and logs each host. Ends without a command |
 | `sudo nobby network watch NAME --stop` | Ends the watch |
-| `nobby network show NAME` | Prints the allowlist and each host the agent requested today |
+| `nobby network show NAME [--since WHEN] [--json]` | Prints the allowlist and each host the agent requested today, or since WHEN. `--json` prints one JSON document (`design/desktop.md`) |
 | `nobby network list` | Prints each agent with an egress allowlist and its requests today |
 | `sudo nobby network open NAME` | Removes the egress allowlist |
 
@@ -108,6 +108,16 @@ with the reason. No path, header or body. Connections refused before a request i
 counted in one entry for each agent, reason and unit, at most every 10 s:
 `agent=NAME host=- refused=no-agent-unit n=COUNT unit=UNIT`. `nobby network list` counts
 them among the refused.
+
+In an entry with `host=-`, `agent=NAME` is the agent whose address the connection arrived
+at. With `refused=unidentified` the unit of the peer was not determined: the peer closed
+the connection before `nobby-host-proxy.service` looked up its socket. Any process that
+reaches that address can cause such an entry, so it is no record of that agent's own
+process ([#81](https://github.com/dendrobates/nobby-agents-harness/issues/81)).
+
+`nobby network list` and `nobby network show NAME` read these entries from the system
+journal, which root and members of `adm` and `systemd-journal` read. For any other user they
+print the allowlist and state that the counts are not known.
 
 ## Threats not mitigated
 

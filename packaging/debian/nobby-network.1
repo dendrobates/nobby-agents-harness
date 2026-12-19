@@ -28,6 +28,9 @@ nobby-network \- nobby network: which hosts an agent reaches
 .br
 .B nobby network show
 .I AGENT
+.RB [ \-\-since
+.IR WHEN ]
+.RB [ \-\-json ]
 .SH DESCRIPTION
 An agent that is limited reaches this machine and the hosts on its list, and no other machine.
 Two mechanisms enforce it. The agent's unit sets IPAddressDeny=any and allows 127.0.0.1, ::1 and one more address of
@@ -98,7 +101,31 @@ has removed from the list, within a few seconds.
 Each limited agent, its address, and how many requests were allowed, watched and refused today.
 .TP
 .BI show " AGENT"
-One agent's list, and each host it requested today.
+One agent's list, and each host it requested today, or since
+.I WHEN
+with
+.BI \-\-since " WHEN"\fR,
+which takes what
+.BR journalctl (1)
+takes.
+.B \-\-json
+prints one JSON document: the policy, and the connections by host.
+.PP
+.B list
+and
+.B show
+count the egress proxy's lines in the system journal, which root and members of the groups
+.B adm
+and
+.B systemd\-journal
+read. For anyone else they print the list, which is a file, and say that the counts are not known.
+A line with
+.B host=\-
+is a connection the egress proxy refused before a request was read. Its agent is the one whose
+address the connection arrived at. With
+.B refused=unidentified
+the unit of the peer was not determined, because the peer had closed the connection: the line is
+no record of that agent's own process.
 .SH HOSTS
 A host is a name,
 .IR api.example.com ,

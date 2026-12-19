@@ -18,6 +18,7 @@ os.environ['NOBBY_KEY_PROXY_STATE'] = os.path.join(TOP, 'key-proxy')      # neve
 for v in ('NOBBY_MODEL', 'CREDENTIALS_DIRECTORY', 'SUDO_UID', 'SUDO_GID'): os.environ.pop(v, None)
 sys.path.insert(0, REPO)
 from nobby_harness import agent_cli
+agent_cli._root = lambda: True        # nobby show starts the probe as root only; here the helper that starts it is a mock
 
 ETC = os.environ['NOBBY_AGENTS_ETC']
 DASH_P = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], capture_output=True).returncode == 0 if os.path.exists('/usr/bin/python3') else False
@@ -334,7 +335,7 @@ class RunAndSee(Base):
         self.probe(self.PROBE, status=4)
         self.assertEqual(self.agent('show', 'digest')[0], 4)
         env = dict(os.environ, PYTHONPATH=REPO)
-        r = subprocess.run([sys.executable, '-c', 'import sys; from nobby_harness import agent_cli; agent_cli.RUN_AGENT = sys.argv[1]; sys.exit(agent_cli.main(sys.argv[2:]))',
+        r = subprocess.run([sys.executable, '-c', 'import sys; from nobby_harness import agent_cli; agent_cli.RUN_AGENT = sys.argv[1]; agent_cli._root = lambda: True; sys.exit(agent_cli.main(sys.argv[2:]))',
                             agent_cli.RUN_AGENT, 'show', '--all', 'digest'], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout.splitlines()), (4, self.PROBE))
 

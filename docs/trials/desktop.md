@@ -133,3 +133,124 @@ those the installer added and which were added later was not determined.
 - An agent of a kind with a telemetry plugin, an agent with a key proxy token, an agent
   with approvals on.
 - The cause of `refused=unidentified` on machine B: not examined.
+
+## 2026-12-13: implementation step 2, `--json` on four commands
+
+### Environment
+
+The two machines of the run above, with their agents and accounts, and three more scheduled
+agents with an egress allowlist (`t811`, `t812`, `t813`). The installed package is the
+released 0.8.4-0ppa1. The nine modules that step 2 changes or adds (`agent_cli.py`,
+`agent_state.py`, `cli.py`, `hosts_cli.py`, `journal.py`, `json_document.py`, `keys_cli.py`,
+`telemetry_cli.py`, `telemetry_read.py`) were copied over the installed ones in
+`/usr/lib/python3/dist-packages/nobby_harness`. No package was built: `nobby --version` and
+the key `nobby` of each document are `0.8.4`.
+
+Each command was run as `root`, `inst`, `sudoonly` and `plain`. Its standard output was
+parsed with `json.loads`.
+
+### Observed results, the same on both machines
+
+| Command | `root`, `inst` | `sudoonly`, `plain` |
+|---|---|---|
+| `nobby list --json` | One line. `status` `ok`. `failer`: `active_state` `failed`, `last_result` `exit-code`, `last_exit` a time. `sched`: `network` `limited` | The same document |
+| `nobby show failer --json` | `status` `ok`; sections `agent`, `systemd`, `identity`, `grants`, `network`, `telemetry`, `approvals` `ok`, `sandbox_view` `not_collected` (`requires_root`). `systemd`: `result` `exit-code`, `exit_status` 2, `invocation_id`, `started`, `exited`. `grants.paths`: `--ro /etc/nobby-agents/failer`, `--rw /var/lib/nobby-agents/failer` | The same document |
+| `nobby show lr --json` | `agent.mode` `long-running`, `systemd.active_state` `active`, `systemd.started` a time, `systemd.result` `null`, `systemd.timer` `null`, `systemd.memory_max` 268435456 | The same |
+| `nobby show sched --json` | `systemd.result` `null`, `systemd.exited` `null`, `systemd.timer`: `active_state` `inactive`, `last` `null`, `next` `null`. `network`: `policy` `limited`, `hosts` 1 | The same |
+| `nobby show nobody --json` | `status` `error`, `error.code` `agent_not_found`, exit status 1, the message on standard error | The same |
+| `nobby network show sched --json` | `status` `ok`; `policy`: `limited`, `127.0.1.2`, `hosts` `["example.com"]`; `connections` `ok` | `status` `partial`; `policy` `ok`; `connections` `unavailable` (`permission_denied`); exit status 0 |
+| `nobby telemetry show failer --json` | `status` `ok`; the first trace `failed` `true`; its first span `status` `error`, `provenance` `harness`, with `run` | `status` `partial`; `traces` `unavailable` (`permission_denied`); exit status 0 |
+| `nobby telemetry show sched --json` | `traces.since` `24 hours ago`, `truncated` `false`; the second span of the first trace has `provenance` `agent_unit` | As above |
+| `nobby telemetry show sched --since sometime --json` | `status` `error`, `error.code` `invalid_since`, exit status 1 | `status` `partial`, exit status 0 |
+| `nobby show sched` | The six lines and the probe's lines, exit status 0 (`root`). As `inst`: as in the next column | The six lines, then on standard error `nobby show: what its sandbox allows it to see and reach is measured in a transient unit, which requires root. Run: sudo nobby show sched`, exit status 1 |
+| `nobby network show sched` | The allowlist and the counts | The allowlist, then `Today: not known. This user cannot read the journal of the system, where the egress proxy logs each connection. Run it with sudo, or as a member of the group adm or systemd-journal.`, exit status 0 |
+| `nobby network list` | One line for each agent with its counts | `today: not known` on each line, then `The counts are not known: this user cannot read the journal of the system, ...` |
+
+`systemctl show agent-failer.service -p InvocationID --value` and `trace_id` of the first trace
+of `nobby telemetry show failer --json` were the same 32 characters, in each machine.
+
+With `/etc/systemd/system/agent-sched.service.d/20-hosts.conf` moved away and
+`systemctl daemon-reload`, the allowlist file left in place: `nobby list` printed
+`sched   -     scheduled     inactive  limited, not loaded  -`, and `nobby list --json` and
+`nobby show sched --json` had `limited_not_loaded`. With the file moved back and
+`daemon-reload`: `limited`.
+
+### Limits of `nobby telemetry show AGENT --json`
+
+660 requests of one trace of 100 spans each were sent to `127.0.0.1:4318` under the agent name
+`load`, and 660 under `load2`, 20 requests a second; every request was answered 200. journald
+stored 59,297 entries for `load` on machine A and 58,297 on machine B, and 44,300 for `load2`
+on both; its rate limit suppressed the others (`nobby telemetry list` reported 28,403 and
+29,403).
+
+| Command, as root | Machine A | Machine B |
+|---|---|---|
+| `nobby telemetry show load2 --json`: `truncated`, `limit` | `true`, `entries` | `true`, `entries` |
+| Traces, spans, bytes of the document | 50, 5,000, 1,544,047 | 50, 5,000, 1,544,047 |
+| Time, maximum resident set | 1.27 s, 140,616 KiB | 1.31 s, 140,760 KiB |
+| `nobby telemetry show failer --json`: traces, time, maximum resident set | 2, 0.07 s, 29,736 KiB | 2, 0.07 s, 29,888 KiB |
+| `nobby telemetry list`: time, maximum resident set | 1.41 s, 155,324 KiB | 1.44 s, 155,416 KiB |
+| `nobby list --json`, `nobby show sched --json`: time | 0.08 s, 0.06 s | 0.07 s, 0.06 s |
+
+`nobby telemetry list` printed `The journal holds more than 50,000 entries of
+nobby-telemetry-proxy.service for this time. The latest 50,000 were read: what is printed
+here is of those. A later --since reads fewer.`
+
+Before `nobby telemetry show` read the entries of the agent named only, with the same
+journal: `nobby telemetry show failer --json` took 1.39 s on machine A and 1.42 s on machine
+B and had `truncated` `true`, `limit` `entries`. The number of traces it returned was not
+recorded.
+
+A first run sent the 660 traces of `load` with span times up to 660 s earlier than the time
+each was sent. `nobby telemetry show load --json` then returned 0 traces with `limit`
+`entries`: each root span began before the earliest entry read. The traces of `load2` were
+stamped when sent.
+
+`sudo nobby telemetry show failer --json`, with its standard output piped to a command that
+exited at once, ended with a Python traceback, `BrokenPipeError`.
+
+### Test files
+
+Every file `tests/test_*.py`, 40 files, exited with status 0: as a user who is not root on
+the machine that holds the clone (Ubuntu 26.04.1, Python 3.14), and as root and as a user who
+is not root in a container. A first run as a user who is not root failed 5 tests of
+`tests/test_agent_cli.py`: `nobby show` tested the effective UID before it called the helper
+that those tests replace. The test of the UID is now `agent_cli._root()`.
+
+### Not run
+
+- A package built from the changed source, and lintian.
+- `agent_removed`, and `/etc/systemd/system` made unreadable, on a machine.
+- An allowlist file of mode 0600 with the changed modules.
+- Any GTK program.
+
+## 2026-12-14: a test build of the source of implementation step 2, and lintian
+
+### Environment
+
+The machine that holds the clone, Ubuntu 26.04.1, as a user who is not root. lintian
+2.129.0ubuntu2.2. The source is commit `e810c12` with the changes of implementation step 2,
+the changelog entry `0.8.5-0ppa1` and `__version__` `0.8.5`, committed in a copy of the clone.
+
+### Commands
+
+    for f in tests/test_*.py; do python3 "$f" || break; done
+    OUT=DIRECTORY bash packaging/build-deb.sh
+
+### Observed results
+
+Every file `tests/test_*.py`, 40 files, exited with status 0.
+
+`packaging/build-deb.sh` exited with status 0 and wrote
+`nobby-agents-harness_0.8.5-0ppa1~test202612141037_all.deb` and
+`python3-nobby-harness_0.8.5-0ppa1~test202612141037_all.deb`.
+
+`lintian --info --display-info --pedantic` printed no `E:` line and no `W:` line. It printed
+4 `I:` lines (`debian-watch-file-is-missing`, `out-of-date-standards-version 4.7.3`,
+`package-contains-empty-directory`, `systemd-service-file-missing-documentation-key`) and 9
+`P:` lines, `maintainer-manual-page`, one for each manual page in `packaging/debian`.
+
+### Not run
+
+- Installation of the built packages on a machine.
+- Any GTK program.

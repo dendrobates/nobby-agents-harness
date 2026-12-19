@@ -32,10 +32,11 @@ class Base(unittest.TestCase):
             if argv[0] == 'restart' and argv[1].startswith('agent-'): return Done(self.restart[0], '', self.restart[1])
             if argv[0] == 'show': return Done(0, self.state + '\n') if self.state is not None else Done(1)
             return Done(0 if argv[0] != 'is-active' or self.active else 3)
-        saved = {n: getattr(keys_cli, n) for n in ('_root', '_owner', '_systemctl', '_journal', 'DROPINS')}
+        saved = {n: getattr(keys_cli, n) for n in ('_readable', '_root', '_owner', '_systemctl', '_journal', 'DROPINS')}
         self.addCleanup(lambda: [setattr(keys_cli, n, v) for n, v in saved.items()])
         keys_cli._root, keys_cli._owner = (lambda: True), (lambda: (os.getuid(), os.getgid()))
         keys_cli._systemctl, keys_cli._journal = systemctl, (lambda: self.journal)
+        self.readable = True; keys_cli._readable = lambda: self.readable       # whether this user reads the system journal
         keys_cli.DROPINS = os.path.join(TOP, 'systemd')
 
     def write(self, path, text):
@@ -365,6 +366,17 @@ class Give(Base):
         self.cli = ['/opt/oc', 'run']
         self.assertEqual(self.keys('grant', 'bot', 'anthropic', '--kind', 'openclaw', '--with', '/opt/oc run', '--provider', 'claude')[0], 0)
         self.assertEqual(self.ran[0][1], ['/opt/oc', 'run', 'config', 'set', 'models.providers.claude.baseUrl', 'http://127.0.0.1:9555/anthropic'])
+
+class NotRoot(Base):
+    def test_a_user_who_reads_neither_the_tokens_file_nor_the_journal_is_told_so_and_never_that_no_agent_has_a_token(self):
+        self.addCleanup(setattr, keys_cli, '_tokens_readable', keys_cli._tokens_readable); keys_cli._tokens_readable = lambda path: False
+        self.readable = False
+        self.journal = 'agent=bot service=claude POST /v1/messages 200 12ms in=1 out=2\n'
+        status, out, err = self.keys('list')
+        self.assertEqual((status, err), (0, ''))
+        self.assertIn('Which agents hold a token is not known: this user cannot read', out); self.assertIn('The requests of today are not known', out)
+        self.assertNotIn('No agent has a token', out); self.assertNotIn('answered', out)
+
 
 if __name__ == '__main__':
     try: unittest.main()

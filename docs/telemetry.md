@@ -69,7 +69,7 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 ## Read stored spans
 
     nobby telemetry list [--since WHEN]
-    nobby telemetry show AGENT [--since WHEN]
+    nobby telemetry show AGENT [--since WHEN] [--json]
 
 | `list` column | Definition |
 |---|---|
@@ -84,6 +84,14 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 - `--since` takes a `journalctl --since` value. Default: `today`.
 - Both read the system journal. Run them as root or as a member of `adm` or
   `systemd-journal`. Any other user gets exit status 1.
+- Both read at most 50,000 journal entries, the latest: `list` of every agent, `show` of the
+  agent named. When the journal holds more for the time asked, both print one line that
+  says so.
+- `show AGENT --json` prints one JSON document (`design/desktop.md`): the agent's traces of
+  the last 24 hours unless `--since` is given, at most 100 traces and 5,000 spans. Each span
+  has `provenance`: `harness` for the run span, `agent_unit` for a span received from a
+  process in that agent's unit, `unverified` for any other. A user who cannot read the
+  system journal gets a document with `status` `partial` and exit status 0.
 - When journald's rate limit suppresses entries of `nobby-telemetry-proxy.service`, both
   commands print the number of suppressed entries. The spans in them are not stored.
   journald writes that number with the first entry it accepts from the unit after the

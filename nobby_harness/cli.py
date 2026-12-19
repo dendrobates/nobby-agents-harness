@@ -113,7 +113,7 @@ def main(argv, out=None, err=None, stdin=None):
         if not rest or rest[0] != 'test' or len(rest) > 2: return wrong(NOTIFY)
         return notify_cli.main(['--test', *rest[1:]], out, err)
     if cmd == 'list':
-        return agent_cli.listing(out) if not rest else wrong(agent_cli.USAGE)
+        return agent_cli.listing(out, err, as_json=bool(rest)) if rest in ([], ['--json']) else wrong(agent_cli.USAGE)
     if cmd in AGENT:
         if cmd == 'run' and '--' in rest:
             # Another command, run the way the agent's unit runs its own: the helper does it.
@@ -128,7 +128,9 @@ def main(argv, out=None, err=None, stdin=None):
         verb, words = rest[0], rest[1:]
         if cmd == 'network':
             # list is every limited agent; show is one. The module handles both as list.
-            if (verb == 'list' and words) or (verb == 'show' and len(words) != 1): return wrong(module.USAGE)
+            # show takes --json and --since WHEN besides its agent; the module checks them.
+            named = [w for i, w in enumerate(words) if w != '--json' and w != '--since' and (i == 0 or words[i - 1] != '--since')]
+            if (verb == 'list' and words) or (verb == 'show' and len(named) != 1): return wrong(module.USAGE)
         if cmd == 'keys' and verb == 'grant':
             # Into the agent itself when the harness knows its kind; shown once with --show, and for any other agent.
             known = 'grant'

@@ -174,15 +174,11 @@ Still open inside the sandbox:
 
 ## The next release
 
-The next release is 0.8.4.1. It has no feature. It holds fixes to defects of release 0.8.4:
-[#76](https://github.com/dendrobates/nobby-agents-harness/issues/76),
-[#77](https://github.com/dendrobates/nobby-agents-harness/issues/77)
-and the defects found before it is made.
-
-The release after it is 0.8.5. It has one feature,
+The next release is 0.8.5. It has one feature,
 [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
 with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
-`nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`). Not built.
+`nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`). `--json` on
+the four commands is built (implementation step 2). The package `nobby-desktop` is not built.
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
 out of that issue, and not built:
@@ -205,6 +201,9 @@ the telemetry proxy against the peer's unit.
 
 ## Released
 
+- 0.8.4.1: fixes to two defects of `nobby user set` in release 0.8.4
+  ([#76](https://github.com/dendrobates/nobby-agents-harness/issues/76),
+  [#77](https://github.com/dendrobates/nobby-agents-harness/issues/77)). No feature.
 - 0.8.4: a Unix user for each agent, `_nobby-agent-NAME`, created by `nobby new` and `nobby
   adopt`; `nobby user set` and `nobby user list`; and shared services,
   `nobby-telemetry-proxy.service`, `nobby-key-proxy.service` and `nobby-host-proxy.service`

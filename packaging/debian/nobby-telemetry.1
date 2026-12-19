@@ -10,6 +10,7 @@ nobby-telemetry \- nobby telemetry: what agents sent, telemetry from inside an a
 .I AGENT
 .RB [ \-\-since
 .IR WHEN ]
+.RB [ \-\-json ]
 .br
 .B nobby telemetry on
 .I AGENT
@@ -126,7 +127,11 @@ system journal is readable by root and by members of the groups
 .B adm
 and
 .BR systemd\-journal ;
-anyone else gets an error, with status 1. They aggregate nothing else. Every span is in the journal
+anyone else gets an error, with status 1. At most 50,000 entries are read, the latest: for
+.BR list ,
+of every agent; for
+.BR show ,
+of the agent named. When the journal holds more, both say so. They aggregate nothing else. Every span is in the journal
 in full, with each attribute as a field of its own, so any other question is answered with
 journalctl, or a backend:
 .PP
@@ -232,6 +237,31 @@ and
 The command
 .B nobby-telemetry
 still runs both, for agents written before, and is removed in 0.9.
+.SH JSON OUTPUT
+.B nobby telemetry show
+.I AGENT
+.B \-\-json
+prints one JSON document: the agent's traces, the latest first, of the last 24 hours unless
+.B \-\-since
+is given. It returns at most 100 traces and 5,000 spans, and drops the oldest traces whole;
+.B truncated
+and
+.B limit
+say when it did. Each span has its ids, name, times, status, status message, operation,
+.BR error.type ,
+token counts and
+.BR provenance :
+.B harness
+for the run span,
+.B agent_unit
+for a span the telemetry proxy received from a process in that agent's unit, and
+.B unverified
+for any other. The run span also has the exit code, systemd's result, peak memory, CPU time
+and restarts. No other attribute is returned. A name or a message has no control character and
+is at most 120 characters. For a user who cannot read the system journal the document has the
+status
+.B partial
+and the exit status is 0.
 .SH EXIT STATUS
 0 when done. 1 when it could not be done; the message says what was changed.
 2 when the command line is wrong.

@@ -8,8 +8,8 @@ run it, show what it can reach, and remove it (docs/new-agent.md, docs/existing-
     nobby adopt AGENT [OPTIONS] -- COMMAND [ARGS...]         put the harness on an agent that exists
     nobby run AGENT [-- COMMAND [ARGS...]]                   run it now, the way its unit does, or another command the same way
                                                              (a long-running agent: restart it)
-    nobby list                                               every agent: its kind, whether it runs, its network, its telemetry
-    nobby show AGENT [--all]                                 its state, what is on for it, and what its sandbox lets it see and reach
+    nobby list [--json]                                      every agent: its kind, whether it runs, its network, its telemetry
+    nobby show AGENT [--all | --json]                        its state, what is on for it, and what its sandbox lets it see and reach
     nobby exec AGENT -- COMMAND [ARGS...]                    run a command inside a running agent's sandbox
     nobby remove AGENT [--purge] [--yes]                     remove the agent, after a yes
 
@@ -917,26 +917,33 @@ def _systemctl(*argv, wait=60):
     try: return subprocess.run(['systemctl', *argv], capture_output=True, timeout=wait).returncode == 0
     except (OSError, subprocess.SubprocessError): return False
 
-def listing(out):
+def listing(out, err=None, as_json=False):
     """Every agent on this machine, one line each: its name, its kind when the harness knows
     one, whether it is long-running or scheduled, what systemd says of it, whether its
-    network is limited, and whether telemetry from inside it is on (for a kind that has a plugin). An agent is a unit agent-NAME.service where the owner's units are."""
-    from . import agents, hosts_cli, telemetry_cli
-    try: names = sorted(f[len('agent-'):-len('.service')] for f in os.listdir(UNITS) if f.startswith('agent-') and f.endswith('.service'))
-    except OSError: names = []
-    names = [n for n in names if NAME.match(n)]
+    network is limited, and whether telemetry from inside it is on (for a kind that has a plugin). An agent is a unit agent-NAME.service where the owner's units are.
+    With as_json: one JSON document (docs/design/desktop.md). A directory of units that this user
+    cannot list is an error, exit status 1: it is not a machine with no agent."""
+    from . import agent_state, json_document as jd
+    err = err or sys.stderr
+    try: names = agent_state.names(UNITS)
+    except agent_state.Unreadable as e:
+        said = f'nobby list: {e} cannot be listed by this user, so the agents on this machine are not known.'
+        if as_json: return jd.write(out, jd.error('list', 'units_unreadable', said), err)
+        print(said, file=err); return 1
+    found = [agent_state.row(name, UNITS) for name in names]
+    if as_json: return jd.write(out, jd.document('list', {'agents': jd.ok(agents=found)}))
     if not names:
         print('There is no agent on this machine. Create one: sudo nobby new AGENT', file=out); return 0
+    said = {'limited_not_loaded': 'limited, not loaded', 'unknown': 'not known'}
     rows = [('AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK', 'TELEMETRY')]
-    for name in names:
-        unit = os.path.join(UNITS, f'agent-{name}.service')
-        try: limited = 'limited' if hosts_cli.state(name) else 'open'
-        except Exception: limited = 'not known'          # its list exists and cannot be read by this user, or cannot be parsed
-        rows.append((name, agents.kind_of(name, UNITS) or '-', 'long-running' if _stays(unit) else 'scheduled',
-                     _state(f'agent-{name}.service') or 'not known', limited, telemetry_cli.status(name, UNITS)))
+    for r in found:
+        rows.append((r['name'], r['kind'] or '-', r['mode'] or 'not known', r['active_state'] or 'not known', said.get(r['network'], r['network']),
+                     {'none': '-', 'unknown': 'not known'}.get(r['telemetry'], r['telemetry'])))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for r in rows: print('  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip(), file=out)
     print(f'One of them in full: nobby show AGENT    Its log: journalctl -u agent-AGENT.service', file=out)
+    if any(r['network'] == 'limited_not_loaded' for r in found):
+        print('limited, not loaded: the agent has a list of hosts and its unit has no IPAddressDeny=, so it reaches any host: sudo nobby network limit AGENT', file=out)
     return 0
 
 def about(name):
@@ -945,8 +952,9 @@ def about(name):
     service = f'agent-{name}.service'
     unit = os.path.join(UNITS, service)
     if not os.path.exists(unit): return []
-    try: limited = 'limited' if hosts_cli.state(name) else 'open'
-    except Exception: limited = 'not known'
+    from . import agent_state
+    limited = agent_state.network(name, agent_state.show(service, agent_state.SERVICE))
+    limited = {'limited_not_loaded': 'limited, not loaded', 'unknown': 'not known'}.get(limited, limited)
     kind, telemetry = agents.kind_of(name, UNITS), telemetry_cli.status(name, UNITS)
     rows = [('agent', name, f'{kind or "no supported kind"}, {"long-running" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
             ('network', limited, f'nobby network show {name}'),
@@ -956,6 +964,22 @@ def about(name):
             ('systemd', '', f'systemctl status {service}')]
     wide = max(len(r[1]) for r in rows)
     return [f'{what:<11}{value:<{wide}}  {more}'.rstrip() for what, value, more in rows]
+
+def _root(): return os.geteuid() == 0
+
+def show_json(name, out, err):
+    """nobby show AGENT --json: the unit file, systemd's properties and the settings files, as one
+    JSON document (docs/design/desktop.md). It starts no process as the agent and requires no root."""
+    from . import agent_state, json_document as jd
+    unit = os.path.join(UNITS, f'agent-{name}.service')
+    try: found = agent_state.sections(name, UNITS)
+    except agent_state.NotFound:
+        return jd.write(out, jd.error('show', 'agent_not_found', f'nobby show: there is no agent "{name}": no {unit}'), err)
+    except agent_state.Unreadable:
+        return jd.write(out, jd.error('show', 'units_unreadable', f'nobby show: {unit} cannot be read by this user.'), err)
+    if not os.path.exists(unit):
+        return jd.write(out, jd.error('show', 'agent_removed', f'nobby show: the agent "{name}" was removed while it was read: {unit} is gone.'), err)
+    return jd.write(out, jd.document('show', found))
 
 def _state(name):
     """What systemd says of a unit: active, inactive, failed and so on. None when it does not say."""
@@ -1065,9 +1089,19 @@ def main(argv, out=None, err=None, stdin=None):
         return 2
     try:
         if cmd == 'show':
-            whole = '--all' in rest
-            rest = [w for w in rest if w != '--all']
-            if len(rest) != 1 or not NAME.match(rest[0]): return usage()
+            whole, as_json = '--all' in rest, '--json' in rest
+            rest = [w for w in rest if w not in ('--all', '--json')]
+            if len(rest) != 1 or not NAME.match(rest[0]) or (whole and as_json): return usage()
+            if as_json: return show_json(rest[0], out, err)
+            if not _root():
+                # The probe runs in a transient unit, which only root starts. What needs no root is printed.
+                head = about(rest[0])
+                if not head:
+                    print(f'nobby show: there is no agent "{rest[0]}": no {os.path.join(UNITS, "agent-" + rest[0] + ".service")}', file=err); return 1
+                out.write('\n'.join(head) + '\n'); out.flush()
+                print(f'nobby show: what its sandbox allows it to see and reach is measured in a transient unit, which requires root. Run: sudo nobby show {rest[0]}\n'
+                      f'What its unit configures, without root: nobby show {rest[0]} --json', file=err)
+                return 1
             probe = os.path.join(LIBEXEC, 'sandbox-probe')
             if whole: return _run_agent(rest[0], probe)[0]
             status, text = _run_agent(rest[0], probe, capture=True)

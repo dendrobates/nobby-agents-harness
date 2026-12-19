@@ -8,7 +8,7 @@
     nobby network deny AGENT HOST...                         remove hosts from the agent's list
     nobby network watch AGENT [--hours N | --stop]           allow every host for a time, and log each
     nobby network list                                       each limited agent
-    nobby network show AGENT                                 one agent's list, and the hosts it reached today
+    nobby network show AGENT [--since WHEN] [--json]         one agent's list, and the hosts it reached since WHEN (today)
 
 limit gives the agent a loopback address of its own (127.0.1.N), writes its list,
 /etc/nobby-agents/hosts/AGENT.conf, and writes a drop-in for its unit. The drop-in sets
@@ -56,7 +56,15 @@ it watches, the agent is not limited to its list. When the watch ends, by itself
 open removes the drop-in and the list and restarts the agent when it is running: the agent
 reaches any host, as before limit.
 
-list reads the egress proxy's journal lines for today.
+list and show read the egress proxy's journal lines for today; show --since WHEN reads them from
+WHEN, which is what journalctl --since takes. The journal of the system is read by root and by
+members of the groups adm and systemd-journal. Anyone else is told that the counts are not
+known: a journal that was not read is never printed as "it requested no host". show --json
+prints one JSON document (docs/design/desktop.md).
+
+A line the egress proxy writes with host=- is a connection it refused before a request was
+read. Its agent is the one whose address the connection arrived at. With refused=unidentified
+the unit of the peer was not determined, so the line is no record of that agent's own process.
 
 What the limit covers: the processes of the agent's unit. A command of sudo nobby exec is one
 of them and is limited. A command run inside the agent with nobby exec by the agent's own
@@ -67,7 +75,7 @@ Run them as root; list may be run by anyone who may read the journal. Exit statu
 something could not be done, 2 when the command line is wrong.
 """
 import ipaddress, os, re, shlex, socket, subprocess, sys, time, errno
-from . import agents, config, host_proxy, paths
+from . import agents, config, host_proxy, journal, paths
 
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-host-proxy.service'
@@ -86,9 +94,12 @@ class NotUp(Refused):
 
 def _root(): return os.geteuid() == 0
 def _systemctl(*argv): return subprocess.run(['systemctl', *argv], capture_output=True, text=True)
-def _journal():
-    """The egress proxy's journal lines since the start of today."""
-    return subprocess.run(['journalctl', '-u', UNIT, '-o', 'cat', '--no-pager', '--since', 'today'], capture_output=True, text=True).stdout
+def _journal(since='today'):
+    """The egress proxy's journal lines since then; by default since the start of today."""
+    return subprocess.run(['journalctl', '-u', UNIT, '-o', 'cat', '--no-pager', '--since', since], capture_output=True, text=True).stdout
+def _readable(): return journal.readable()
+UNREAD = ('this user cannot read the journal of the system, where the egress proxy logs each connection. Run it with sudo, '
+          'or as a member of the group adm or systemd-journal.')
 _now = time.time
 
 def _units():
@@ -416,10 +427,35 @@ def tally(text):
 
 def _count(row, what): return sum(sum(n.values()) if isinstance(n, dict) else n for n in row[what].values())
 
-def list_(agent, out):
+def show_json(agent, out, err, since=None):
+    """nobby network show AGENT --json: sections policy and connections (docs/design/desktop.md)."""
+    from . import json_document as jd
+    if not host_proxy.AGENT.match(agent) or not os.path.exists(unit(agent)):
+        return jd.write(out, jd.error('network show', 'agent_not_found', f'nobby network: there is no agent "{agent}": no {unit(agent)}'), err)
+    keys, file = ('policy', 'address', 'dns', 'watch_until', 'hosts'), host_proxy.file_of(agent)
+    if not os.path.exists(file): policy = jd.ok(policy='open', address=None, dns=None, watch_until=None, hosts=[])
+    elif not os.access(file, os.R_OK): policy = jd.unavailable('permission_denied', *keys)
+    else:
+        try:
+            s = state(agent)
+            loaded = _property(f'agent-{agent}.service', 'IPAddressDeny')
+            policy = jd.ok(policy='unknown' if loaded is None else 'limited' if loaded else 'limited_not_loaded', address=s['address'], dns=bool(s['resolver']),
+                           watch_until=jd.when(s['watch']) if s['watch'] > _now() else None, hosts=list(s['names']))
+        except config.ConfigError: policy = jd.unavailable('parse_error', *keys)
+    if not _readable(): reached = jd.unavailable('permission_denied', 'since', 'hosts')
+    else:
+        row = tally(_journal(since) if since else _journal()).get(agent, {'allowed': {}, 'watched': {}, 'refused': {}})
+        hosts = sorted(set(row['allowed']) | set(row['watched']) | set(row['refused']))
+        reached = jd.ok(since=since or 'today', hosts=[{'host': jd.plain(h), 'allowed': row['allowed'].get(h, 0), 'watched': row['watched'].get(h, 0),
+                                             'refused': sum(row['refused'].get(h, {}).values()), 'reasons': sorted(row['refused'].get(h, {}))} for h in hosts])
+    return jd.write(out, jd.document('network show', {'policy': policy, 'connections': reached}))
+
+def list_(agent, out, since=None):
     try: head = f'on port {host_proxy.settings()} at each agent\'s own address'
     except config.ConfigError as e: head = f'its settings cannot be parsed ({e})'
-    today = tally(_journal())
+    read = _readable()
+    today = tally(_journal(since) if since else _journal()) if read else {}
+    when = f'Since {since}' if since else 'Today'
     none = {'allowed': {}, 'watched': {}, 'refused': {}}
     if agent is None:
         print(f'The egress proxy is {"running" if _active(UNIT) else "not running"}: {head}', file=out)
@@ -430,10 +466,12 @@ def list_(agent, out):
             except config.ConfigError as e:
                 print(f'  {a:<20} its list cannot be parsed, so it reaches no other machine: {e}', file=out); continue
             row = today.get(a, none)
-            print(f'  {a:<20} {s["address"]:<12} {len(s["names"])} name{"" if len(s["names"]) == 1 else "s"}    today: {_count(row, "allowed")} allowed, {_count(row, "watched")} watched, {_count(row, "refused")} refused', file=out)
+            counts = f'today: {_count(row, "allowed")} allowed, {_count(row, "watched")} watched, {_count(row, "refused")} refused' if read else 'today: not known'
+            print(f'  {a:<20} {s["address"]:<12} {len(s["names"])} name{"" if len(s["names"]) == 1 else "s"}    {counts}', file=out)
             if s['watch'] > _now(): print(f'  {"":<20} watched until {_until(s["watch"])}: every host is allowed', file=out)
             if a == TELEMETRY: print(f'  {"":<20} the telemetry proxy, not an agent: the backend telemetry is exported to (nobby telemetry export)', file=out)
             elif not os.path.exists(dropin(a)): print(f'  {"":<20} its unit has no limit: sudo nobby network limit {a}', file=out)
+        if names and not read: print(f'The counts are not known: {UNREAD}', file=out)
         return 0
     s, row = _limited(agent), today.get(agent, none)
     print(f'The agent "{agent}" reaches this machine and, through the egress proxy at {s["address"]}:', file=out)
@@ -442,7 +480,9 @@ def list_(agent, out):
     print(f'DNS is {"allowed" if s["resolver"] else "blocked"} for it.', file=out)
     if s['watch'] > _now(): print(f'It is watched until {_until(s["watch"])}: every host is allowed and logged.', file=out)
     if not os.path.exists(dropin(agent)): print(f'Its unit has no limit, so it reaches any host: sudo nobby network limit {agent}', file=out)
-    print('Today:' if any(row.values()) else 'Today: it requested no host.', file=out)
+    if not read:
+        print(f'{when}: not known. {UNREAD[0].upper()}{UNREAD[1:]}', file=out); return 0
+    print(f'{when}:' if any(row.values()) else f'{when}: it requested no host.', file=out)
     for h, n in sorted(row['allowed'].items()): print(f'  allowed   {h:<44} {n}', file=out)
     rules = host_proxy.Rules(s['names'])
     for h, n in sorted(row['watched'].items()):
@@ -467,9 +507,17 @@ def main(argv, out=None, err=None):
         if '--hours' in rest:
             i = rest.index('--hours'); hours = rest[i + 1]; del rest[i:i + 2]
             if not hours.isdigit() or not 1 <= int(hours) <= MOST: return usage()
-        if any(w.startswith('-') for w in rest): return usage()
+        if cmd != 'list' and any(w.startswith('-') for w in rest): return usage()
         if ((resolver or kind) and cmd != 'limit') or ((stop or hours) and cmd != 'watch') or (stop and hours): return usage()
-        if cmd == 'list' and len(rest) <= 1: return list_(rest[0] if rest else None, out)
+        if cmd == 'list':
+            # With an agent it is nobby network show AGENT, which also takes --json and --since WHEN; without one, nobby network list.
+            as_json, since = flag('--json'), None
+            if '--since' in rest:
+                i = rest.index('--since'); since = rest[i + 1]; del rest[i:i + 2]
+                if not since.strip() or since.startswith('-'): return usage()
+            if any(w.startswith('-') for w in rest) or len(rest) > 1 or ((as_json or since) and not rest): return usage()
+            if as_json: return show_json(rest[0], out, err, since)
+            return list_(rest[0] if rest else None, out, since)
         if cmd not in ('limit', 'open', 'allow', 'deny', 'watch') or not rest: return usage()
         if not _root():
             print('nobby network: run it as root', file=err); return 1

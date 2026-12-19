@@ -1,7 +1,7 @@
 # `nobby-desktop`: the graphical interface for configuring and managing agents, and JSON output for four commands
 
-Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Not built. Decisions 1 to 11 are final. Guide: `desktop.md` (not written). Test record:
-`trials/desktop.md`. Implementation step 1 is run. The section "Behavior of the four commands
+Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 and 2 are built; `nobby-desktop` is not built. Decisions 1 to 11 are final. Guide: `desktop.md` (not written). Test record:
+`trials/desktop.md`. The section "Behavior of the four commands
 in release 0.8.4" is from reading the source at commit `abf548f`; "Access of a user who is
 not root" is measured.
 
@@ -132,7 +132,7 @@ when at least one is `unavailable`, and `error` when the command produced no sec
 
 `agents`: array ordered by `name`. Each element: `name`, `unit`, `kind` (string or `null`),
 `mode` (`scheduled`, `long-running`), `active_state` (systemd's `ActiveState`, or `null`),
-`last_result` (systemd's `Result`, or `null`), `last_exit` (time, or `null`), `network`
+`last_result` and `last_exit` (as `result` and `exited` of `nobby show AGENT --json`), `network`
 (`open`, `limited`, `limited_not_loaded`, `unknown`), `telemetry` (`on`, `off`, `partly`,
 `none`, `unknown`).
 
@@ -147,7 +147,7 @@ Starts no process as the agent and does not require root.
 | Section | Source | Keys |
 |---|---|---|
 | `agent` | Unit file | `name`, `unit`, `kind`, `mode` |
-| `systemd` | `systemctl show` | `active_state`, `sub_state`, `result`, `exit_status`, `invocation_id`, `started`, `exited`, `restarts`, `memory_max`, `timer` (`unit`, `last`, `next`; `null` for a long-running agent) |
+| `systemd` | `systemctl show --timestamp=unix` | `active_state`, `sub_state`, `result`, `exit_status`, `invocation_id`, `started`, `exited`, `restarts`, `memory_max`, `timer` (`unit`, `active_state`, `last`, `next`; `null` for a long-running agent) |
 | `identity` | Unit file, NSS | `user`, `group`, `uid`, `shared_with` (other agents whose unit names the same `User=`) |
 | `grants` | `unit_file.grants()`, `LoadCredential=` lines | `evidence`: `configured`. `paths`: array in the unit's order of `{option, path}`. `models`: array of model service names. `credentials`: array of credential names; never a path or a value. `recognized`: `false` when the unit does not have the form the harness writes, and then `paths` and `models` are `null` |
 | `network` | Allowlist file, `systemctl show` | `policy` (as `network` in `list`), `dns` (boolean), `watch_until` (time or `null`), `hosts` (integer, the number of allowlist entries) |
@@ -155,8 +155,20 @@ Starts no process as the agent and does not require root.
 | `approvals` | `approve_cli.status()` | `state`, `enforced`: `false` |
 | `sandbox_view` | Not collected | `status`: `not_collected`, `reason`: `requires_root` |
 
-`nobby show AGENT` and `nobby show AGENT --all` are unchanged. `--json` with `--all` is exit
-status 2.
+- `result` is systemd's `Result`. systemd reports `success` for a unit that never ran and for
+  one that is running, so `success` is returned only when `exited` is not `null`; any other
+  value is returned as it is.
+- The section is the last invocation of `agent-AGENT.service`. `nobby run AGENT` starts a
+  transient unit, which is not that unit: its run is in no key of this section, and its run
+  span is a trace of `nobby telemetry show AGENT --json`.
+- `timer.active_state` is `inactive` for a timer that is not started: `nobby new` writes the
+  timer and does not enable it.
+
+`nobby show AGENT`, run as root, and `nobby show AGENT --all` are unchanged. Run by a user
+who is not root, `nobby show AGENT` prints its first six lines, states on standard error
+that the probe requires root, and exits with status 1
+([#79](https://github.com/dendrobates/nobby-agents-harness/issues/79)). `--json` with
+`--all` is exit status 2.
 
 A document for an agent whose allowlist file has mode 0600:
 
@@ -165,7 +177,7 @@ A document for an agent whose allowlist file has mode 0600:
      "systemd":{"status":"ok","active_state":"inactive","sub_state":"dead","result":"exit-code","exit_status":1,
        "invocation_id":"5c1d0c0e2a9b4b6f8f0d3a1b2c4d5e6f","started":"2026-12-13T08:10:00Z","exited":"2026-12-13T08:10:04Z",
        "restarts":0,"memory_max":536870912,
-       "timer":{"unit":"agent-my-agent.timer","last":"2026-12-13T08:10:00Z","next":"2026-12-13T09:10:00Z"}},
+       "timer":{"unit":"agent-my-agent.timer","active_state":"active","last":"2026-12-13T08:10:00Z","next":"2026-12-13T09:10:00Z"}},
      "identity":{"status":"ok","user":"_nobby-agent-my-agent","group":"_nobby-agent-my-agent","uid":994,"shared_with":[]},
      "grants":{"status":"ok","evidence":"configured","recognized":true,
        "paths":[{"option":"--ro","path":"/etc/nobby-agents/my-agent"},{"option":"--rw","path":"/var/lib/nobby-agents/my-agent"}],
@@ -182,7 +194,14 @@ entries in file order). `connections`: section with `since`, and `hosts`: array 
 host of `{host, allowed, watched, refused, reasons}`. Source: the journal lines of
 `nobby-host-proxy.service`. `--since` is added to the text command too; default `today`.
 `connections` is `unavailable`, `permission_denied`, for a user who cannot read the system
-journal; the text command prints that sentence in place of "it requested no host".
+journal; the text command then prints the allowlist and one sentence in place of the counts,
+with exit status 0 ([#80](https://github.com/dendrobates/nobby-agents-harness/issues/80)).
+
+A row with `host` `-` counts connections that `nobby-host-proxy.service` refused before a
+request was read. With the reason `unidentified` the unit of the peer was not determined,
+and any process that reaches the agent's address can cause it
+([#81](https://github.com/dendrobates/nobby-agents-harness/issues/81)): a client labels that
+row as not attributed to the agent.
 
 ### `nobby telemetry show AGENT [--since WHEN] --json`
 
@@ -209,10 +228,15 @@ returned.
 | `--since` default in JSON mode | `24 hours ago` | |
 | Traces | 100, latest first | `truncated`: `true`, `limit`: `traces` |
 | Spans, all traces | 5,000 | The oldest traces are dropped whole. `limit`: `spans` |
-| Journal entries read | 50,000, read as a stream from `journalctl --reverse` | Reading stops. `limit`: `entries` |
+| Journal entries read | 50,000 of the agent named (`journalctl NOBBY_AGENT=AGENT --reverse`, read as a stream) | Reading stops. `limit`: `entries`. A trace is then returned only when its root span was read and began at or after the time of the earliest entry read |
 | Document | 4 MiB | Follows from the limits above and the 120-character text limit |
 
-The text command gets the 50,000-entry limit and prints one line when it is reached.
+`nobby telemetry show AGENT` reads the entries of the agent named, in both forms: with the
+limit applied to the entries of every agent, 100,000 entries of two other agents removed an
+agent's two traces from the result (`trials/desktop.md`). The text commands
+`nobby telemetry list` and `show` get the 50,000-entry limit and print one line when it is
+reached. Measured with 44,300 stored spans of one agent: 1.3 s and 141 MiB maximum resident
+set for `show AGENT --json`, a document of 1.5 MiB.
 
 ## `nobby-desktop`
 
@@ -267,6 +291,9 @@ logical pixels.
   confirms it.
 - `--json` on any other command.
 - The measured view of the sandbox (`libexec/sandbox-probe`) in JSON.
+- A run made with `nobby run AGENT` in the `systemd` section of `nobby show AGENT --json`.
+- Handling of a reader that closes standard output before the document is written: the
+  command ends with a Python traceback.
 - The journal lines of `nobby-key-proxy.service` (decision 9).
 - Association of an egress proxy line with a trace.
 - A read of traces or of egress proxy counts for a user who cannot read the system journal
@@ -335,8 +362,10 @@ every agent, or would need its own authentication. A GTK process has no listener
    `nobby_harness`. Run.
 2. `--json` on the four commands; the corrections to the text commands named above
    (`limited_not_loaded`, the unreadable journal in `nobby network show`, an unreadable unit
-   directory in `nobby list`, the entry limit). Demonstrated in a virtual machine with no
-   graphical session.
+   directory in `nobby list`, the entry limit). Built: `nobby_harness/json_document.py`,
+   `nobby_harness/agent_state.py`, and changes to `agent_cli.py`, `hosts_cli.py`,
+   `telemetry_read.py`, `keys_cli.py`, `journal.py` and `cli.py`. Run in two virtual machines
+   with no graphical session.
 3. `desktop/`: `client.py`, the window, the Agents view. Offline tests of `client.py` against
    fixtures, with no import of `gi`.
 4. Permissions and Activity.
@@ -350,5 +379,26 @@ Run on 2026-12-13 in two virtual machines, Ubuntu 26.04.1 (systemd 259) and Ubun
 show` and the files they read, as root and as three accounts; the candidate versions of the
 three dependencies.
 
-Not tested: everything this note specifies. No `--json` output exists, and no GTK program
-was run. No desktop installation of Ubuntu 26.10 was examined.
+Run on 2026-12-13 in the same two virtual machines, with the changed modules of
+implementation step 2 copied over the installed 0.8.4 package (`trials/desktop.md`): the
+four commands with `--json` as root and as the three accounts, each output parsed as one
+JSON document; the text commands; an allowlist whose drop-in was removed; 660 traces of 100
+spans for the limits.
+
+Covered by offline tests (`tests/test_json_document.py`, `tests/test_agent_state.py`, and
+tests added to `tests/test_hosts_cli.py`, `tests/test_telemetry_read.py` and
+`tests/test_keys_cli.py`), run as root and as a user who is not root: every key of the four
+documents, each section status, each error code, the three limits, text with control
+characters and markup, and a marker string in an `Environment=` line, in a `LoadCredential=`
+path and in span attributes that is in no output.
+
+Not tested:
+
+- An installed package built from this source. The modules were copied over an installed
+  0.8.4 package. A test build of 0.8.5 was made on 2026-12-14 and lintian printed no error
+  and no warning for it; it was not installed.
+- `nobby-desktop`: no GTK program exists.
+- A desktop installation of Ubuntu 26.10.
+- `agent_removed` on a real machine; it is covered by an offline test.
+- An agent of a kind with a telemetry plugin, with a key proxy token, or with approvals on.
+- A journal with more than 103,597 entries of `nobby-telemetry-proxy.service`.
