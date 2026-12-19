@@ -179,8 +179,8 @@ The next release is 0.8.5. It has two features.
 [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13):
 `nobby-key-proxy.service` sends one span for each model API request and
 `nobby-host-proxy.service` one span for each connection, in the agent's trace, with the
-attribute `nobby.source=harness`. Its design note is not written. Not built. It is built
-before the package `nobby-desktop`.
+attribute `nobby.source=harness` (`design/proxy-spans.md`). Not built. It is built before
+the package `nobby-desktop`.
 
 [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
 with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
@@ -306,8 +306,8 @@ A stored span with an installed agent's name came from that agent's unit.
 Not built:
 
 - Spans from the key proxy and the egress proxy, in the agent's trace
-  ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)). Its design is not
-  written. The lookup it takes the agent's name from is built; the admission of the two
+  ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
+  `design/proxy-spans.md`). The lookup it takes the agent's name from is built; the admission of the two
   services on `harness.sock` is part of it. In release 0.8.5.
 
 Open: a process in no agent's unit can send a span under a name that no installed agent has,
