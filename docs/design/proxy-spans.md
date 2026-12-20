@@ -1,9 +1,10 @@
 # Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 
 Status: proposal for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 5 are
-built: the key proxy and the egress proxy each send their span, and `nobby telemetry list`
-and `show` read them. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
+2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 6 are
+built: the key proxy and the egress proxy each send their span, `nobby telemetry list`
+and `show` read them, and the guides, man pages and release notes are written. The runs
+under "Test coverage" that precede release 0.8.5 are not made. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/desktop.md`. Guide: `telemetry.md`.
 
 Terms used here:
@@ -240,6 +241,10 @@ sender's unit: the two services state the name of the agent whose request they s
 
 The sandbox gives an agent an empty `/run`, so the socket has no path in an agent's view.
 
+`sudo nobby check` prints one line with the count of connections closed today on the
+socket (`NOBBY_TELEMETRY=not-admitted`). It does not change the exit status: any process on
+the host outside a sandbox can connect to a socket of mode 0666.
+
 ## `nobby telemetry list` and `nobby telemetry show AGENT`
 
 Changes to `nobby_harness/telemetry_read.py`.
@@ -359,7 +364,7 @@ None.
 5. `gen_ai.response.id` in `nobby_harness.model.ask` and the Hermes Agent plugin; the
    changes to `telemetry_read.py`; schema 1. Built.
 6. `telemetry.md`, `key-proxy.md`, `private-network.md`, `threat-model.md`, `desktop.md`,
-   the man pages, the release notes. Not written.
+   the man pages, the release notes, and the line of `nobby check`. Written.
 
 ## Test coverage
 
@@ -432,7 +437,9 @@ response ID from `model.ask` and from the plugin is covered by offline tests onl
 (`tests/test_model.py`, `tests/test_hermes_plugin.py`), as are the limits of 50 and 500
 (`tests/test_telemetry_read.py`, class `ProxySpans`).
 
-Not run: a package build with lintian; Hermes Agent and OpenClaw; and implementation step 6.
+Not run: a package build with lintian; Hermes Agent and OpenClaw. Implementation step 6
+changed documents, and one line of `nobby check` that an offline test covers
+(`tests/test_telemetry_read.py`); nothing of it was run in a virtual machine.
 
 To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
 26.10:

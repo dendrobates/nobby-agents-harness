@@ -80,6 +80,13 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     server_port and run_id, and the new section proxy_spans has those
     single spans, at most 500. Schema 1 is in no release.
     Implementation step 5 of docs/design/proxy-spans.md (#13).
+  * nobby check prints the number of connections the telemetry proxy
+    closed today on /run/nobby-telemetry/harness.sock because their peer
+    is not one it admits. The exit status is unchanged.
+  * docs/telemetry.md, docs/key-proxy.md, docs/private-network.md,
+    docs/threat-model.md, nobby-telemetry(1), nobby-keys(1) and
+    nobby-network(1) describe the spans of the key proxy and the egress
+    proxy. Implementation step 6 of docs/design/proxy-spans.md (#13).
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
 

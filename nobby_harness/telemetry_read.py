@@ -35,9 +35,10 @@ A program that writes an entry with the same fields is not counted. The telemetr
 a span under an installed agent's name only when the sender's unit is that agent's
 (docs/design/agent-identity.md); a process in no agent's unit can send a span under a name that
 no installed agent has (docs/threat-model.md). A name or a message is printed without its
-control characters. The one span that an agent cannot have sent is the run span, which a
-process of the harness sends as root after the run (docs/design/run-span.md): show says "sent
-by the harness" on it.
+control characters. The spans that an agent cannot have sent are the run span, which a
+process of the harness sends as root after the run (docs/design/run-span.md), and the spans of
+nobby-key-proxy.service and nobby-host-proxy.service (docs/design/proxy-spans.md): show says
+"sent by the harness" on each.
 
 At most ENTRIES journal entries are read, the latest first: for list, of every agent; for show,
 of the agent named, so that the entries of one agent do not displace another's. When there are
@@ -45,7 +46,7 @@ more, list and show say so, and what they print is of the latest ENTRIES entries
 
 show --json prints one JSON document (docs/design/desktop.md): the agent's traces, the latest
 first, at most TRACES traces and SPANS spans, of the last 24 hours unless --since is given.
-Each span has its provenance: harness for the run span, agent_unit for a span the telemetry
+Each span has its provenance: harness for those spans, agent_unit for a span the telemetry
 proxy received from a process in that agent's unit, unverified for any other. Of a span's
 attributes it returns the keys in the design note and no other.
 
@@ -64,6 +65,7 @@ UNIT = 'nobby-telemetry-proxy.service'
 FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', 'NOBBY_PARENT_SPAN_ID', 'NOBBY_SPAN_NAME',
           'NOBBY_START_NS', 'NOBBY_END_NS', 'NOBBY_STATUS', 'NOBBY_STATUS_MESSAGE', 'NOBBY_SOURCE', 'SPAN_GEN_AI_OPERATION_NAME',
           'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE', 'NOBBY_REJECTED_COUNT', 'NOBBY_UNIDENTIFIED_COUNT',
+          'NOBBY_NOT_ADMITTED_COUNT',
           'NOBBY_UNIT', 'SPAN_PROCESS_EXIT_CODE', 'SPAN_NOBBY_MEMORY_PEAK', 'SPAN_NOBBY_CPU_TIME', 'SPAN_NOBBY_RESTARTS', 'SPAN_NOBBY_RUN_TRIGGER',
           'SPAN_GEN_AI_RESPONSE_ID', 'SPAN_SERVER_ADDRESS', 'SPAN_SERVER_PORT', 'SPAN_NOBBY_RUN_ID')
 JOURNALS = journal.JOURNALS
@@ -159,7 +161,8 @@ def entries(since='today', agent=None):
     """What the telemetry proxy wrote since then -> (spans, counts). A span is a dict of text; times are whole
     nanoseconds or None. counts: 'not-stored', the entries that reported a request that was not stored; 'rejected',
     the requests rejected for the agent name they state; 'unidentified', the requests refused because the unit of
-    their sender was not determined."""
+    their sender was not determined; 'not-admitted', the connections closed on the Unix domain socket for the
+    harness's own spans because their peer is neither UID 0 nor a unit that socket admits."""
     if not _may(): raise Refused(CANNOT, 'permission_denied')
     try: r = _journalctl(since, agent) if agent else _journalctl(since)
     except OSError as e: raise Refused(f'journalctl could not be run ({e.strerror})')
@@ -171,7 +174,7 @@ def entries(since='today', agent=None):
     read = r.stdout.splitlines()
     # More than ENTRIES entries: the earliest one read is dropped, and counts says so. 'oldest' is then the time, in
     # nanoseconds, of the earliest entry kept: a span that began before it may have entries that were not read.
-    spans, counts = [], {'not-stored': 0, 'rejected': 0, 'unidentified': 0, 'truncated': len(read) > ENTRIES, 'oldest': None}
+    spans, counts = [], {'not-stored': 0, 'rejected': 0, 'unidentified': 0, 'not-admitted': 0, 'truncated': len(read) > ENTRIES, 'oldest': None}
     if counts['truncated']: read = read[len(read) - ENTRIES:]
     for line in read:
         try: e = json.loads(line)
@@ -182,7 +185,8 @@ def entries(since='today', agent=None):
             counts['oldest'] = at * 1000 if at is not None else None
         what = _text(e.get('NOBBY_TELEMETRY'))
         if what == 'not-stored': counts[what] += 1
-        if what in ('rejected', 'unidentified'): counts[what] += max(0, _whole(_text(e.get(f'NOBBY_{what.upper()}_COUNT'))) or 0)
+        if what in ('rejected', 'unidentified', 'not-admitted'):
+            counts[what] += max(0, _whole(_text(e.get(f'NOBBY_{what.upper().replace("-", "_")}_COUNT'))) or 0)
         if what != 'span' or not _text(e.get('NOBBY_TRACE_ID')): continue
         spans.append({'agent': _text(e.get('NOBBY_AGENT')), 'trace': _text(e.get('NOBBY_TRACE_ID')), 'id': _text(e.get('NOBBY_SPAN_ID')),
                       'parent': _text(e.get('NOBBY_PARENT_SPAN_ID')), 'name': _text(e.get('NOBBY_SPAN_NAME')),
@@ -483,6 +487,9 @@ def _rest_today(out, counts):
     if counts.get('unidentified'):
         print(f'requests the telemetry proxy refused today because the unit of their sender could not be determined: {counts["unidentified"]:,}. '
               f'The reason: journalctl NOBBY_TELEMETRY=unidentified --since today', file=out)
+    if counts.get('not-admitted'):
+        print(f'connections the telemetry proxy closed today on {tp.SOCKET}: {counts["not-admitted"]:,}. That socket admits root, {" and ".join(tp.ADMITTED)}. '
+              f'Any process on this machine can connect to it and cause such an entry: journalctl NOBBY_TELEMETRY=not-admitted --since today', file=out)
 
 def _check_proxy(out):
     """The line for the telemetry proxy -> 0 when nothing is wrong, 1 when the telemetry proxy should run and does not."""

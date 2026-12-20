@@ -129,6 +129,29 @@ path the service does not have.
 .SH WHAT THE PROXY WRITES
 One line for each request: the agent, the model service, the path, the status, the sizes and the
 time. Never a key, a token, a header or any content.
+.PP
+It also sends one span for each request to the telemetry proxy, with the same fields, which
+.B nobby telemetry show
+.I AGENT
+prints
+.RB ( nobby-telemetry (1)).
+For a model call it reads the token counts, the model, the response's ID and the finish reason
+from the response as it relays it, and puts them on the span. It keeps no other part of the
+response and reads nothing of the request. The line
+.B usage_off =
+.I SERVICE ...
+in the section
+.B [key\-proxy]
+of
+.I /etc/nobby-agents/key-proxy.conf
+turns that off for the model services it names;
+.B add
+keeps the line. The request headers
+.BR traceparent ,
+.B tracestate
+and
+.B baggage
+are not forwarded to the model service.
 .SH WHAT IT DOES NOT PREVENT
 The agent spending the key through the proxy, up to its limit. A program that runs as the same
 user as the agent reading the agent's token. An agent bypassing the proxy to reach any host, unless its

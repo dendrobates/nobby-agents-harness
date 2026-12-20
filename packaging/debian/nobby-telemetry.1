@@ -100,6 +100,9 @@ tokens its model calls used, and when the last one ended. For a scheduled agent 
 run of its unit. For a long-running agent it is one conversation or task. A trace whose
 spans have no agent name is listed under
 .BR \- .
+A model call that has two spans with the same
+.BR gen_ai.response.id ,
+the agent's own and the key proxy's, is counted once.
 .PP
 When journald's rate limit suppresses journal entries of
 .BR nobby\-telemetry\-proxy.service ,
@@ -110,7 +113,9 @@ print the number of suppressed entries. The spans in them are not stored.
 .B nobby telemetry show
 .I AGENT
 prints that agent's runs, the latest first, and under each run its spans, with how long each
-took, its tokens, and whether it failed.
+took, its tokens, and whether it failed. After the runs it prints the requests of a
+long-running agent that the key proxy and the egress proxy served, by run ID: the latest 50,
+and one line with the count of the rest.
 .PP
 .BI \-\-since " WHEN"
 takes what
@@ -137,7 +142,7 @@ journalctl, or a backend:
 .PP
 .B journalctl NOBBY_TELEMETRY=span SPAN_ERROR_TYPE=timeout
 .PP
-What they print is what agents sent, except the run span. The telemetry proxy reads the systemd
+What they print is what agents sent, except the run span and the spans of the key proxy and the egress proxy. The telemetry proxy reads the systemd
 unit of each sender from the kernel: a span from the unit of the agent NAME is stored under NAME,
 a request from that unit that states another agent name is rejected, and so is a request from any
 other sender that states the name of an installed agent. The number of rejected requests is
@@ -176,6 +181,38 @@ A unit with
 gets no run span. The guide,
 .IR /usr/share/doc/nobby\-agents\-harness/docs/telemetry.md ,
 lists the attributes.
+.SH SPANS OF THE KEY PROXY AND THE EGRESS PROXY
+.B nobby\-key\-proxy.service
+sends one span for each request of an agent's unit to a model service: the agent, the model
+service, the method, the path, the status and the sizes, and for a model call the token
+counts, the model and the ID that the response states. It is named
+.B chat
+.IR MODEL .
+.B nobby\-host\-proxy.service
+sends one span for each connection of an agent with an egress allowlist: the host, the port,
+whether it was allowed, watched or refused and why, and the bytes relayed.
+.B show
+prints it as
+.B CONNECT
+.IR HOST:PORT .
+Neither span has a header, a body or any content.
+.PP
+Both are sent from outside the agent's sandbox with
+.BR nobby.source ,
+and
+.B show
+marks each
+.BR "sent by the harness" .
+For a scheduled agent they are in the run's trace, under the run span. For a long-running
+agent each is a trace of one span;
+.B list
+does not count those under TRACES or FAILED, and counts their tokens.
+.PP
+A refused request has a span with an error status, at most 16 for each agent and service in
+10 seconds. A unit with
+.B Environment=NOBBY_OTEL=off
+has no span from either service. A request can have no span, and no limit of the harness
+reads spans. The guide lists the attributes.
 .SH EXPORTING TELEMETRY
 The package starts the telemetry proxy,
 .BR nobby\-telemetry\-proxy.service .
@@ -252,12 +289,20 @@ say when it did. Each span has its ids, name, times, status, status message, ope
 token counts and
 .BR provenance :
 .B harness
-for the run span,
+for the run span and the spans of the key proxy and the egress proxy,
 .B agent_unit
 for a span the telemetry proxy received from a process in that agent's unit, and
 .B unverified
 for any other. The run span also has the exit code, systemd's result, peak memory, CPU time
-and restarts. No other attribute is returned. A name or a message has no control character and
+and restarts. A span of the key proxy or the egress proxy also has
+.BR server_address ,
+.B server_port
+and
+.BR run_id .
+The section
+.B proxy_spans
+has the spans of those two services that are the only span of their trace, at most 500, the
+latest first. No other attribute is returned. A name or a message has no control character and
 is at most 120 characters. For a user who cannot read the system journal the document has the
 status
 .B partial

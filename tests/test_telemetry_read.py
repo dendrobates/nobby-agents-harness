@@ -281,6 +281,16 @@ class Check(Base):
         self.assertIn('rejected today for the agent name they state: 5. ', second); self.assertIn('journalctl NOBBY_TELEMETRY=rejected --since today', second)
         self.assertIn('refused today because the unit of their sender could not be determined: 1. ', third)
 
+    def test_running_it_says_how_many_connections_were_closed_on_the_socket_for_the_harnesss_spans_and_its_status_is_unchanged(self):
+        from nobby_harness import telemetry_export
+        self.addCleanup(setattr, telemetry_export, 'named', telemetry_export.named); telemetry_export.named = lambda: (None, None)
+        self.entries = run_of('mail', 'c' * 32) + [{'NOBBY_TELEMETRY': 'not-admitted', 'NOBBY_NOT_ADMITTED_COUNT': '4'}, {'NOBBY_TELEMETRY': 'not-admitted', 'NOBBY_NOT_ADMITTED_COUNT': '3'}]
+        self.assertEqual(tr.check(self.out), 0)
+        first, second = self.lines()
+        self.assertIn('closed today on /run/nobby-telemetry/harness.sock: 7. That socket admits root, nobby-key-proxy.service and nobby-host-proxy.service. ', second)
+        self.assertIn('journalctl NOBBY_TELEMETRY=not-admitted --since today', second)
+        self.out = io.StringIO(); self.assertEqual(self.nobby('list'), 0); self.assertNotIn('not-admitted', self.out.getvalue())
+
     def test_not_running_with_the_port_free_is_wrong_and_says_spans_are_dropped(self):
         self.up = False
         self.assertEqual(tr.check(self.out), 1); self.assertIn('every span agents send is dropped', self.out.getvalue())

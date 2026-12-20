@@ -126,6 +126,18 @@ address the connection arrived at. With
 .B refused=unidentified
 the unit of the peer was not determined, because the peer had closed the connection: the line is
 no record of that agent's own process.
+.PP
+The egress proxy also sends one span for each request to the telemetry proxy: the host, the
+port, whether it was allowed, watched or refused and why, and the bytes relayed. Never a
+path, a header or any content.
+.B nobby telemetry show
+.I AGENT
+prints it
+.RB ( nobby-telemetry (1)).
+.B list
+and
+.B show
+read the journal lines, not the spans.
 .SH HOSTS
 A host is a name,
 .IR api.example.com ,

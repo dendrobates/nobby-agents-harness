@@ -76,19 +76,20 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 | `AGENT` | `gen_ai.agent.name`. `-` for spans with none |
 | `TRACES` | Distinct trace IDs. One run of a scheduled agent's unit is one trace. A long-running agent sends one trace per conversation or task |
 | `FAILED` | Traces whose root span has status `error` |
-| `TOKENS IN`, `TOKENS OUT` | Sums of `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` over spans other than `invoke_agent` spans. On `main` and in no release: two `chat` spans of one agent with the same `gen_ai.response.id` are counted once |
+| `TOKENS IN`, `TOKENS OUT` | Sums of `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` over spans other than `invoke_agent` spans. Two `chat` spans of one agent with the same `gen_ai.response.id` are counted once |
 | `LAST` | Latest span end time |
 
 - `show` prints the agent's traces, latest first, each as a span tree with duration, token
-  counts, `failed: MESSAGE` and, on the run span, `sent by the harness`.
-- On `main` and in no release (`design/proxy-spans.md`):
-  - A model call through `nobby-key-proxy.service` has the key proxy's span and, when the
-    agent sends one, the agent's own. Both are printed. The call is counted once when both
-    have the same `gen_ai.response.id`, which `nobby_harness.model.ask` sends.
-  - A request of a long-running agent through the key proxy or the egress proxy is a trace
-    of one span. `list` does not count it under `TRACES` or `FAILED`. `show` prints the
-    latest 50 after the traces, by run ID, and `show --json` returns them in `proxy_spans`.
-  - A span from the egress proxy is printed as `CONNECT HOST:PORT`.
+  counts, `failed: MESSAGE` and, on a span that `libexec/run-span`, the key proxy or the
+  egress proxy sent, `sent by the harness`.
+- A model call through `nobby-key-proxy.service` has the key proxy's span and, when the
+  agent sends one, the agent's own. Both are printed. The call is counted once when both
+  have the same `gen_ai.response.id`: from the key proxy's span when it has a token count.
+- A request of a long-running agent through the key proxy or the egress proxy is a trace of
+  one span. `list` does not count it under `TRACES` or `FAILED` and counts its tokens.
+  `show` prints the latest 50 after the traces, by run ID, and one line with the count of
+  the rest. `show --json` returns at most 500 in the section `proxy_spans`.
+- A span from the egress proxy is printed with its host and port: `CONNECT HOST:PORT`.
 - `--since` takes a `journalctl --since` value. Default: `today`.
 - Both read the system journal. Run them as root or as a member of `adm` or
   `systemd-journal`. Any other user gets exit status 1.
@@ -97,7 +98,8 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
   says so.
 - `show AGENT --json` prints one JSON document (`design/desktop.md`): the agent's traces of
   the last 24 hours unless `--since` is given, at most 100 traces and 5,000 spans. Each span
-  has `provenance`: `harness` for the run span, `agent_unit` for a span received from a
+  has `provenance`: `harness` for the run span and the spans of the key proxy and the
+  egress proxy, `agent_unit` for a span received from a
   process in that agent's unit, `unverified` for any other. A user who cannot read the
   system journal gets a document with `status` `partial` and exit status 0.
 - When journald's rate limit suppresses entries of `nobby-telemetry-proxy.service`, both
@@ -116,8 +118,12 @@ Other queries are `journalctl` field matches:
 active, the number of spans stored today, the selected backend, and the number of entries
 journald's rate limit suppressed today. It prints one more line for the requests rejected
 today for their agent name, one for the requests refused today because the sender's unit was
-not determined, and one for each agent unit whose `NOBBY_AGENT` is not the NAME of the unit.
-Only the last changes the exit status.
+not determined, one for the connections closed today on `/run/nobby-telemetry/harness.sock`
+because their peer is neither root, `nobby-key-proxy.service` nor
+`nobby-host-proxy.service`, and one for each agent unit whose `NOBBY_AGENT` is not the NAME
+of the unit. Only the last changes the exit status. Any process on the host can connect to
+that socket and cause the count. A process the socket does not admit cannot send a span on
+it.
 
 ## Export to an OTLP/HTTP backend
 
@@ -161,16 +167,51 @@ answers with 200 to the backend, with the body unchanged and the API key header 
 | Run span, `invoke_agent NAME` | `libexec/run-span`, UID 0, outside the sandbox | Each time an agent unit stops, and after `sudo nobby run AGENT` |
 | Model call, `chat MODEL` | `nobby_harness.model.ask`, and the older `claude_call` and `local_call` | Each call. Attributes: agent, model, provider, token counts, duration, outcome |
 | Turn, model call, tool call | The Hermes Agent plugin | See "Hermes Agent plugin" |
+| Request to a model service, `chat MODEL` or the HTTP method | `nobby-key-proxy.service`, outside the sandbox | Each request of an agent unit that the key proxy read |
+| Connection to a host, `CONNECT` or the HTTP method | `nobby-host-proxy.service`, outside the sandbox | Each request of an agent unit with an egress allowlist, when the connection closes or is refused |
 
-A model call that an agent makes with its own HTTP client sends no span from the agent's
-process. When the request goes through `nobby-key-proxy.service`, the key proxy sends one
-span for it from outside the sandbox, with `nobby.source=harness`: agent, model service,
-method, path, status and sizes, and for a model call the token counts, the model and the ID
-that the response reports (`design/proxy-spans.md`; on `main` and in no release).
+`nobby_harness.model.ask` and the Hermes Agent plugin send `gen_ai.response.id`, the ID the
+model service gave its response. The plugin sends it when Hermes Agent passes the response
+to its hook; no run with Hermes Agent has established that
+(`design/proxy-spans.md`). `claude_call` and `local_call` do not send it.
 
-`nobby-host-proxy.service` sends one span for each request of an agent unit with an egress
-allowlist, the same way: host, port, `allowed`, `watched` or `refused` with the reason, and
-the bytes relayed. No path, header or content (on `main` and in no release).
+## Spans from the key proxy and the egress proxy
+
+Specification: `design/proxy-spans.md`. Both services send their spans to
+`nobby-telemetry-proxy.service` on `/run/nobby-telemetry/harness.sock` with
+`nobby.source=harness`. An agent's process cannot send that attribute.
+
+| Attribute | Key proxy | Egress proxy |
+|---|---|---|
+| `gen_ai.agent.name`, `nobby.unit`, `nobby.run_id` | The unit of the connection's peer, from the kernel | The same |
+| `server.address`, `server.port` | The model service's host and port | The host and port requested |
+| `http.request.method` | The method | `CONNECT`, or the method of a plain HTTP request |
+| `url.path`, `http.response.status_code`, `http.request.body.size`, `http.response.body.size` | The path without its query, the status the agent received, the sizes | Not sent |
+| `gen_ai.operation.name`, `gen_ai.provider.name`, `nobby.model.service` | `chat` for a model call; the provider; the model service's name | Not sent |
+| `gen_ai.response.model`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.usage.*` | Read from the response of a model call | Not sent |
+| `nobby.network.verdict`, `nobby.network.bytes_sent`, `nobby.network.bytes_received` | Not sent | `allowed`, `watched` or `refused`; the bytes relayed |
+| `error.type` | `http_STATUS`, `no-response`, or the reason the key proxy refused | The reason the egress proxy refused |
+| `nobby.end` | `service-stopped` | `no-longer-allowed`, `silent`, `service-stopped` |
+
+- No span has a request body, a response body, a header, a query or a token.
+- A scheduled agent's spans are in the run's trace, under the run span. A long-running
+  agent's are each the root span of a trace of their own. A valid `traceparent` request
+  header sets the trace and the parent of the key proxy's span.
+- The key proxy does not forward `traceparent`, `tracestate` or `baggage` to the model
+  service.
+- A streamed response in the `openai-chat` format can have no usage: the span then has no
+  token counts. A response that could not be read has `nobby.usage.unread=true`.
+- `usage_off = SERVICE ...` in `[key-proxy]` of `/etc/nobby-agents/key-proxy.conf` stops the
+  key proxy reading the responses of those model services (`key-proxy.md`).
+- A refused request has a span with status `error`: at most 16 for each agent and service
+  in 10 s. The rest are counted in one journald entry of the service,
+  `agent=NAME spans-not-sent=refusal-limit n=COUNT`. A connection refused before a request
+  is read has no span.
+- An agent unit with `Environment=NOBBY_OTEL=off` has no span from either service
+  ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)).
+- A request can have no span: each service queues at most 1,024 spans and drops the oldest,
+  and journald's rate limit can suppress the entry. No limit and no count of the key proxy
+  or the egress proxy reads spans.
 
 ## Run span attributes
 
@@ -381,6 +422,10 @@ When another process holds TCP port 4318, such as an OpenTelemetry Collector:
   `nobby_harness/otlp_protobuf.py` does not inspect: one that a version of OTLP later than
   1.44.0 adds.
 - A process in no agent's unit sending spans with a name that no installed agent has.
+- A model service stating token counts or a model that are false: the key proxy's span has
+  what the response states.
+- A model call that does not pass through the key proxy, and a connection of an agent with
+  no egress allowlist, have no span from the harness.
 - An agent sending false spans about itself. Spans from the agent's process are unverified.
   The run span, the key proxy's span of each request and the egress proxy's span of each
   connection are sent from outside the sandbox.

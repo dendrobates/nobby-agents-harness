@@ -115,11 +115,18 @@ the connection before `nobby-host-proxy.service` looked up its socket. Any proce
 reaches that address can cause such an entry, so it is no record of that agent's own
 process ([#81](https://github.com/dendrobates/nobby-agents-harness/issues/81)).
 
-On `main` and in no release: `nobby-host-proxy.service` also sends one span for each request
-of an agent unit, with the same host, port, verdict and reason, and the bytes relayed
-(`design/proxy-spans.md`). `nobby telemetry show AGENT` prints it with
-`sent by the harness`. The journald entry is unchanged, and `nobby network list` reads the
-entries, not the spans. An agent unit with `Environment=NOBBY_OTEL=off` has no span.
+`nobby-host-proxy.service` also sends one span for each request of an agent unit, when the
+connection closes or the request is refused: the same host, port, verdict and reason, and
+the bytes relayed (`design/proxy-spans.md`, `telemetry.md`). No path, header or content.
+`nobby telemetry show AGENT` prints it as `CONNECT HOST:PORT` with `sent by the harness`.
+
+- `nobby network list` and `nobby network show NAME` read the journald entries, not the
+  spans. The entries are unchanged.
+- At most 16 spans for refused requests of one agent in 10 s. Each refusal still has its
+  journald entry. A connection refused before a request is read has no span.
+- An agent unit with `Environment=NOBBY_OTEL=off` has no span.
+- When the service is stopped, each open connection has its span sent with
+  `nobby.end=service-stopped`.
 
 `nobby network list` and `nobby network show NAME` read these entries from the system
 journal, which root and members of `adm` and `systemd-journal` read. For any other user they

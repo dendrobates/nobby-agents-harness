@@ -124,11 +124,19 @@ every 10 s. `nobby keys list` and `sudo nobby check` print the counts.
 
 ## Span of each request
 
-On `main` and in no release. Specification: `design/proxy-spans.md`.
+Specification: `design/proxy-spans.md`. Attributes: `telemetry.md`.
 
 `nobby-key-proxy.service` sends one span for each request of an agent unit to
 `nobby-telemetry-proxy.service`, with `nobby.source=harness`. `nobby telemetry show AGENT`
 prints it with `sent by the harness`.
+
+- The span has the agent, the model service, the method, the path without its query, the
+  status and the sizes. No API key, token, header or body.
+- A request the key proxy refused after reading it has a span with status `error` and
+  `nobby.key_proxy.refused=true`: at most 16 for each agent in 10 s. A connection refused
+  before a request is read has none.
+- When the service is stopped, each request in progress has its span sent with
+  `nobby.end=service-stopped`.
 
 - For a model call the key proxy reads these fields of the response as it relays it: the
   token counts, the model, the response ID and the finish reason. It stores no other part of
@@ -141,10 +149,17 @@ prints it with `sent by the harness`.
   Each name must be in `services`. The span is still sent, without those fields.
 - An agent unit with `Environment=NOBBY_OTEL=off` has no span.
 - No limit of the key proxy reads spans. The daily limit counts requests in the key proxy.
+- `traceparent`, `tracestate` and `baggage` request headers are not forwarded to the model
+  service. A valid `traceparent` sets the trace and the parent of the span.
 
 ## Threats not mitigated
 
 - The agent using the API key through the key proxy, up to its daily limit.
+- A defect in the reader of responses (`nobby_harness/usage.py`): it parses bytes that a
+  model service sent, in the process that holds the API keys. It keeps at most 256 bytes of
+  a value and never the response whole. `usage_off` turns it off for a model service.
+- A model service stating token counts that are false: the span has what the response
+  states.
 - A process that runs inside the agent's unit using the agent's token: it is the agent. A
   process outside that unit that reads the token cannot use it.
 - An agent with no egress allowlist connecting to any host directly, without the key proxy
