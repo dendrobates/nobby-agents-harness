@@ -115,6 +115,12 @@ the connection before `nobby-host-proxy.service` looked up its socket. Any proce
 reaches that address can cause such an entry, so it is no record of that agent's own
 process ([#81](https://github.com/dendrobates/nobby-agents-harness/issues/81)).
 
+On `main` and in no release: `nobby-host-proxy.service` also sends one span for each request
+of an agent unit, with the same host, port, verdict and reason, and the bytes relayed
+(`design/proxy-spans.md`). `nobby telemetry show AGENT` prints it with
+`sent by the harness`. The journald entry is unchanged, and `nobby network list` reads the
+entries, not the spans. An agent unit with `Environment=NOBBY_OTEL=off` has no span.
+
 `nobby network list` and `nobby network show NAME` read these entries from the system
 journal, which root and members of `adm` and `systemd-journal` read. For any other user they
 print the allowlist and state that the counts are not known.

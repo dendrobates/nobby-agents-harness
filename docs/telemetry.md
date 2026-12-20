@@ -160,6 +160,10 @@ span for it from outside the sandbox, with `nobby.source=harness`: agent, model 
 method, path, status and sizes, and for a model call the token counts, the model and the ID
 that the response reports (`design/proxy-spans.md`; on `main` and in no release).
 
+`nobby-host-proxy.service` sends one span for each request of an agent unit with an egress
+allowlist, the same way: host, port, `allowed`, `watched` or `refused` with the reason, and
+the bytes relayed. No path, header or content (on `main` and in no release).
+
 ## Run span attributes
 
 systemd starts `nobby-run-span-success@.service` or `nobby-run-span-failure@.service` when
@@ -370,9 +374,8 @@ When another process holds TCP port 4318, such as an OpenTelemetry Collector:
   1.44.0 adds.
 - A process in no agent's unit sending spans with a name that no installed agent has.
 - An agent sending false spans about itself. Spans from the agent's process are unverified.
-  The run span and the key proxy's span of each request are sent from outside the sandbox.
-  The egress proxy logs each connection to journald, not as a span
-  ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
+  The run span, the key proxy's span of each request and the egress proxy's span of each
+  connection are sent from outside the sandbox.
 - With a backend selected: an agent with an egress allowlist sending data to the owner's
   backend account in span attribute values.
 - root and members of `adm` and `systemd-journal` reading span attribute values in the

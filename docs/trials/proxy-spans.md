@@ -223,3 +223,38 @@ that contains `big`.
   few hundred bytes.
 - Hermes Agent and OpenClaw.
 - A package build, lintian, and an upgrade from the released packages.
+
+## 2026-12-19: implementation step 4, the egress proxy's span
+
+In the two virtual machines, with the modules of the clone copied over the released
+packages. The host is `python3 -m http.server` on the same machine at `127.0.0.1:8099`,
+listed by its address in the allowlists of `sched` and `lr`. No name was resolved and no
+other machine was reached. The results were the same on both machines.
+
+| Case | Result |
+|---|---|
+| `agent-sched.service`: a tunnel to the listed address | Span `CONNECT`, `allowed`, 25 bytes sent, 645 received, the same counts as the journald entry |
+| The same run: a plain `GET` with a path and a query | Span `GET`, `allowed`, 0 bytes sent, 645 received. The entry stored in journald has neither the path, the query nor the request's `Proxy-Authorization` value |
+| The same run: `CONNECT unlisted.example:443` | Answered 403. Span `CONNECT`, `refused`, `error.type=host-not-allowed`, no byte counts |
+| `nobby telemetry show sched` | The three spans under `invoke_agent sched` in the run's trace, each with `sent by the harness`; the third with `failed: host-not-allowed` |
+| `agent-lr.service`, long-running: two tunnels | Two spans, each the root span of its own trace |
+| The same unit: 40 refused requests | 40 answers of 403, 40 journald entries, 16 spans, and the line `agent=lr spans-not-sent=refusal-limit n=24` |
+| `nobby network deny lr 127.0.0.1:8099` with a tunnel open | The tunnel was closed 5.0 s after it opened. Span with 10 bytes sent and `nobby.end=no-longer-allowed`, no error |
+| `systemctl stop nobby-host-proxy.service` with a tunnel open | The stop took 0.03 s, `Result=success`. One span with 10 bytes sent and `nobby.end=service-stopped` |
+| `agent-lr.service` with `Environment=NOBBY_OTEL=off` | The tunnel was served. No span |
+| `NOBBY_TELEMETRY=not-admitted` entries | None |
+| `MemoryPeak` of `nobby-host-proxy.service` | 13 MiB |
+
+### Test files
+
+`tests/test_host_proxy.py`: class `Spans`, 13 tests, which also runs the tests of
+`StaysOpen` with spans sent; class `Tally`, 1 test.
+
+### Not run
+
+- A host on another machine, and a name that is resolved.
+- The verdict `watched`, `nobby.end=silent`, and a host that does not accept the connection.
+- An agent's own HTTP client or a proxy setting of an agent: the requests were written to
+  the proxy's address by a test program inside the agent unit.
+- Hermes Agent and OpenClaw.
+- A package build, lintian, and an upgrade from the released packages.

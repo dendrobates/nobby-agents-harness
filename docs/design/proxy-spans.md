@@ -1,9 +1,8 @@
 # Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 
 Status: proposal for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 3 are
-built: the key proxy sends its span with the response body fields, and the egress proxy
-sends none. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
+2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 4 are
+built: the key proxy and the egress proxy each send their span. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/desktop.md`. Guide: `telemetry.md`.
 
 Terms used here:
@@ -153,7 +152,7 @@ Span name: `CONNECT`, or the method of a plain HTTP request.
 | `server.address`, `server.port` | The request's host and port, as written in the journald entry |
 | `http.request.method` | `CONNECT`, or the method of a plain HTTP request |
 | `nobby.network.verdict` | `allowed`, `watched` or `refused` |
-| `nobby.network.bytes_sent`, `nobby.network.bytes_received` | Bytes relayed from the agent and to it. Omitted for a refused request |
+| `nobby.network.bytes_sent`, `nobby.network.bytes_received` | Bytes relayed from the agent and to it. Omitted for a refused request. For a `CONNECT` request: the bytes through the tunnel. For a plain HTTP request: the request body, and the response with its header lines; the request's header lines are not counted. The journald entry's `in=` does not count the request body |
 | `nobby.end` | `no-longer-allowed`, `silent`, `service-stopped`. Omitted when a peer closed the connection |
 | `gen_ai.agent.name`, `nobby.unit`, `nobby.run_id` | `peer.of()` on the accepted connection |
 | `nobby.source` | `harness` |
@@ -161,6 +160,16 @@ Span name: `CONNECT`, or the method of a plain HTTP request.
 | `error.type` | See "Span status and `error.type`" |
 
 The span has no `gen_ai.operation.name`. Not on the span: a path, a header, or any content.
+
+- `server.address` and `server.port` are omitted when the request names no host and port: a
+  `CONNECT` request with no port, and a plain request whose URL is not `http://HOST`.
+- The span starts when the connection is accepted.
+- No span: a connection turned away before a request is read (`unidentified`,
+  `no-agent-unit`, `unit-of-another-agent`, `too-many-connections`,
+  `too-many-connections-total`), and a request on the telemetry proxy's own allowlist
+  (`nobby-telemetry`), which is no agent unit's.
+- A plain request whose body the agent stops sending has a span with the bytes relayed so
+  far and no `nobby.end`: a peer closed the connection.
 
 ## Span status and `error.type`
 
@@ -331,7 +340,7 @@ None.
    limit, `SIGTERM`. Built.
 3. The usage reader in `nobby_harness/usage.py`, `anthropic_messages.py` and
    `openai_chat.py`, streamed and not, and `usage_off`. Built.
-4. The egress proxy's span. Not built.
+4. The egress proxy's span. Built.
 5. `gen_ai.response.id` in `nobby_harness.model.ask` and the Hermes Agent plugin; the
    changes to `telemetry_read.py`; schema 1. Not built.
 6. `telemetry.md`, `key-proxy.md`, `private-network.md`, `threat-model.md`, `desktop.md`,
@@ -381,8 +390,21 @@ not answered 200, a send with no answer, `close()`, a peer whose unit cannot be 
 a unit whose `ExecStart` cannot be read, the transient unit of `nobby run NAME -- COMMAND`,
 a model service that does not respond, and a `traceparent` header that is not valid.
 
+Run on 2026-12-19 for implementation step 4 (`trials/proxy-spans.md`), in the two virtual
+machines, with a server on the same machine as the host, listed by its address: a tunnel, a
+plain request and a refused host of a scheduled agent unit, each span under the run span and
+printed by `nobby telemetry show`; two tunnels of a long-running agent unit, each span the
+root of its own trace; 40 refusals, 16 spans and one line with the count 24; a host removed
+from the allowlist while a tunnel is open, `nobby.end=no-longer-allowed`; `systemctl stop`
+with a tunnel open, `nobby.end=service-stopped`; and a unit with `NOBBY_OTEL=off`, no span.
+
+Not run for step 4: a host on another machine, a name that is resolved, `watched`, `silent`,
+and a host that does not accept the connection. Those are covered by offline tests only
+(`tests/test_host_proxy.py`, class `Spans`), with the verdict `watched`, the request body's
+bytes, a URL that names no host, and the telemetry proxy's own allowlist.
+
 Not run: a package build with lintian; Hermes Agent and OpenClaw; and everything of
-implementation steps 4 to 6.
+implementation steps 5 and 6.
 
 To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
 26.10:

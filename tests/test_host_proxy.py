@@ -4,12 +4,12 @@
 machine: names are resolved by a mock that returns public addresses, and connections go
 to a mock server here. Nothing leaves the machine. So these test what the proxy allows
 and refuses, not that a real host is reached."""
-import http.client, http.server, os, shutil, socket, sys, tempfile, threading, time, unittest
+import http.client, http.server, json, os, shutil, socket, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-host-proxy-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
-from nobby_harness import config, host_proxy, peer
+from nobby_harness import config, harness_spans as hs, host_proxy, peer
 
 class There(http.server.BaseHTTPRequestHandler):
     """The mock host: returns the request it received."""
@@ -496,6 +496,150 @@ class Listeners(Base):
         for body in ('[hosts]\naddress = 192.0.2.1\n', '[hosts]\naddress = nowhere\n', '[other]\nx = 1\n', '[hosts]\naddress = 127.0.1.9\nwatch = soon\n'):
             with open(host_proxy.file_of('odd'), 'w') as f: f.write(body)
             with self.assertRaises(config.ConfigError, msg=body): host_proxy.read('odd')
+
+RUN = '4bf92f3577b34da6a3ce929d0e0e4736'           # the run ID of the agent units in Spans
+
+def values(span):
+    """The attributes of a span -> {key: value}."""
+    def of(v): return v.get('stringValue', v.get('boolValue', int(v['intValue']) if 'intValue' in v else v.get('arrayValue')))
+    return {a['key']: of(a['value']) for a in span['attributes']}
+
+class Collected:
+    """In place of hs.Sender: keeps each span given to put()."""
+    def __init__(self): self.got, self.closed = [], None
+    def put(self, one): self.got.append(one)
+    def said(self): return {'sent': len(self.got), 'dropped': 0, 'failed': 0, 'why': '', 'waiting': 0}
+    def close(self, wait): self.closed = wait; return True
+
+class Spans(StaysOpen):
+    """The span of each request (docs/design/proxy-spans.md, implementation step 4). The sender is
+    Collected, and the unit's ExecStart= and Environment= are values the test sets: these test the
+    span the proxy builds, not that the telemetry proxy stores it or what systemctl returns."""
+    def setUp(self):
+        super().setUp()
+        self.spans = Collected()
+        self.shown = {'ExecStart': '{ path=/x ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --code /c -- /c/a.py ; ignore_errors=no }', 'Environment': 'NOBBY_AGENT=bot'}
+        self.out.spans, self.out.units = self.spans, hs.Units(show=lambda unit, *properties: dict(self.shown))
+
+    def unit_of(self, conn):
+        who = super().unit_of(conn)
+        return who._replace(invocation_id=RUN) if who.agent else who
+
+    def sent(self, n=1):
+        """The spans, when there are n of them and no more arrive."""
+        self.assertTrue(until(lambda: len(self.spans.got) >= n), self.spans.got)
+        time.sleep(0.1); self.assertEqual(len(self.spans.got), n, self.spans.got)
+        return self.spans.got
+
+    def test_a_tunnel_of_a_scheduled_agent_unit_has_one_span_in_the_runs_trace_under_the_run_span(self):
+        status, text = self.tunnel('bot', 'site.test:443')
+        self.assertEqual(status, 200)
+        s = self.sent()[0]
+        self.assertEqual((s['name'], s['kind'], s['traceId'], s['parentSpanId'], s['status']), ('CONNECT', 3, RUN, RUN[:16], {}))
+        self.assertLess(int(s['startTimeUnixNano']), int(s['endTimeUnixNano']))
+        self.assertEqual(values(s), {'http.request.method': 'CONNECT', 'server.address': 'site.test', 'server.port': 443, 'nobby.network.verdict': 'allowed',
+                                     'nobby.network.bytes_sent': len(b'GET /through HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'),
+                                     'nobby.network.bytes_received': len(text.encode()), 'gen_ai.agent.name': 'bot', 'nobby.unit': 'agent-bot.service',
+                                     'nobby.run_id': RUN, 'nobby.version': host_proxy.__version__, 'nobby.source': 'harness'})
+
+    def test_a_plain_request_has_a_span_named_by_its_method_with_no_path_no_query_and_no_header(self):
+        status, text = self.get('bot', 'http://site.test/private-path?q=hidden')
+        self.assertEqual(status, 200)
+        s = self.sent()[0]; a = values(s)
+        self.assertEqual((s['name'], a['http.request.method'], a['server.address'], a['server.port'], a['nobby.network.verdict'], a['nobby.network.bytes_sent']),
+                         ('GET', 'GET', 'site.test', 80, 'allowed', 0))
+        self.assertGreater(a['nobby.network.bytes_received'], len(text))            # the response's head and its body
+        for hidden in ('private-path', 'hidden', 'c2VjcmV0'): self.assertNotIn(hidden, json.dumps(s))
+
+    def test_the_body_of_a_plain_request_is_counted_as_bytes_sent(self):
+        c = http.client.HTTPConnection(*self.at('bot'), timeout=10)
+        c.request('POST', 'http://site.test/in', body=b'x' * 70000); r = c.getresponse(); r.read(); c.close()
+        self.assertEqual(r.status, 200)
+        self.assertEqual(values(self.sent()[0])['nobby.network.bytes_sent'], 70000)
+
+    def test_a_long_running_agent_unit_has_each_span_as_the_root_span_of_a_trace_of_its_own(self):
+        self.shown['ExecStart'] = self.shown['ExecStart'].replace('sandbox --code', 'sandbox --long-running --code')
+        self.tunnel('bot', 'site.test:443'); self.tunnel('bot', 'site.test:443')
+        one, two = self.sent(2)
+        self.assertNotIn(RUN, (one['traceId'], two['traceId'])); self.assertNotEqual(one['traceId'], two['traceId'])
+        self.assertNotIn('parentSpanId', one); self.assertNotIn('parentSpanId', two)
+        self.assertEqual(values(one)['nobby.run_id'], RUN)
+
+    def test_a_refused_request_has_a_span_with_status_error_the_reason_and_no_byte_counts(self):
+        self.assertEqual(self.tunnel('bot', 'nowhere.test:443')[0], 403)
+        s = self.sent()[0]
+        self.assertEqual((s['name'], s['traceId'], s['parentSpanId'], s['status']), ('CONNECT', RUN, RUN[:16], {'code': 2, 'message': 'host-not-allowed'}))
+        self.assertEqual(values(s), {'http.request.method': 'CONNECT', 'server.address': 'nowhere.test', 'server.port': 443, 'nobby.network.verdict': 'refused',
+                                     'error.type': 'host-not-allowed', 'gen_ai.agent.name': 'bot', 'nobby.unit': 'agent-bot.service', 'nobby.run_id': RUN,
+                                     'nobby.version': host_proxy.__version__, 'nobby.source': 'harness'})
+
+    def test_what_is_not_a_host_has_a_span_with_no_address(self):
+        self.assertEqual(self.get('bot', 'ftp://site.test/a')[0], 403)
+        a = values(self.sent()[0])
+        self.assertEqual(a['error.type'], 'not-a-host'); self.assertNotIn('server.address', a); self.assertNotIn('server.port', a)
+
+    def test_a_host_reached_while_the_proxy_watches_has_the_verdict_watched(self):
+        self.agent('narrow', '127.0.1.22', 'only.test', watch=2000)
+        self.assertEqual(self.tunnel('narrow', 'anything.test:443')[0], 200)
+        a = values(self.sent()[0])
+        self.assertEqual((a['nobby.network.verdict'], a['gen_ai.agent.name'], a['server.address']), ('watched', 'narrow', 'anything.test'))
+
+    def test_refusals_past_the_limit_have_no_span_and_are_counted_in_one_line_and_each_is_still_logged(self):
+        for _ in range(20): self.assertEqual(self.tunnel('bot', 'nowhere.test:443')[0], 403)
+        self.assertEqual(len(self.sent(hs.REFUSALS)), 16)
+        self.out.tick()
+        self.assertIn('agent=bot spans-not-sent=refusal-limit n=4', self.lines)
+        self.assertEqual(self.lines.count('agent=bot host=nowhere.test:443 refused=host-not-allowed'), 20)
+        self.assertEqual(self.tunnel('narrow', 'nowhere.test:443')[0], 403)        # another agent's refusals have their own limit
+        self.assertEqual(values(self.sent(17)[-1])['gen_ai.agent.name'], 'narrow')
+
+    def test_a_unit_that_sets_nobby_otel_off_is_served_and_has_no_span(self):
+        self.shown['Environment'] = 'NOBBY_AGENT=bot NOBBY_OTEL=off'
+        self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 200); self.assertEqual(self.tunnel('bot', 'nowhere.test:443')[0], 403)
+        self.assertTrue(until(lambda: len(self.lines) >= 2)); time.sleep(0.2)
+        self.assertEqual(self.spans.got, [])
+
+    def test_a_connection_the_proxy_closes_has_why_in_nobby_end_and_no_error(self):
+        gone = self.held('bot', 'site.test:443'); self.assertTrue(self.works(gone))
+        self.agent('bot', '127.0.1.21', '*.wide.test')
+        self.assertTrue(self.ended(gone))
+        s = self.sent()[0]; a = values(s)
+        self.assertEqual((a['nobby.end'], a['nobby.network.verdict'], s['status']), ('no-longer-allowed', 'allowed', {}))
+        self.assertGreater(a['nobby.network.bytes_sent'], 0); self.assertGreater(a['nobby.network.bytes_received'], 0)
+
+    def test_when_the_service_stops_a_connection_in_progress_has_one_span_with_the_bytes_so_far(self):
+        held = self.held('bot', 'site.test:443'); self.assertTrue(self.works(held))
+        self.out.stop(wait=1)
+        s = self.sent()[0]; a = values(s)
+        self.assertEqual((a['nobby.end'], a['server.address'], s['status'], self.spans.closed), ('service-stopped', 'site.test', {}, 1))
+        self.assertEqual(a['nobby.network.bytes_sent'], len(b'GET /still HTTP/1.1\r\nHost: x\r\n\r\n'))
+        held.close(); time.sleep(0.3)
+        self.assertEqual(len(self.spans.got), 1)                                    # its end sends no second span
+
+    def test_a_caller_turned_away_and_the_telemetry_proxys_own_list_have_no_span(self):
+        self.agent('nobby-telemetry', '127.0.1.23', 'site.test')
+        self.who = 'nobby-telemetry-proxy.service'; self.assertEqual(self.get('nobby-telemetry', 'http://site.test/a')[0], 200)
+        for who in ('narrow', None):
+            self.who = who; self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 403)
+        self.assertEqual(self.looked_up, ['site.test'])                             # the two were turned away before a host was resolved
+        time.sleep(0.3)
+        self.assertEqual(self.spans.got, [])
+
+    def test_with_no_sender_nothing_is_built_and_requests_are_served(self):
+        self.out.spans = None
+        self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 200); self.assertEqual(self.tunnel('bot', 'nowhere.test:443')[0], 403)
+        self.out.stop(wait=0); self.out.tick(now=True)
+
+class Tally(unittest.TestCase):
+    def test_the_relay_adds_to_a_list_another_thread_can_read_while_it_runs(self):
+        a, b = socket.socketpair(); c, d = socket.socketpair()
+        for x in (a, b, c, d): self.addCleanup(x.close)
+        tally, out = [5, 0], []
+        t = threading.Thread(target=lambda: out.append(host_proxy._relay(b, c, tally=tally)), daemon=True); t.start()
+        a.sendall(b'12345'); self.assertEqual(d.recv(16), b'12345'); d.sendall(b'123'); self.assertEqual(a.recv(16), b'123')
+        self.assertTrue(until(lambda: tally == [10, 3]), tally)                    # read while the relay is still running
+        a.close(); t.join(5)
+        self.assertEqual(out, [(5, 3, None)])
 
 if __name__ == '__main__':
     try: unittest.main()

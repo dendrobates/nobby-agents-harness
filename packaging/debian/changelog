@@ -56,6 +56,16 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     [key-proxy] of key-proxy.conf: the model services whose responses are
     not read. New module nobby_harness/usage.py. Implementation step 3 of
     docs/design/proxy-spans.md (#13).
+  * nobby-host-proxy.service sends one span for each CONNECT request and
+    each plain HTTP request of an agent unit: the host and port, the
+    verdict allowed, watched or refused with the reason, and the bytes
+    relayed. No path, header or content. The span is in the run's trace
+    for a scheduled agent and the root span of its own trace for a
+    long-running agent. At most 16 spans for refusals of one agent in
+    10 s; the rest are counted in one journald entry. On SIGTERM the
+    spans of the connections in progress are sent with
+    nobby.end=service-stopped. The journald entry of each connection is
+    unchanged. Implementation step 4 of docs/design/proxy-spans.md (#13).
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
 

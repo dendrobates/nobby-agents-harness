@@ -60,6 +60,14 @@ Connections turned away before a request is read are logged as counts, one line 
 reason and unit at most every TELL seconds, so that a program that connects in a loop cannot fill
 the journal.
 
+One span is sent for each request of an agent unit (docs/design/proxy-spans.md), to
+nobby-telemetry-proxy.service through harness_spans.Sender: when the connection closes, when
+the request is refused, and for a connection in progress when the service stops. It has the
+host and port, the verdict and the bytes relayed, and never a path, a header or any content.
+A connection turned away before a request is read has no span, and neither has one of the
+telemetry proxy's own list. A refusal past REFUSALS for one agent in WINDOW seconds
+(harness_spans.py) has no span and is counted in a line.
+
 What it does not prevent: an agent sending what it holds to a host on its own list; a process
 that root or the agent's own unit starts inside that unit using the agent's list: it is the
 agent; and, where the owner allowed DNS for an agent, that agent exfiltrating data in DNS queries.
@@ -69,8 +77,8 @@ in /etc/nobby-agents/host-proxy.conf. Before it serves it looks up one connectio
 when that fails it exits with status UNIDENTIFIED, and the unit has failed and is not restarted.
 nobby network (hosts_cli.py) is the command for a person.
 """
-import http.server, ipaddress, os, re, resource, select, socket, socketserver, sys, threading, time, urllib.parse
-from . import config, paths, peer as peers
+import http.server, ipaddress, os, re, resource, select, signal, socket, socketserver, sys, threading, time, urllib.parse
+from . import __version__, config, harness_spans as hs, paths, peer as peers
 
 PORT = 9401
 PORTS = (443, 80)              # the ports a listed host is reached on, unless the entry names one
@@ -89,6 +97,8 @@ LINGER = 1                     # seconds a connection that is turned away has to
 TELL = 10                      # seconds between lines that count the connections turned away
 KINDS = 16                     # the distinct lines of one such interval; the rest are counted in one
 UNIDENTIFIED = 4               # run()'s status when it cannot determine the unit of a connection's peer
+STOP = 3                       # seconds the spans of the connections in progress have to be sent when the service stops
+ENDS = ('no-longer-allowed', 'silent')     # why the proxy closed a connection, as nobby.end on its span
 SERVICES = {'nobby-telemetry': 'nobby-telemetry-proxy.service'}    # a list that is no agent's -> the one unit it is served for
 
 class Refused(Exception):
@@ -163,8 +173,11 @@ def _outside(address):
 
 class Out:
     """The rules and the listeners. port: the port at each agent's address (0: any, for a test)."""
-    def __init__(self, port=PORT, log=None, clock=time.time, resolve=None, connect=None, outside=None, connections=CONNECTIONS, total=TOTAL, peer=None):
+    def __init__(self, port=PORT, log=None, clock=time.time, resolve=None, connect=None, outside=None, connections=CONNECTIONS, total=TOTAL, peer=None, spans=None, units=None):
         self.port, self.clock, self.connections = port, clock, connections
+        # spans: a harness_spans.Sender, or None to send no span. units: what a span needs of an agent unit.
+        self.spans, self.units, self.limit = spans, units or hs.Units(), hs.Limit()
+        self._active, self._ticket, self._spans_told = {}, 0, time.monotonic()    # the requests in progress, for stop()
         self.peer = peer or peers.of            # a connection -> peer.Peer, or peer.Unknown
         self._turned, self._more, self._told = {}, 0, 0.0
         # A connection takes three file descriptors: its own, the one to the host, and for a moment the
@@ -193,13 +206,13 @@ class Out:
             return self._files[agent][1]
 
     def caller(self, agent, connection):
-        """Refused unless the peer of a connection accepted at this agent's address is in this agent's
-        unit, or, for a list in SERVICES, in that unit."""
+        """The peer of a connection accepted at this agent's address -> the peer.Peer. Refused unless
+        it is in this agent's unit, or, for a list in SERVICES, in that unit."""
         try: who = self.peer(connection)
         except Exception: raise Refused('unidentified') from None       # peer.Unknown, and any other failure of the lookup
         if agent in SERVICES: mine = who.unit == SERVICES[agent]
         else: mine = who.agent == agent
-        if mine: return
+        if mine: return who
         e = Refused('unit-of-another-agent' if who.agent is not None else 'no-agent-unit'); e.unit = who.unit or '-'; raise e
 
     def turned(self, agent, why, unit=None):
@@ -267,15 +280,61 @@ class Out:
             self.listeners[agent] = server
             threading.Thread(target=server.serve_forever, daemon=True).start()
 
+    def begin(self, **request):
+        """A request is in progress -> its ticket. request: the arguments of span() known at its start."""
+        with self._lock: self._ticket += 1; self._active[self._ticket] = request; return self._ticket
+
+    def end(self, ticket):
+        """The request is over -> what begin() was given, or None when stop() has sent its span or it has ended before."""
+        with self._lock: return self._active.pop(ticket, None)
+
+    def span(self, who, began, method, where, verdict, tally=None, error=None, end=None):
+        """Send the span of one request (docs/design/proxy-spans.md). who: the peer.Peer. began: its
+        start, nanoseconds since the epoch. where: HOST:PORT as in the logged line. verdict:
+        allowed, watched or refused. tally: [bytes from the agent, bytes to it], as they are when
+        this is called. error: error.type, the reason of a refusal. end: nobby.end. No span for a
+        caller that is no agent's unit. Never raises."""
+        if self.spans is None or who is None or who.agent is None: return
+        try:
+            mode, off = self.units.of(who.unit, who.invocation_id)
+            if off: return
+            trace, parent = hs.context(None, who.unit, who.invocation_id, mode)
+            host, _, port = where.rpartition(':')
+            known = bool(host) and port.isdigit()
+            attrs = {'http.request.method': method, 'server.address': host if known else None, 'server.port': int(port) if known else None,
+                     'nobby.network.verdict': verdict, 'nobby.network.bytes_sent': tally[0] if tally else None,
+                     'nobby.network.bytes_received': tally[1] if tally else None, 'nobby.end': end,
+                     'gen_ai.agent.name': who.agent, 'nobby.unit': who.unit, 'nobby.run_id': who.invocation_id,
+                     'nobby.version': __version__, 'error.type': error}
+            self.spans.put(hs.span(method or 'request', trace, began, time.time_ns(), attrs, parent=parent, error=error))
+        except Exception as e: self.log(f'agent={who.agent} span-not-built={type(e).__name__}')
+
+    def tick(self, now=False):
+        """Log the refusals that had no span, and every hs.TELL seconds the spans that were not sent."""
+        for agent, n in sorted(self.limit.skipped().items()): self.log(f'agent={agent} spans-not-sent=refusal-limit n={n}')
+        if self.spans is not None and (now or time.monotonic() - self._spans_told >= hs.TELL):
+            self._spans_told = time.monotonic()
+            line = hs.line(self.spans.said())
+            if line: self.log(f'agent=- {line}')
+
+    def stop(self, wait=STOP):
+        """The service stops: the span of each request in progress is sent with nobby.end, and the
+        sender has `wait` seconds for what is queued."""
+        with self._lock: left, self._active = self._active, {}
+        for request in left.values(): self.span(end=hs.STOPPED, **request)
+        if self.spans is not None: self.spans.close(wait)
+        self.tick(now=True)
+
     def close(self):
         for server in self.listeners.values(): server.shutdown(); server.server_close()
         self.listeners = {}
         self.tell(now=True)
 
-def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic):
+def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic, tally=None):
     """Relay bytes both ways until either side closes, both are silent too long, or still() says the host
     is no longer allowed; it is called every `again` seconds, also while bytes flow.
-    -> (from a, from b, why it was closed here or None)."""
+    -> (from a, from b, why it was closed here or None). tally: a list [from a, from b] that is
+    added to as bytes are relayed, for a reader in another thread."""
     counts = {a: 0, b: 0}
     again, silent = AGAIN if again is None else again, MOST if silent is None else silent
     spoke = asked = now()
@@ -297,6 +356,7 @@ def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic):
                 s = by[number]; data = s.recv(65536)
                 if not data: return counts[a], counts[b], None
                 (b if s is a else a).sendall(data); counts[s] += len(data)
+                if tally is not None: tally[0 if s is a else 1] += len(data)
     except (OSError, ValueError): pass
     return counts[a], counts[b], None
 
@@ -310,9 +370,18 @@ def _handler(out, agent):
         def setup(self):
             # Whether the caller is this address's agent, once for the connection and before anything is read from it.
             super().setup()
-            self.early = None
-            try: out.caller(agent, self.connection)
+            self.early, self.who, self.began, self.ticket, self.tally = None, None, time.time_ns(), None, [0, 0]
+            try: self.who = out.caller(agent, self.connection)
             except Refused as e: self.early = e
+
+        def done(self, why=None):
+            """The request is over: its span is sent, unless stop() has sent it. why: why the proxy closed it."""
+            request = out.end(self.ticket) if self.ticket is not None else None
+            if request: out.span(end=why if why in ENDS else None, **request)
+
+        def finish(self):
+            try: self.done()                    # a request that ended with an exception still has its span
+            finally: super().finish()
 
         def handle(self):
             if self.early is None: return super().handle()
@@ -336,8 +405,9 @@ def _handler(out, agent):
 
         def carry(self, verdict, up, where, host, port):
             """Relay bytes both ways for as long as the host is allowed, and log the line."""
-            try: sent, back, why = _relay(self.connection, up, lambda: out.still(agent, host, port))
-            finally: up.close()
+            why = None
+            try: sent, back, why = _relay(self.connection, up, lambda: out.still(agent, host, port), tally=self.tally)
+            finally: up.close(); self.done(why)
             out.log(f'agent={agent} host={where} {verdict} in={sent} out={back}' + (f' ended={why}' if why else ''))
 
         def refuse(self, why, where, status=403, text=None):
@@ -345,6 +415,8 @@ def _handler(out, agent):
             self.send_response(status); self.send_header('Content-Type', 'text/plain'); self.send_header('Content-Length', str(len(body)))
             self.send_header('Connection', 'close'); self.end_headers(); self.wfile.write(body); self.close_connection = True
             out.log(f'agent={agent} host={where} refused={why}')
+            if self.who is not None and self.who.agent is not None and out.limit.allow(agent):
+                out.span(self.who, self.began, self.command, where, 'refused', error=why)
 
         def reach(self, host, port):
             """Decide and connect -> (the verdict, the connection), or None when it was refused."""
@@ -354,9 +426,11 @@ def _handler(out, agent):
             # The host is one the agent may reach, and the connection to it failed. That is answered
             # 502, or 504 when it timed out, and never 403: a client of a plain HTTP request
             # would read a 403 as the host's own answer.
-            try: return verdict, out.connect(address, port), where
+            try: up = out.connect(address, port)
             except TimeoutError: return self.refuse('no-answer', where, 504, f'nobby: the agent "{agent}" may reach {where}, and the host did not accept the connection before the timeout.\n')
             except OSError as e: return self.refuse('no-answer', where, 502, f'nobby: the agent "{agent}" may reach {where}, and the connection to the host failed ({e.strerror or type(e).__name__}).\n')
+            self.ticket = out.begin(who=self.who, began=self.began, method=self.command, where=where, verdict=verdict, tally=self.tally)
+            return verdict, up, where
 
         def do_CONNECT(self):
             host, _, port = self.path.rpartition(':')
@@ -405,10 +479,10 @@ def _handler(out, agent):
                         if not out.still(agent, host, port): why = 'no-longer-allowed'; break
                     data = self.rfile.read1(min(size - sent, PIECE))       # what has arrived, without waiting for a whole chunk
                     if not data: why = 'broke-off'; break
-                    up.sendall(data); sent += len(data)
+                    up.sendall(data); sent += len(data); self.tally[0] += len(data)
             except (OSError, ValueError): why = 'broke-off'
             if why:
-                up.close(); out.log(f'agent={agent} host={where} {verdict} in={sent} out=0 ended={why}'); return
+                up.close(); out.log(f'agent={agent} host={where} {verdict} in={sent} out=0 ended={why}'); self.done(why); return
             self.carry(verdict, up, where, host, port)
         do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = plain
     return Handler
@@ -484,7 +558,13 @@ def run():
         return UNIDENTIFIED
     out.log(f'the egress proxy, on port {out.port} at each agent\'s own address, {out.connections} connections at once for each agent, {out.total} for all'
             + (f' ({s["total"]} were requested; its open file limit allows no more)' if out.total < s['total'] else ''))
-    while True:
-        out.scan(); out.tell(); time.sleep(2)
+    out.spans = hs.Sender()
+    # systemd stops the unit with SIGTERM. The spans of the connections in progress are sent before the process ends.
+    try: signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    except ValueError: pass                                     # not the main thread
+    try:
+        while True:
+            out.scan(); out.tell(); out.tick(); time.sleep(2)
+    finally: out.stop()
 
 if __name__ == '__main__': sys.exit(run())
