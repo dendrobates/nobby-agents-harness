@@ -1,10 +1,11 @@
 # Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 
-Status: proposal for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 6 are
+Status: built for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
+2026-12-19, a feature of release 0.8.5, which is not released. The issue is closed.
+Decisions 1 to 9 are final. Implementation steps 1 to 6 are
 built: the key proxy and the egress proxy each send their span, `nobby telemetry list`
-and `show` read them, and the guides, man pages and release notes are written. The runs
-under "Test coverage" that precede release 0.8.5 are not made. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
+and `show` read them, and the guides, man pages and release notes are written. "Test
+coverage" lists the runs made and those not made. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/desktop.md`. Guide: `telemetry.md`.
 
 Terms used here:

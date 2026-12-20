@@ -32,8 +32,8 @@ Two goals decide what is built and in what order:
   There are two sources. The agent's own process sends spans from inside the sandbox: steps,
   turns and tool calls, which only the agent knows. The harness's processes, outside the
   sandbox, record the traffic they proxy: the key proxy each model API request, and the egress
-  proxy each connection. Those are journald entries in 0.8.3, and spans in the agent's trace when [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13)
-  is built. A unit of the harness sends a span for each run when the agent's unit stops ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27)), and
+  proxy each connection. Those are journald entries in 0.8.3, and also spans in the agent's trace in 0.8.5 ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
+  built and in no release). A unit of the harness sends a span for each run when the agent's unit stops ([#27](https://github.com/dendrobates/nobby-agents-harness/issues/27)), and
   it is the root span of the run's trace. A span the harness sent has
   the attribute `nobby.source` with the value `harness`, and the telemetry proxy rejects a span
   with that attribute on port 4318, the port agents send to (`design/run-span.md`).
@@ -174,7 +174,8 @@ Still open inside the sandbox:
 
 ## The next release
 
-The next release is 0.8.5. It has two features.
+The next release is 0.8.5. It has two features. The first is built and its issue is closed.
+The release waits for the second.
 
 [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13):
 `nobby-key-proxy.service` sends one span for each model API request and
@@ -183,7 +184,7 @@ attribute `nobby.source=harness` (`design/proxy-spans.md`). Its six implementati
 steps are built: the key proxy sends its span, with the token counts of the response, the
 egress proxy sends its span, and `nobby telemetry list` and `show` read both. A test build,
 the upgrade from 0.8.4.1, Hermes Agent and OpenClaw through the key proxy to hosted model
-services, and export to Honeycomb were run. It is built before the package `nobby-desktop`.
+services, and export to Honeycomb were run (`trials/proxy-spans.md`).
 
 [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
 with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
@@ -191,12 +192,12 @@ with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
 the four commands is built (implementation step 2). The package `nobby-desktop` is not built.
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
-out of that issue, and not built:
+out of that issue:
 
 - The admission of the key proxy and the egress proxy on `harness.sock`, to
   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13), where its first senders
-  are.
-- A command that brings a unit of an earlier release to the current form, and the removal of
+  are. Built there, for release 0.8.5.
+- Not built: a command that brings a unit of an earlier release to the current form, and the removal of
   the socket for each agent of a shared service, the key proxy's token and the loopback
   address for each agent, to
   [#73](https://github.com/dendrobates/nobby-agents-harness/issues/73). None of the three
@@ -306,15 +307,13 @@ implementation steps 5 and 6 of `design/agent-identity.md`): the telemetry proxy
 `gen_ai.agent.name` against the systemd unit of the sender, in OTLP/JSON and OTLP/protobuf.
 A stored span with an installed agent's name came from that agent's unit.
 
-Not built:
-
-- Spans from the key proxy and the egress proxy, in the agent's trace
-  ([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-  `design/proxy-spans.md`). In release 0.8.5. Built on `main`: the admission of the two
-  services on `harness.sock`, the key proxy's span of each request with the token counts of
-  the response, the egress proxy's span of each connection, the response ID on the
-  harness's own model call spans, the changes to `nobby telemetry list` and `show`, the
-  guides, the man pages and the release notes.
+Built, for release 0.8.5
+([#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
+`design/proxy-spans.md`): spans from the key proxy and the egress proxy, in the agent's
+trace. The admission of the two services on `harness.sock`, the key proxy's span of each
+request with the token counts of the response, the egress proxy's span of each connection,
+the response ID on the harness's own model call spans, and the changes to
+`nobby telemetry list` and `show`.
 
 Open: a process in no agent's unit can send a span under a name that no installed agent has,
 and when another program has TCP port 4318 no name is verified (`threat-model.md`).
