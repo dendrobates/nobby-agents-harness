@@ -128,7 +128,7 @@ Specification: `design/proxy-spans.md`. Attributes: `telemetry.md`.
 
 `nobby-key-proxy.service` sends one span for each request of an agent unit to
 `nobby-telemetry-proxy.service`, with `nobby.source=harness`. `nobby telemetry show AGENT`
-prints it with `sent by the harness`.
+prints it with `sent by the key proxy`.
 
 - The span has the agent, the model service, the method, the path without its query, the
   status and the sizes. No API key, token, header or body.

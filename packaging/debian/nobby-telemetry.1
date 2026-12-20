@@ -203,8 +203,10 @@ Both are sent from outside the agent's sandbox with
 .BR nobby.source ,
 and
 .B show
-marks each
-.BR "sent by the harness" .
+marks them
+.B "sent by the key proxy"
+and
+.BR "sent by the egress proxy" .
 For a scheduled agent they are in the run's trace, under the run span. For a daemon
 agent each is a trace of one span;
 .B list
@@ -301,7 +303,17 @@ and restarts. A span of the key proxy or the egress proxy also has
 .B server_port
 and
 .BR run_id .
-The section
+Each span has
+.BR sender :
+.BR run_span ,
+.B key_proxy
+or
+.B egress_proxy
+for a span the harness sent, and null for any other. The section
+.B totals
+has the agent's tokens in and out for the time read, each model call counted once, as
+.B list
+prints them; the token counts of a trace are the sums of what its own spans state. The section
 .B proxy_spans
 has the spans of those two services that are the only span of their trace, at most 500, the
 latest first. No other attribute is returned. A name or a message has no control character and

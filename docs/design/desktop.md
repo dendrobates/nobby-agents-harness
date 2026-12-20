@@ -1,6 +1,6 @@
 # `nobby-desktop`: the graphical interface for configuring and managing agents, and JSON output for four commands
 
-Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 to 3 are built: `desktop/` has the process invocation, the window and the Agents view. The Permissions and Activity views and the package `nobby-desktop` are not built. Decisions 1 to 11 are final. Guide: `desktop.md` (not written). Test record:
+Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 to 4 are built: `desktop/` has the process invocation, the window and the Agents, Permissions and Activity views. The package `nobby-desktop` is not built. Decisions 1 to 14 are final. Guide: `desktop.md` (not written). Test record:
 `trials/desktop.md`. The section "Behavior of the four commands
 in release 0.8.4" is from reading the source at commit `abf548f`; "Access of a user who is
 not root" is measured.
@@ -205,13 +205,19 @@ row as not attributed to the agent.
 
 ### `nobby telemetry show AGENT [--since WHEN] --json`
 
+`totals`: section with `since`, `tokens_in`, `tokens_out` and `truncated` (boolean). The
+two counts are the agent's tokens for the time read, each model call counted once
+(`design/proxy-spans.md`): the numbers `nobby telemetry list` prints for the agent and the
+same `--since`. They are of every journal entry read, before the limits on traces and spans
+below are applied. `truncated` is `true` when the limit on journal entries was reached.
+
 `traces`: section with `since`, `truncated` (boolean), `limit` (the limit reached, or
 `null`), and `traces`: array, latest first. Each trace: `trace_id`, `started`, `ended`,
 `duration`, `failed`, `tokens_in`, `tokens_out`, `spans`.
 
 Each span: `span_id`, `parent_span_id`, `name`, `started`, `ended`, `status` (`ok`, `error`,
 `unset`), `message`, `operation`, `error_type`, `tokens_in`, `tokens_out`, `provenance`,
-`server_address`, `server_port`, `run_id`, and, on a run span only, `run`: `exit_code`,
+`sender`, `server_address`, `server_port`, `run_id`, and, on a run span only, `run`: `exit_code`,
 `result`, `memory_peak`, `cpu_time`, `restarts`, `trigger`. `server_address`, `server_port`
 and `run_id` are `null` on a span that has no such attribute; `nobby-key-proxy.service` and
 `nobby-host-proxy.service` send them (`design/proxy-spans.md`).
@@ -222,16 +228,26 @@ that is the only span of its trace, which is each request of a daemon agent. Suc
 span is not among `traces`. A span of either service in a trace with other spans is in that
 trace.
 
-`tokens_in` and `tokens_out` of a trace count a model call once when the agent's span and
-the key proxy's span have the same `gen_ai.response.id`, or, when the agent's span has no
-ID, the same token counts and time (`design/proxy-spans.md`): from the key proxy's span. A
-trace whose calls are each counted from a span in `proxy_spans` has 0.
+`tokens_in` and `tokens_out` of a trace are the sums of what its own spans state, other
+than `invoke_agent` spans. A model call that has the agent's span and the key proxy's span
+in one trace is in that sum twice. The sum of the traces and of `proxy_spans` is therefore
+not the agent's tokens; `totals` is.
 
 | `provenance` | Condition | What it establishes |
 |---|---|---|
 | `harness` | `NOBBY_SOURCE=harness` | Sent on `/run/nobby-telemetry/harness.sock` by `libexec/run-span` as UID 0, by `nobby-key-proxy.service` or by `nobby-host-proxy.service` |
 | `agent_unit` | `NOBBY_UNIT` is present | Sent by a process in that agent unit. Not that its content is true or complete |
 | `unverified` | Neither | Sent on TCP port 4318 by a process in no agent unit |
+
+| `sender` | Condition, on a span with `provenance` `harness` | Sent by |
+|---|---|---|
+| `run_span` | `gen_ai.operation.name` is `invoke_agent` | `libexec/run-span` |
+| `key_proxy` | The span has `url.path` | `nobby-key-proxy.service` |
+| `egress_proxy` | The span has `nobby.network.verdict` | `nobby-host-proxy.service` |
+| `null` | None of those, or `provenance` is not `harness` | |
+
+`nobby telemetry show AGENT` prints `sent by the harness` for `run_span` and for `null` with
+`provenance` `harness`, `sent by the key proxy` and `sent by the egress proxy`.
 
 No other span attribute, no resource attribute, no span event and no `NOBBY_SPAN_JSON` is
 returned.
@@ -269,9 +285,9 @@ set for `show AGENT --json`, a document of 1.5 MiB.
 |---|---|---|
 | Agents | `nobby list --json` | One row for each agent: name, kind, mode, `active_state`, `last_result` with `last_exit`, network, telemetry. `active_state` and `last_result` are separate cells |
 | Permissions | `nobby show AGENT --json`, `nobby network show AGENT --json` | Groups: Unix user, readable paths, writable paths, model services, credential names, network. Heading: "Configured in the unit". An `unavailable` section shows its reason in place of its rows |
-| Activity | `nobby show AGENT --json`, `nobby telemetry show AGENT --json` | The unit's last invocation from systemd, then traces, latest first. Each span row shows its `provenance`. Egress proxy counts are a separate list with its time range, not attached to a trace |
+| Activity | `nobby show AGENT --json`, `nobby telemetry show AGENT --json`, `nobby network show AGENT --json` | The unit's last invocation from systemd; `totals`; traces, latest first; `proxy_spans` by run ID; then the egress proxy's counts for each host with their time range, not attached to a trace. Each span line states who sent it |
 
-Each view has "Copy command", which copies the text form of the command it ran. Every status
+Each view has "Copy command", which copies the text form of each command it ran, one on each line. Every status
 is text; color is additional. Every control has an accessible name. The minimum width is 360
 logical pixels.
 
@@ -291,7 +307,44 @@ Built in implementation step 3, the Agents view:
   sentence.
 - Under the rows: the time the document was generated, in UTC, and the version of `nobby`.
 - A value of a document is set as text and never as markup.
-- A row cannot be selected. Selection is added with the Permissions and Activity views.
+
+Built in implementation step 4, selection and the Permissions and Activity views:
+
+- Activating an agent's row (Enter, Space or a click) opens that agent's page: its name, a
+  switcher between Permissions and Activity, Refresh, "Copy command" and a control that goes
+  back to the agents. The three commands are started together. Going back, or selecting
+  another agent, ends those still running.
+- Each of the three results is displayed when it arrives. Until then its part of a view
+  says "Reading." A command that failed gives its sentence in place of its part. A command
+  that fails on Refresh leaves its last document displayed, and a banner states the failure.
+- Permissions, under the heading "Configured in the unit": `Unix user` (user, group, UID,
+  and the other agents with that user), `Readable paths` (`--ro`), `Writable paths`
+  (`--rw`), `Other sandbox options` when the unit has one, `Model services`, `Credential
+  names`, `Network` (policy, DNS, the end of a watch) and `Allowed hosts`. A group with no
+  entry shows `None`. A unit that is not in the form the harness writes states that under
+  the two path groups and `Model services`.
+- Activity, in this order:
+  1. `Last invocation of UNIT`: state, result with exit status, started, exited, restarts
+     when not 0, invocation ID, the timer's state and next run. For a unit that is running:
+     "none yet: the unit has not exited".
+  2. `Tokens`: `totals` as one sentence, "N tokens in, M out since WHEN. Each model call is
+     counted once."
+  3. `Traces since WHEN`: one row for each trace with the time it began, its duration,
+     `failed` or `not failed`, "its spans state N in, M out" and the trace ID. A row opens
+     to the trace's spans, each a line indented under its parent: name, duration,
+     `failed: ERROR`, tokens, and who sent it. The first trace is open. The lines of a
+     trace are built when it is first opened.
+  4. The spans of `proxy_spans`, under one title for each run ID, in the document's order,
+     each line beginning with its time.
+  5. `Connections through the egress proxy since WHEN`: for each host its allowed, watched
+     and refused counts and the reasons. The row with host `-` is titled "Refused before a
+     request was read", with "not attributed to the agent" for the reason `unidentified`.
+- Who sent a span: `sent by the harness` (`sender` `run_span`), `sent by the key proxy`,
+  `sent by the egress proxy`, `sent by the agent's unit` (`provenance` `agent_unit`),
+  `sender not verified` (`unverified`). A document with no `sender` key is labelled from
+  `provenance`.
+- The egress proxy's span is shown as `CONNECT HOST:PORT`.
+- Under each view: the time its first document was generated and the version of `nobby`.
 
 ### Process invocation: one module, `desktop/nobby_desktop/client.py`
 
@@ -339,8 +392,8 @@ shows, with the standard library only. `app.py` is the window.
   command ends with a Python traceback.
 - The journal lines of `nobby-key-proxy.service` (decision 9). Since
   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) the key proxy and the
-  egress proxy send spans, which `nobby telemetry show AGENT --json` returns; the Activity
-  view that displays them is implementation step 4.
+  egress proxy send spans, which `nobby telemetry show AGENT --json` returns and the Activity
+  view displays.
 - Association of an egress proxy line with a trace.
 - A read of traces or of egress proxy counts for a user who cannot read the system journal
   (decision 11).
@@ -402,6 +455,25 @@ every agent, or would need its own authentication. A GTK process has no listener
     `adm`. A read of the entries of `nobby-telemetry-proxy.service` alone needs a privileged
     helper or a second copy of the spans.
 
+2026-12-19, by the maintainer, after
+[#13](https://github.com/dendrobates/nobby-agents-harness/issues/13):
+
+12. The Activity view shows the spans of `proxy_spans` as a second list under the traces,
+    grouped by run ID, as `nobby telemetry show AGENT` prints them. A daemon agent's
+    requests are each a trace of one span, and 500 such rows among the traces would hide
+    the agent's own traces.
+13. `nobby` reports one counted total. `nobby telemetry show AGENT --json` has `totals`,
+    with each model call counted once, and a trace's `tokens_in` and `tokens_out` are what
+    its own spans state. A client that sums rows cannot count once: the two spans of one
+    call can be in different sections of the document. The window shows the total once and
+    labels a trace's numbers as what its spans state.
+14. A span the harness sent names the component that sent it: the JSON key `sender`, and
+    the words `sent by the harness`, `sent by the key proxy` and `sent by the egress proxy`
+    in the window and in `nobby telemetry show AGENT`. The three establish different
+    things: that the unit ran and how it ended, that a request reached a model service and
+    what the response stated, and that a connection was made or refused. No span attribute
+    is added.
+
 ## Implementation steps
 
 1. Access measurement on both test targets; `trials/desktop.md` begun. No code in
@@ -415,11 +487,9 @@ every agent, or would need its own authentication. A GTK process has no listener
 3. `desktop/`: `client.py`, the window, the Agents view. Offline tests of `client.py` against
    fixtures, with no import of `gi`. Built: `desktop/nobby_desktop/client.py`,
    `documents.py`, `app.py` and `desktop/bin/nobby-desktop`. Nothing is packaged.
-4. Permissions and Activity. Not built. To decide in this step, after
-   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13): where the Activity
-   view shows the section `proxy_spans`; how it shows token counts when a trace has 0 and
-   its calls are counted in `proxy_spans`; and the wording for `provenance` `harness`, which
-   is now the run span and the spans of the key proxy and the egress proxy.
+4. Selection, Permissions and Activity, with decisions 12 to 14. Built: `permissions()` and
+   `activity()` in `desktop/nobby_desktop/documents.py`, the agent's page in `app.py`, and
+   `totals` and `sender` in `nobby_harness/telemetry_read.py`. Nothing is packaged.
 5. The package `nobby-desktop`, lintian, install, upgrade from released 0.8.4, removal, a
    harness-only install. `desktop.md`, `nobby-desktop(1)`, release notes.
 
@@ -456,11 +526,28 @@ sentence; text with control characters and markup; the cells of a row; a process
 not finish, one that ignores `SIGTERM`, output past the limit, a newer request for the same
 view; and that no file of `desktop/` imports `nobby_harness`.
 
+Run on 2026-12-19 on the same machine for implementation step 4 (`trials/desktop.md`): the
+window with a stub that prints the four documents, an agent's row activated by the
+program, saved as an image in five states: Permissions of a scheduled agent; Activity of a
+scheduled agent with two traces at 750 and at 350 logical pixels wide; Activity of a daemon
+agent with five spans in `proxy_spans`; and Activity with the three journal sections
+`unavailable`.
+
+Covered by offline tests of step 4 (`tests/test_desktop_client.py`, 18 more tests;
+`tests/test_telemetry_read.py`, 4 more): each group of Permissions; each part of Activity;
+a section not read, a command that failed and one that has not finished; the label for each
+`sender` and `provenance`; spans whose parents form a cycle; documents of no expected form;
+`totals` equal to what `nobby telemetry list` prints, also when the traces and spans
+returned are cut; and `sender` for each of the three components and for a span of none.
+
 Not tested:
 
 - `nobby-desktop` in a GNOME session, with a Wayland compositor, a screen reader, a keyboard
-  or a pointer. The images show layout only. Refresh by key, "Copy command" and the
-  clipboard were not exercised.
+  or a pointer. The images show layout only. Refresh by key, "Copy command", the clipboard,
+  going back from an agent's page, opening a second trace and the switch between
+  Permissions and Activity by input were not exercised. No test file constructs the window.
+- `totals` and `sender` on a real machine. The documents of step 4 were printed by a stub
+  and built by offline tests.
 - `nobby-desktop` with the installed `/usr/bin/nobby`.
 - GTK 4.24.1 and libadwaita 1.10.0, the versions of Ubuntu 26.10.
 - An installed package built from this source. The modules were copied over an installed

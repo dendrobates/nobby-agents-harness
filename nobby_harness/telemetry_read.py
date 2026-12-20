@@ -42,7 +42,8 @@ no installed agent has (docs/threat-model.md). A name or a message is printed wi
 control characters. The spans that an agent cannot have sent are the run span, which a
 process of the harness sends as root after the run (docs/design/run-span.md), and the spans of
 nobby-key-proxy.service and nobby-host-proxy.service (docs/design/proxy-spans.md): show says
-"sent by the harness" on each.
+"sent by the harness" on the run span, "sent by the key proxy" and "sent by the egress proxy" on
+theirs.
 
 At most ENTRIES journal entries are read, the latest first: for list, of every agent; for show,
 of the agent named, so that the entries of one agent do not displace another's. When there are
@@ -71,7 +72,7 @@ FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', '
           'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE', 'NOBBY_REJECTED_COUNT', 'NOBBY_UNIDENTIFIED_COUNT',
           'NOBBY_NOT_ADMITTED_COUNT',
           'NOBBY_UNIT', 'SPAN_PROCESS_EXIT_CODE', 'SPAN_NOBBY_MEMORY_PEAK', 'SPAN_NOBBY_CPU_TIME', 'SPAN_NOBBY_RESTARTS', 'SPAN_NOBBY_RUN_TRIGGER',
-          'SPAN_GEN_AI_RESPONSE_ID', 'SPAN_SERVER_ADDRESS', 'SPAN_SERVER_PORT', 'SPAN_NOBBY_RUN_ID')
+          'SPAN_GEN_AI_RESPONSE_ID', 'SPAN_SERVER_ADDRESS', 'SPAN_SERVER_PORT', 'SPAN_NOBBY_RUN_ID', 'SPAN_NOBBY_NETWORK_VERDICT', 'SPAN_URL_PATH')
 JOURNALS = journal.JOURNALS
 ENTRIES = 50000                    # the journal entries read at most, the latest first
 TRACES, SPANS = 100, 5000          # show --json: the traces returned at most, and the spans of all of them
@@ -204,6 +205,7 @@ def entries(since='today', agent=None):
                       'trigger': _text(e.get('SPAN_NOBBY_RUN_TRIGGER')), 'response_id': _text(e.get('SPAN_GEN_AI_RESPONSE_ID')),
                       'server_address': _text(e.get('SPAN_SERVER_ADDRESS')), 'server_port': _whole(_text(e.get('SPAN_SERVER_PORT'))),
                       'run_id': _text(e.get('SPAN_NOBBY_RUN_ID')),
+                      'egress': bool(_text(e.get('SPAN_NOBBY_NETWORK_VERDICT'))), 'request': bool(_text(e.get('SPAN_URL_PATH'))),
                       'operation': _text(e.get('SPAN_GEN_AI_OPERATION_NAME')), 'harness': _text(e.get('NOBBY_SOURCE')) == tp.HARNESS,
                       'in': _whole(_text(e.get('SPAN_GEN_AI_USAGE_INPUT_TOKENS'))), 'out': _whole(_text(e.get('SPAN_GEN_AI_USAGE_OUTPUT_TOKENS')))})
     return spans, counts
@@ -247,8 +249,9 @@ def _twice(traces):
 
 def runs(spans):
     """The spans as runs, the latest first. A run: its trace, agent, spans in the order they began,
-    its root spans, start, end, whether it failed, its tokens in and out, and `proxy`: it is one
-    span that the key proxy or the egress proxy sent, and no run span."""
+    its root spans, start, end, whether it failed, its tokens in and out with each call counted
+    once (`in`, `out`), the sums of what its own spans state (`sum_in`, `sum_out`), and `proxy`:
+    it is one span that the key proxy or the egress proxy sent, and no run span."""
     traces = {}
     for s in spans:
         t = traces.setdefault(s['trace'], {})
@@ -276,7 +279,9 @@ def runs(spans):
         out.append({'trace': trace, 'agent': named[0] if named else '', 'spans': mine, 'top': top, 'proxy': proxy,
                     'start': min(starts) if starts else None, 'end': max(ends) if ends else None,
                     'failed': any(s['failed'] for s in top),
-                    'in': sum(s['in'] or 0 for s in counted), 'out': sum(s['out'] or 0 for s in counted)})
+                    'in': sum(s['in'] or 0 for s in counted), 'out': sum(s['out'] or 0 for s in counted),
+                    'sum_in': sum(s['in'] or 0 for s in mine if s['operation'] != 'invoke_agent'),
+                    'sum_out': sum(s['out'] or 0 for s in mine if s['operation'] != 'invoke_agent')})
     return sorted(out, key=lambda r: r['end'] or r['start'] or 0, reverse=True)
 
 def _clock(ns, now=None):
@@ -332,6 +337,19 @@ def listing(out, since='today'):
     _rest(out, since, counts)
     return 0
 
+SENT_BY = {'run_span': 'sent by the harness', 'key_proxy': 'sent by the key proxy', 'egress_proxy': 'sent by the egress proxy', None: 'sent by the harness'}
+
+def sender(span):
+    """Which component of the harness sent a span with nobby.source=harness: run_span for libexec/run-span,
+    key_proxy for nobby-key-proxy.service, egress_proxy for nobby-host-proxy.service. None for a span the harness
+    did not send, and for one of the harness that is none of the three. Only the harness can send the attributes
+    this reads on such a span (docs/design/proxy-spans.md)."""
+    if not span['harness']: return None
+    if span['operation'] == 'invoke_agent': return 'run_span'
+    if span.get('egress'): return 'egress_proxy'
+    if span.get('request'): return 'key_proxy'
+    return None
+
 def provenance(span):
     """Who sent a span, as the telemetry proxy recorded it: harness, agent_unit or unverified."""
     return 'harness' if span['harness'] else 'agent_unit' if span['unit'] else 'unverified'
@@ -346,11 +364,13 @@ def document(agent, since=RECENT):
     return sections(agent, since)[0]
 
 def sections(agent, since=RECENT):
-    """The sections "traces" and "proxy_spans" of nobby telemetry show AGENT --json -> (traces, proxy_spans).
-    Refused when the journal was not read."""
+    """The sections of nobby telemetry show AGENT --json -> (traces, proxy_spans, totals). totals: the agent's
+    tokens for the time read, each model call counted once, as nobby telemetry list prints them; it is of every
+    entry read, not only of the traces and spans returned. Refused when the journal was not read."""
     from . import json_document as jd
     spans, counts = entries(since, agent)
     mine = [r for r in runs(spans) if (r['agent'] or NONE) == agent]
+    totals = jd.ok(since=since, tokens_in=sum(r['in'] for r in mine), tokens_out=sum(r['out'] for r in mine), truncated=bool(counts['truncated']))
     apart, mine = [r for r in mine if r['proxy']], [r for r in mine if not r['proxy']]
     more = len(apart) > PROXY
     apart = apart[:PROXY]
@@ -369,21 +389,22 @@ def sections(agent, since=RECENT):
         return {'span_id': jd.plain(s['id'], 32), 'parent_span_id': jd.plain(s['parent'], 32) or None, 'name': jd.plain(s['name']),
                 'started': jd.when_ns(s['start']), 'ended': jd.when_ns(s['end']), 'status': s['status'] if s['status'] in ('ok', 'error', 'unset') else 'unset',
                 'message': jd.plain(s['message']) or None, 'operation': jd.plain(s['operation']) or None, 'error_type': jd.plain(s['error_type']) or None,
-                'tokens_in': s['in'], 'tokens_out': s['out'], 'provenance': provenance(s), 'run': run,
+                'tokens_in': s['in'], 'tokens_out': s['out'], 'provenance': provenance(s), 'sender': sender(s), 'run': run,
                 'server_address': jd.plain(s['server_address']) or None, 'server_port': s['server_port'], 'run_id': jd.plain(s['run_id'], 32) or None}
     traces = [{'trace_id': jd.plain(r['trace'], 32), 'started': jd.when_ns(r['start']), 'ended': jd.when_ns(r['end']),
                'duration': None if r['start'] is None or r['end'] is None else max(0, r['end'] - r['start']) // 1000000,
-               'failed': r['failed'], 'tokens_in': r['in'], 'tokens_out': r['out'], 'spans': [one(s) for s in r['spans']]} for r in mine]
+               'failed': r['failed'], 'tokens_in': r['sum_in'], 'tokens_out': r['sum_out'], 'spans': [one(s) for s in r['spans']]} for r in mine]
     return (jd.ok(since=since, truncated=limit is not None, limit=limit, traces=traces),
-            jd.ok(truncated=more, spans=[{'trace_id': jd.plain(r['trace'], 32), **one(r['spans'][0])} for r in apart]))
+            jd.ok(truncated=more, spans=[{'trace_id': jd.plain(r['trace'], 32), **one(r['spans'][0])} for r in apart]), totals)
 
 def show_json(agent, out, err, since=RECENT):
     from . import json_document as jd
-    try: section, proxy = sections(agent, since)
+    try: section, proxy, totals = sections(agent, since)
     except Refused as e:
         if e.code == 'invalid_since': return jd.write(out, jd.error('telemetry show', 'invalid_since', f'nobby telemetry show: {e}'), err)
         section, proxy = jd.unavailable(e.code, 'since', 'truncated', 'limit', 'traces'), jd.unavailable(e.code, 'truncated', 'spans')
-    return jd.write(out, jd.document('telemetry show', {'traces': section, 'proxy_spans': proxy}))
+        totals = jd.unavailable(e.code, 'since', 'tokens_in', 'tokens_out', 'truncated')
+    return jd.write(out, jd.document('telemetry show', {'totals': totals, 'traces': section, 'proxy_spans': proxy}))
 
 def _named(s):
     """A span's name as show prints it. A span the egress proxy sent has its host and port after the name."""
@@ -397,7 +418,7 @@ def _said(s):
     parts = [_long(s['start'], s['end'])]
     if s['in'] is not None or s['out'] is not None: parts.append(f'{s["in"] or 0:,} in, {s["out"] or 0:,} out')
     if s['failed']: parts.append('failed' + (f': {plain(s["said"])}' if s['said'] else ''))
-    if s['harness']: parts.append('sent by the harness')
+    if s['harness']: parts.append(SENT_BY[sender(s)])
     return [p for p in parts if p]
 
 def show(agent, out, since='today'):

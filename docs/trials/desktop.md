@@ -297,3 +297,52 @@ A window asked to be 760 or 360 wide was 750 or 350 wide in the image.
 - The installed `/usr/bin/nobby`. The stub printed documents written by hand in the form
   of `nobby list --json`.
 - Ubuntu 26.10.
+
+## 2026-12-19: implementation step 4, selection and the Permissions and Activity views
+
+### Environment
+
+The machine that holds the clone, Ubuntu 26.04.1, as a user who is not root, in a session
+with no display. PyGObject 3.56.2, GTK 4.22.4, libadwaita 1.9.1. The source is the clone
+with the files of implementation step 4, not committed. No package was built and nothing
+was installed.
+
+### Commands
+
+    python3 tests/test_desktop_client.py
+    python3 tests/test_telemetry_read.py
+    GSK_RENDERER=cairo xvfb-run -a -s "-screen 0 1280x1400x24" python3 PROGRAM STUB IMAGE AGENT VIEW WIDTH HEIGHT
+
+`PROGRAM` is not in the repository. It sets `client.NOBBY` to `STUB`, opens the window,
+calls `activate()` on the row of `AGENT`, makes `VIEW` the visible view, and saves the
+window as a PNG file 2.5 s later. `STUB` is a Python program that prints one document for
+each of the four commands, written by hand in the form of `nobby --json`; with
+`NOBBY_STUB=unreadable` in the environment the sections read from the system journal are
+`unavailable` with `permission_denied`.
+
+### Observed results
+
+`tests/test_desktop_client.py`: 35 tests, exit status 0. `tests/test_telemetry_read.py`: 66
+tests, exit status 0.
+
+| Agent of the stub, view | Window | Observed in the image |
+|---|---|---|
+| Scheduled, Permissions | 750 by 890 | The agent's name in the header, a control to go back, Refresh, "Copy command", the switcher with Permissions selected. "Configured in the unit". `Unix user` with user, group and UID; two readable paths; one writable path; one model service; `Credential names`: `None`; `Network`: `limited`, DNS `blocked` |
+| Scheduled, Activity | 750 by 1090 | `Last invocation of agent-mail.service` with `failed` and `exit-code, exit status 1` in red. `Tokens`: one sentence. Two traces; the first open with five span lines: the run span `sent by the harness`, the agent's `chat` span `sent by the agent's unit`, the key proxy's `sent by the key proxy`, two `CONNECT HOST:443` lines `sent by the egress proxy`, the refused one in red with `failed: host-not-allowed`. Three rows of connections; the row of host `-` titled "Refused before a request was read, not attributed to the agent" |
+| The same | 350 by 890 | The same content; each span line on two lines. No horizontal scrolling |
+| Daemon, Activity | 750 by 1190 | `State`: `active, running` in green. `Result`: "none yet: the unit has not exited". One trace of five spans of the agent's unit. Under it the five spans of `proxy_spans` under `Run ID ...`, each with its time. The sentence under the view with the time the document was generated |
+| Scheduled, Activity, `NOBBY_STUB=unreadable` | 750 by 790 | The last invocation as above. `Tokens`, `Traces`, the proxies' spans and the connections each show one sentence in place of rows: "... could not be read: this user has no permission to read the source." |
+
+The program printed the commands "Copy command" would copy: `nobby show AGENT` and
+`nobby network show AGENT` for Permissions; those two and `nobby telemetry show AGENT` for
+Activity.
+
+### Not run
+
+- A GNOME session, a Wayland compositor, the GL renderer.
+- Input: a key, a pointer, the clipboard, a screen reader. The row was activated by the
+  program. Going back, Refresh on an agent's page, opening a second trace and a failed
+  refresh on an agent's page were not exercised.
+- The installed `/usr/bin/nobby`, and `totals` and `sender` printed by `nobby` on a machine
+  with stored spans.
+- Ubuntu 26.10.

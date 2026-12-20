@@ -80,8 +80,9 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 | `LAST` | Latest span end time |
 
 - `show` prints the agent's traces, latest first, each as a span tree with duration, token
-  counts, `failed: MESSAGE` and, on a span that `libexec/run-span`, the key proxy or the
-  egress proxy sent, `sent by the harness`.
+  counts, `failed: MESSAGE` and, on a span the harness sent, its sender: `sent by the
+  harness` for the run span of `libexec/run-span`, `sent by the key proxy`, `sent by the
+  egress proxy`.
 - A model call through `nobby-key-proxy.service` has the key proxy's span and, when the
   agent sends one, the agent's own. Both are printed. The call is counted once when both
   have the same `gen_ai.response.id`: from the key proxy's span when it has a token count.
@@ -93,6 +94,9 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
   one span. `list` does not count it under `TRACES` or `FAILED` and counts its tokens.
   `show` prints the latest 50 after the traces, by run ID, and one line with the count of
   the rest. `show --json` returns at most 500 in the section `proxy_spans`.
+- `show --json` has the section `totals`: the agent's tokens in and out for the time read,
+  each model call counted once, the numbers `list` prints. A trace's `tokens_in` and
+  `tokens_out` are the sums of what its own spans state.
 - A span from the egress proxy is printed with its host and port: `CONNECT HOST:PORT`.
 - `--since` takes a `journalctl --since` value. Default: `today`.
 - Both read the system journal. Run them as root or as a member of `adm` or
@@ -103,7 +107,8 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 - `show AGENT --json` prints one JSON document (`design/desktop.md`): the agent's traces of
   the last 24 hours unless `--since` is given, at most 100 traces and 5,000 spans. Each span
   has `provenance`: `harness` for the run span and the spans of the key proxy and the
-  egress proxy, `agent_unit` for a span received from a
+  egress proxy, which `sender` tells apart (`run_span`, `key_proxy`, `egress_proxy`),
+  `agent_unit` for a span received from a
   process in that agent's unit, `unverified` for any other. A user who cannot read the
   system journal gets a document with `status` `partial` and exit status 0.
 - When journald's rate limit suppresses entries of `nobby-telemetry-proxy.service`, both

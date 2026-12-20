@@ -120,7 +120,8 @@ class AgentsView(unittest.TestCase):
         self.assertLessEqual(len(row.cells[1].value), 40 + len(', 2026-12-11 14:40 UTC')); self.assertIn('<b>x</b>', text)
 
     def test_a_section_that_was_not_read_gives_no_row_and_one_sentence_with_the_reason(self):
-        for reason, said in (('permission_denied', 'The agents not read: this user may not read it.'), ('command_failed', 'The agents not read: the command that reads it failed.')):
+        for reason, said in (('permission_denied', 'The agents could not be read: this user has no permission to read the source.'),
+                             ('command_failed', 'The agents could not be read: the command that reads the source failed.')):
             self.assertEqual(documents.agents(jd.document('list', {'agents': jd.unavailable(reason, 'agents')})), ([], said))
         self.assertEqual(documents.agents({'schema': 1}), ([], 'The document does not have the agents.'))
         self.assertEqual(documents.agents(listing()), ([], None))
@@ -128,6 +129,180 @@ class AgentsView(unittest.TestCase):
     def test_the_line_under_a_view_says_when_the_document_was_made_and_by_which_nobby(self):
         self.assertEqual(documents.read_line({**listing(), 'nobby': '0.8.5'}), 'Read 2026-12-11 14:40 UTC with nobby 0.8.5.')
         self.assertEqual(documents.read_line({}), 'Read at an unknown time with nobby unknown.')
+
+def span(i, parent, name, at, ms, sender=None, provenance='harness', tin=None, tout=None, status='unset', error=None, address=None, port=None, run=None):
+    return {'span_id': i, 'parent_span_id': parent, 'name': name, 'started': f'2026-12-11T14:40:{at:06.3f}000000Z', 'ended': f'2026-12-11T14:40:{at + ms / 1000:06.3f}000000Z',
+            'status': status, 'message': None, 'operation': None, 'error_type': error, 'tokens_in': tin, 'tokens_out': tout, 'provenance': provenance, 'sender': sender,
+            'server_address': address, 'server_port': port, 'run_id': run}
+
+def shown(**sections):
+    base = {'agent': jd.ok(name='mail', unit='agent-mail.service', kind=None, mode='scheduled'),
+            'systemd': jd.ok(active_state='failed', sub_state='failed', result='exit-code', exit_status=1, invocation_id='5c1d0c0e2a9b4b6f8f0d3a1b2c4d5e6f', started='2026-12-11T14:40:00Z',
+                             exited='2026-12-11T14:40:04Z', restarts=0, memory_max=None, timer={'unit': 'agent-mail.timer', 'active_state': 'active', 'last': None, 'next': '2026-12-11T15:40:00Z'}),
+            'identity': jd.ok(user='_nobby-agent-mail', group='_nobby-agent-mail', uid=994, shared_with=[]),
+            'grants': jd.ok(evidence='configured', recognized=True, paths=[{'option': '--ro', 'path': '/etc/nobby-agents/mail'}, {'option': '--rw', 'path': '/var/lib/nobby-agents/mail'},
+                                                                         {'option': '--ro', 'path': '/usr/share/zoneinfo'}], models=['local'], credentials=['imap']),
+            'network': jd.ok(policy='limited', dns=False, watch_until=None, hosts=1)}
+    return jd.document('show', {**base, **sections}, now=1797000000)
+
+def reached(policy=None, connections=None):
+    return jd.document('network show', {'policy': policy or jd.ok(policy='limited', address='10.90.0.4', dns=False, watch_until=None, hosts=['example.com']),
+                                        'connections': connections or jd.ok(since='today', hosts=[])}, now=1797000000)
+
+def spans(traces=(), proxy=(), tin=0, tout=0, **more):
+    return jd.document('telemetry show', {'totals': jd.ok(since='24 hours ago', tokens_in=tin, tokens_out=tout, truncated=False),
+                                          'traces': jd.ok(**{'since': '24 hours ago', 'truncated': False, 'limit': None, 'traces': list(traces), **more}),
+                                          'proxy_spans': jd.ok(truncated=False, spans=list(proxy))}, now=1797000000)
+
+class PermissionsView(unittest.TestCase):
+    def groups(self, *documents_): return {g.title: g for g in documents.permissions(*documents_)}
+
+    def test_the_groups_are_the_unix_user_the_paths_by_option_the_model_services_the_credential_names_and_the_network(self):
+        g = self.groups(shown(), reached())
+        self.assertEqual(list(g), ['Unix user', 'Readable paths', 'Writable paths', 'Model services', 'Credential names', 'Network', 'Allowed hosts'])
+        self.assertEqual([(c.title, c.value) for c in g['Unix user'].rows], [('User', '_nobby-agent-mail'), ('Group', '_nobby-agent-mail'), ('UID', '994')])
+        self.assertEqual([c.value for c in g['Readable paths'].rows], ['/etc/nobby-agents/mail', '/usr/share/zoneinfo'])          # the unit's order
+        self.assertEqual([c.value for c in g['Writable paths'].rows], ['/var/lib/nobby-agents/mail'])
+        self.assertEqual(([c.value for c in g['Model services'].rows], [c.value for c in g['Credential names'].rows]), (['local'], ['imap']))
+        self.assertEqual([(c.title, c.value) for c in g['Network'].rows], [('Policy', 'limited'), ('DNS', 'blocked')])
+        self.assertIn('127.0.0.1', g['Network'].note)
+        self.assertEqual([c.value for c in g['Allowed hosts'].rows], ['example.com'])
+        self.assertTrue(all(x.problem is None for x in g.values()))
+
+    def test_an_option_that_is_neither_ro_nor_rw_is_shown_with_its_option_and_other_agents_with_the_same_user_are_named(self):
+        doc = shown(grants=jd.ok(evidence='configured', recognized=True, paths=[{'option': '--hide', 'path': '/srv/x'}, {'option': '--net', 'path': None}], models=[], credentials=[]),
+                    identity=jd.ok(user='nobby-agents', group='nobby-agents', uid=990, shared_with=['digest', 'news']))
+        g = self.groups(doc, reached())
+        self.assertEqual([c.value for c in g['Other sandbox options'].rows], ['--hide /srv/x', '--net'])
+        self.assertEqual((g['Readable paths'].rows, g['Readable paths'].problem), ([], None))
+        self.assertEqual(g['Unix user'].note, 'Other agents with this user: digest, news.')
+
+    def test_a_unit_that_is_not_in_the_form_nobby_writes_states_that_and_still_has_its_credential_names(self):
+        g = self.groups(shown(grants=jd.ok(evidence='configured', recognized=False, paths=None, models=None, credentials=['imap'])), reached())
+        for title in ('Readable paths', 'Writable paths', 'Model services'): self.assertIn('does not have the form nobby writes', g[title].problem)
+        self.assertEqual(([c.value for c in g['Credential names'].rows], g['Credential names'].problem), (['imap'], None))
+
+    def test_a_section_that_was_not_read_has_its_reason_in_place_of_its_rows(self):
+        g = self.groups(shown(network=jd.unavailable('permission_denied', 'policy', 'dns', 'watch_until', 'hosts'), grants=jd.unavailable('parse_error', 'paths')),
+                        reached(policy=jd.unavailable('permission_denied', 'policy', 'address', 'dns', 'watch_until', 'hosts')))
+        self.assertEqual(g['Network'].problem, 'The network policy could not be read: this user has no permission to read the source.')
+        self.assertEqual(g['Allowed hosts'].problem, 'The allowlist could not be read: this user has no permission to read the source.')
+        for title in ('Readable paths', 'Writable paths', 'Model services', 'Credential names'): self.assertEqual(g[title].problem, 'The grants could not be read: the source cannot be parsed.')
+
+    def test_a_command_that_has_not_finished_says_reading_and_one_that_failed_gives_its_sentence(self):
+        g = self.groups(None, 'The command "nobby network show mail" did not finish in 15 seconds and was ended.')
+        self.assertEqual({x.problem for t, x in g.items() if t != 'Allowed hosts'}, {'Reading.'})
+        self.assertIn('did not finish in 15 seconds', g['Allowed hosts'].problem)
+
+    def test_an_agent_with_no_allowlist_file_is_stated_as_open(self):
+        g = self.groups(shown(network=jd.ok(policy='open', dns=None, watch_until=None, hosts=None)), reached(policy=jd.ok(policy='open', address=None, dns=None, watch_until=None, hosts=[])))
+        self.assertEqual([(c.title, c.value) for c in g['Network'].rows], [('Policy', 'open')]); self.assertIsNone(g['Network'].note)
+        self.assertEqual(g['Allowed hosts'].problem, 'The agent has no allowlist file: its network is open.')
+
+    def test_text_of_the_documents_is_shown_as_text_of_a_fixed_length(self):
+        doc = shown(grants=jd.ok(evidence='configured', recognized=True, paths=[{'option': '--ro', 'path': '/x\x1b[31m<b>' + 'y' * 500}], models=['m\n' * 90], credentials=[7, None]))
+        g = self.groups(doc, reached())
+        path = g['Readable paths'].rows[0].value
+        self.assertEqual((len(path), '\x1b' in path, '<b>' in path), (200, False, True))
+        self.assertEqual((len(g['Model services'].rows[0].value), g['Credential names'].rows), (80, []))
+
+class ActivityView(unittest.TestCase):
+    def trace(self, failed=True):
+        root = dict(span('r0', None, 'invoke_agent mail', 0, 4200, 'run_span', status='error', error='exit-code'), run={'exit_code': 1})
+        return {'trace_id': 'a' * 32, 'started': '2026-12-11T14:40:00.000000000Z', 'ended': '2026-12-11T14:40:04.200000000Z', 'duration': 4200, 'failed': failed, 'tokens_in': 824, 'tokens_out': 192,
+                'spans': [span('h1', 'r0', 'CONNECT', 2.1, 310, 'egress_proxy', address='example.com', port=443), root,
+                          span('k1', 'r0', 'chat m', 0.6, 1240, 'key_proxy', tin=412, tout=96), span('a1', 'r0', 'chat m', 0.5, 1400, None, 'agent_unit', 412, 96),
+                          span('t1', 'a1', 'execute_tool x', 0.7, 20, None, 'agent_unit'), span('u1', None, 'other', 3, 5, None, 'unverified'), span('w1', 'r0', 'audit', 3.5, 5, None, 'harness')]}
+
+    def test_the_last_invocation_is_systemds_and_names_the_unit(self):
+        last = documents.activity(shown(), spans(), reached()).last
+        self.assertEqual(last.title, 'Last invocation of agent-mail.service')
+        self.assertEqual([(c.title, c.value, c.tone) for c in last.rows], [('State', 'failed', 'error'), ('Result', 'exit-code, exit status 1', 'error'), ('Started', '2026-12-11 14:40 UTC', None),
+            ('Exited', '2026-12-11 14:40 UTC', None), ('Invocation ID', '5c1d0c0e2a9b4b6f8f0d3a1b2c4d5e6f', None), ('Timer', 'active', None), ('Next run', '2026-12-11 15:40 UTC', None)])
+        running = shown(systemd=jd.ok(active_state='active', sub_state='running', result=None, exit_status=None, invocation_id=None, started='2026-12-11T14:40:00Z', exited=None, restarts=2, memory_max=None, timer=None))
+        self.assertEqual([(c.title, c.value, c.tone) for c in documents.activity(running, spans(), reached()).last.rows],
+                         [('State', 'active, running', 'success'), ('Result', 'none yet: the unit has not exited', None), ('Started', '2026-12-11 14:40 UTC', None), ('Restarts', '2', None)])
+        never = shown(systemd=jd.ok(active_state='inactive', sub_state='dead', result=None, exit_status=None, invocation_id=None, started=None, exited=None, restarts=0, memory_max=None, timer=None))
+        self.assertEqual([(c.title, c.value) for c in documents.activity(never, spans(), reached()).last.rows], [('State', 'inactive, dead'), ('Result', 'no run recorded')])
+
+    def test_the_tokens_are_the_documents_total_once_and_a_trace_states_what_its_own_spans_state(self):
+        a = documents.activity(shown(), spans([self.trace()], tin=412, tout=96), reached())
+        self.assertEqual(a.tokens, '412 tokens in, 96 out since 24 hours ago. Each model call is counted once.')
+        self.assertEqual(a.traces.rows[0].about, 'failed, its spans state 824 in, 192 out, trace ' + 'a' * 32)
+        doc = spans(tin=22724, tout=127); doc['totals']['truncated'] = True
+        self.assertEqual(documents.activity(shown(), doc, reached()).tokens, '22,724 tokens in, 127 out since 24 hours ago. Each model call is counted once. Not every stored span was read.')
+
+    def test_each_span_is_a_line_under_its_parent_by_the_time_it_began_with_who_sent_it(self):
+        t, = documents.activity(shown(), spans([self.trace()]), reached()).traces.rows
+        self.assertEqual((t.title, t.tone), ('2026-12-11 14:40 UTC, 4.2 s', 'error'))
+        self.assertEqual([(line.depth, line.text, line.tone) for line in t.lines], [
+            (0, 'invoke_agent mail    4.2 s    failed: exit-code    sent by the harness', 'error'),
+            (1, "chat m    1.4 s    412 in, 96 out    sent by the agent's unit", None),
+            (2, "execute_tool x    20 ms    sent by the agent's unit", None),
+            (1, 'chat m    1.2 s    412 in, 96 out    sent by the key proxy', None),
+            (1, 'CONNECT example.com:443    310 ms    sent by the egress proxy', None),
+            (1, 'audit    5 ms    sent by the harness', None),
+            (0, 'other    5 ms    sender not verified', None)])
+
+    def test_a_span_of_a_document_without_the_sender_key_is_labelled_from_its_provenance_and_a_later_word_as_itself(self):
+        s = span('k1', None, 'chat m', 0, 10); del s['sender']
+        t = {'trace_id': 'b' * 32, 'started': None, 'duration': None, 'failed': False, 'tokens_in': 0, 'tokens_out': 0, 'spans': [s, span('z', None, 'n', 1, 1, 'later_sender', 'later_word')]}
+        got, = documents.activity(shown(), spans([t]), reached()).traces.rows
+        self.assertEqual([line.text for line in got.lines], ['chat m    10 ms    sent by the harness', 'n    1 ms    later_word'])
+        self.assertEqual((got.title, got.about), ('unknown time', 'not failed, trace ' + 'b' * 32))
+
+    def test_spans_whose_parents_form_a_cycle_are_each_shown_once(self):
+        t = {'trace_id': 'c' * 32, 'spans': [span('a', 'b', 'one', 0, 1), span('b', 'a', 'two', 1, 1), span('s', 's', 'self', 2, 1), 'not a span']}
+        got, = documents.activity(shown(), spans([t]), reached()).traces.rows
+        self.assertEqual(sorted(line.text.split()[0] for line in got.lines), ['one', 'self', 'two'])
+
+    def test_the_proxies_single_spans_are_groups_by_run_id_in_the_documents_order_each_line_with_its_time(self):
+        proxy = [dict(span('k2', None, 'chat m', 22, 2120, 'key_proxy', tin=5, tout=1, run='run-2'), trace_id='1' * 32),
+                 dict(span('h1', None, 'CONNECT', 21, 31, 'egress_proxy', status='error', error='host-not-allowed', address='example.org', port=443, run='run-2'), trace_id='2' * 32),
+                 dict(span('k1', None, 'chat m', 3, 1480, 'key_proxy', tin=5, tout=1, run='run-1'), trace_id='3' * 32), dict(span('k0', None, 'chat m', 1, 10, 'key_proxy'), trace_id='4' * 32)]
+        a = documents.activity(shown(), spans(proxy=proxy), reached())
+        self.assertEqual([g.title for g in a.proxy], ['Run ID run-2', 'Run ID run-1', 'No run ID'])
+        self.assertEqual([(line.text, line.tone) for line in a.proxy[0].rows], [('2026-12-11 14:40 UTC  chat m    2.1 s    5 in, 1 out    sent by the key proxy', None),
+            ('2026-12-11 14:40 UTC  CONNECT example.org:443    31 ms    failed: host-not-allowed    sent by the egress proxy', 'error')])
+        self.assertIsNone(a.proxy_note)
+        doc = spans(proxy=proxy); doc['proxy_spans']['truncated'] = True
+        self.assertEqual(documents.activity(shown(), doc, reached()).proxy_note, 'The latest 500 are shown.')
+
+    def test_the_egress_proxys_counts_are_a_list_for_each_host_with_its_time_range_and_a_row_not_attributed_to_the_agent(self):
+        hosts = [{'host': '-', 'allowed': 0, 'watched': 0, 'refused': 2, 'reasons': ['unidentified']}, {'host': 'example.com', 'allowed': 1400, 'watched': 0, 'refused': 0, 'reasons': []},
+                 {'host': 'example.org', 'allowed': 0, 'watched': 0, 'refused': 3, 'reasons': ['host-not-allowed']}]
+        c = documents.activity(shown(), spans(), reached(connections=jd.ok(since='today', hosts=hosts))).connections
+        self.assertEqual(c.title, 'Connections through the egress proxy since today')
+        self.assertEqual([(x.title, x.value, x.tone) for x in c.rows], [('Refused before a request was read, not attributed to the agent', '0 allowed, 0 watched, 2 refused (unidentified)', 'error'),
+            ('example.com', '1,400 allowed, 0 watched, 0 refused', None), ('example.org', '0 allowed, 0 watched, 3 refused (host-not-allowed)', 'error')])
+
+    def test_a_user_who_cannot_read_the_system_journal_sees_the_last_invocation_and_one_sentence_for_each_section_not_read(self):
+        no = lambda *keys: jd.unavailable('permission_denied', *keys)
+        telemetry = jd.document('telemetry show', {'totals': no('since', 'tokens_in', 'tokens_out', 'truncated'), 'traces': no('since', 'truncated', 'limit', 'traces'), 'proxy_spans': no('truncated', 'spans')}, now=1797000000)
+        a = documents.activity(shown(), telemetry, reached(connections=no('since', 'hosts')))
+        self.assertEqual(len(a.last.rows), 7)
+        said = 'could not be read: this user has no permission to read the source.'
+        self.assertEqual((a.tokens, a.traces.problem, a.proxy_note, a.connections.problem), (f'The tokens {said}', f'The traces {said}',
+                         f'The spans of the key proxy and the egress proxy {said}', f'The connections {said}'))
+        self.assertEqual((a.traces.rows, a.proxy), ([], []))
+
+    def test_a_command_that_failed_gives_its_sentence_once_for_the_traces_and_one_not_finished_says_reading(self):
+        a = documents.activity(None, 'The command "nobby telemetry show mail" could not be started.', None)
+        self.assertEqual((a.last.title, a.last.problem, a.connections.problem), ("The unit's last invocation", 'Reading.', 'Reading.'))
+        self.assertEqual((a.tokens, a.traces.problem, a.proxy, a.proxy_note), ('The command "nobby telemetry show mail" could not be started.',) * 2 + ([], None))
+
+    def test_the_limit_a_document_reached_is_stated_under_the_traces(self):
+        for limit, said in (('traces', 'The latest 1 traces are shown.'), ('spans', 'Older traces are not shown: the limit of spans was reached.'),
+                            ('entries', 'Older traces are not shown: the limit of journal entries read was reached.'), ('later', 'Older traces are not shown.')):
+            self.assertEqual(documents.activity(shown(), spans([self.trace()], truncated=True, limit=limit), reached()).traces.note, said)
+        self.assertIsNone(documents.activity(shown(), spans([self.trace()]), reached()).traces.note)
+
+    def test_documents_of_no_expected_form_give_text_and_never_raise(self):
+        for bad in ({}, {'traces': 7, 'totals': [], 'proxy_spans': 'x'}, {'traces': {'status': 'ok', 'traces': [7, {'spans': 7}, {'spans': [{'started': 7, 'ended': [], 'span_id': {}}]}]},
+                    'totals': {'status': 'ok', 'tokens_in': 'many'}, 'proxy_spans': {'status': 'ok', 'spans': [None, {'run_id': 9}]}}):
+            a = documents.activity(bad, bad, bad)
+            self.assertIsInstance(a.tokens, str); documents.permissions(bad, bad)
+        self.assertEqual(a.tokens, 'unknown tokens in, unknown out since unknown. Each model call is counted once.')
 
 class Boundary(unittest.TestCase):
     def test_nobby_desktop_imports_nothing_of_nobby_harness_and_client_and_documents_import_no_gi(self):

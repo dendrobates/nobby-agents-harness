@@ -118,7 +118,7 @@ process ([#81](https://github.com/dendrobates/nobby-agents-harness/issues/81)).
 `nobby-host-proxy.service` also sends one span for each request of an agent unit, when the
 connection closes or the request is refused: the same host, port, verdict and reason, and
 the bytes relayed (`design/proxy-spans.md`, `telemetry.md`). No path, header or content.
-`nobby telemetry show AGENT` prints it as `CONNECT HOST:PORT` with `sent by the harness`.
+`nobby telemetry show AGENT` prints it as `CONNECT HOST:PORT` with `sent by the egress proxy`.
 
 - `nobby network list` and `nobby network show NAME` read the journald entries, not the
   spans. The entries are unchanged.
