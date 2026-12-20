@@ -1,8 +1,9 @@
 # Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 
 Status: proposal for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 4 are
-built: the key proxy and the egress proxy each send their span. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
+2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 5 are
+built: the key proxy and the egress proxy each send their span, and `nobby telemetry list`
+and `show` read them. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/desktop.md`. Guide: `telemetry.md`.
 
 Terms used here:
@@ -245,11 +246,15 @@ Changes to `nobby_harness/telemetry_read.py`.
 
 | Rule | Behavior |
 |---|---|
-| Token totals | Two `chat` spans with the same `gen_ai.response.id` are counted once, from the span with `nobby.source=harness` |
+| Token totals | Two `chat` spans of one agent with the same `gen_ai.response.id` are counted once: from the first span with `nobby.source=harness` that has a token count, else from the first span that has one. The spans can be in two traces |
+| The key proxy's span has the ID and no token count | The agent's own span is counted. A streamed `openai-chat` response can have no usage |
 | A `chat` span with no `gen_ai.response.id` | Counted |
 | A trace of one span with `nobby.source=harness` whose name is not `invoke_agent NAME` | Not listed under traces. Not counted in `TRACES` or `FAILED`. Its tokens are counted |
-| `show`, text | Those spans are printed after the traces, grouped by `nobby.run_id`, latest first: the latest 50, and one line with the count of the rest |
-| `show --json` | Those spans are in the section `proxy_spans`, at most 500, latest first, within the limit of 5,000 spans |
+| `show`, text | Those spans are printed after the traces, grouped by `nobby.run_id`, latest first: the latest 50, and one line with the count of the rest and the `journalctl` command for all |
+| `show`, text, a span from the egress proxy | `HOST:PORT` is printed after the span's name, in the span tree too |
+| `show --json` | Those spans are in the section `proxy_spans`: `truncated` (boolean) and `spans`, at most 500, latest first, within the limit of 5,000 spans. Each is a span object with `trace_id` |
+| `show --json`, `tokens_in` and `tokens_out` of a trace | Counted by the rules above. A trace whose calls are each counted from the key proxy's span in another trace has 0 |
+| `LAST` in `list` | Includes those spans |
 | A span from either service in a trace with other spans | Printed in the span tree |
 
 Schema 1 of `nobby telemetry show AGENT --json` (`design/desktop.md`) is in no release. Its
@@ -263,6 +268,16 @@ span object gains three fields, `null` where a span has no value:
 
 `nobby_harness.model.ask` and the Hermes Agent plugin (`plugins/hermes/__init__.py`) send
 `gen_ai.response.id`. Neither does in release 0.8.4.1.
+
+- The value is sent when it is text of 1 to 256 characters with no control character
+  (`otel._response_id`).
+- The plugin takes it from the `response` argument of Hermes Agent's `post_api_request`
+  hook: the key `id` of a dict, or the attribute `id` of an object. Hermes Agent 0.15.2
+  passes the response object there. Whether a later version does, and whether the ID is
+  that of the model service for a streamed response, is not established: no run with Hermes
+  Agent was made for this step. Without the ID, a call of a Hermes Agent through the key
+  proxy is counted twice.
+- The older senders `claude_call` and `local_call` send no `gen_ai.response.id`.
 
 ## Threats not mitigated
 
@@ -342,7 +357,7 @@ None.
    `openai_chat.py`, streamed and not, and `usage_off`. Built.
 4. The egress proxy's span. Built.
 5. `gen_ai.response.id` in `nobby_harness.model.ask` and the Hermes Agent plugin; the
-   changes to `telemetry_read.py`; schema 1. Not built.
+   changes to `telemetry_read.py`; schema 1. Built.
 6. `telemetry.md`, `key-proxy.md`, `private-network.md`, `threat-model.md`, `desktop.md`,
    the man pages, the release notes. Not written.
 
@@ -403,8 +418,21 @@ and a host that does not accept the connection. Those are covered by offline tes
 (`tests/test_host_proxy.py`, class `Spans`), with the verdict `watched`, the request body's
 bytes, a URL that names no host, and the telemetry proxy's own allowlist.
 
-Not run: a package build with lintian; Hermes Agent and OpenClaw; and everything of
-implementation steps 5 and 6.
+Run on 2026-12-19 for implementation step 5 (`trials/proxy-spans.md`), in the two virtual
+machines, with the mock model service giving each response its own ID: a scheduled and a
+long-running agent unit each made two model calls through the key proxy and sent a span of
+its own for each with the response's ID through `nobby_harness.otel.span`. Eight `chat`
+spans were stored; `nobby telemetry list` printed 24 tokens in and 6 out for each agent,
+and one trace for the long-running agent. `nobby telemetry show` printed the long-running
+agent's four spans from the two services after its trace, by run ID, and `--json` returned
+them in `proxy_spans`.
+
+Not run for step 5: `nobby_harness.model.ask` inside an agent unit, and Hermes Agent. The
+response ID from `model.ask` and from the plugin is covered by offline tests only
+(`tests/test_model.py`, `tests/test_hermes_plugin.py`), as are the limits of 50 and 500
+(`tests/test_telemetry_read.py`, class `ProxySpans`).
+
+Not run: a package build with lintian; Hermes Agent and OpenClaw; and implementation step 6.
 
 To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
 26.10:

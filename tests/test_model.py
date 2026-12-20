@@ -24,9 +24,9 @@ def bwrap_runs():
     try: return subprocess.run(['/usr/bin/bwrap', '--ro-bind', '/', '/', 'true'], capture_output=True, timeout=30).returncode == 0
     except OSError: return False
 KEY = 'sk-test-0123456789'
-OPENAI = {'model': 'served-name', 'choices': [{'message': {'role': 'assistant', 'content': 'four'}, 'finish_reason': 'stop'}],
+OPENAI = {'id': 'chatcmpl-9', 'model': 'served-name', 'choices': [{'message': {'role': 'assistant', 'content': 'four'}, 'finish_reason': 'stop'}],
           'usage': {'prompt_tokens': 11, 'completion_tokens': 2}}
-ANTHROPIC = {'model': 'served-name', 'content': [{'type': 'text', 'text': 'four'}], 'stop_reason': 'end_turn',
+ANTHROPIC = {'id': 'msg_019', 'model': 'served-name', 'content': [{'type': 'text', 'text': 'four'}], 'stop_reason': 'end_turn',
              'usage': {'input_tokens': 9, 'output_tokens': 3}}
 
 class StandIn:
@@ -289,6 +289,15 @@ class Telemetry(Base):
         self.assertEqual(span['name'], 'chat some-model'); self.assertEqual(span['parentSpanId'], step.id)
         self.assertEqual((a['service'], a['api'], a['model'], a['gen_ai.response.model'], a['input_tokens'], a['output_tokens'], a['ok']),
                          ('hosted', 'openai-chat', 'some-model', 'served-name', 11, 2, True))
+        self.assertEqual(a['gen_ai.response.id'], 'chatcmpl-9')
+
+    def test_the_span_has_the_id_the_model_service_gave_its_response_and_none_when_it_is_no_such_text(self):
+        self.anthropic(); model.ask('hello')
+        self.assertEqual(attrs(self.spans[0])['gen_ai.response.id'], 'msg_019')
+        for bad in (None, 7, '', 'a\nb', 'x' * 257, ['msg']):
+            self.assertIsNone(otel._response_id(bad), bad)
+        self.spans.clear(); self.openai(reply={**OPENAI, 'id': 12}); model.ask('hello')
+        self.assertNotIn('gen_ai.response.id', attrs(self.spans[0]))
 
     def test_a_failed_call_is_recorded_with_its_type_and_never_its_message_or_the_key(self):
         self.openai(reply={'error': {'message': f'bad key {KEY} secret words'}}, status=400)

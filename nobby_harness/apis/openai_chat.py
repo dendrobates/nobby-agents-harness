@@ -59,7 +59,7 @@ def answer(reply):
     u = reply.get('usage') or {}
     return text, {'input_tokens': u.get('prompt_tokens'), 'output_tokens': u.get('completion_tokens'),
                   'cached_tokens': (u.get('prompt_tokens_details') or {}).get('cached_tokens'),
-                  'response_model': reply.get('model'),
+                  'response_model': reply.get('model'), 'response_id': reply.get('id'),
                   'finish_reasons': [c['finish_reason'] for c in choices if isinstance(c, dict) and c.get('finish_reason')]}
 
 def check(url):

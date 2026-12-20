@@ -66,6 +66,20 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     spans of the connections in progress are sent with
     nobby.end=service-stopped. The journald entry of each connection is
     unchanged. Implementation step 4 of docs/design/proxy-spans.md (#13).
+  * nobby_harness.model.ask and the Hermes Agent plugin send
+    gen_ai.response.id, the ID the model service gave its response.
+  * nobby telemetry list counts a model call once when two chat spans
+    of one agent have the same gen_ai.response.id: the agent's own span
+    and the span of nobby-key-proxy.service.
+  * nobby telemetry list and show: a trace of one span that
+    nobby-key-proxy.service or nobby-host-proxy.service sent, which is
+    each request of a long-running agent, is not counted under TRACES or
+    FAILED. show prints the latest 50 after the traces, by run ID, and
+    prints a span of the egress proxy with its host and port.
+  * nobby telemetry show AGENT --json: each span has server_address,
+    server_port and run_id, and the new section proxy_spans has those
+    single spans, at most 500. Schema 1 is in no release.
+    Implementation step 5 of docs/design/proxy-spans.md (#13).
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
 

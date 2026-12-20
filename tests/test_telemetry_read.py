@@ -326,7 +326,8 @@ class Json(Base):
         self.assertEqual(failed['spans'][0], {
             'span_id': t2[:16], 'parent_span_id': None, 'name': 'invoke_agent digest', 'started': '2026-11-30T00:54:20.000000000Z', 'ended': '2026-11-30T00:54:23.200000000Z',
             'status': 'error', 'message': 'exit-code: exit status 2', 'operation': 'invoke_agent', 'error_type': 'exit-code', 'tokens_in': None, 'tokens_out': None,
-            'provenance': 'harness', 'run': {'exit_code': 2, 'result': 'exit-code', 'memory_peak': 1048576, 'cpu_time': 250, 'restarts': 0, 'trigger': None}})
+            'provenance': 'harness', 'run': {'exit_code': 2, 'result': 'exit-code', 'memory_peak': 1048576, 'cpu_time': 250, 'restarts': 0, 'trigger': None},
+            'server_address': None, 'server_port': None, 'run_id': None})
         self.assertEqual({k: failed['spans'][1][k] for k in ('parent_span_id', 'status', 'message', 'error_type', 'provenance', 'run')},
                          {'parent_span_id': t2[:16], 'status': 'error', 'message': 'timed out', 'error_type': 'TimeoutError', 'provenance': 'agent_unit', 'run': None})
         ok = d['traces']['traces'][1]['spans'][0]
@@ -352,7 +353,7 @@ class Json(Base):
         self.assertTrue(s['name'].startswith('<script>alert(1)</script>?[2J')); self.assertEqual((len(s['name']), len(s['message'])), (120, 120))
         self.assertEqual(s['error_type'], 'E?')
         self.assertNotIn(SECRET, self.out.getvalue()); self.assertNotIn(SECRET, self.err.getvalue())
-        self.assertEqual(sorted(s), ['ended', 'error_type', 'message', 'name', 'operation', 'parent_span_id', 'provenance', 'run', 'span_id', 'started', 'status', 'tokens_in', 'tokens_out'])
+        self.assertEqual(sorted(s), ['ended', 'error_type', 'message', 'name', 'operation', 'parent_span_id', 'provenance', 'run', 'run_id', 'server_address', 'server_port', 'span_id', 'started', 'status', 'tokens_in', 'tokens_out'])
         self.assertNotIn('SPAN_API_KEY', tr.FIELDS); self.assertNotIn('NOBBY_SPAN_JSON', tr.FIELDS)        # journalctl is not asked for them
 
     def test_at_most_100_traces_are_returned_the_latest_and_the_document_says_it_was_truncated_by_traces(self):
@@ -391,6 +392,7 @@ class Json(Base):
         status, d = self.json('digest')
         self.assertEqual((status, d['status']), (0, 'partial'))
         self.assertEqual(d['traces'], {'status': 'unavailable', 'reason': 'permission_denied', 'since': None, 'truncated': None, 'limit': None, 'traces': None})
+        self.assertEqual(d['proxy_spans'], {'status': 'unavailable', 'reason': 'permission_denied', 'truncated': None, 'spans': None})
 
     def test_a_since_journalctl_rejects_is_an_error_document_invalid_since_and_status_1(self):
         self.answer = Answer('', 'Failed to parse timestamp: sometime\n', 1)
@@ -401,6 +403,141 @@ class Json(Base):
         status, d = self.json('nobody', '--since', '2 days ago')
         self.assertEqual((status, d['status'], d['traces']['traces'], d['traces']['since'], self.asked), (0, 'ok', [], '2 days ago', ['2 days ago']))
         self.assertEqual(self.nobby('list', '--json'), 2)
+
+
+RUN1, RUN2 = '1' * 32, '2' * 32     # run IDs of an agent unit
+
+def proxied(agent, trace, id_, name, at=0, ms=20, run=RUN1, rid='', tin=None, tout=None, operation='chat', address='', port=None, parent='', failed=False, error_type=''):
+    """A span as nobby-key-proxy.service sends it, or with operation='' as nobby-host-proxy.service does."""
+    e = span(agent, trace, id_, name, parent, at, ms, failed=failed, said=error_type, operation=operation, tin=tin, tout=tout, error_type=error_type)
+    e.update({'NOBBY_SOURCE': 'harness', 'SPAN_NOBBY_RUN_ID': run})
+    if rid: e['SPAN_GEN_AI_RESPONSE_ID'] = rid
+    if address: e['SPAN_SERVER_ADDRESS'] = address
+    if port is not None: e['SPAN_SERVER_PORT'] = str(port)
+    return e
+
+def own(agent, trace, id_, parent, rid='', tin=None, tout=None, at=0):
+    """A model call span as the agent's own process sends it."""
+    e = span(agent, trace, id_, 'chat small-model', parent, at, 400, operation='chat', tin=tin, tout=tout)
+    e['NOBBY_UNIT'] = f'agent-{agent}.service'
+    if rid: e['SPAN_GEN_AI_RESPONSE_ID'] = rid
+    return e
+
+class ProxySpans(Base):
+    """The spans of nobby-key-proxy.service and nobby-host-proxy.service in list and show
+    (docs/design/proxy-spans.md, implementation step 5)."""
+    def row(self, agent):
+        self.out = io.StringIO(); self.assertEqual(self.nobby('list'), 0)
+        return next(l.split()[1:5] for l in self.lines() if l.split()[:1] == [agent])
+    def json(self, *argv):
+        self.out, self.err = io.StringIO(), io.StringIO()
+        status = self.nobby('show', *argv, '--json')
+        return status, json.loads(self.out.getvalue())
+
+    def test_a_call_with_the_agents_span_and_the_key_proxys_span_in_one_trace_is_counted_once_from_the_key_proxys(self):
+        t = 'a' * 32
+        self.entries = [own('digest', t, 'c1', t[:16], 'msg_1', 1000, 70), proxied('digest', t, 'k1', 'chat small-model', rid='msg_1', tin=1200, tout=80, parent=t[:16]),
+                        run_span('digest', t)]
+        self.assertEqual(self.row('digest'), ['1', '0', '1,200', '80'])
+
+    def test_a_long_running_agents_call_is_counted_once_across_its_own_trace_and_the_key_proxys_trace_of_one_span(self):
+        self.entries = [own('lr', 'a' * 32, 'c1', 't1', 'msg_1', 1200, 80), span('lr', 'a' * 32, 't1', 'invoke_agent lr', '', 0, 900, operation='invoke_agent'),
+                        proxied('lr', 'b' * 32, 'k1', 'chat small-model', rid='msg_1', tin=1200, tout=80)]
+        self.assertEqual(self.row('lr'), ['1', '0', '1,200', '80'])                  # one trace: the key proxy's span is no trace of the agent's
+
+    def test_chat_spans_with_no_response_id_or_with_different_ones_are_each_counted(self):
+        t = 'a' * 32
+        self.entries = [own('digest', t, 'c1', t[:16], '', 100, 10), own('digest', t, 'c2', t[:16], 'msg_2', 100, 10),
+                        proxied('digest', t, 'k1', 'chat', rid='msg_3', tin=100, tout=10, parent=t[:16]), proxied('digest', t, 'k2', 'chat', tin=100, tout=10, parent=t[:16]),
+                        run_span('digest', t)]
+        self.assertEqual(self.row('digest'), ['1', '0', '400', '40'])
+
+    def test_when_the_key_proxys_span_has_no_token_count_the_agents_own_is_counted(self):
+        t = 'a' * 32                                                                # a streamed response with no usage: the key proxy read the ID only
+        self.entries = [own('digest', t, 'c1', t[:16], 'msg_1', 300, 30), proxied('digest', t, 'k1', 'chat', rid='msg_1', parent=t[:16]), run_span('digest', t)]
+        self.assertEqual(self.row('digest'), ['1', '0', '300', '30'])
+
+    def test_two_spans_the_agent_sent_with_one_response_id_are_counted_once_and_the_same_id_of_another_agent_is_its_own(self):
+        self.entries = [own('digest', 'a' * 32, 'c1', '', 'msg_1', 300, 30), own('digest', 'a' * 32, 'c2', '', 'msg_1', 300, 30),
+                        own('mail', 'c' * 32, 'c1', '', 'msg_1', 50, 5)]
+        self.assertEqual(self.row('digest'), ['1', '0', '300', '30']); self.assertEqual(self.row('mail'), ['1', '0', '50', '5'])
+
+    def test_a_trace_of_one_span_of_either_proxy_is_no_trace_and_no_failure_and_its_tokens_are_counted(self):
+        self.entries = [proxied('lr', 'a' * 32, 'k1', 'chat m', tin=10, tout=1), proxied('lr', 'b' * 32, 'k2', 'chat', failed=True, error_type='http_400'),
+                        proxied('lr', 'c' * 32, 'h1', 'CONNECT', operation='', address='site.test', port=443, failed=True, error_type='host-not-allowed')]
+        row = self.row('lr')
+        self.assertEqual(row, ['0', '0', '10', '1'])
+        self.assertNotIn('?', self.out.getvalue().splitlines()[1])                  # it has a LAST time
+
+    def test_a_run_span_alone_is_still_a_trace(self):
+        self.entries = [run_span('digest', 'a' * 32, failed=True)]
+        self.assertEqual(self.row('digest'), ['1', '1', '0', '0'])
+
+    def test_show_prints_those_spans_after_the_traces_by_run_id_the_latest_first_and_the_egress_proxys_with_host_and_port(self):
+        t = 'a' * 32
+        self.entries = [run_span('lr', t, 0), proxied('lr', t, 'h0', 'CONNECT', 1, operation='', address='in.test', port=8443, parent=t[:16]),
+                        proxied('lr', 'b' * 32, 'k1', 'chat m', 10, tin=12, tout=3, run=RUN1),
+                        proxied('lr', 'c' * 32, 'h1', 'CONNECT', 20, operation='', address='site.test', port=443, failed=True, error_type='host-not-allowed', run=RUN2),
+                        proxied('lr', 'd' * 32, 'h2', 'GET', 30, operation='', address='site.test', port=80, run=RUN2)]
+        self.assertEqual(self.nobby('show', 'lr'), 0)
+        text = self.lines()
+        self.assertRegex(text[0], r'ok\s+3\.2 s\s+trace a{32}$')
+        self.assertRegex(text[2], r'^    CONNECT in\.test:8443\s+20 ms\s+sent by the harness$')          # in a trace with other spans: in the tree
+        self.assertEqual(text[3], 'Requests the key proxy and the egress proxy served, each a trace of one span, by run ID:')
+        self.assertEqual(text[4], f'  run {RUN2}')
+        self.assertRegex(text[5], r'^    \S+( \S+)?  GET site\.test:80    20 ms    sent by the harness$')
+        self.assertRegex(text[6], r'  CONNECT site\.test:443    20 ms    failed: host-not-allowed    sent by the harness$')
+        self.assertEqual(text[7], f'  run {RUN1}')
+        self.assertRegex(text[8], r'  chat m    20 ms    12 in, 3 out    sent by the harness$')
+        self.assertEqual(len(text), 9)
+
+    def test_show_prints_the_latest_fifty_and_one_line_with_the_count_of_the_rest(self):
+        self.entries = [proxied('lr', f'{n:032x}', 'k1', f'chat m{n}', n) for n in range(1, 58)]
+        self.assertEqual(self.nobby('show', 'lr'), 0)
+        text = self.lines()
+        self.assertEqual(len(text), 1 + 1 + 50 + 1)
+        self.assertIn('chat m57 ', text[2]); self.assertIn('chat m8 ', text[51])
+        self.assertTrue(text[52].startswith('  7 earlier ones are not printed. All of them: journalctl NOBBY_TELEMETRY=span NOBBY_SOURCE=harness NOBBY_AGENT=lr '))
+
+    def test_an_agent_with_those_spans_and_no_trace_is_not_reported_as_having_sent_no_span(self):
+        self.entries = [proxied('lr', 'b' * 32, 'k1', 'chat m', 10)]
+        self.assertEqual(self.nobby('show', 'lr'), 0)
+        self.assertNotIn('No run of', self.out.getvalue()); self.assertEqual(len(self.lines()), 3)
+
+    def test_a_name_and_a_host_with_control_characters_are_printed_without_them(self):
+        self.entries = [proxied('lr', 'b' * 32, 'h1', 'GET\x1b[2J', 10, operation='', address='site\x1b.test', port=80, run='\x1b[1m')]
+        self.assertEqual(self.nobby('show', 'lr'), 0)
+        self.assertNotIn('\x1b', self.out.getvalue())
+
+    def test_show_json_returns_them_in_the_section_proxy_spans_the_latest_first_and_not_among_the_traces(self):
+        t = 'a' * 32
+        self.entries = [run_span('lr', t, 0), proxied('lr', t, 'k0', 'chat m', 1, rid='msg_0', tin=5, tout=1, parent=t[:16], address='api.test', port=443),
+                        proxied('lr', 'b' * 32, 'k1', 'chat m', 10, tin=12, tout=3),
+                        proxied('lr', 'c' * 32, 'h1', 'CONNECT', 20, operation='', address='site.test', port=443, failed=True, error_type='host-not-allowed', run=RUN2)]
+        status, d = self.json('lr')
+        self.assertEqual((status, d['status']), (0, 'ok'))
+        self.assertEqual([x['trace_id'] for x in d['traces']['traces']], [t])
+        inside = d['traces']['traces'][0]['spans'][1]
+        self.assertEqual((inside['server_address'], inside['server_port'], inside['run_id'], inside['provenance']), ('api.test', 443, RUN1, 'harness'))
+        self.assertNotIn('trace_id', inside)
+        p = d['proxy_spans']
+        self.assertEqual((p['status'], p['truncated'], [s['trace_id'] for s in p['spans']]), ('ok', False, ['c' * 32, 'b' * 32]))
+        self.assertEqual({k: p['spans'][0][k] for k in ('name', 'status', 'error_type', 'operation', 'server_address', 'server_port', 'run_id', 'provenance', 'run', 'tokens_in')},
+                         {'name': 'CONNECT', 'status': 'error', 'error_type': 'host-not-allowed', 'operation': None, 'server_address': 'site.test', 'server_port': 443,
+                          'run_id': RUN2, 'provenance': 'harness', 'run': None, 'tokens_in': None})
+        self.assertEqual((p['spans'][1]['tokens_in'], p['spans'][1]['tokens_out'], p['spans'][1]['operation']), (12, 3, 'chat'))
+
+    def test_show_json_returns_at_most_proxy_of_them_and_they_are_among_the_5000_spans(self):
+        self.addCleanup(setattr, tr, 'PROXY', tr.PROXY); self.addCleanup(setattr, tr, 'SPANS', tr.SPANS); tr.PROXY, tr.SPANS = 3, 8
+        self.entries = [proxied('lr', f'{n:032x}', 'k1', f'chat m{n}', 100 + n) for n in range(1, 6)]
+        for n in range(3): self.entries += [run_span('lr', 'abc'[n] * 32, n * 10), own('lr', 'abc'[n] * 32, 'c1', ('abc'[n] * 32)[:16], at=n * 10)]
+        status, d = self.json('lr')
+        self.assertEqual((d['proxy_spans']['truncated'], [s['name'] for s in d['proxy_spans']['spans']]), (True, ['chat m5', 'chat m4', 'chat m3']))
+        self.assertEqual(([x['trace_id'][0] for x in d['traces']['traces']], d['traces']['limit']), (['c', 'b'], 'spans'))    # 3 + 2 + 2 spans; the oldest trace is dropped
+
+    def test_an_agent_with_no_span_has_an_empty_proxy_spans_section(self):
+        status, d = self.json('nobody')
+        self.assertEqual(d['proxy_spans'], {'status': 'ok', 'truncated': False, 'spans': []})
 
 
 if __name__ == '__main__':

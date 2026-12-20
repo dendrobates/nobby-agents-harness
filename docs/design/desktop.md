@@ -210,13 +210,25 @@ row as not attributed to the agent.
 `duration`, `failed`, `tokens_in`, `tokens_out`, `spans`.
 
 Each span: `span_id`, `parent_span_id`, `name`, `started`, `ended`, `status` (`ok`, `error`,
-`unset`), `message`, `operation`, `error_type`, `tokens_in`, `tokens_out`, `provenance`, and,
-on a run span only, `run`: `exit_code`, `result`, `memory_peak`, `cpu_time`, `restarts`,
-`trigger`.
+`unset`), `message`, `operation`, `error_type`, `tokens_in`, `tokens_out`, `provenance`,
+`server_address`, `server_port`, `run_id`, and, on a run span only, `run`: `exit_code`,
+`result`, `memory_peak`, `cpu_time`, `restarts`, `trigger`. `server_address`, `server_port`
+and `run_id` are `null` on a span that has no such attribute; `nobby-key-proxy.service` and
+`nobby-host-proxy.service` send them (`design/proxy-spans.md`).
+
+`proxy_spans`: section with `truncated` (boolean) and `spans`: array, latest first, at most
+500. Each is a span object with `trace_id`: a span that one of those two services sent and
+that is the only span of its trace, which is each request of a long-running agent. Such a
+span is not among `traces`. A span of either service in a trace with other spans is in that
+trace.
+
+`tokens_in` and `tokens_out` of a trace count a model call once when the agent's span and
+the key proxy's span have the same `gen_ai.response.id`: from the key proxy's span. A trace
+whose calls are each counted from a span in `proxy_spans` has 0.
 
 | `provenance` | Condition | What it establishes |
 |---|---|---|
-| `harness` | `NOBBY_SOURCE=harness` | Sent by `libexec/run-span` as UID 0 on `/run/nobby-telemetry/harness.sock` |
+| `harness` | `NOBBY_SOURCE=harness` | Sent on `/run/nobby-telemetry/harness.sock` by `libexec/run-span` as UID 0, by `nobby-key-proxy.service` or by `nobby-host-proxy.service` |
 | `agent_unit` | `NOBBY_UNIT` is present | Sent by a process in that agent unit. Not that its content is true or complete |
 | `unverified` | Neither | Sent on TCP port 4318 by a process in no agent unit |
 
@@ -228,6 +240,7 @@ returned.
 | `--since` default in JSON mode | `24 hours ago` | |
 | Traces | 100, latest first | `truncated`: `true`, `limit`: `traces` |
 | Spans, all traces | 5,000 | The oldest traces are dropped whole. `limit`: `spans` |
+| Spans in `proxy_spans` | 500, latest first, counted among the 5,000 | `proxy_spans.truncated`: `true` |
 | Journal entries read | 50,000 of the agent named (`journalctl NOBBY_AGENT=AGENT --reverse`, read as a stream) | Reading stops. `limit`: `entries`. A trace is then returned only when its root span was read and began at or after the time of the earliest entry read |
 | Document | 4 MiB | Follows from the limits above and the 120-character text limit |
 

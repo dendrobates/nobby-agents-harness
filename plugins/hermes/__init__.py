@@ -170,7 +170,7 @@ def turn_ends(session_id='', turn_id='', completed=None, failed=None, interrupte
 
 @_hook
 def model_call_ended(session_id='', turn_id='', api_request_id=None, model=None, provider=None, response_model=None,
-                     finish_reason=None, api_duration=None, usage=None, **_):
+                     finish_reason=None, api_duration=None, usage=None, response=None, **_):
     end = time.time_ns()
     took = api_duration if isinstance(api_duration, (int, float)) and api_duration >= 0 else 0
     conversation, values, turn = _ids(session_id, turn_id)
@@ -188,6 +188,11 @@ def model_call_ended(session_id='', turn_id='', api_request_id=None, model=None,
                    'gen_ai.usage.cache_read.input_tokens': cached, 'gen_ai.usage.cache_creation.input_tokens': written,
                    'hermes.reasoning_tokens': _number(usage.get('reasoning_tokens')),
                    'hermes.api_request_id': _code(api_request_id)})
+    # The ID the model service gave the response, when Hermes Agent passes the response and it has one.
+    # nobby-key-proxy.service sends the same ID, and the two spans are counted once (docs/design/proxy-spans.md).
+    try: ident = response.get('id') if isinstance(response, dict) else getattr(response, 'id', None)
+    except Exception: ident = None
+    values['gen_ai.response.id'] = otel._response_id(ident) if hasattr(otel, '_response_id') else None
     began = _began(session_id, turn_id, end, took, False)
     _later(lambda: otel.record(otel.trace_for(conversation), f'chat {asked}' if asked else 'chat',
                                began, end, values, parent=turn, client=True))

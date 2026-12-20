@@ -76,11 +76,19 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 | `AGENT` | `gen_ai.agent.name`. `-` for spans with none |
 | `TRACES` | Distinct trace IDs. One run of a scheduled agent's unit is one trace. A long-running agent sends one trace per conversation or task |
 | `FAILED` | Traces whose root span has status `error` |
-| `TOKENS IN`, `TOKENS OUT` | Sums of `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` over spans other than `invoke_agent` spans |
+| `TOKENS IN`, `TOKENS OUT` | Sums of `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` over spans other than `invoke_agent` spans. On `main` and in no release: two `chat` spans of one agent with the same `gen_ai.response.id` are counted once |
 | `LAST` | Latest span end time |
 
 - `show` prints the agent's traces, latest first, each as a span tree with duration, token
   counts, `failed: MESSAGE` and, on the run span, `sent by the harness`.
+- On `main` and in no release (`design/proxy-spans.md`):
+  - A model call through `nobby-key-proxy.service` has the key proxy's span and, when the
+    agent sends one, the agent's own. Both are printed. The call is counted once when both
+    have the same `gen_ai.response.id`, which `nobby_harness.model.ask` sends.
+  - A request of a long-running agent through the key proxy or the egress proxy is a trace
+    of one span. `list` does not count it under `TRACES` or `FAILED`. `show` prints the
+    latest 50 after the traces, by run ID, and `show --json` returns them in `proxy_spans`.
+  - A span from the egress proxy is printed as `CONNECT HOST:PORT`.
 - `--since` takes a `journalctl --since` value. Default: `today`.
 - Both read the system journal. Run them as root or as a member of `adm` or
   `systemd-journal`. Any other user gets exit status 1.

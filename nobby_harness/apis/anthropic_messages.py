@@ -77,7 +77,7 @@ def answer(reply):
     return ''.join(parts), {'input_tokens': u.get('input_tokens'), 'output_tokens': u.get('output_tokens'),
                             'cache_read_tokens': u.get('cache_read_input_tokens'),
                             'cache_create_tokens': u.get('cache_creation_input_tokens'),
-                            'response_model': reply.get('model'),
+                            'response_model': reply.get('model'), 'response_id': reply.get('id'),
                             'finish_reasons': [reply['stop_reason']] if reply.get('stop_reason') else []}
 
 def check(url):

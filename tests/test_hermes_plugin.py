@@ -103,6 +103,17 @@ class Plugin(Base):
         self.assertEqual(first['kind'], otel.KIND_CLIENT)
         self.assertEqual(attrs(second)['gen_ai.usage.input_tokens'], 120)
 
+    def test_a_model_call_carries_the_id_of_the_response_when_hermes_agent_passes_one(self):
+        class Response: id = 'chatcmpl-77'
+        class Raises:
+            @property
+            def id(self): raise RuntimeError(SECRET)
+        for n, response in enumerate(({'id': 'msg_01A'}, Response(), {'x': SECRET}, {'id': SECRET + '\n'}, Raises(), None)):
+            self.hermes.fire('post_api_request', session_id='s1', turn_id=f't{n}', api_request_id=f'r{n}', model='m', provider='p',
+                             api_duration=0.1, usage={'input_tokens': 1, 'output_tokens': 1}, response=response)
+        got = [attrs(s).get('gen_ai.response.id') for s in self.spans()]
+        self.assertEqual(got, ['msg_01A', 'chatcmpl-77', None, None, None, None])
+
     def test_a_model_call_that_failed_is_an_error_span_for_each_try_with_a_fixed_word_and_no_error_text(self):
         h = self.hermes
         h.fire('pre_llm_call', session_id='s1', turn_id='t1')

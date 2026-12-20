@@ -258,3 +258,35 @@ other machine was reached. The results were the same on both machines.
   the proxy's address by a test program inside the agent unit.
 - Hermes Agent and OpenClaw.
 - A package build, lintian, and an upgrade from the released packages.
+
+## 2026-12-19: implementation step 5, a call counted once, and the spans in `list` and `show`
+
+In the two virtual machines, with the modules of the clone copied over the released
+packages. The mock model service gave each response an ID of its own. A test program inside
+the agent unit made each model call through `nobby-key-proxy.service` with its own HTTP
+client, and sent a span of its own for the call through `nobby_harness.otel.span` with the
+response's ID, as `nobby_harness.model.ask` does. The results were the same on both
+machines.
+
+| Case | Result |
+|---|---|
+| `agent-sched.service`: two model calls, one tunnel | Four `chat` spans stored: two with `NOBBY_UNIT=agent-sched.service`, two with `NOBBY_SOURCE=harness`, in pairs with the same `SPAN_GEN_AI_RESPONSE_ID`, each with 12 tokens in |
+| `nobby telemetry show sched` | One trace: `invoke_agent sched`, under it the four `chat` spans and `CONNECT 127.0.0.1:8099`, the three from the two services with `sent by the harness` |
+| `agent-lr.service`, long-running: two model calls, one tunnel, one refused host | `nobby telemetry show lr` printed one trace with the agent's two `chat` spans, then the line for requests the two services served, `run RUN_ID`, and four spans: `CONNECT unlisted.example:443` with `failed: host-not-allowed`, `CONNECT 127.0.0.1:8099`, and two `chat mock-model-1` with `12 in, 3 out` |
+| `nobby telemetry list` | `lr`: 1 trace, 0 failed, 24 tokens in, 6 out. `sched`: 1 trace, 0 failed, 24 in, 6 out. Each agent made two calls of 12 in and 3 out |
+| `nobby telemetry show lr --json` | `traces`: 1 trace, `tokens_in` 0. `proxy_spans`: `ok`, `truncated` false, 4 spans, each with `server_address`, `server_port`, `run_id`, `trace_id` and `provenance` `harness` |
+| The same as a user who cannot read the system journal | Status `partial`; `traces` and `proxy_spans` `unavailable`, `permission_denied` |
+
+### Test files
+
+`tests/test_telemetry_read.py`: class `ProxySpans`, 14 tests. `tests/test_model.py` and
+`tests/test_hermes_plugin.py`: 1 test each.
+
+### Not run
+
+- `nobby_harness.model.ask` inside an agent unit: the model service's settings were not
+  given to the agent. The test program called `nobby_harness.otel.span`, which `model.ask`
+  calls.
+- Hermes Agent: whether its `post_api_request` hook passes the response's ID.
+- More than 50 such spans, and more than 500.
+- A package build, lintian, and an upgrade from the released packages.

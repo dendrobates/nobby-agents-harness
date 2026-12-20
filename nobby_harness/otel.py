@@ -131,6 +131,14 @@ def _model_name(value):
     if value[0] in '/~.' or value[1:3] == ':/': return None
     return value
 
+def _response_id(value):
+    """The ID a model service gave its response, sent as gen_ai.response.id: text of 1 to 256
+    characters with no control character, else None. nobby-key-proxy.service puts the same ID on
+    its span of the request, and nobby telemetry list counts the two spans once
+    (docs/design/proxy-spans.md)."""
+    if isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable(): return value
+    return None
+
 def _operation(value):
     """What kind of work a step is, as its author named it, or None when it is not a name.
 
@@ -406,7 +414,8 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
     carries `error_type`, an enumerated value. `model` is the record's own model field;
     gen_ai.request.model is `request_model` when the caller named one, else `model`;
     gen_ai.response.model is `response_model` when it has the form of a model name, and is left out
-    when it does not (_model_name): the service wrote it, and it can be a path on its machine."""
+    when it does not (_model_name): the service wrote it, and it can be a path on its machine.
+    gen_ai.response.id is `response_id` (_response_id)."""
     try:
         ok = bool(rec.get('ok'))
         etype = None if ok else (rec.get('error_type') or 'error')
@@ -422,6 +431,7 @@ def span(name, start_ns, end_ns, rec, provider, span_id=None):
                  'model': model, 'gen_ai.request.model': req_model,
                  'gen_ai.response.model': _model_name(rec.get('response_model')),
                  'gen_ai.response.finish_reasons': rec.get('finish_reasons') or None,
+                 'gen_ai.response.id': _response_id(rec.get('response_id')),
                  'provider': provider, 'gen_ai.provider.name': GENAI_PROVIDER.get(provider, provider),
                  'gen_ai.operation.name': 'chat', 'gen_ai.conversation.id': _trace_id, 'call': name,
                  'ok': ok, 'outcome': outcome, 'error': etype, 'error.type': etype,
