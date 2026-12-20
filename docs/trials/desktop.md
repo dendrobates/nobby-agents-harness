@@ -346,3 +346,63 @@ Activity.
 - The installed `/usr/bin/nobby`, and `totals` and `sender` printed by `nobby` on a machine
   with stored spans.
 - Ubuntu 26.10.
+
+## 2026-12-20: `totals` and `sender` on stored spans, and `documents.py` with the installed `nobby`
+
+### Environment
+
+One virtual machine, Ubuntu 26.04, with the test build `0.8.5-0ppa1~test202612192005` of
+`nobby-agents-harness` and `nobby_harness/telemetry_read.py` of commit `55b38d1` copied
+over the installed file. The rest of the installed package is from before the rename of
+`long-running` to `daemon`. The journal held the spans of the Hermes Agent 0.23.5 and
+OpenClaw runs of 2026-12-20 through hosted model services (`trials/proxy-spans.md`). No
+request to a model service was made. GTK is not installed in the machine: no window was
+opened.
+
+### Commands
+
+As root, with `SINCE` `2026-12-19 00:00:00`:
+
+    nobby telemetry list --since SINCE
+    nobby telemetry show AGENT --since SINCE --json
+    nobby telemetry show AGENT --since SINCE
+
+Then a Python program, not in the repository, as root and as an account in no supplementary
+group: for each of `nobby list`, `nobby show AGENT`, `nobby network show AGENT` and
+`nobby telemetry show AGENT` it runs the argument vector of `client.request()`, gives the
+output to `client.interpret()`, and prints what `documents.agents()`,
+`documents.permissions()` and `documents.activity()` return.
+
+### Observed results
+
+| | `hermes` | `openclaw` |
+|---|---|---|
+| `nobby telemetry list`, tokens in and out | 45,393 and 276 | 55,408 and 178 |
+| `totals` of `show --json` | 45,393 and 276 | 55,408 and 178 |
+| Traces, spans in `proxy_spans`, spans in all | 4, 26, 36 | 2, 1, 5 |
+| Sum of the traces' `tokens_in` and `tokens_out` | 44,839 and 249 | 55,408 and 178 |
+| Sum over `proxy_spans` | 45,393 and 276 | 0 and 0 |
+| `sender` `run_span`, `key_proxy`, `egress_proxy` | 2, 18, 8 | 1, 3, 1 |
+| `provenance` `agent_unit`, `sender` `null` | 8 | 0 |
+| `provenance` `harness`, `sender` `null` | 0 | 0 |
+| Lines of `show` ending `sent by the harness`, `sent by the key proxy`, `sent by the egress proxy` | 2, 18, 8 | 1, 3, 1 |
+
+- For `hermes` the sum of the traces and of `proxy_spans` is 90,232 tokens in, and `totals`
+  is 45,393: each call has the Hermes Agent plugin's span in a trace and the key proxy's
+  span in `proxy_spans`.
+- As root, `documents.permissions()` returned for each agent the Unix user, the readable
+  and writable paths of the unit, `Other sandbox options` with `--tmp /home/tester`,
+  the network policy and the allowlist entry. `documents.activity()` returned the last
+  invocation, the sentence "45,393 tokens in, 276 out since 2026-12-19 00:00:00. Each model
+  call is counted once.", 4 traces with their span lines, the spans of `proxy_spans` under
+  two run IDs (12 and 14), and the egress proxy's counts for each host.
+- As the account in no supplementary group: the documents had the statuses `ok`, `partial`
+  and `partial`. `documents.activity()` returned the last invocation, and for the tokens
+  and the traces "... could not be read: this user has no permission to read the source."
+- `documents.agents()` showed the mode `long-running`, which the installed package prints.
+
+### Not run
+
+- The window. `app.py` was not imported in the machine.
+- Ubuntu 26.10.
+- A package built from commit `55b38d1`.

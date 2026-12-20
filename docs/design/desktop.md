@@ -533,6 +533,14 @@ scheduled agent with two traces at 750 and at 350 logical pixels wide; Activity 
 agent with five spans in `proxy_spans`; and Activity with the three journal sections
 `unavailable`.
 
+Run on 2026-12-20 in a virtual machine, Ubuntu 26.04, with a test build of 0.8.5 and the
+`telemetry_read.py` of commit `55b38d1` copied over it, on the spans stored by Hermes Agent
+and OpenClaw through hosted model services (`trials/desktop.md`): `totals` equal to what
+`nobby telemetry list` prints for both agents; `sender` on every span with `provenance`
+`harness`; the three labels in the text of `nobby telemetry show`; and `client.py` and
+`documents.py`, with no window, reading the installed `/usr/bin/nobby` as root and as an
+account that cannot read the system journal.
+
 Covered by offline tests of step 4 (`tests/test_desktop_client.py`, 18 more tests;
 `tests/test_telemetry_read.py`, 4 more): each group of Permissions; each part of Activity;
 a section not read, a command that failed and one that has not finished; the label for each
@@ -546,8 +554,8 @@ Not tested:
   or a pointer. The images show layout only. Refresh by key, "Copy command", the clipboard,
   going back from an agent's page, opening a second trace and the switch between
   Permissions and Activity by input were not exercised. No test file constructs the window.
-- `totals` and `sender` on a real machine. The documents of step 4 were printed by a stub
-  and built by offline tests.
+- The window with documents that `nobby` printed. The images of step 4 are of documents a
+  stub printed.
 - `nobby-desktop` with the installed `/usr/bin/nobby`.
 - GTK 4.24.1 and libadwaita 1.10.0, the versions of Ubuntu 26.10.
 - An installed package built from this source. The modules were copied over an installed
