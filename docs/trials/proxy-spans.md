@@ -377,3 +377,30 @@ No line about spans not sent was written by either service.
   copied over the test build, and no new turn was made.
 - A non-streamed response, and a local model server, through the key proxy.
 - Whether Hermes Agent's hooks for an auxiliary call would report the call of 277 tokens.
+
+## 2026-12-19: export to Honeycomb, and a new Hermes Agent turn with decision 9
+
+The same virtual machine, Ubuntu 26.04.1, with the test build and `telemetry_read.py` of
+decision 9 copied over it. `sudo nobby telemetry export honeycomb` took the ingest key from
+a file readable by root only; the backend accepted the test request with status 200. One
+turn of Hermes Agent 0.23.5 with one tool call made three requests to the model service
+`deepseek`, and one request to `https://example.com` was made from inside the agent unit.
+The export was turned off afterwards.
+
+| Observation | Result |
+|---|---|
+| Stored `chat` spans | Three of the key proxy with a response ID: 277 in and 15 out, 11,155 and 110, 11,292 and 2. Two of the plugin with no ID: 11,155 and 110, 11,292 and 2 |
+| `nobby telemetry list` | `hermes`: 1 trace, 22,724 tokens in, 127 out: the three calls once each |
+| `nobby telemetry show hermes` | The agent's trace with its two `chat` spans, then under the run ID `CONNECT example.com:443` and the three `chat deepseek-flash` spans of the key proxy |
+| The telemetry proxy | No `NOBBY_TELEMETRY=not-exported` entry. Three connections to `api.honeycomb.io:443` through the egress proxy |
+| Honeycomb, spans of `gen_ai.agent.name` `hermes` in the 7 minutes of the run | 17 spans, all with `service.name` `agents`. With `nobby.source` `harness`: 3 `chat deepseek-flash`, 3 `CONNECT`, 6 `GET`, 1 `invoke_agent hermes`. With no `nobby.source`: 2 `chat deepseek-flash`, 1 `execute_tool terminal`, 1 `invoke_agent hermes` |
+| Honeycomb, `SUM(gen_ai.usage.input_tokens)` and `SUM(gen_ai.usage.output_tokens)` | All spans: 45,171 and 239. `nobby.source = harness`: 22,724 and 127. No `nobby.source`: 22,447 and 112 |
+
+The 6 `GET` spans and 2 of the 3 `CONNECT` spans began before the turn, when the agent
+started. Which requests they are was not examined.
+
+### Not run
+
+- A query in Honeycomb's own views for agents: only the sums above were queried.
+- Ubuntu 26.10.
+- Packages built after decision 9.

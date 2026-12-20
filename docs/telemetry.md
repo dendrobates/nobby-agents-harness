@@ -157,6 +157,16 @@ answers with 200 to the backend, with the body unchanged and the API key header 
   `nobby-telemetry-proxy.service` only.
 - A backend on another host is reached through `nobby-host-proxy.service` (the egress
   proxy), with an egress allowlist of that host only.
+- The spans of the key proxy and the egress proxy are exported with the rest. A model call
+  that has the agent's own `chat` span and the key proxy's has both in the backend, and a
+  sum of `gen_ai.usage.input_tokens` over all spans counts it twice. `nobby telemetry list`
+  counts it once; a backend does not. In a backend, filter on `nobby.source`:
+
+  | Filter | Sum |
+  |---|---|
+  | `nobby.source = harness` | Each call through the key proxy, once, with the counts the response stated. Omits a call that did not pass through the key proxy |
+  | `nobby.source` does not exist | Each call the agent reported, once. Omits a call the agent did not report |
+  | None | Each call that has both spans, twice |
 - An OpenTelemetry Collector on the same host:
   `sudo nobby telemetry export NAME --address http://127.0.0.1:PORT`.
 - Export queue: in memory, at most 1,024 requests and 32 MiB. On overflow the oldest request

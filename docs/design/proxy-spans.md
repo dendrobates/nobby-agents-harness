@@ -293,6 +293,10 @@ span object gains three fields, `null` where a span has no value:
 
 ## Threats not mitigated
 
+- In a backend, a model call that has the agent's own `chat` span and the key proxy's is
+  two spans with `gen_ai.usage.*`. `nobby telemetry list` counts it once; a query in a
+  backend counts it twice unless it filters on `nobby.source`. Decision 3 put the counts
+  under the GenAI names on both spans.
 - The parent span is the agent's claim. An agent can send a `traceparent` header that puts
   the key proxy's span for its request in any trace. `gen_ai.agent.name` and `nobby.run_id`
   on that span are not the agent's to set.
@@ -478,6 +482,12 @@ Not run:
 - A local model server through the key proxy.
 - A request over the daily limit, and 1,000 refusals in 10 s from one agent with a second
   agent's spans stored in the same interval.
-- Export to Honeycomb, environment `harness-trials`: the token totals of an agent that sends
-  its own `chat` spans, with and without the filter on `nobby.source`.
 - Hermes Agent and OpenClaw on Ubuntu 26.10.
+
+Run on 2026-12-19 (`trials/proxy-spans.md`), in the same virtual machine: export to
+Honeycomb, environment `harness-trials`, with one new turn of Hermes Agent 0.23.5, and
+decision 9 in the installed module. `nobby telemetry list` printed 22,724 tokens in and 127
+out, the sum of the three calls. In Honeycomb the same turn summed to 45,171 and 239 over
+all spans, 22,724 and 127 with `nobby.source = harness`, and 22,447 and 112 over the spans
+with no `nobby.source`. A backend counts a call with two spans twice unless the query
+filters on `nobby.source` (`telemetry.md`).

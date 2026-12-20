@@ -182,9 +182,8 @@ The next release is 0.8.5. It has two features.
 attribute `nobby.source=harness` (`design/proxy-spans.md`). Its six implementation
 steps are built: the key proxy sends its span, with the token counts of the response, the
 egress proxy sends its span, and `nobby telemetry list` and `show` read both. A test build,
-the upgrade from 0.8.4.1, and Hermes Agent and OpenClaw through the key proxy to hosted model
-services were run. Not run: export to a backend. It is built before the package
-`nobby-desktop`.
+the upgrade from 0.8.4.1, Hermes Agent and OpenClaw through the key proxy to hosted model
+services, and export to Honeycomb were run. It is built before the package `nobby-desktop`.
 
 [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
 with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
@@ -315,7 +314,7 @@ Not built:
   services on `harness.sock`, the key proxy's span of each request with the token counts of
   the response, the egress proxy's span of each connection, the response ID on the
   harness's own model call spans, the changes to `nobby telemetry list` and `show`, the
-  guides, the man pages and the release notes. Not run: export to a backend.
+  guides, the man pages and the release notes.
 
 Open: a process in no agent's unit can send a span under a name that no installed agent has,
 and when another program has TCP port 4318 no name is verified (`threat-model.md`).
