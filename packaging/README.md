@@ -78,6 +78,9 @@ It does a whole release in order and stops at the first failure:
    `docs/releases/<upstream version>.md`, no packages.
 8. With `COPY_TO` set, waits until Launchpad has published the build, then copies the source
    and its binary packages to each series `COPY_TO` names (`packaging/copy-ppa.py wait`).
+   Launchpad accepts an upload some minutes after it is sent, and until then the PPA has no
+   record of the version: `wait` polls through that for at most 30 minutes. In release 0.8.5
+   it stopped there with `FAIL`, and the copy was run afterwards.
    Interrupted or failed, the release is still complete.
 
 Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is deleted,

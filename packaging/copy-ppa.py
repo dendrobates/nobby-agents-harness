@@ -10,7 +10,9 @@ the binary packages Launchpad built for the upload series: one build, one versio
 that already has the version is skipped.
 
   (no mode)  copy now; fail when no series has the version published with its binaries
-  wait       poll every 120 s until one has, then copy
+  wait       poll every 120 s until one has, then copy. Right after an upload the PPA has no
+             record of the version until Launchpad has accepted it: wait polls through that too,
+             for at most 1800 s
   check      report what would be copied; no login, nothing copied
 
 Reading the PPA is anonymous. The copy needs a Launchpad OAuth token with the access level
@@ -29,6 +31,7 @@ APP = 'nobby-agents-harness release'
 SRC = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 POLL = 120      # seconds between reads of the PPA in wait mode
 CONFIRM = 900   # seconds to wait for a requested copy to appear in the target series
+ACCEPT = 1800   # seconds, in wait mode, for the PPA to get its first record of the version after an upload
 
 
 def fail(message):
@@ -82,13 +85,21 @@ try:
     archive = Launchpad.login_anonymously(APP, 'production', version='devel').archives.getByReference(reference=reference)
     if archive is None:
         fail(f'Launchpad has no {ppa[0]}')
-    told = False
+    told = said = False
+    started = time.monotonic()
     while True:
         pubs = publications(archive)
         origin = next((p for p in pubs if binaries_published(p)), None)
-        if origin or not pubs or mode != 'wait':
+        if origin or mode != 'wait':
             break
-        if not told:
+        if not pubs:
+            # No record yet: Launchpad accepts an upload some minutes after dput has sent it.
+            if time.monotonic() - started > ACCEPT:
+                fail(f'after {ACCEPT} s {ppa[0]} has no record of {N} {ver}. Launchpad did not accept the upload; it reports a rejected upload by email')
+            if not said:
+                print(f'waiting for Launchpad to accept the upload of {N} {ver} to {ppa[0]} (Ctrl-C stops; nothing is copied)')
+                said = True
+        elif not told:
             print(f'waiting for {N} {ver} to be published with its binaries in {ppa[0]} (Ctrl-C stops; nothing is copied)')
             told = True
         time.sleep(POLL)
