@@ -254,3 +254,46 @@ Every file `tests/test_*.py`, 40 files, exited with status 0.
 
 - Installation of the built packages on a machine.
 - Any GTK program.
+
+## 2026-12-19: implementation step 3, the window and the Agents view
+
+### Environment
+
+The machine that holds the clone, Ubuntu 26.04.1, as a user who is not root, in a session
+with no display. PyGObject 3.56.2, GTK 4.22.4, libadwaita 1.9.1. The source is the clone
+with the files of implementation step 3, not committed. No package was built and nothing
+was installed.
+
+### Commands
+
+    python3 tests/test_desktop_client.py
+    python3 tests/test_desktop_runner.py
+    GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a python3 PROGRAM STUB IMAGE WIDTH HEIGHT
+
+`PROGRAM` is not in the repository. It sets `client.NOBBY` to `STUB`, a shell script
+that prints one document, opens the window of `desktop/nobby_desktop/app.py`, and saves the
+window as a PNG file with `Gtk.WidgetPaintable` and the window's renderer.
+
+### Observed results
+
+`tests/test_desktop_client.py`: 17 tests, exit status 0. `tests/test_desktop_runner.py`: 9
+tests, exit status 0, in 7 s.
+
+| The stub prints | Window | Observed in the image |
+|---|---|---|
+| A document with four agents | 750 by 550 | Four rows. Each: the name, the kind and mode, and `State`, `Last result`, `Network`, `Telemetry` on one line. `active` and `success` in green, `failed` and `exit-code` in red, each as a word |
+| The same | 350 by 630 | The same rows; the four cells on two lines. No horizontal scrolling |
+| A document with no agent | 550 by 410 | "There is no agent on this machine" and "Make one: sudo nobby new NAME" |
+| An error document, `units_unreadable`, exit status 1 | 550 by 410 | "The agents were not read" and the document's sentence |
+| Nothing: the path of the stub does not exist | 550 by 410 | "The agents were not read" and "PATH is not installed, and nobby-desktop reads agents with the command "nobby list"." |
+| Four agents, then on Refresh the error document | 550 by 510 | The four rows stay. A banner above them: "Not refreshed." and the document's sentence |
+
+A window asked to be 760 or 360 wide was 750 or 350 wide in the image.
+
+### Not run
+
+- A GNOME session, a Wayland compositor, the GL renderer.
+- Input: a key, a pointer, the clipboard, a screen reader.
+- The installed `/usr/bin/nobby`. The stub printed documents written by hand in the form
+  of `nobby list --json`.
+- Ubuntu 26.10.

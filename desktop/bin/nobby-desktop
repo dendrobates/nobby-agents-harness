@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""nobby-desktop: the window (docs/design/desktop.md). Run from a checkout, it uses the package beside it."""
+import os, sys
+beside = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'nobby_desktop')
+if os.path.isdir(beside): sys.path.insert(0, os.path.dirname(beside))
+from nobby_desktop.app import main
+sys.exit(main())

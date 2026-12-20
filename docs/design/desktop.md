@@ -1,6 +1,6 @@
 # `nobby-desktop`: the graphical interface for configuring and managing agents, and JSON output for four commands
 
-Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 and 2 are built; `nobby-desktop` is not built. Decisions 1 to 11 are final. Guide: `desktop.md` (not written). Test record:
+Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 to 3 are built: `desktop/` has the process invocation, the window and the Agents view. The Permissions and Activity views and the package `nobby-desktop` are not built. Decisions 1 to 11 are final. Guide: `desktop.md` (not written). Test record:
 `trials/desktop.md`. The section "Behavior of the four commands
 in release 0.8.4" is from reading the source at commit `abf548f`; "Access of a user who is
 not root" is measured.
@@ -44,7 +44,7 @@ From source.
 | `nobby list` | `os.listdir('/etc/systemd/system')`; for each agent the unit file, `/etc/nobby-agents/hosts/AGENT.conf`, `systemctl show -p ActiveState` | Nothing | A directory that cannot be listed gives "There is no agent on this machine", exit status 0. `NETWORK` is `limited` when the allowlist file exists, whether or not the unit has the drop-in `20-hosts.conf` |
 | `nobby show AGENT` | Starts `libexec/run-agent AGENT libexec/sandbox-probe`: a transient unit with the agent unit's settings, running the probe as the agent's user | Root | It is not a read: it starts a process as the agent. Its exit status is the probe's. `--all` prints every probe line; without it the `listen` and `abstract` lines are counted |
 | `nobby network show AGENT` | `/etc/nobby-agents/hosts/AGENT.conf`; `journalctl -u nobby-host-proxy.service -o cat --since today`, parsed with a regular expression | Read access to the system journal, for the counts | No `--since`. Without journal access `journalctl` prints nothing and the command prints "Today: it requested no host.", exit status 0 |
-| `nobby telemetry show AGENT [--since WHEN]` | The journald entries of `nobby-telemetry-proxy.service`, 17 fields of each | Root, `adm` or `systemd-journal`; otherwise exit status 1 | No limit on entries read. The whole `journalctl` output is held in memory. A "run" is one trace: a long-running agent has many per run of its unit |
+| `nobby telemetry show AGENT [--since WHEN]` | The journald entries of `nobby-telemetry-proxy.service`, 17 fields of each | Root, `adm` or `systemd-journal`; otherwise exit status 1 | No limit on entries read. The whole `journalctl` output is held in memory. A "run" is one trace: a daemon agent has many per run of its unit |
 
 The grants of an agent unit are parsed by `nobby_harness/unit_file.py` (`grants()`), which
 reads the unit file and calls nothing. `nobby approvals` and `nobby telemetry` use it;
@@ -70,7 +70,7 @@ both.
 
 | Data | Source | An account in neither `adm` nor `systemd-journal` | An account in `adm` |
 |---|---|---|---|
-| Agent names, kind, scheduled or long-running | Unit files, mode 0644 | Read | Read |
+| Agent names, kind, scheduled or a daemon | Unit files, mode 0644 | Read | Read |
 | Unit state and last invocation: `ActiveState`, `Result`, `ExecMainStatus`, `InvocationID`, `ExecMainExitTimestamp` | `systemctl show` | Read | Read |
 | Grants, Unix user, credential names, model services | Unit file | Read | Read |
 | Egress allowlist | `/etc/nobby-agents/hosts/AGENT.conf`, mode 0644 | Read | Read |
@@ -131,7 +131,7 @@ when at least one is `unavailable`, and `error` when the command produced no sec
 ### `nobby list --json`
 
 `agents`: array ordered by `name`. Each element: `name`, `unit`, `kind` (string or `null`),
-`mode` (`scheduled`, `long-running`), `active_state` (systemd's `ActiveState`, or `null`),
+`mode` (`scheduled`, `daemon`), `active_state` (systemd's `ActiveState`, or `null`),
 `last_result` and `last_exit` (as `result` and `exited` of `nobby show AGENT --json`), `network`
 (`open`, `limited`, `limited_not_loaded`, `unknown`), `telemetry` (`on`, `off`, `partly`,
 `none`, `unknown`).
@@ -147,7 +147,7 @@ Starts no process as the agent and does not require root.
 | Section | Source | Keys |
 |---|---|---|
 | `agent` | Unit file | `name`, `unit`, `kind`, `mode` |
-| `systemd` | `systemctl show --timestamp=unix` | `active_state`, `sub_state`, `result`, `exit_status`, `invocation_id`, `started`, `exited`, `restarts`, `memory_max`, `timer` (`unit`, `active_state`, `last`, `next`; `null` for a long-running agent) |
+| `systemd` | `systemctl show --timestamp=unix` | `active_state`, `sub_state`, `result`, `exit_status`, `invocation_id`, `started`, `exited`, `restarts`, `memory_max`, `timer` (`unit`, `active_state`, `last`, `next`; `null` for a daemon agent) |
 | `identity` | Unit file, NSS | `user`, `group`, `uid`, `shared_with` (other agents whose unit names the same `User=`) |
 | `grants` | `unit_file.grants()`, `LoadCredential=` lines | `evidence`: `configured`. `paths`: array in the unit's order of `{option, path}`. `models`: array of model service names. `credentials`: array of credential names; never a path or a value. `recognized`: `false` when the unit does not have the form the harness writes, and then `paths` and `models` are `null` |
 | `network` | Allowlist file, `systemctl show` | `policy` (as `network` in `list`), `dns` (boolean), `watch_until` (time or `null`), `hosts` (integer, the number of allowlist entries) |
@@ -218,7 +218,7 @@ and `run_id` are `null` on a span that has no such attribute; `nobby-key-proxy.s
 
 `proxy_spans`: section with `truncated` (boolean) and `spans`: array, latest first, at most
 500. Each is a span object with `trace_id`: a span that one of those two services sent and
-that is the only span of its trace, which is each request of a long-running agent. Such a
+that is the only span of its trace, which is each request of a daemon agent. Such a
 span is not among `traces`. A span of either service in a trace with other spans is in that
 trace.
 
@@ -275,6 +275,24 @@ Each view has "Copy command", which copies the text form of the command it ran. 
 is text; color is additional. Every control has an accessible name. The minimum width is 360
 logical pixels.
 
+Built in implementation step 3, the Agents view:
+
+- Each agent is one row of a list: its name, its kind and mode, and four cells with a
+  title each, `State`, `Last result`, `Network` and `Telemetry`. The cells wrap to more
+  lines in a narrow window, and each has one width in every row.
+- `active_state` `null` is shown as `not loaded`, `last_result` `null` as `no run recorded`,
+  `limited_not_loaded` as `limited, not loaded`. A value that is absent or of another type
+  is shown as `unknown`, and a word this version does not know as itself.
+- `State` is green for `active` and red for `failed`; `Last result` is green for `success`
+  and red for any other result. The word is shown in every case.
+- A row's accessible name is the row as one sentence.
+- Before the first result: "Reading the agents". No agent: "There is no agent on this
+  machine". A failure with no earlier result: "The agents were not read" and the failure's
+  sentence.
+- Under the rows: the time the document was generated, in UTC, and the version of `nobby`.
+- A value of a document is set as text and never as markup.
+- A row cannot be selected. Selection is added with the Permissions and Activity views.
+
 ### Process invocation: one module, `desktop/nobby_desktop/client.py`
 
 | Property | Value |
@@ -287,6 +305,17 @@ logical pixels.
 | Failed refresh | The last successful result stays, with its `generated` time and the failure |
 | `schema` greater than 1 | "This version of nobby-desktop does not read the output of nobby VERSION" |
 | `/usr/bin/nobby` absent; output that is not one JSON object | One sentence for each, with the command |
+| An error document | The failure is the document's `error.code` and `error.message` |
+| A document whose `command` is not the command run, or whose `status` is not `ok`, `partial` or `error` | Treated as output that is not one JSON object |
+| The name of an agent | Given to `nobby` only when it matches `[a-z0-9][a-z0-9-]*`, so that a name is never read as an option |
+| Text of a document in a message | No control character, at most 300 characters |
+
+`client.py` has two parts. `request()`, `text_form()` and `interpret()` use the Python
+standard library only and are tested with no display and no import of `gi`
+(`tests/test_desktop_client.py`). `Runner` starts the process with `Gio.Subprocess` and
+imports `gi` when it is constructed (`tests/test_desktop_runner.py`, skipped where PyGObject
+is not installed). `desktop/nobby_desktop/documents.py` turns a document into the text a view
+shows, with the standard library only. `app.py` is the window.
 
 ## Not enforced
 
@@ -308,7 +337,10 @@ logical pixels.
 - A run made with `nobby run AGENT` in the `systemd` section of `nobby show AGENT --json`.
 - Handling of a reader that closes standard output before the document is written: the
   command ends with a Python traceback.
-- The journal lines of `nobby-key-proxy.service` (decision 9).
+- The journal lines of `nobby-key-proxy.service` (decision 9). Since
+  [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) the key proxy and the
+  egress proxy send spans, which `nobby telemetry show AGENT --json` returns; the Activity
+  view that displays them is implementation step 4.
 - Association of an egress proxy line with a trace.
 - A read of traces or of egress proxy counts for a user who cannot read the system journal
   (decision 11).
@@ -381,8 +413,13 @@ every agent, or would need its own authentication. A GTK process has no listener
    `telemetry_read.py`, `keys_cli.py`, `journal.py` and `cli.py`. Run in two virtual machines
    with no graphical session.
 3. `desktop/`: `client.py`, the window, the Agents view. Offline tests of `client.py` against
-   fixtures, with no import of `gi`.
-4. Permissions and Activity.
+   fixtures, with no import of `gi`. Built: `desktop/nobby_desktop/client.py`,
+   `documents.py`, `app.py` and `desktop/bin/nobby-desktop`. Nothing is packaged.
+4. Permissions and Activity. Not built. To decide in this step, after
+   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13): where the Activity
+   view shows the section `proxy_spans`; how it shows token counts when a trace has 0 and
+   its calls are counted in `proxy_spans`; and the wording for `provenance` `harness`, which
+   is now the run span and the spans of the key proxy and the egress proxy.
 5. The package `nobby-desktop`, lintian, install, upgrade from released 0.8.4, removal, a
    harness-only install. `desktop.md`, `nobby-desktop(1)`, release notes.
 
@@ -406,12 +443,29 @@ documents, each section status, each error code, the three limits, text with con
 characters and markup, and a marker string in an `Environment=` line, in a `LoadCredential=`
 path and in span attributes that is in no output.
 
+Run on 2026-12-19 on the machine that holds the clone, Ubuntu 26.04.1, with PyGObject
+3.56.2, GTK 4.22.4 and libadwaita 1.9.1 (`trials/desktop.md`): the window under a virtual
+X display with the Cairo renderer, with a stub for `/usr/bin/nobby`, saved as an image
+in six states: four agents at 750 and at 350 logical pixels wide, no agent, an error
+document, `nobby` absent, and a failed refresh after a successful one.
+
+Covered by offline tests (`tests/test_desktop_client.py`, 17 tests, no display and no `gi`;
+`tests/test_desktop_runner.py`, 9 tests with `Gio.Subprocess` and no display): each command's
+argument vector; a command or a name that is refused; every outcome of a process, with its
+sentence; text with control characters and markup; the cells of a row; a process that does
+not finish, one that ignores `SIGTERM`, output past the limit, a newer request for the same
+view; and that no file of `desktop/` imports `nobby_harness`.
+
 Not tested:
 
+- `nobby-desktop` in a GNOME session, with a Wayland compositor, a screen reader, a keyboard
+  or a pointer. The images show layout only. Refresh by key, "Copy command" and the
+  clipboard were not exercised.
+- `nobby-desktop` with the installed `/usr/bin/nobby`.
+- GTK 4.24.1 and libadwaita 1.10.0, the versions of Ubuntu 26.10.
 - An installed package built from this source. The modules were copied over an installed
   0.8.4 package. A test build of 0.8.5 was made on 2026-12-14 and lintian printed no error
   and no warning for it; it was not installed.
-- `nobby-desktop`: no GTK program exists.
 - A desktop installation of Ubuntu 26.10.
 - `agent_removed` on a real machine; it is covered by an offline test.
 - An agent of a kind with a telemetry plugin, with a key proxy token, or with approvals on.
