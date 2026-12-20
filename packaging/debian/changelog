@@ -5,7 +5,15 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     with schema 1. Exit status 0 for a document with status ok or partial,
     1 for error, 2 for an invalid command line. nobby show AGENT --json
     requires no root and starts no process. Implementation step 2 of
-    docs/design/desktop.md (#78). The package nobby-desktop is not built.
+    docs/design/desktop.md (#78).
+  * New binary package nobby-desktop: the graphical interface for agents,
+    with the views Agents, Permissions and Activity. It runs /usr/bin/nobby
+    with --json as the signed-in user and changes nothing. Nothing depends
+    on it or recommends it. docs/desktop.md, nobby-desktop(1) (#78).
+  * nobby telemetry show AGENT --json has the section totals, the agent's
+    tokens with each model call counted once, and the key sender on each
+    span. nobby telemetry show AGENT prints "sent by the key proxy" and
+    "sent by the egress proxy" on those services' spans.
   * New option --since WHEN on nobby network show AGENT.
   * nobby show AGENT, run by a user who is not root, prints its first six
     lines, states that the probe of the sandbox requires root and exits

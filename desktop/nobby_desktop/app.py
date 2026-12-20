@@ -270,6 +270,7 @@ class Window(Adw.ApplicationWindow):
 class App(Adw.Application):
     def __init__(self):
         super().__init__(application_id=ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        Gtk.Window.set_default_icon_name(ID)
         self.set_accels_for_action('win.refresh', ['<Control>r', 'F5'])
         self.set_accels_for_action('window.close', ['<Control>w', '<Control>q'])
 

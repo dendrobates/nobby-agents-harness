@@ -1,0 +1,84 @@
+.TH NOBBY-DESKTOP 1 "December 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-desktop \- the graphical interface of nobby-agents-harness: agents, their permissions and their activity
+.SH SYNOPSIS
+.B nobby-desktop
+.SH DESCRIPTION
+.B nobby-desktop
+opens one window that displays the agents of this machine. It runs
+.I /usr/bin/nobby
+with
+.B \-\-json
+and displays the result. It runs as the user who started it, with that user's groups and no
+other privilege. It changes no unit, setting, credential or agent, and starts and stops nothing.
+It installs no unit and opens no socket, and no process of it remains after the window closes.
+.TP
+.B Agents
+One row for each agent, from
+.BR "nobby list \-\-json" :
+its name, its kind, whether it is scheduled or a daemon, the state of its unit, the result
+of its last run, its network policy and its telemetry. Activating a row opens that agent.
+.TP
+.B Permissions
+What the agent's unit file and its allowlist file state, from
+.B nobby show
+.I AGENT
+.B \-\-json
+and
+.B nobby network show
+.I AGENT
+.BR \-\-json :
+the Unix user, the readable and writable paths, the model services, the credential names,
+the network policy and the allowed hosts. Nothing in it is measured in a running sandbox.
+.TP
+.B Activity
+The last invocation of the agent's unit, from systemd; the agent's tokens with each model
+call counted once; its traces, each opening to its spans; the spans of
+.B nobby-key-proxy.service
+and
+.B nobby-host-proxy.service
+that are each the only span of a trace, by run ID; and the egress proxy's counts for each
+host. The traces are from
+.B nobby telemetry show
+.I AGENT
+.BR \-\-json .
+Each span line states who sent it:
+.BR "sent by the harness" ,
+.BR "sent by the key proxy" ,
+.BR "sent by the egress proxy" ,
+.B "sent by the agent's unit"
+or
+.BR "sender not verified" .
+A span sent by the agent's unit is the agent's statement.
+.PP
+The window reads when it opens, when an agent is selected, and on Refresh (Ctrl+R or F5). It
+has no timer. "Copy command" copies the text form of each command the visible view ran. After
+a refresh that failed, the last result stays displayed and a banner states the failure.
+.PP
+Traces, spans and the egress proxy's counts are read from the system journal. A user who is
+in neither the group
+.B adm
+nor the group
+.B systemd-journal
+sees the agents, the permissions and the last invocation, and one sentence in place of each
+part that was not read.
+.SH OPTIONS
+.B nobby-desktop
+takes the options of a GTK application, such as
+.BR \-\-help .
+It has no option of its own.
+.SH EXIT STATUS
+0 when the window was closed.
+.SH FILES
+.TP
+.I /usr/bin/nobby
+The command it runs. It imports no module of the harness and reads no file of it.
+.TP
+.I /usr/share/nobby-desktop
+The program.
+.SH SEE ALSO
+.BR nobby (1),
+.BR nobby-telemetry (1),
+.BR nobby-network (1)
+.PP
+.I /usr/share/doc/nobby-agents-harness/docs/desktop.md

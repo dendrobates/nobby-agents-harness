@@ -1,6 +1,6 @@
 # `nobby-desktop`: the graphical interface for configuring and managing agents, and JSON output for four commands
 
-Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 to 4 are built: `desktop/` has the process invocation, the window and the Agents, Permissions and Activity views. The package `nobby-desktop` is not built. Decisions 1 to 14 are final. Guide: `desktop.md` (not written). Test record:
+Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 to 4 are built: `desktop/` has the process invocation, the window and the Agents, Permissions and Activity views. Step 5, the package `nobby-desktop`, is written and not yet built or installed. Decisions 1 to 15 are final. Guide: `desktop.md`. Test record:
 `trials/desktop.md`. The section "Behavior of the four commands
 in release 0.8.4" is from reading the source at commit `abf548f`; "Access of a user who is
 not root" is measured.
@@ -276,8 +276,9 @@ set for `show AGENT --json`, a document of 1.5 MiB.
 | Dependencies | `python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-adw-1 (>= 1.9)`, `nobby-agents-harness (>= 0.8.5)`. In the archive: PyGObject 3.56.2, GTK 4.22.4 and libadwaita 1.9.1 on Ubuntu 26.04.1; 3.57.1, 4.24.1 and 1.10.0 on Ubuntu 26.10 (`trials/desktop.md`) |
 | Source | `desktop/` in this repository. It does not import `nobby_harness` |
 | Application ID | `dev.nobbyagents.Desktop` |
-| Installed files | `/usr/bin/nobby-desktop`, the Python package, `dev.nobbyagents.Desktop.desktop`, an icon, `dev.nobbyagents.Desktop.metainfo.xml`, `nobby-desktop(1)` |
-| Maintainer scripts | None |
+| Installed files | `/usr/share/nobby-desktop/nobby_desktop/` (the Python package) and `/usr/share/nobby-desktop/bin/nobby-desktop`, with `/usr/bin/nobby-desktop` a symbolic link to the latter; `/usr/share/applications/dev.nobbyagents.Desktop.desktop`; `/usr/share/metainfo/dev.nobbyagents.Desktop.metainfo.xml`; `dev.nobbyagents.Desktop.svg` under `/usr/share/icons/hicolor/scalable/apps` and `dev.nobbyagents.Desktop-symbolic.svg` under `/usr/share/icons/hicolor/symbolic/apps`; `nobby-desktop(1)` |
+| Python package location | A private directory, not `dist-packages`: Debian Python Policy places the modules of an application that no other package imports there. The launcher adds the directory beside its own real path to `sys.path` |
+| Maintainer scripts | None written in `packaging/debian`. `dh_python3` generates the `postinst` and `prerm` that byte-compile the modules and remove the byte-compiled files |
 
 ### Views
 
@@ -476,6 +477,12 @@ every agent, or would need its own authentication. A GTK process has no listener
     what the response stated, and that a connection was made or refused. No span attribute
     is added.
 
+2026-12-20, by the maintainer:
+
+15. The icon of `nobby-desktop` is the letter N drawn as two spans joined by a parent
+    link, with a node at each end, in `desktop/data`: one full-color SVG and one symbolic
+    SVG. A stock theme icon would show the application as a generic system tool.
+
 ## Implementation steps
 
 1. Access measurement on both test targets; `trials/desktop.md` begun. No code in
@@ -493,7 +500,11 @@ every agent, or would need its own authentication. A GTK process has no listener
    `activity()` in `desktop/nobby_desktop/documents.py`, the agent's page in `app.py`, and
    `totals` and `sender` in `nobby_harness/telemetry_read.py`. Nothing is packaged.
 5. The package `nobby-desktop`, lintian, install, upgrade from released 0.8.4, removal, a
-   harness-only install. `desktop.md`, `nobby-desktop(1)`, release notes.
+   harness-only install. `desktop.md`, `nobby-desktop(1)`, release notes. Written:
+   the stanza in `packaging/debian/control`, `nobby-desktop.install`, `.links` and
+   `.manpages`, `nobby-desktop.1`, `desktop/data` (the desktop entry, the AppStream
+   metainfo and the two icons), `docs/desktop.md` and `tests/test_desktop_package.py`.
+   Not yet run: the package build, lintian, and every install, upgrade and removal.
 
 ## Test coverage
 

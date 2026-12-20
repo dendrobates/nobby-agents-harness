@@ -21,6 +21,28 @@ Description: library for agents run under nobby-agents-harness
  .
  It uses only the Python standard library.
 
+Package: nobby-desktop
+Architecture: all
+Depends: gir1.2-adw-1 (>= 1.9),
+         gir1.2-gtk-4.0,
+         nobby-agents-harness (>= 0.8.5),
+         python3-gi,
+         python3:any,
+         ${misc:Depends},
+         ${python3:Depends},
+Description: graphical interface for agents run under nobby-agents-harness
+ One window that displays the AI agents of this machine: each agent with the
+ state of its systemd unit and the result of its last run, the permissions its
+ unit file and its egress allowlist state, and its activity, which is the
+ unit's last invocation, token counts, traces with their spans, and the
+ connections through the egress proxy.
+ .
+ It is a client of the nobby command: it runs /usr/bin/nobby with --json as
+ the signed-in user and displays the result. It changes nothing, installs no
+ unit, opens no socket, and has no process after its window closes.
+ .
+ It uses GTK 4 and libadwaita through PyGObject.
+
 Package: nobby-agents-harness
 Architecture: all
 Depends: adduser,

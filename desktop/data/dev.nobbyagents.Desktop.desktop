@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nobby
+GenericName=Agents on this machine
+Comment=See the AI agents that run as systemd services on this machine: their permissions and their activity
+Exec=nobby-desktop
+Icon=dev.nobbyagents.Desktop
+Terminal=false
+Categories=System;Monitor;
+Keywords=agent;systemd;sandbox;telemetry;trace;
+StartupNotify=true

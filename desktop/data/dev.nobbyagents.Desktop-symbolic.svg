@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The symbolic icon of nobby-desktop, drawn in one color that the desktop replaces with the text color. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <path d="M4.5 12 V4 L11.5 12 V4" fill="none" stroke="#222222" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="4.5" cy="4" r="2" fill="#222222"/>
+  <circle cx="11.5" cy="12" r="2" fill="#222222"/>
+</svg>

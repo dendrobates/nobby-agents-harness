@@ -1,0 +1,6 @@
+desktop/nobby_desktop/*.py usr/share/nobby-desktop/nobby_desktop/
+desktop/bin/nobby-desktop usr/share/nobby-desktop/bin/
+desktop/data/dev.nobbyagents.Desktop.desktop usr/share/applications/
+desktop/data/dev.nobbyagents.Desktop.metainfo.xml usr/share/metainfo/
+desktop/data/dev.nobbyagents.Desktop.svg usr/share/icons/hicolor/scalable/apps/
+desktop/data/dev.nobbyagents.Desktop-symbolic.svg usr/share/icons/hicolor/symbolic/apps/

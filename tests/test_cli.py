@@ -264,10 +264,12 @@ class ManPages(unittest.TestCase):
         return text[text.index('.SH SYNOPSIS'):text.index('.SH DESCRIPTION')]
 
     def test_every_page_the_package_installs_is_there_and_every_page_there_is_installed(self):
-        with open(os.path.join(self.DEBIAN, 'nobby-agents-harness.manpages')) as f: listed = sorted(f.read().split())
+        listed = []
+        for package in ('nobby-agents-harness', 'nobby-desktop'):                    # each binary package that installs a page
+            with open(os.path.join(self.DEBIAN, f'{package}.manpages')) as f: listed += f.read().split()
         there = sorted(f'debian/{n}' for n in os.listdir(self.DEBIAN) if n.endswith('.1'))
-        self.assertEqual(listed, there)
-        self.assertEqual(there, sorted(f'debian/{n}.1' for n in ['nobby', 'nobby-agent'] + [f'nobby-{g}' for g in cli.GROUPS]))
+        self.assertEqual(sorted(listed), there)
+        self.assertEqual(there, sorted(f'debian/{n}.1' for n in ['nobby', 'nobby-agent', 'nobby-desktop'] + [f'nobby-{g}' for g in cli.GROUPS]))
 
     def test_the_page_of_nobby_has_every_command_of_an_agent_and_of_the_whole_machine(self):
         text = self.synopsis('nobby')

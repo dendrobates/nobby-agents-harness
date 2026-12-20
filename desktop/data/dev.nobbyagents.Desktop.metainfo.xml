@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>dev.nobbyagents.Desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Nobby</name>
+  <summary>See the AI agents that run as systemd services on this machine</summary>
+  <description>
+    <p>
+      The graphical interface of nobby-agents-harness, which runs unattended AI agents as systemd services
+      in a bubblewrap sandbox. It displays what the nobby command reports and changes nothing.
+    </p>
+    <ul>
+      <li>Agents: each agent with the state of its unit, the result of its last run, its network policy and its telemetry</li>
+      <li>Permissions: the Unix user, the paths, the model services, the credential names and the allowed hosts that the agent's unit and allowlist state</li>
+      <li>Activity: the unit's last invocation, token counts, traces with their spans, and the connections through the egress proxy</li>
+    </ul>
+    <p>
+      It runs as the signed-in user with no other privilege, starts no service and opens no socket.
+      Traces and connection counts are read from the system journal, which members of the groups adm and systemd-journal can read.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.nobbyagents.Desktop.desktop</launchable>
+  <provides>
+    <binary>nobby-desktop</binary>
+  </provides>
+  <url type="homepage">https://github.com/dendrobates/nobby-agents-harness</url>
+  <url type="bugtracker">https://github.com/dendrobates/nobby-agents-harness/issues</url>
+  <developer id="dev.nobbyagents">
+    <name>Nobby</name>
+  </developer>
+  <categories>
+    <category>System</category>
+    <category>Monitor</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>
