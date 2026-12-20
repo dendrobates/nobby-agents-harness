@@ -174,22 +174,8 @@ Still open inside the sandbox:
 
 ## The next release
 
-The next release is 0.8.5. It has two features. The first is built and its issue is closed.
-The release waits for the second.
-
-[#13](https://github.com/dendrobates/nobby-agents-harness/issues/13):
-`nobby-key-proxy.service` sends one span for each model API request and
-`nobby-host-proxy.service` one span for each connection, in the agent's trace, with the
-attribute `nobby.source=harness` (`design/proxy-spans.md`). Its six implementation
-steps are built: the key proxy sends its span, with the token counts of the response, the
-egress proxy sends its span, and `nobby telemetry list` and `show` read both. A test build,
-the upgrade from 0.8.4.1, Hermes Agent and OpenClaw through the key proxy to hosted model
-services, and export to Honeycomb were run (`trials/proxy-spans.md`).
-
-[#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
-with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
-`nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`). `--json` on
-the four commands is built (implementation step 2). The package `nobby-desktop` is not built.
+The features of the next release are not named. The maintainer names them
+(`packaging/README.md`, "Release criteria").
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
 out of that issue:
@@ -212,6 +198,15 @@ the telemetry proxy against the peer's unit.
 
 ## Released
 
+- 0.8.5: two features.
+  [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13):
+  `nobby-key-proxy.service` sends one span for each model API request and
+  `nobby-host-proxy.service` one span for each connection, in the agent's trace, with the
+  attribute `nobby.source=harness` (`design/proxy-spans.md`, `trials/proxy-spans.md`).
+  [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package
+  `nobby-desktop` with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
+  `nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`,
+  `trials/desktop.md`).
 - 0.8.4.1: fixes to two defects of `nobby user set` in release 0.8.4
   ([#76](https://github.com/dendrobates/nobby-agents-harness/issues/76),
   [#77](https://github.com/dendrobates/nobby-agents-harness/issues/77)). No feature.

@@ -3,11 +3,14 @@
 How the harness is packaged for a distribution. The harness itself is distribution-neutral; what
 is specific to one distribution lives in a directory here.
 
-- `debian/` for Debian and Ubuntu. Two binary packages from one source:
-  `python3-nobby-harness` (the library) and `nobby-agents-harness` (the sandbox, the helpers, the
+- `debian/` for Debian and Ubuntu. Three binary packages from one source:
+  `python3-nobby-harness` (the library), `nobby-agents-harness` (the sandbox, the helpers, the
   commands, and the units of the approval service, the key proxy, the egress proxy and the
   telemetry proxy; it creates the agents' user, a user for each of those four services, the group `nobby-approvers`,
-  and the state and configuration roots).
+  and the state and configuration roots) and `nobby-desktop` (the graphical interface, in
+  `/usr/share/nobby-desktop`; optional, and no other package depends on it or recommends it).
+  `packaging/release.sh` requires all three from the build and installs the first two on the
+  machine that releases.
 
 Another distribution gets its own directory beside it.
 

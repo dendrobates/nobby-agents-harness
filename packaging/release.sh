@@ -15,8 +15,9 @@
 # What it does, in order, stopping at the first failure:
 #   1. runs every test file
 #   2. marks the changelog entry for release if it is UNRELEASED, commits that, and tags
-#   3. builds the packages from the tag (build-deb.sh)
-#   4. installs that build on this machine
+#   3. builds the packages from the tag (build-deb.sh): python3-nobby-harness, nobby-agents-harness
+#      and nobby-desktop
+#   4. installs that build on this machine: the first two. nobby-desktop is not installed here
 #   5. as root, with the installed build: creates an agent, has systemd start it, runs it, shows
 #      what it can reach, and removes it; then adopts an existing agent, in place and as a
 #      copy, and removes those too; then adopts a daemon, stops it and checks that it
@@ -77,6 +78,9 @@ elif git rev-parse -q --verify "$TAG^{commit}" >/dev/null; then
   HAVE_TAG=1
 else HAVE_TAG=0; fi
 DEBS=("$OUT/python3-nobby-harness_${V}_all.deb" "$OUT/${N}_${V}_all.deb")
+# Built and required in step 3, and not installed in step 4: nobby-desktop depends on GTK 4 and
+# libadwaita, which this machine may not have, and step 5 runs no part of it.
+BUILT=("${DEBS[@]}" "$OUT/nobby-desktop_${V}_all.deb")
 # The notes the release on the code host shows: what a user of this version has to know.
 NOTES="docs/releases/$U.md"
 [ -s "$NOTES" ] || fail "there are no release notes for $U: write $NOTES and commit it (packaging/README.md says what goes in it)"
@@ -126,8 +130,8 @@ echo "   $TAG is $(git log -1 --format=%h)"
 
 step "3/8 the build"
 RELEASE=1 bash packaging/build-deb.sh > "$OUT.release.log" 2>&1 || { tail -30 "$OUT.release.log"; fail "the build (full log: $OUT.release.log)"; }
-for d in "${DEBS[@]}"; do [ -f "$d" ] || fail "the build left no $d"; done
-echo "   ok ${DEBS[*]##*/}"
+for d in "${BUILT[@]}"; do [ -f "$d" ] || fail "the build left no $d"; done
+echo "   ok ${BUILT[*]##*/}"
 # The maintainer scripts run as root on every machine that installs this. Show what changed in
 # them since the release before, so that it is read before the upload.
 before=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)

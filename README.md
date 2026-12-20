@@ -58,6 +58,9 @@ agent's actions at run time, and the model's input includes text the owner did n
   `gen_ai.agent.name` is not the name of the sender's unit, in OTLP/JSON and OTLP/protobuf,
   for traces, logs and metrics. A stored span with an installed agent's name came from that
   agent's unit.
+- **Shows the agents in a window.** `nobby-desktop`, an optional package, displays each agent,
+  the permissions its unit states and its activity. It runs the `nobby` command as the
+  signed-in user and changes nothing.
 
 ## Architecture
 
@@ -122,6 +125,9 @@ sudo apt install nobby-agents-harness
 
 `add-apt-repository` asks for Enter before it adds the PPA. The dated test run is in
 [docs/trials/install.md](docs/trials/install.md).
+
+The graphical interface is a separate, optional package: `sudo apt install nobby-desktop`
+([guide](docs/desktop.md)).
 
 Ubuntu is the first target. Nobby depends on systemd, bubblewrap and Linux namespaces, so it
 does not run on Windows or macOS.
@@ -212,7 +218,7 @@ cooperation, and what is open.
 
 ## Status
 
-Release 0.8.4 is packaged for Ubuntu 26.04. The author runs his own agents on it.
+Release 0.8.5 is packaged for Ubuntu 26.04. The author runs his own agents on it.
 
 - Tested with OpenClaw and Hermes Agent, in one virtual machine. Each guide ends with what was
   tested and what was not.
@@ -221,8 +227,11 @@ Release 0.8.4 is packaged for Ubuntu 26.04. The author runs his own agents on it
   Honeycomb, on Ubuntu 26.04.1 only.
 - Approvals are not enforced. A service that holds the capability and enforces the answer is
   planned ([approvals](docs/approvals.md)).
-- The proxies write journald entries, not spans. Spans from both proxies, in the agent's trace,
-  are proposed ([issue #13](https://github.com/dendrobates/nobby-agents-harness/issues/13)).
+- Since release 0.8.5 `nobby-key-proxy.service` and `nobby-host-proxy.service` send one span
+  for each request, in the agent's trace ([design](docs/design/proxy-spans.md),
+  [test record](docs/trials/proxy-spans.md)).
+- `nobby-desktop` was run under a virtual X display on Ubuntu 26.04.1 and Ubuntu 26.10. It was
+  not run in a GNOME session ([test record](docs/trials/desktop.md)).
 - Since release 0.8.4 a new agent runs as a Unix user of its own, and each service of the
   harness identifies the calling agent by its systemd unit
   ([issue #46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
