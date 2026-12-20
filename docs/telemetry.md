@@ -85,6 +85,10 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 - A model call through `nobby-key-proxy.service` has the key proxy's span and, when the
   agent sends one, the agent's own. Both are printed. The call is counted once when both
   have the same `gen_ai.response.id`: from the key proxy's span when it has a token count.
+- When the agent's span has no `gen_ai.response.id`, the call is counted once when the two
+  spans have the same token counts in and out and the key proxy's span lies within the time
+  of the agent's, 2 s allowed at each end. Two calls of one agent with the same counts at
+  the same time, one of them not through the key proxy, are counted as one.
 - A request of a long-running agent through the key proxy or the egress proxy is a trace of
   one span. `list` does not count it under `TRACES` or `FAILED` and counts its tokens.
   `show` prints the latest 50 after the traces, by run ID, and one line with the count of
@@ -171,9 +175,9 @@ answers with 200 to the backend, with the body unchanged and the API key header 
 | Connection to a host, `CONNECT` or the HTTP method | `nobby-host-proxy.service`, outside the sandbox | Each request of an agent unit with an egress allowlist, when the connection closes or is refused |
 
 `nobby_harness.model.ask` and the Hermes Agent plugin send `gen_ai.response.id`, the ID the
-model service gave its response. The plugin sends it when Hermes Agent passes the response
-to its hook; no run with Hermes Agent has established that
-(`design/proxy-spans.md`). `claude_call` and `local_call` do not send it.
+model service gave its response. The plugin sends it when Hermes Agent passes the ID to its
+hook. Hermes Agent 0.23.5 does not (`design/proxy-spans.md`). `claude_call` and `local_call`
+do not send it.
 
 ## Spans from the key proxy and the egress proxy
 

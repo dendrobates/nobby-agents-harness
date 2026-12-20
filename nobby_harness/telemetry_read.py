@@ -23,7 +23,11 @@ from the spans that are not the run span, so a total on the run span is not coun
 A model call can have two spans: the agent's own, and the one nobby-key-proxy.service sends for
 the request (docs/design/proxy-spans.md). Two chat spans of one agent with the same
 gen_ai.response.id are counted once: from the key proxy's span when it has token counts, else
-from the first that has. A chat span with no gen_ai.response.id is counted.
+from the first that has. An agent's chat span with no gen_ai.response.id is not counted when a
+chat span of the key proxy for the same agent has the same token counts in and out and lies
+within its time, NEAR seconds allowed at each end; each span of the key proxy is matched with
+one span at most. Hermes Agent 0.23.5 gives its plugin no response ID. Any other chat span
+with no gen_ai.response.id is counted.
 
 The key proxy and the egress proxy send each request of a long-running agent as a trace of one
 span. Such a trace is not a run: list does not count it under TRACES or FAILED and does count
@@ -73,6 +77,7 @@ ENTRIES = 50000                    # the journal entries read at most, the lates
 TRACES, SPANS = 100, 5000          # show --json: the traces returned at most, and the spans of all of them
 PROXY = 500                        # show --json: the spans in proxy_spans at most, the latest; they are among the SPANS
 APART = 50                         # show: the spans printed after the traces at most, the latest
+NEAR = 2                           # seconds by which the key proxy's span of a call may begin before, or end after, the agent's span of it
 RECENT = '24 hours ago'            # show --json: --since when none is given
 NONE = '-'                         # how an agent with no name is printed, and selected
 SHOWN = 120                        # the characters printed of a name or a message
@@ -204,10 +209,16 @@ def entries(since='today', agent=None):
     return spans, counts
 
 def _twice(traces):
-    """The chat spans whose tokens are not counted, because another span of the same agent with the
-    same gen_ai.response.id is -> the set of id() of those spans. Of the spans with one response
-    ID, the one counted is the first the harness sent that has a token count, else the first that
-    has one, else the first."""
+    """The chat spans whose tokens are not counted, because another span of the same call is -> the
+    set of id() of those spans.
+
+    By gen_ai.response.id: of the spans of one agent with one response ID, the one counted is the
+    first the harness sent that has a token count, else the first that has one, else the first.
+
+    Without it: a chat span that the harness did not send and that has no response ID is not
+    counted when a chat span the harness sent for the same agent has the same token counts in
+    and out, begins no more than NEAR seconds before it and ends no more than NEAR seconds after
+    it, and is not already the span of a call by its response ID or by this rule."""
     same = {}
     for by_id in traces.values():
         for s in by_id.values():
@@ -218,6 +229,20 @@ def _twice(traces):
         if len(group) < 2: continue
         keep = next((s for s in group if s['harness'] and has(s)), None) or next((s for s in group if has(s)), group[0])
         skip.update(id(s) for s in group if s is not keep)
+    # Without a response ID. A span of the harness that an agent's span has the response ID of is that call's already.
+    taken = {id(s) for group in same.values() if any(not o['harness'] for o in group) for s in group if s['harness']}
+    theirs, ours = [], {}
+    for by_id in traces.values():
+        for s in by_id.values():
+            if s['operation'] != 'chat' or s['in'] is None or s['out'] is None or s['start'] is None or s['end'] is None: continue
+            if not s['harness'] and not s.get('response_id'): theirs.append(s)
+            elif s['harness'] and id(s) not in taken: ours.setdefault((s['agent'], s['in'], s['out']), []).append(s)
+    near = NEAR * 10**9
+    for group in ours.values(): group.sort(key=lambda s: s['start'])
+    for s in sorted(theirs, key=lambda s: s['start']):
+        for o in ours.get((s['agent'], s['in'], s['out']), ()):
+            if id(o) not in taken and o['start'] >= s['start'] - near and o['end'] <= s['end'] + near:
+                taken.add(id(o)); skip.add(id(s)); break
     return skip
 
 def runs(spans):

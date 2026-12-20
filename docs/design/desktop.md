@@ -223,8 +223,9 @@ span is not among `traces`. A span of either service in a trace with other spans
 trace.
 
 `tokens_in` and `tokens_out` of a trace count a model call once when the agent's span and
-the key proxy's span have the same `gen_ai.response.id`: from the key proxy's span. A trace
-whose calls are each counted from a span in `proxy_spans` has 0.
+the key proxy's span have the same `gen_ai.response.id`, or, when the agent's span has no
+ID, the same token counts and time (`design/proxy-spans.md`): from the key proxy's span. A
+trace whose calls are each counted from a span in `proxy_spans` has 0.
 
 | `provenance` | Condition | What it establishes |
 |---|---|---|

@@ -102,7 +102,9 @@ spans have no agent name is listed under
 .BR \- .
 A model call that has two spans with the same
 .BR gen_ai.response.id ,
-the agent's own and the key proxy's, is counted once.
+the agent's own and the key proxy's, is counted once. So is one whose span from the agent has
+no such ID, when the two spans have the same token counts and the key proxy's lies within the
+time of the agent's.
 .PP
 When journald's rate limit suppresses journal entries of
 .BR nobby\-telemetry\-proxy.service ,

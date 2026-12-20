@@ -331,3 +331,49 @@ recorded. Each check ran every agent once.
 - `nobby telemetry show AGENT --json` and the other `--json` commands with the installed
   test build.
 - Removal and purge of the test build.
+
+## 2026-12-19: Hermes Agent and OpenClaw through the key proxy to hosted model services
+
+One virtual machine, Ubuntu 26.04.1, that holds Hermes Agent 0.23.5 and OpenClaw, each
+adopted as a long-running agent with a token of the key proxy and an egress allowlist of
+one host. The test build `0.8.5-0ppa1~test202612192005` was installed over a test build of
+0.8.4, and the key proxy and the egress proxy were restarted. `nobby check`: exit status 0.
+Six requests reached hosted model services.
+
+### Hermes Agent, model service `deepseek`, one turn with one tool call
+
+| Observation | Result |
+|---|---|
+| The key proxy's journald entries | Three `POST /chat/completions`, each answered 200 |
+| Spans of the key proxy | Three `chat deepseek-flash`, each with a response ID, token counts, the cache-read count and the finish reason: 277 in and 12 out, `stop`; 11,155 in and 54 out, `tool_calls`; 11,237 in and 83 out, 11,008 read from the cache, `stop`. Each response was streamed |
+| Spans of the plugin | `invoke_agent hermes`, two `chat deepseek-flash` with 11,155 and 54, and 11,237 and 83, and `execute_tool terminal`. No `gen_ai.response.id` on either `chat` span. The plugin sent no span for the call of 277 tokens |
+| Why no ID | Hermes Agent 0.23.5 gives the hook `post_api_request` a `response` built by `_api_response_payload_for_hook` in `agent/api_request_hooks.py`: model, upstream provider, finish reason, message and usage. `api_request_id` is `TURN:api:N` |
+| `nobby telemetry list`, test build | `hermes`: 45,061 tokens in, 286 out. The three calls used 22,669 and 149 |
+| `nobby telemetry list`, with `telemetry_read.py` of decision 9 copied over the test build, on the same stored spans | `hermes`: 22,669 tokens in, 149 out |
+| `nobby telemetry show hermes --json`, the same | The agent's trace: `tokens_in` 0. `proxy_spans`: the three `chat` spans and two `CONNECT` spans |
+
+### The egress proxy, from inside the unit of Hermes Agent
+
+| Request | Result |
+|---|---|
+| `https://example.com`, on the allowlist | Status 200. Span `CONNECT example.com:443`, 206 ms, `sent by the harness` |
+| `https://example.org`, not on it | No answer from the host. Span `CONNECT example.org:443`, `failed: host-not-allowed` |
+
+### OpenClaw, model service `anthropic`, one turn with one tool call
+
+| Observation | Result |
+|---|---|
+| The key proxy's journald entries | Three `POST /v1/messages`, each answered 200 |
+| Spans of the key proxy | Three `chat claude-opus-5-5` with a response ID: 27,398 in and 71 out, `tool_use`; 27,478 in and 3 out, 27,394 read from the cache, `end_turn`; 532 in and 104 out, `end_turn` |
+| Trace | The three spans are in one trace: OpenClaw sends a `traceparent` request header |
+| `nobby telemetry list` | `openclaw`: 55,408 tokens in, 178 out. OpenClaw sends no span of its own |
+
+No line about spans not sent was written by either service.
+
+### Not run
+
+- Ubuntu 26.10.
+- The count of a Hermes Agent call once with installed packages: `telemetry_read.py` was
+  copied over the test build, and no new turn was made.
+- A non-streamed response, and a local model server, through the key proxy.
+- Whether Hermes Agent's hooks for an auxiliary call would report the call of 277 tokens.

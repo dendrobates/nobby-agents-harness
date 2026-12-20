@@ -253,7 +253,8 @@ Changes to `nobby_harness/telemetry_read.py`.
 |---|---|
 | Token totals | Two `chat` spans of one agent with the same `gen_ai.response.id` are counted once: from the first span with `nobby.source=harness` that has a token count, else from the first span that has one. The spans can be in two traces |
 | The key proxy's span has the ID and no token count | The agent's own span is counted. A streamed `openai-chat` response can have no usage |
-| A `chat` span with no `gen_ai.response.id` | Counted |
+| An agent's `chat` span with no `gen_ai.response.id` | Not counted when a `chat` span of the key proxy for the same agent has the same token counts in and out, begins at most 2 s before it and ends at most 2 s after it. Each span of the key proxy is matched with one span at most, and not with a span it shares a response ID with (decision 9) |
+| Any other `chat` span with no `gen_ai.response.id` | Counted |
 | A trace of one span with `nobby.source=harness` whose name is not `invoke_agent NAME` | Not listed under traces. Not counted in `TRACES` or `FAILED`. Its tokens are counted |
 | `show`, text | Those spans are printed after the traces, grouped by `nobby.run_id`, latest first: the latest 50, and one line with the count of the rest and the `journalctl` command for all |
 | `show`, text, a span from the egress proxy | `HOST:PORT` is printed after the span's name, in the span tree too |
@@ -278,11 +279,17 @@ span object gains three fields, `null` where a span has no value:
   (`otel._response_id`).
 - The plugin takes it from the `response` argument of Hermes Agent's `post_api_request`
   hook: the key `id` of a dict, or the attribute `id` of an object. Hermes Agent 0.15.2
-  passes the response object there. Whether a later version does, and whether the ID is
-  that of the model service for a streamed response, is not established: no run with Hermes
-  Agent was made for this step. Without the ID, a call of a Hermes Agent through the key
-  proxy is counted twice.
-- The older senders `claude_call` and `local_call` send no `gen_ai.response.id`.
+  passes the response object there. Hermes Agent 0.23.5 passes a dict with the model, the
+  finish reason, the message and the usage, and no ID (`agent/api_request_hooks.py`,
+  `_api_response_payload_for_hook`); its `api_request_id` is `TURN:api:N`, its own count.
+  With 0.23.5 the plugin's `chat` span has no `gen_ai.response.id`
+  (`trials/proxy-spans.md`), and the call is counted once by the rule for a span with no
+  ID.
+- The older senders `claude_call` and `local_call` send no `gen_ai.response.id`. The same
+  rule applies to their spans.
+- A match without the ID is wrong in one case: two calls of one agent with the same token
+  counts at the same time, of which one did not pass through the key proxy. Both are then
+  counted as one.
 
 ## Threats not mitigated
 
@@ -341,6 +348,14 @@ span object gains three fields, `null` where a span has no value:
    of a connection was rejected: two spans for each connection.
 7. A trace of one span from either service is presented apart from traces, and schema 1
    gains `server_address`, `server_port` and `run_id` before it is released.
+
+2026-12-19, taken by the maintainer after the run with Hermes Agent 0.23.5, whose plugin
+hook has no response ID:
+
+9. An agent's `chat` span with no `gen_ai.response.id` is matched with a `chat` span of the
+   key proxy by agent, token counts and time, and is then not counted. Rejected: counting
+   only the key proxy's spans for an agent that has any, which omits a model service the
+   agent reaches without the key proxy; and leaving each such call counted twice.
 
 2026-12-11, in `design/agent-identity.md`:
 
@@ -437,7 +452,7 @@ response ID from `model.ask` and from the plugin is covered by offline tests onl
 (`tests/test_model.py`, `tests/test_hermes_plugin.py`), as are the limits of 50 and 500
 (`tests/test_telemetry_read.py`, class `ProxySpans`).
 
-Not run: Hermes Agent and OpenClaw. Implementation step 6
+Implementation step 6
 changed documents, and one line of `nobby check` that an offline test covers
 (`tests/test_telemetry_read.py`); nothing of it was run in a virtual machine.
 
@@ -447,17 +462,22 @@ new virtual machines. After the upgrade the key proxy and the egress proxy run t
 0.8.4.1 and send no span until they are restarted: the package does not restart them
 (`releases/0.8.5.md`, "Read before upgrading").
 
-To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
-26.10:
+Run on 2026-12-19 (`trials/proxy-spans.md`), in one virtual machine, Ubuntu 26.04.1, with
+the test build installed: one turn of Hermes Agent 0.23.5 with the plugin, model service
+`deepseek`, and one turn of OpenClaw, model service `anthropic`, each through the key proxy
+with a streamed response; and from inside the unit of Hermes Agent, a host on another
+machine that is on its allowlist and one that is not. The key proxy's spans had the token
+counts, the model, the ID and the finish reason of each response. The plugin's spans had no
+response ID, and `nobby telemetry list` printed twice the token counts of the two calls the
+plugin reported. With decision 9 built, the same stored spans gave each call once.
 
-- A scheduled agent with no code change: its run span, the key proxy's spans and the egress
-  proxy's spans in one trace.
-- Hermes Agent, long-running, with the plugin: the key proxy's span and the plugin's `chat`
-  span for one request, and whether the plugin's hook gives the response ID.
-- A streamed and a non-streamed response from one hosted model service of each API, and from
-  one local model server.
-- A refused host, a request over the daily limit, and 1,000 refusals in 10 s from one agent
-  with a second agent's spans stored in the same interval.
-- `systemctl stop` of each service with a connection open.
+Not run:
+
+- A non-streamed response of a hosted model service through the key proxy. Its body was
+  read by `usage.Reader` outside the key proxy.
+- A local model server through the key proxy.
+- A request over the daily limit, and 1,000 refusals in 10 s from one agent with a second
+  agent's spans stored in the same interval.
 - Export to Honeycomb, environment `harness-trials`: the token totals of an agent that sends
   its own `chat` spans, with and without the filter on `nobby.source`.
+- Hermes Agent and OpenClaw on Ubuntu 26.10.

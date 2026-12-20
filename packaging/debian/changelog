@@ -80,6 +80,11 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     server_port and run_id, and the new section proxy_spans has those
     single spans, at most 500. Schema 1 is in no release.
     Implementation step 5 of docs/design/proxy-spans.md (#13).
+  * nobby telemetry list counts a model call once also when the agent's
+    chat span has no gen_ai.response.id: it is matched with a chat span
+    of nobby-key-proxy.service for the same agent that has the same token
+    counts and lies within its time. Hermes Agent 0.23.5 gives its plugin
+    no response ID.
   * nobby check prints the number of connections the telemetry proxy
     closed today on /run/nobby-telemetry/harness.sock because their peer
     is not one it admits. The exit status is unchanged.

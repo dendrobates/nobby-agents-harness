@@ -457,15 +457,56 @@ class ProxySpans(Base):
 
     def test_chat_spans_with_no_response_id_or_with_different_ones_are_each_counted(self):
         t = 'a' * 32
-        self.entries = [own('digest', t, 'c1', t[:16], '', 100, 10), own('digest', t, 'c2', t[:16], 'msg_2', 100, 10),
+        self.entries = [own('digest', t, 'c1', t[:16], '', 120, 12), own('digest', t, 'c2', t[:16], 'msg_2', 100, 10),
                         proxied('digest', t, 'k1', 'chat', rid='msg_3', tin=100, tout=10, parent=t[:16]), proxied('digest', t, 'k2', 'chat', tin=100, tout=10, parent=t[:16]),
                         run_span('digest', t)]
-        self.assertEqual(self.row('digest'), ['1', '0', '400', '40'])
+        self.assertEqual(self.row('digest'), ['1', '0', '420', '42'])            # the span with no ID has counts no span of the key proxy has
 
     def test_when_the_key_proxys_span_has_no_token_count_the_agents_own_is_counted(self):
         t = 'a' * 32                                                                # a streamed response with no usage: the key proxy read the ID only
         self.entries = [own('digest', t, 'c1', t[:16], 'msg_1', 300, 30), proxied('digest', t, 'k1', 'chat', rid='msg_1', parent=t[:16]), run_span('digest', t)]
         self.assertEqual(self.row('digest'), ['1', '0', '300', '30'])
+
+    def pair(self, agent='lr', tin=11155, tout=54, at=0, lag=0.3, ms=900, own_ms=1500, trace='a', n=1):
+        """A call as Hermes Agent's plugin and the key proxy record it: the agent's span has no response ID."""
+        mine = own(agent, trace * 32, f'c{n}', 't1', '', tin, tout, at); mine['NOBBY_END_NS'] = str(DAY + at * 10**9 + own_ms * 10**6)
+        theirs = proxied(agent, f'{n:032x}', 'k1', 'chat m', at, ms, rid=f'id-{n}', tin=tin, tout=tout)
+        theirs['NOBBY_START_NS'] = str(DAY + int((at + lag) * 10**9)); theirs['NOBBY_END_NS'] = str(DAY + int((at + lag) * 10**9) + ms * 10**6)
+        return [mine, theirs]
+
+    def test_an_agents_span_with_no_response_id_is_counted_once_with_the_key_proxys_span_of_the_same_counts_within_its_time(self):
+        self.entries = self.pair(n=1) + self.pair(tin=11237, tout=83, at=3, n=2) + [proxied('lr', 'f' * 32, 'k9', 'chat m', 0, 500, rid='id-9', tin=277, tout=12)]
+        self.assertEqual(self.row('lr'), ['1', '0', '22,669', '149'])              # the two calls once each, and the call only the key proxy recorded
+
+    def test_it_is_not_matched_when_the_counts_differ_or_the_key_proxys_span_is_outside_its_time_or_of_another_agent(self):
+        self.entries = self.pair(n=1); self.entries[1]['SPAN_GEN_AI_USAGE_OUTPUT_TOKENS'] = '55'
+        self.assertEqual(self.row('lr'), ['1', '0', '22,310', '109'])
+        self.entries = self.pair(n=1, lag=4)                                        # it ends 3.4 s after the agent's span
+        self.assertEqual(self.row('lr'), ['1', '0', '22,310', '108'])
+        self.entries = self.pair(n=1, lag=-2.5)                                     # it begins 2.5 s before
+        self.assertEqual(self.row('lr'), ['1', '0', '22,310', '108'])
+        self.entries = self.pair(n=1, lag=-1.5, ms=2900)                            # within 2 s at each end
+        self.assertEqual(self.row('lr'), ['1', '0', '11,155', '54'])
+        self.entries = self.pair(n=1); self.entries[1]['NOBBY_AGENT'] = 'other'
+        self.assertEqual(self.row('lr'), ['1', '0', '11,155', '54']); self.assertEqual(self.row('other'), ['0', '0', '11,155', '54'])
+
+    def test_each_span_of_the_key_proxy_is_matched_with_one_span_only(self):
+        one = self.pair(n=1); second = own('lr', 'a' * 32, 'c2', 't1', '', 11155, 54, 0); second['NOBBY_END_NS'] = one[0]['NOBBY_END_NS']
+        self.entries = one + [second]                                               # two spans of the agent, one of the key proxy: a call that did not pass through it
+        self.assertEqual(self.row('lr'), ['1', '0', '22,310', '108'])
+        self.entries = self.pair(n=1) + self.pair(n=2, trace='b')                   # two calls with the same counts at the same time, both through it
+        self.assertEqual(self.row('lr'), ['2', '0', '22,310', '108'])
+
+    def test_a_span_of_the_key_proxy_that_an_agents_span_has_the_response_id_of_is_not_matched_again(self):
+        mine, theirs = self.pair(n=1)
+        with_id = own('lr', 'a' * 32, 'c2', 't1', 'id-1', 11155, 54, 0)
+        self.entries = [mine, theirs, with_id]                                      # the span with the ID is the key proxy's call; the one without is another call
+        self.assertEqual(self.row('lr'), ['1', '0', '22,310', '108'])
+
+    def test_a_span_with_no_token_count_or_no_time_is_not_matched_without_an_id(self):
+        mine, theirs = self.pair(n=1); del mine['SPAN_GEN_AI_USAGE_OUTPUT_TOKENS']; del theirs['SPAN_GEN_AI_USAGE_OUTPUT_TOKENS']
+        self.entries = [mine, theirs]
+        self.assertEqual(self.row('lr'), ['1', '0', '22,310', '0'])
 
     def test_two_spans_the_agent_sent_with_one_response_id_are_counted_once_and_the_same_id_of_another_agent_is_its_own(self):
         self.entries = [own('digest', 'a' * 32, 'c1', '', 'msg_1', 300, 30), own('digest', 'a' * 32, 'c2', '', 'msg_1', 300, 30),
