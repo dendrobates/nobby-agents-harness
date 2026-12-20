@@ -51,7 +51,7 @@ class Setup(Base):
     def test_it_writes_the_settings_and_one_line_for_each_key_and_starts_nothing(self):
         status, out, err = self.keys('add', 'anthropic', 'local', '--cap', '300')
         self.assertEqual((status, err), (0, ''))
-        self.assertEqual(key_proxy.settings(), {'port': 9400, 'services': ['anthropic', 'local'], 'cap': 300, 'requests': 16, 'connections': 256, 'agent_connections': 32,
+        self.assertEqual(key_proxy.settings(), {'port': 9400, 'services': ['anthropic', 'local'], 'cap': 300, 'requests': 16, 'connections': 256, 'agent_connections': 32, 'usage_off': [],
                                                 'source': os.path.join(ETC, 'key-proxy.conf'), 'given': {}})
         d = self.read(keys_cli.dropin())
         self.assertIn(f'[Service]\nLoadCredential=model-anthropic:{ETC}/private/model-anthropic\n', d)

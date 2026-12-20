@@ -122,6 +122,26 @@ token, header or body. The agent is the one whose unit sent the request. Connect
 before a request is read are counted in one entry for each agent, reason and unit, at most
 every 10 s. `nobby keys list` and `sudo nobby check` print the counts.
 
+## Span of each request
+
+On `main` and in no release. Specification: `design/proxy-spans.md`.
+
+`nobby-key-proxy.service` sends one span for each request of an agent unit to
+`nobby-telemetry-proxy.service`, with `nobby.source=harness`. `nobby telemetry show AGENT`
+prints it with `sent by the harness`.
+
+- For a model call the key proxy reads these fields of the response as it relays it: the
+  token counts, the model, the response ID and the finish reason. It stores no other part of
+  the response and reads nothing of the request body.
+- To read nothing of a model service's responses, add a line to `[key-proxy]` in
+  `/etc/nobby-agents/key-proxy.conf` and restart the service:
+
+      usage_off = SERVICE ...
+
+  Each name must be in `services`. The span is still sent, without those fields.
+- An agent unit with `Environment=NOBBY_OTEL=off` has no span.
+- No limit of the key proxy reads spans. The daily limit counts requests in the key proxy.
+
 ## Threats not mitigated
 
 - The agent using the API key through the key proxy, up to its daily limit.

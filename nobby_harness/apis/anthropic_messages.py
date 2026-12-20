@@ -22,6 +22,8 @@ the older x-api-key header, sets that in its file:
     anthropic-version = 2023-06-01
     x-api-key = {key}
 """
+from .. import usage
+
 ENV = {'url': 'ANTHROPIC_BASE_URL', 'key': 'ANTHROPIC_API_KEY'}
 REQUIRED = ('max_tokens',)
 VERSION = '2026-10-21'      # sent unless the service's file gives another under [headers]
@@ -29,6 +31,36 @@ PROVIDER = 'anthropic'
 
 def operation(path):
     return 'chat' if path.partition('?')[0].rstrip('/').endswith('/messages') else None
+
+# The usage fields of a response (nobby_harness/usage.py). A response that is one JSON document has
+# them at these paths. A streamed response has the id, the model and the first counts in its
+# message_start event, under "message", and the stop reason and the last counts in message_delta.
+_COUNTS = ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
+USAGE_PATHS = (('id',), ('model',), ('stop_reason',)) + tuple(('usage', k) for k in _COUNTS)
+
+def _counts(u, found):
+    if isinstance(u, dict):
+        for k in _COUNTS:
+            if u.get(k) is not None: found[('usage', k)] = u[k]
+
+def usage_event(doc, found):
+    kind = doc.get('type')
+    if kind == 'message_start' and isinstance(doc.get('message'), dict):
+        message = doc['message']
+        for k in ('id', 'model'):
+            if message.get(k) is not None: found[(k,)] = message[k]
+        _counts(message.get('usage'), found)
+    elif kind == 'message_delta':
+        if isinstance(doc.get('delta'), dict) and doc['delta'].get('stop_reason') is not None: found[('stop_reason',)] = doc['delta']['stop_reason']
+        _counts(doc.get('usage'), found)
+
+def usage_fields(found):
+    # input_tokens of this API excludes the tokens read from and written to the cache; the span's count includes them.
+    own, out, read, made = (usage.count(found.get(('usage', k))) for k in _COUNTS)
+    stop = found.get(('stop_reason',))
+    return {'id': found.get(('id',)), 'model': found.get(('model',)), 'finish_reasons': [stop] if stop is not None else [],
+            'input_tokens': None if own is None else own + (read or 0) + (made or 0), 'output_tokens': out,
+            'cache_read_tokens': read, 'cache_creation_tokens': made}
 
 def headers(key):
     return {'anthropic-version': VERSION, **({'Authorization': f'Bearer {key}'} if key else {})}

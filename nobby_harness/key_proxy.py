@@ -65,7 +65,7 @@ command for a person.
     python3 -m nobby_harness.key_proxy revoke --tokens FILE AGENT
 """
 import hashlib, http.client, http.server, json, os, re, resource, secrets, signal, socket, socketserver, sys, threading, time, urllib.parse
-from . import __version__, config, harness_spans as hs, model, paths, peer as peers, telemetry_proxy as tp
+from . import __version__, config, harness_spans as hs, model, paths, peer as peers, telemetry_proxy as tp, usage
 
 MAX_BODY = 32 << 20          # the most bytes in one request
 WAIT = 60                    # seconds a request's headers may take to arrive, and the timeout of one write
@@ -90,13 +90,14 @@ NOT_RETURNED = {'transfer-encoding', 'content-length', 'connection', 'keep-alive
 
 STATE = os.environ.get('NOBBY_KEY_PROXY_STATE') or '/var/lib/nobby-agents-harness/key-proxy'
 SETTINGS = 'key-proxy'         # its settings file, and the one section in it
-ACCEPTS = {'port': 'required', 'services': 'required', 'cap': 'optional', 'requests': 'optional', 'connections': 'optional', 'agent_connections': 'optional'}
+ACCEPTS = {'port': 'required', 'services': 'required', 'cap': 'optional', 'requests': 'optional', 'connections': 'optional', 'agent_connections': 'optional', 'usage_off': 'optional'}
 
 def tokens_file(): return os.path.join(STATE, 'tokens')
 
 def settings():
-    """The proxy's settings, checked -> {port, services, cap, requests, connections, agent_connections, source, given}.
-    given: the lines for requests, connections and agent_connections that the file holds, as written, for add to
+    """The proxy's settings, checked -> {port, services, cap, requests, connections, agent_connections, usage_off, source, given}.
+    usage_off: the model services whose responses are not read for the usage fields (docs/design/proxy-spans.md).
+    given: the lines for requests, connections, agent_connections and usage_off that the file holds, as written, for add to
     keep. config.ConfigError when the file does not exist, cannot be parsed, or has a value the
     proxy cannot use."""
     source = paths.etc(SETTINGS + '.conf')
@@ -115,11 +116,14 @@ def settings():
     for n in names:
         if not config.NAME.match(n): raise config.ConfigError(f'{source} [{SETTINGS}]: "services" names model services, with spaces between; "{n}" is not a name')
     if not names: raise config.ConfigError(f'{source} [{SETTINGS}]: "services" names no model service')
+    off = (got.get('usage_off') or '').split()
+    for n in off:
+        if n not in names: raise config.ConfigError(f'{source} [{SETTINGS}]: "usage_off" names model services of "services", with spaces between; "{n}" is not one of them')
     return {'port': number('port', 1024, 65535), 'services': names, 'cap': number('cap', 1, 10 ** 9) if got.get('cap') else None,
             'requests': number('requests', 1, 4096) if got.get('requests') else REQUESTS,
             'connections': number('connections', 1, 65536) if got.get('connections') else CONNECTIONS,
             'agent_connections': number('agent_connections', 1, 65536) if got.get('agent_connections') else AGENT_CONNECTIONS,
-            'source': source, 'given': {k: got[k] for k in ('requests', 'connections', 'agent_connections') if got.get(k)}}
+            'usage_off': off, 'source': source, 'given': {k: got[k] for k in ('requests', 'connections', 'agent_connections', 'usage_off') if got.get(k)}}
 
 def fits(connections, files=None):
     """None when this process may open the files that so many connections need, else the reason it may
@@ -138,7 +142,7 @@ def run():
     peer. The unit restarts it after neither."""
     try:
         s = settings()
-        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'], connections=s['agent_connections'], spans=hs.Sender())
+        proxy = Proxy(s['services'], tokens_file(), cap=s['cap'], counts_file=os.path.join(STATE, 'counts'), requests=s['requests'], connections=s['agent_connections'], spans=hs.Sender(), usage_off=s['usage_off'])
         why = fits(s['connections'])
         if why is not None: raise config.ConfigError(f'{s["source"]} [{SETTINGS}]: {why}')
         why = peers.check()
@@ -219,10 +223,11 @@ def made_for(path):
 class Proxy:
     """The rules, apart from the sockets. services: the names of the model services it serves;
     their keys are read once, here. cap: the most requests an agent may make in a day, or None."""
-    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time, counts_file=None, requests=REQUESTS, connections=AGENT_CONNECTIONS, peer=None, spans=None, units=None):
+    def __init__(self, services, tokens_file, cap=None, log=None, clock=time.time, counts_file=None, requests=REQUESTS, connections=AGENT_CONNECTIONS, peer=None, spans=None, units=None, usage_off=()):
         # spans: an hs.Sender, or None to send no span. units: an hs.Units. The requests in progress,
         # for stop(); the limit on spans for refusals; when the sender's counts were last logged.
-        self.spans, self.units, self.limit = spans, units or hs.Units(), hs.Limit()
+        # usage_off: the model services whose responses are not read for the usage fields.
+        self.spans, self.units, self.limit, self.usage_off = spans, units or hs.Units(), hs.Limit(), frozenset(usage_off)
         self._active, self._ticket, self._told = {}, 0, time.monotonic()
         self.services, self.keys = {}, {}
         for name in services:
@@ -373,12 +378,23 @@ class Proxy:
         """The request is over -> whether it was still in progress: False when stop() has sent its span, or it has ended before."""
         with self._lock: return self._active.pop(ticket, None) is not None
 
-    def span(self, who, began, method, path, svc=None, header=None, status=None, sizes=(None, None), error=None, refused=False, end=None):
+    def reader(self, svc, path, status, content_type):
+        """A usage.Reader for the response to a model call -> the reader, or None: no span is sent,
+        the model service is in usage_off, the path is no model call, the status is 400 or above,
+        or the response's type is one that is not read."""
+        module = svc['module']
+        if self.spans is None or svc['name'] in self.usage_off or status >= 400 or not hasattr(module, 'USAGE_PATHS'): return None
+        if not hasattr(module, 'operation') or module.operation(path) != 'chat': return None
+        reader = usage.Reader(module, content_type)
+        return reader if reader.reads else None
+
+    def span(self, who, began, method, path, svc=None, header=None, status=None, sizes=(None, None), error=None, refused=False, end=None, read=None):
         """Send the span of one request (docs/design/proxy-spans.md). who: the peer.Peer. began: its
         start, nanoseconds since the epoch. path: the request path, with or without a query.
         header: its traceparent header. status: the HTTP status the agent was answered with.
         sizes: the bytes of the request body and of the response body. error: error.type.
-        refused: this proxy refused it. end: nobby.end. Never raises."""
+        refused: this proxy refused it. end: nobby.end. read: the attributes of a usage.Reader.
+        Never raises."""
         if self.spans is None or who is None: return
         try:
             mode, off = self.units.of(who.unit, who.invocation_id)
@@ -393,7 +409,11 @@ class Proxy:
                      'http.request.method': method, 'url.path': path.partition('?')[0], 'http.response.status_code': status,
                      'http.request.body.size': sizes[0], 'http.response.body.size': sizes[1], 'nobby.end': end,
                      'nobby.key_proxy.refused': True if refused else None, 'error.type': error}
-            self.spans.put(hs.span(operation or method or 'request', trace, began, time.time_ns(), attrs, parent=parent, error=error))
+            name = operation or method or 'request'
+            if read:
+                attrs.update(read)                                  # gen_ai.response.*, gen_ai.usage.* and nobby.usage.unread only
+                if operation and read.get('gen_ai.response.model'): name = f'{operation} {read["gen_ai.response.model"]}'
+            self.spans.put(hs.span(name, trace, began, time.time_ns(), attrs, parent=parent, error=error))
         except Exception as e: self.log(f'agent={who.agent} span-not-built={type(e).__name__}')
 
     def tick(self, now=False):
@@ -532,7 +552,7 @@ def _handler(proxy):
             request = dict(who=self.who, began=self.began, method=self.command, path=rest, svc=svc, header=self.context)
             self.ticket = proxy.begin(sizes=(size, None), **request)
             connect = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
-            up, out, begun = connect(url.netloc, timeout=600), 0, False
+            up, out, begun, reader = connect(url.netloc, timeout=600), 0, False, None
             try:
                 headers = proxy.headers(svc, dict(self.headers.items()))
                 if size: headers['Content-Length'] = str(size)
@@ -543,10 +563,12 @@ def _handler(proxy):
                 for k, v in r.getheaders():
                     if k.lower() not in NOT_RETURNED: self.send_header(k, v)
                 self.send_header('Transfer-Encoding', 'chunked'); self.send_header('Connection', 'close'); self.end_headers(); begun = True
+                reader = proxy.reader(svc, rest, r.status, r.getheader('Content-Type'))
                 while True:
                     chunk = r.read1(65536)
                     if not chunk: break
                     self.wfile.write(b'%x\r\n%s\r\n' % (len(chunk), chunk)); self.wfile.flush(); out += len(chunk)
+                    if reader is not None: reader.feed(chunk)       # after the chunk is relayed: the agent does not wait for the read
                 self.wfile.write(b'0\r\n\r\n'); self.wfile.flush(); status = r.status
                 self.over()
             except (OSError, http.client.HTTPException) as e:
@@ -563,7 +585,7 @@ def _handler(proxy):
                       f'in={size} out={out} ms={int((time.monotonic() - started) * 1000)}')
             if proxy.end(self.ticket):
                 failed = status.partition(':')[2] if isinstance(status, str) else (f'http_{status}' if status >= 400 else None)
-                proxy.span(status=status if isinstance(status, int) else None, sizes=(size, out), error=failed, **request)
+                proxy.span(status=status if isinstance(status, int) else None, sizes=(size, out), error=failed, read=reader.attributes() if reader is not None else None, **request)
         do_GET = do_POST = forward
     return Handler
 

@@ -13,6 +13,11 @@ sys.path.insert(0, REPO)
 from nobby_harness import harness_spans as hs, key_proxy, peer
 
 REAL = 'the-real-key-0123456789'
+MESSAGE = json.dumps({'id': 'msg_1', 'type': 'message', 'model': 'model-x-1', 'content': [{'type': 'text', 'text': 'the answer text'}], 'stop_reason': 'end_turn',
+                      'usage': {'input_tokens': 12, 'cache_read_input_tokens': 5, 'cache_creation_input_tokens': 0, 'output_tokens': 3}}).encode()
+EVENTS = (b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_2","model":"model-x-1","usage":{"input_tokens":12,"cache_read_input_tokens":5,"output_tokens":1}}}\n\n'
+          b'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"the answer text"}}\n\n'
+          b'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n')
 
 class Upstream(http.server.BaseHTTPRequestHandler):
     """The mock model service: records each request, responds in three chunks."""
@@ -24,6 +29,10 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
         if '/slow' in self.path: Upstream.seen.append({'path': self.path, 'waiting': True}); Upstream.go.wait(10)
         Upstream.seen.append({'method': self.command, 'path': self.path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'body': body})
+        # A response in the anthropic-messages format: one JSON document, an event stream, or a body that is not JSON.
+        whole = next((data for word, data in (('/counted/', (b'application/json', MESSAGE)), ('/streamed/', (b'text/event-stream', EVENTS)), ('/garbled/', (b'application/json', b'{"id": "msg_1", <not json>'))) if word in self.path), None)
+        if whole:
+            self.send_response(200); self.send_header('Content-Type', whole[0].decode()); self.send_header('Content-Length', str(len(whole[1]))); self.end_headers(); self.wfile.write(whole[1]); return
         status = next((s for word, s in (('/nowhere', 404), ('/nomethod', 405), ('/bad', 400)) if word in self.path), 200)   # by the path asked for
         self.send_response(status); self.send_header('Content-Type', 'text/event-stream'); self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
         if '/breaks' in self.path: self.wfile.write(b'zz\r\n'); self.wfile.flush(); self.connection.shutdown(socket.SHUT_RDWR); return      # its response begins, and what follows cannot be parsed
@@ -683,16 +692,70 @@ class Spans(Base):
         Upstream.go.set(); t.join(10); self.assertEqual(got[0][0], 200)
         time.sleep(0.3); self.assertEqual(len(self.spans.got), 1)
 
+    USAGE = {'gen_ai.response.model': 'model-x-1', 'gen_ai.response.finish_reasons': {'values': [{'stringValue': 'end_turn'}]}, 'gen_ai.usage.input_tokens': 17,
+             'gen_ai.usage.output_tokens': 3, 'gen_ai.usage.cache_read.input_tokens': 5}
+
+    def test_a_json_response_to_a_model_call_puts_the_usage_fields_on_the_span_and_the_model_in_its_name(self):
+        status, text = self.ask('/anthropic/v1/counted/messages')
+        self.assertEqual((status, text), (200, MESSAGE))
+        s = self.one(); a = values(s)
+        self.assertEqual(s['name'], 'chat model-x-1')
+        self.assertEqual({k: v for k, v in a.items() if k.startswith('gen_ai.response.') or k.startswith('gen_ai.usage.')},
+                         {**self.USAGE, 'gen_ai.response.id': 'msg_1', 'gen_ai.usage.cache_creation.input_tokens': 0})
+        self.assertNotIn('nobby.usage.unread', a); self.assertNotIn('the answer text', json.dumps(s))
+
+    def test_a_streamed_response_to_a_model_call_puts_the_usage_fields_on_the_span(self):
+        status, text = self.ask('/anthropic/v1/streamed/messages')
+        self.assertEqual((status, text), (200, EVENTS))
+        s = self.one(); a = values(s)
+        self.assertEqual(s['name'], 'chat model-x-1')
+        self.assertEqual({k: v for k, v in a.items() if k.startswith('gen_ai.response.') or k.startswith('gen_ai.usage.')}, {**self.USAGE, 'gen_ai.response.id': 'msg_2'})
+        self.assertNotIn('the answer text', json.dumps(s))
+
+    def test_a_model_service_in_usage_off_has_a_span_with_none_of_the_response_body_fields(self):
+        self.proxy.usage_off = frozenset({'anthropic'})
+        self.assertEqual(self.ask('/anthropic/v1/counted/messages'), (200, MESSAGE))
+        s = self.one(); a = values(s)
+        self.assertEqual(s['name'], 'chat'); self.assertEqual(a['http.response.body.size'], len(MESSAGE))
+        self.assertEqual([k for k in a if k.startswith('gen_ai.response.') or k.startswith('gen_ai.usage.') or k == 'nobby.usage.unread'], [])
+        self.spans.got.clear()
+        self.assertEqual(self.ask('/older/v1/counted/messages')[0], 200)             # another model service is still read
+        self.assertEqual(values(self.one())['gen_ai.usage.output_tokens'], 3)
+
+    def test_a_response_body_that_is_not_json_is_relayed_whole_and_the_span_has_the_unread_attribute(self):
+        status, text = self.ask('/anthropic/v1/garbled/messages')
+        self.assertEqual((status, text), (200, b'{"id": "msg_1", <not json>'))
+        s = self.one(); a = values(s)
+        self.assertEqual((s['name'], a['nobby.usage.unread'], a['gen_ai.response.id'], s['status']), ('chat', True, 'msg_1', {}))
+        self.assertNotIn('gen_ai.usage.input_tokens', a)
+
+    def test_the_response_to_a_path_that_is_no_model_call_and_a_response_of_400_or_above_are_not_read(self):
+        self.assertEqual(self.ask('/anthropic/v1/counted/other')[0], 200)
+        a = values(self.one()); self.assertNotIn('gen_ai.usage.input_tokens', a); self.assertNotIn('gen_ai.response.id', a)
+        self.assertIsNone(self.proxy.reader(self.proxy.services['anthropic'], '/v1/messages', 400, 'application/json'))
+        self.assertIsNone(self.proxy.reader(self.proxy.services['anthropic'], '/v1/messages', 200, 'text/html'))
+        self.assertIsNotNone(self.proxy.reader(self.proxy.services['anthropic'], '/v1/messages?beta=true', 200, 'application/json'))
+
     def test_with_no_sender_a_request_is_served_and_the_unit_is_not_read(self):
         self.proxy.spans = None
         self.assertEqual(self.ask('/anthropic/v1/messages')[0], 200); self.assertEqual(self.reads, 0)
 
-def until(what, seconds=5):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if what(): return True
-        time.sleep(0.02)
-    return what()
+
+class UsageOffSetting(unittest.TestCase):
+    def conf(self, more):
+        os.makedirs(ETC, exist_ok=True)
+        with open(os.path.join(ETC, 'key-proxy.conf'), 'w') as f: f.write('[key-proxy]\nport = 9400\nservices = anthropic openai\n' + more)
+        self.addCleanup(lambda: os.path.exists(os.path.join(ETC, 'key-proxy.conf')) and os.remove(os.path.join(ETC, 'key-proxy.conf')))
+        return key_proxy.settings()
+
+    def test_usage_off_names_model_services_of_services_and_is_kept_for_nobby_keys_add(self):
+        self.assertEqual(self.conf('')['usage_off'], [])
+        s = self.conf('usage_off = openai anthropic\nrequests = 4\n')
+        self.assertEqual((s['usage_off'], s['given']), (['openai', 'anthropic'], {'requests': '4', 'usage_off': 'openai anthropic'}))
+
+    def test_usage_off_with_a_name_that_is_not_in_services_is_refused(self):
+        with self.assertRaises(key_proxy.config.ConfigError) as e: self.conf('usage_off = openai deepseek\n')
+        self.assertIn('"deepseek" is not one of them', str(e.exception))
 
 if __name__ == '__main__':
     try: unittest.main()

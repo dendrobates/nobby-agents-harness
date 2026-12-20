@@ -159,3 +159,67 @@ The mock model service recorded, for each request the key proxy forwarded:
   closes its connection during the response. Tested offline only.
 - A package build, lintian, and an upgrade from the released packages.
 - Export to a backend.
+
+## 2026-12-19: implementation step 3, the usage fields of the response
+
+### Response bodies from three model services
+
+One request each, for a one-word reply, with `max_tokens` of 32 or 48. Each response body was
+saved as received.
+
+| Model service | Format | Requests |
+|---|---|---|
+| A model server on one machine, llama.cpp behind llama-swap, no key | `openai-chat` | Not streamed; streamed; streamed with `stream_options.include_usage` |
+| A hosted service, with the key that an earlier trial placed in the trial virtual machine | `anthropic-messages` | Not streamed; streamed |
+| A hosted service, with a key placed the same way | `openai-chat` | Not streamed; streamed; streamed with `stream_options.include_usage` |
+
+The requests to the hosted services were sent from the trial virtual machine as root, by a program
+that takes the address, headers and key from `nobby_harness.model`. They did not pass
+through `nobby-key-proxy.service`.
+
+`usage.Reader` was given each of the eight bodies whole and in chunks of 1 and 13 bytes. The
+attributes were the same at each size.
+
+| Body | Read |
+|---|---|
+| `anthropic-messages`, not streamed and streamed | Model, ID, finish reason `end_turn`, input 14, output 4, cache read 0, cache creation 0 |
+| Hosted `openai-chat`, not streamed | Model, ID, finish reason `stop`, input 11, output 1, cache read 0 |
+| Hosted `openai-chat`, streamed without `include_usage` | The same. This service sent `usage` in the stream without being asked |
+| Hosted `openai-chat`, streamed with `include_usage` | The same |
+| Model server, not streamed | ID, finish reason `length`, input 10, output 48, cache read 0. No model: the server reports the path of the file it loaded |
+| Model server, streamed without `include_usage` | ID, finish reason. No token counts: the stream has no `usage`. It has a `timings` object, which is not read |
+| Model server, streamed with `include_usage` | ID, finish reason, input 10, output 48, cache read 9 |
+
+Those bodies are in `tests/test_usage.py` with the response IDs and fingerprints replaced,
+and for the model server the model path replaced by another path, the reasoning text
+replaced and the middle events of each stream left out.
+
+### In the two virtual machines, with the mock model service
+
+The mock answers in the `anthropic-messages` format with input 12 and output 3: one JSON
+document, an event stream for a path that contains `stream`, and 4 MiB of text for a path
+that contains `big`.
+
+| Case | Result, the same on both machines except the times |
+|---|---|
+| `agent-sched.service`, a JSON response | Span `chat mock-model-1` under the run span: model, ID, finish reason `end_turn`, input 12, output 3 |
+| The same, a streamed response | Span `chat mock-model-1`: the same fields, and cache read 0 |
+| `GET /v1/models` | Span `GET` with none of those fields |
+| `nobby telemetry show sched` | `chat mock-model-1    16 ms    12 in, 3 out    sent by the harness`, twice, under `invoke_agent sched` |
+| `nobby telemetry list` | `sched`: 1 trace, 24 tokens in, 6 tokens out |
+| Three responses of 4,194,509 bytes | Each relayed whole and its counts read. 29, 25 and 25 ms on machine A; 23, 18 and 18 ms on machine B. `MemoryPeak` of the service: 16 MiB on both |
+| The same with `usage_off = mock` | Span `chat` with the body size and none of the response body fields. 13, 12 and 13 ms on machine A; 13, 11 and 11 ms on machine B |
+| `nobby keys add mock --cap 100` with `usage_off = mock` in the file | The line is kept |
+| `usage_off = other` | The service ended at start with exit status 2 and the message that `other` is not one of `services` |
+
+### Test files
+
+`tests/test_usage.py`, new, 22 tests. `tests/test_key_proxy.py`, 7 tests added.
+
+### Not run
+
+- A request of an agent to a hosted model service through `nobby-key-proxy.service`.
+- A hosted service's response with tool calls, with more than one choice, or longer than a
+  few hundred bytes.
+- Hermes Agent and OpenClaw.
+- A package build, lintian, and an upgrade from the released packages.

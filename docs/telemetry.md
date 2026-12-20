@@ -157,8 +157,8 @@ answers with 200 to the backend, with the body unchanged and the API key header 
 A model call that an agent makes with its own HTTP client sends no span from the agent's
 process. When the request goes through `nobby-key-proxy.service`, the key proxy sends one
 span for it from outside the sandbox, with `nobby.source=harness`: agent, model service,
-method, path, status and sizes, and no token counts yet (`design/proxy-spans.md`,
-implementation step 2, on `main` and in no release).
+method, path, status and sizes, and for a model call the token counts, the model and the ID
+that the response reports (`design/proxy-spans.md`; on `main` and in no release).
 
 ## Run span attributes
 

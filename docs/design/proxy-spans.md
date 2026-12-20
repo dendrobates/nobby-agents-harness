@@ -1,8 +1,8 @@
 # Spans from `nobby-key-proxy.service` and `nobby-host-proxy.service`
 
 Status: proposal for [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13),
-2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 and 2 are
-built: the key proxy sends its span without the response body fields, and the egress proxy
+2026-12-19, a feature of release 0.8.5. Decisions 1 to 8 are final. Implementation steps 1 to 3 are
+built: the key proxy sends its span with the response body fields, and the egress proxy
 sends none. Test record: `trials/proxy-spans.md`. Amends `design/key-proxy.md`, `design/private-network.md`,
 `design/telemetry-delivery.md` and `design/desktop.md`. Guide: `telemetry.md`.
 
@@ -112,24 +112,34 @@ request or response body other than the fields above.
 
 ### Usage reader
 
-Each API module gains one function that is given the response's `Content-Type` and its body
-in the chunks `send_on()` relays, and returns the fields above. `anthropic_messages.py` and
-`openai_chat.py` each have one.
+`nobby_harness/usage.py` reads the response in the chunks `send_on()` relays, after each
+chunk is written to the agent. Each API module names the paths of the usage fields in a JSON
+document (`USAGE_PATHS`), takes them from one parsed event of a stream (`usage_event()`), and
+converts them to the span's fields (`usage_fields()`). `anthropic_messages.py` and
+`openai_chat.py` each have the three.
 
 | Property | Value |
 |---|---|
 | Default | On for every model service |
-| Off | `usage_off = NAME ...` in `[key-proxy]` of `/etc/nobby-agents/key-proxy.conf`. The span of a request to a named model service has none of the response body fields |
+| Off | `usage_off = NAME ...` in `[key-proxy]` of `/etc/nobby-agents/key-proxy.conf`. The span of a request to a named model service has none of the response body fields. A name that is not in `services` stops the service at start with exit status 2. `nobby keys add` keeps the line |
+| Responses read | Status below 400, a path the API module maps to `chat`, and a `Content-Type` of `application/json`, a type that ends in `+json`, or `text/event-stream` |
 | Request body | Not read |
-| Response held in memory | Never the whole body. Proposed bounds, fixed in implementation step 3: 64 KiB of parser state for a JSON body; one `text/event-stream` line of at most 256 KiB, a longer line skipped |
+| Response held in memory | Never the whole body. A JSON document is scanned as it arrives (`usage.Scan`): kept are the path of keys to the value it is in and the values at `USAGE_PATHS`; the bytes of every other string are not stored. An event stream is read one line at a time (`usage.Lines`), each `data:` line parsed and discarded |
+| Limits | A string kept, 256 bytes; a key, 64 bytes; a number, 64 bytes; nesting, 32 levels; values for one path through an array, 16; one line of an event stream, 256 KiB. Past a limit the value is not kept, or the line is not read; past the nesting limit the read fails |
+| `gen_ai.response.model` | Not put on the span when the value is not a model name. A model server can report the path of the file it loaded (`usage.model_name()`, the rule of `nobby_harness/otel.py`) |
+| Token counts | A whole number from 0 to 2^53. Any other value is not put on the span. `gen_ai.usage.input_tokens` for `anthropic-messages` is `input_tokens` plus the two cache counts |
 | Parsing | By the structure of the JSON document or of the event stream. No search for a field name in the body's bytes |
 | Compressed response | Does not occur: `accept-encoding` is in `NOT_SENT` |
-| Failure of the reader | The request is relayed unchanged. The span has no response body fields, and the attribute `nobby.usage.unread` with the value `true` |
+| Failure of the reader | The request is relayed unchanged. The span has `nobby.usage.unread=true` when the body is not valid JSON, and when the body was cut short or an event was not read and no token count was found. It keeps the fields read before the failure |
+| Cost | Measured for a response of 4 MiB in two virtual machines: 25 and 18 ms with the reader, 13 and 11 ms with `usage_off`. Peak memory of the service after three such responses: 16 MiB |
 | Response with no usage fields | The span has no token counts. No `nobby.usage.unread` |
 
-A streamed response in the OpenAI chat format has usage only when the request asks for it
-(`stream_options.include_usage`). The key proxy does not modify a request, so that span has
-no token counts.
+A streamed response in the `openai-chat` format need not have usage. A model server
+(llama.cpp behind llama-swap) sent it only when the request set
+`stream_options.include_usage`; one hosted service sent it in every stream
+(`trials/proxy-spans.md`). The key proxy does not modify a request, so a span of a stream
+with no usage has no token counts and no `nobby.usage.unread`. A `timings` object that the
+model server adds is not part of the format and is not read.
 
 ## The egress proxy's span
 
@@ -319,8 +329,8 @@ None.
    agent unit read by each service's user. Built.
 2. The key proxy's span without the usage reader: trace ID and parent, refusals and their
    limit, `SIGTERM`. Built.
-3. The usage reader in `anthropic_messages.py` and `openai_chat.py`, streamed and not, and
-   `usage_off`. Not built.
+3. The usage reader in `nobby_harness/usage.py`, `anthropic_messages.py` and
+   `openai_chat.py`, streamed and not, and `usage_off`. Built.
 4. The egress proxy's span. Not built.
 5. `gen_ai.response.id` in `nobby_harness.model.ask` and the Hermes Agent plugin; the
    changes to `telemetry_read.py`; schema 1. Not built.
@@ -347,14 +357,32 @@ service; a status of 400 from the model service; a refused request; 40 refusals 
 10 s, with 16 spans and a count of 24; `systemctl stop` with a request in progress; a unit
 with `NOBBY_OTEL=off`.
 
+Run on 2026-12-19 for implementation step 3 (`trials/proxy-spans.md`). Eight response bodies
+were received from three model services, one request each: a hosted service in the
+`anthropic-messages` format, a hosted service in the `openai-chat` format, and a model
+server on one machine in the `openai-chat` format, streamed and not. `usage.Reader` gave the
+same attributes for each body fed whole and in chunks of 1 and 13 bytes. Those bodies, with
+identifiers replaced, are in `tests/test_usage.py`. In the two virtual machines, with the
+mock model service: the token counts, model, ID and finish reason on the span of a JSON
+response and of a streamed response; `nobby telemetry show` and `nobby telemetry list` with
+those counts; a 4 MiB response with the reader and with `usage_off`; `nobby keys add`
+keeping `usage_off`; and a `usage_off` name that is not served.
+
+Not run for step 3: a request of an agent to a hosted model service through the key proxy.
+The hosted services' bodies were read by `usage.Reader` outside the key proxy.
+
+Covered by offline tests only (`tests/test_usage.py`): 400 generated JSON documents compared
+with `json.loads` at four chunk sizes; a document cut short at every byte; text in a string
+that has the form of the usage fields; documents that are not JSON; each limit.
+
 Covered by offline tests only (`tests/test_harness_spans.py`,
 `tests/test_telemetry_proxy.py`, `tests/test_key_proxy.py`): the queue's overflow, a request
 not answered 200, a send with no answer, `close()`, a peer whose unit cannot be determined,
 a unit whose `ExecStart` cannot be read, the transient unit of `nobby run NAME -- COMMAND`,
 a model service that does not respond, and a `traceparent` header that is not valid.
 
-Not run: a package build with lintian; a hosted model service; and everything of
-implementation steps 3 to 6.
+Not run: a package build with lintian; Hermes Agent and OpenClaw; and everything of
+implementation steps 4 to 6.
 
 To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
 26.10:

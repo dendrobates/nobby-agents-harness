@@ -18,6 +18,13 @@ API is a new file in this directory and no other change. Each file has:
     PROVIDER  gen_ai.provider.name on a span for a request in this API
     operation(path) -> name or None             gen_ai.operation.name for a request path, None for a
                                                 path that is no model call (nobby_harness/key_proxy.py)
+    USAGE_PATHS  the paths of the usage fields in a response that is one JSON document, for
+                 nobby_harness/usage.py: tuples of keys, with usage.ANY for an array's element
+    usage_event(doc, found)                     one `data:` event of a streamed response, parsed:
+                                                puts the usage fields it has into found, by those paths
+    usage_fields(found) -> {name: value}        id, model, finish_reasons, input_tokens (cached
+                                                tokens included), output_tokens, cache_read_tokens,
+                                                cache_creation_tokens; None for one the response lacks
     check(url) -> address                       a URL for a GET that shows the service is reachable
     models(reply) -> [id]                       the models listed in the response to that GET, for
                                                 `nobby model add` to offer; [] when it names none

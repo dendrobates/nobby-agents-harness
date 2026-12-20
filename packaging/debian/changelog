@@ -46,6 +46,16 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     Implementation step 2 of docs/design/proxy-spans.md (#13).
   * nobby-key-proxy.service no longer forwards the request headers
     traceparent, tracestate and baggage to the model service.
+  * nobby-key-proxy.service reads the usage fields of the response to a
+    model call as it relays it, and puts them on the request's span: the
+    token counts, the response's model, its ID and its finish reason. The
+    span is then named `chat MODEL`. It reads a JSON document and an event
+    stream, stores no other part of the response and never holds the
+    response whole. A value that is not a model name, such as a file path
+    a model server reports, is not sent. New setting usage_off in
+    [key-proxy] of key-proxy.conf: the model services whose responses are
+    not read. New module nobby_harness/usage.py. Implementation step 3 of
+    docs/design/proxy-spans.md (#13).
 
  -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
 
