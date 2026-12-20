@@ -1,6 +1,6 @@
 # `nobby-desktop`: the graphical interface for configuring and managing agents, and JSON output for four commands
 
-Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 to 4 are built: `desktop/` has the process invocation, the window and the Agents, Permissions and Activity views. Step 5, the package `nobby-desktop`, is written and not yet built or installed. Decisions 1 to 15 are final. Guide: `desktop.md`. Test record:
+Status: proposal for [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78), 2026-12-13, for release 0.8.5. Implementation steps 1 to 4 are built: `desktop/` has the process invocation, the window and the Agents, Permissions and Activity views. Step 5, the package `nobby-desktop`, is built, and was installed, run and removed on both test targets. Decisions 1 to 15 are final. Guide: `desktop.md`. Test record:
 `trials/desktop.md`. The section "Behavior of the four commands
 in release 0.8.4" is from reading the source at commit `abf548f`; "Access of a user who is
 not root" is measured.
@@ -504,7 +504,8 @@ every agent, or would need its own authentication. A GTK process has no listener
    the stanza in `packaging/debian/control`, `nobby-desktop.install`, `.links` and
    `.manpages`, `nobby-desktop.1`, `desktop/data` (the desktop entry, the AppStream
    metainfo and the two icons), `docs/desktop.md` and `tests/test_desktop_package.py`.
-   Not yet run: the package build, lintian, and every install, upgrade and removal.
+   Run on both test targets from packages built of commit `3ef5249`
+   (`trials/desktop.md`).
 
 ## Test coverage
 
@@ -561,20 +562,33 @@ a section not read, a command that failed and one that has not finished; the lab
 `totals` equal to what `nobby telemetry list` prints, also when the traces and spans
 returned are cut; and `sender` for each of the three components and for a span of none.
 
+Run on 2026-12-20 in two new virtual machines, Ubuntu 26.04.1 (systemd 259) and Ubuntu
+26.10 (systemd 261), with packages built of commit `3ef5249`, for which lintian printed no
+error and no warning (`trials/desktop.md`). The results were the same on both: the upgrade
+of the two harness packages from release 0.8.4.1 with `nobby-desktop` not installed; the
+install of `nobby-desktop`, with GTK 4.22.4 and libadwaita 1.9.1 on the first and GTK
+4.24.1 and libadwaita 1.10.0 on the second; its installed files; `desktop-file-validate`
+and `appstreamcli validate`; the installed command under a virtual X display as an account
+in no supplementary group; the installed window reading the installed `/usr/bin/nobby`, as
+that account and as root, saved as images of the three views; removal, and purge from the
+installed state, after which no file named for the package was on the machine.
+
+Covered by offline tests of step 5 (`tests/test_desktop_package.py`, 7 tests): each source
+of the install list; the launcher through the symbolic link; the control stanza; the
+desktop entry, the metainfo and the two icons as documents; and the commands, views and
+limits the guide and the man page name.
+
 Not tested:
 
 - `nobby-desktop` in a GNOME session, with a Wayland compositor, a screen reader, a keyboard
   or a pointer. The images show layout only. Refresh by key, "Copy command", the clipboard,
   going back from an agent's page, opening a second trace and the switch between
   Permissions and Activity by input were not exercised. No test file constructs the window.
-- The window with documents that `nobby` printed. The images of step 4 are of documents a
-  stub printed.
-- `nobby-desktop` with the installed `/usr/bin/nobby`.
-- GTK 4.24.1 and libadwaita 1.10.0, the versions of Ubuntu 26.10.
-- An installed package built from this source. The modules were copied over an installed
-  0.8.4 package. A test build of 0.8.5 was made on 2026-12-14 and lintian printed no error
-  and no warning for it; it was not installed.
-- A desktop installation of Ubuntu 26.10.
+- The launcher entry and the icon as GNOME Shell and GNOME Software display them. The icon
+  was found in the icon theme by its name.
+- A desktop installation of either release: the machines were made from cloud images, with
+  GTK installed as a dependency of the package.
+- An upgrade of `nobby-desktop` from an earlier version of itself: there is none.
 - `agent_removed` on a real machine; it is covered by an offline test.
 - An agent of a kind with a telemetry plugin, with a key proxy token, or with approvals on.
 - A journal with more than 103,597 entries of `nobby-telemetry-proxy.service`.
