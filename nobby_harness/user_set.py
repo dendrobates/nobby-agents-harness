@@ -350,7 +350,7 @@ def _text(path):
 
 
 def _stays(unit):
-    """Whether a unit file is that of a long-running agent: its ExecStart= line says so."""
+    """Whether a unit file is that of a daemon agent: its ExecStart= line says so."""
     try:
-        with open(unit) as f: return any(line.strip().rstrip('\\').strip() in ('--long-running', '--stays-up') for line in f)
+        with open(unit) as f: return any(line.strip().rstrip('\\').strip() in ('--daemon', '--long-running', '--stays-up') for line in f)      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
     except OSError: return False

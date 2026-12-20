@@ -2,7 +2,7 @@
 
 Nobby is an open source harness for running unattended AI agents as systemd services on Linux.
 An agent here is any program that calls a model and acts on the result with no person watching:
-a scheduled job, or a long-running gateway such as OpenClaw or Hermes Agent.
+a scheduled job, or a daemon such as the gateway of OpenClaw or of Hermes Agent.
 
 Its goal is to make an agent as straightforward to install, operate and inspect as any other
 service on the machine, and to treat it as what it is: an untrusted one. A model chooses the
@@ -15,7 +15,7 @@ agent's actions at run time, and the model's input includes text the owner did n
   that already starts it. The agent's code is not changed and it does not require an SDK, so it
   can be written in any language. For a new agent, `nobby new NAME` creates the code from a
   starter, the unit and a timer, and runs it once. Two kinds are supported: a scheduled agent,
-  which a timer starts and which exits, and a long-running agent, which systemd keeps running
+  which a timer starts and which exits, and a daemon agent, which systemd keeps running
   and restarts.
 - **Confines the agent's processes in a bubblewrap sandbox.** The sandbox has its own PID, IPC,
   UTS and cgroup namespaces and an empty `/run`. The unit lists every path, socket and
@@ -141,7 +141,7 @@ agent's network is open until you run `sudo nobby network limit NAME`. See the
 ## Run an agent you already have
 
 Use `sudo nobby adopt NAME -- COMMAND` for a scheduled agent, which runs and exits. Add
-`--long-running` for a gateway or any other agent that keeps running.
+`--daemon` for a gateway or any other agent that keeps running.
 
 Before you adopt a gateway, read its command from its existing unit, and stop that unit:
 `systemctl --user stop UNIT` for a user service, or `sudo systemctl stop UNIT` for a system
@@ -151,7 +151,7 @@ and it starts the new one as soon as you approve it.
 For example, to adopt an OpenClaw gateway installed under a home directory:
 
 ```sh
-sudo nobby adopt openclaw --long-running --cgroup gateway --memory 4G --in-place --no-model --network open -- \
+sudo nobby adopt openclaw --daemon --cgroup gateway --memory 4G --in-place --no-model --network open -- \
     /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
 ```
 
@@ -159,7 +159,7 @@ Use your own command and paths. This example keeps OpenClaw's own model configur
 leaves its network open. `adopt` asks for the code directory and for the paths the agent reads
 and writes, and shows the unit before it writes it. An agent may also need environment
 variables, or access to its configuration and state directories. The
-[long-running agents guide](docs/long-running-agents.md) covers OpenClaw and Hermes Agent,
+[daemon agents guide](docs/daemon-agents.md) covers OpenClaw and Hermes Agent,
 including OpenClaw's browser setting. The [adoption guide](docs/existing-agent.md) covers
 grants and troubleshooting.
 
@@ -204,8 +204,8 @@ cooperation, and what is open.
   plane or supervisor. systemd starts, restarts and stops the agent. `systemctl` and
   `journalctl` are the operating tools.
 - **It is for unattended agents.** Sandboxes exist for an interactive coding agent on a
-  developer's machine. Nobby is for an agent that runs on a timer or as a long-running
-  service, holds credentials, and has no person supervising it.
+  developer's machine. Nobby is for an agent that runs on a timer or as a daemon,
+  holds credentials, and has no person supervising it.
 - **Its record of an agent's activity does not depend on the agent.** Telemetry an agent sends
   is that agent's claim. The proxies' journald entries are written by processes the agent does
   not control.

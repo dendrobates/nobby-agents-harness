@@ -783,16 +783,16 @@ class Adopt(Base):
             self.assertEqual(self.agent(*argv)[0], 2, argv)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
 
-    # A long-running agent (docs/long-running-agents.md).
+    # A daemon agent (docs/daemon-agents.md).
     def stays(self, *options, typed=''):
-        return self.agent('adopt', 'bot', '--in-place', '--no-model', '--long-running', *options, *self.command, typed=typed)
+        return self.agent('adopt', 'bot', '--in-place', '--no-model', '--daemon', *options, *self.command, typed=typed)
 
     def test_its_unit_keeps_it_running_lets_it_shut_down_and_there_is_no_timer(self):
         status, out, err = self.stays('--yes', '--no-run')
         self.assertEqual((status, err), (0, ''))
         u = self.unit()
         for line in ('Type=exec', 'Restart=always', 'RestartSec=5', 'TimeoutStopSec=90', 'Delegate=yes', 'MemoryMax=2G',
-                     '[Install]\nWantedBy=multi-user.target', f'sandbox \\\n    --long-running \\\n    --ro {ETC}/bot \\\n'):
+                     '[Install]\nWantedBy=multi-user.target', f'sandbox \\\n    --daemon \\\n    --ro {ETC}/bot \\\n'):
             self.assertIn(line, u)
         for line in ('Type=oneshot', 'TimeoutStartSec', 'MemoryMax=512M', 'DelegateSubgroup', '    --cgroup \\', '    --tmp /'): self.assertNotIn(line, u)
         self.assertEqual(self.made(), (['agent-bot.service'], []))
@@ -802,13 +802,13 @@ class Adopt(Base):
         self.assertEqual((status, err), (0, ''))
         u = self.unit()
         self.assertIn('Delegate=yes\n', u); self.assertIn('\nDelegateSubgroup=gateway\n', u)
-        self.assertIn('sandbox \\\n    --long-running \\\n    --cgroup \\\n', u)
+        self.assertIn('sandbox \\\n    --daemon \\\n    --cgroup \\\n', u)
 
-    def test_keys_needs_its_kind_an_agent_that_is_long_running_and_a_key_proxy_that_serves_it_and_writes_nothing_otherwise(self):
+    def test_keys_needs_its_kind_an_agent_that_is_a_daemon_and_a_key_proxy_that_serves_it_and_writes_nothing_otherwise(self):
         base = ['adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run']
-        for more, word in ((['--long-running', '--keys', 'anthropic'], 'needs --kind KIND'),
-                           (['--keys', 'anthropic', '--kind', 'openclaw'], 'long-running agent'), (['--long-running', '--keys', 'anthropic', '--kind', 'other'], 'does not support the agent kind "other"'),
-                           (['--long-running', '--keys', 'anthropic', '--kind', 'openclaw'], 'nobby keys add')):
+        for more, word in ((['--daemon', '--keys', 'anthropic'], 'needs --kind KIND'),
+                           (['--keys', 'anthropic', '--kind', 'openclaw'], 'daemon agent'), (['--daemon', '--keys', 'anthropic', '--kind', 'other'], 'does not support the agent kind "other"'),
+                           (['--daemon', '--keys', 'anthropic', '--kind', 'openclaw'], 'nobby keys add')):
             status, out, err = self.agent(*base, *more, *self.command)
             self.assertEqual(status, 1, more); self.assertIn(word, err); self.assertIn('Nothing was written', err)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
@@ -824,12 +824,12 @@ class Adopt(Base):
         self.assertEqual(status, 1); self.assertIn('It is adopted, and the agent "bot" was given its own token, and did not start after the restart', out)
         self.assertNotIn('was not given a token', out); self.assertNotIn('with the key it had', out)
         self.fault = keys_cli.Refused('its own command failed')
-        status, out, err = self.agent('adopt', 'bot2', '--in-place', '--no-model', '--long-running', '--keys', 'anthropic', '--kind', 'openclaw', '--yes', *self.command)
+        status, out, err = self.agent('adopt', 'bot2', '--in-place', '--no-model', '--daemon', '--keys', 'anthropic', '--kind', 'openclaw', '--yes', *self.command)
         self.assertEqual(status, 1); self.assertIn('It is adopted and runs, with the key it had: it was not given a token. its own command failed', out)
 
     def test_groups_is_refused_for_one_that_finishes_and_for_a_name_that_is_not_a_group_name(self):
         for argv in (['adopt', 'bot', '--in-place', '--no-model', '--cgroup', 'gateway', '--yes', '--no-run', *self.command],
-                     ['adopt', 'bot', '--in-place', '--no-model', '--long-running', '--cgroup', 'a/b', '--yes', '--no-run', *self.command]):
+                     ['adopt', 'bot', '--in-place', '--no-model', '--daemon', '--cgroup', 'a/b', '--yes', '--no-run', *self.command]):
             status, out, err = self.agent(*argv)
             self.assertEqual(status, 1, argv); self.assertIn('Nothing was written', err)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
@@ -865,10 +865,10 @@ class Adopt(Base):
         self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
         u = self.unit()
         for line in ('Type=oneshot', 'TimeoutStartSec=600', 'MemoryMax=512M'): self.assertIn(line, u)
-        for line in ('long-running', 'Restart', 'TimeoutStopSec', 'Delegate', '[Install]', 'Type=exec'): self.assertNotIn(line, u)
+        for line in ('daemon', 'Restart', 'TimeoutStopSec', 'Delegate', '[Install]', 'Type=exec'): self.assertNotIn(line, u)
 
     def test_asked_by_questions_one_that_stays_is_asked_its_memory_and_not_how_often(self):
-        answers = '\n'.join(['', '', '', 'long-running', '4G', 'y']) + '\n'
+        answers = '\n'.join(['', '', '', 'daemon', '4G', 'y']) + '\n'
         status, out, _ = self.agent('adopt', 'bot', '--no-run', *self.command, typed=answers)
         self.assertEqual(status, 0); self.assertIn('MemoryMax=4G', self.unit()); self.assertIn('The most memory it may use [2G]', out)
         self.assertNotIn('How often', out); self.assertEqual(self.made(), (['agent-bot.service'], []))
@@ -895,12 +895,12 @@ class Adopt(Base):
         self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload'])); self.assertNotIn('Started it', out)
 
     def test_options_that_do_not_go_together_and_a_size_systemd_would_not_read_are_refused(self):
-        for options, word in ((['--long-running', '--every', 'daily'], 'has no timer'), (['--memory', '2G'], 'for a long-running agent'),
-                              (['--long-running', '--memory', 'lots'], 'in systemd syntax')):
+        for options, word in ((['--daemon', '--every', 'daily'], 'has no timer'), (['--memory', '2G'], 'for a daemon agent'),
+                              (['--daemon', '--memory', 'lots'], 'in systemd syntax')):
             status, _, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *options, *self.command)
             self.assertEqual((status, self.made()), (1, ([], [])), options); self.assertIn(word, err)
 
-    def test_run_starts_one_that_is_long_running_again_and_shows_what_it_says_and_runs_no_second_copy(self):
+    def test_run_starts_one_that_is_a_daemon_again_and_shows_what_it_says_and_runs_no_second_copy(self):
         self.script('journalctl', f'printf "journalctl %s\\n" "$*" >> "{self.asked}"\n')
         self.stays('--yes', '--no-run')
         status, out, _ = self.agent('run', 'bot')
@@ -909,7 +909,7 @@ class Adopt(Base):
         self.assertTrue(asked[2].startswith('journalctl -u agent-bot.service -f -o cat --since '), asked)
         self.assertIn('leaves it running', out)
 
-    def test_run_says_so_when_one_that_is_long_running_cannot_be_restarted(self):
+    def test_run_says_so_when_one_that_is_a_daemon_cannot_be_restarted(self):
         self.stays('--yes', '--no-run')
         self.script('systemctl', 'exit 1\n')
         status, out, _ = self.agent('run', 'bot')
@@ -934,7 +934,7 @@ class Adopt(Base):
         status, out, err = self.agent('remove', 'bot', '--yes')
         self.assertEqual(status, 0); self.assertIn('Removed the agent "bot"', out)
 
-    def test_remove_stops_and_disables_one_that_is_long_running(self):
+    def test_remove_stops_and_disables_one_that_is_a_daemon(self):
         self.stays('--yes', '--no-run')
         status, out, _ = self.agent('remove', 'bot', '--yes')
         self.assertEqual((status, self.lines(self.asked)), (0, ['daemon-reload', 'disable --now agent-bot.service', 'daemon-reload', 'reset-failed agent-bot.service', 'reset-failed agent-bot.timer']))
@@ -964,7 +964,7 @@ class Telemetry(Adopt):
         telemetry_cli.on, telemetry_cli.off = on, off
 
     def hermes(self, *options, typed='', name='bot'):
-        return self.agent('adopt', name, '--in-place', '--no-model', '--long-running', '--kind', 'hermes', '--rw', self.own, *options, *self.command, typed=typed)
+        return self.agent('adopt', name, '--in-place', '--no-model', '--daemon', '--kind', 'hermes', '--rw', self.own, *options, *self.command, typed=typed)
 
     def test_adopt_turns_telemetry_on_once_the_agent_runs_and_yes_takes_yes(self):
         status, out, err = self.hermes('--yes')
@@ -985,11 +985,11 @@ class Telemetry(Adopt):
 
     def test_it_is_not_offered_to_a_kind_with_no_plugin_a_scheduled_agent_or_one_whose_own_directory_is_not_granted(self):
         base = ['--in-place', '--no-model', '--yes']
-        status, out, _ = self.agent('adopt', 'a1', *base, '--long-running', '--kind', 'openclaw', '--rw', self.own, *self.command)
+        status, out, _ = self.agent('adopt', 'a1', *base, '--daemon', '--kind', 'openclaw', '--rw', self.own, *self.command)
         self.assertEqual(status, 0); self.assertNotIn('Telemetry', out)
         status, out, _ = self.agent('adopt', 'a2', *base, '--kind', 'hermes', '--rw', self.own, *self.command)
         self.assertEqual(status, 0); self.assertNotIn('Telemetry', out)
-        status, out, _ = self.agent('adopt', 'a3', *base, '--long-running', '--kind', 'hermes', *self.command)
+        status, out, _ = self.agent('adopt', 'a3', *base, '--daemon', '--kind', 'hermes', *self.command)
         self.assertEqual(status, 0); self.assertIn('Telemetry from inside it is not offered: Hermes Agent\'s own directory is not among the directories it writes', out)
         self.assertEqual(self.calls, [])
 
@@ -1029,7 +1029,7 @@ class Telemetry(Adopt):
         status, out, _ = self.agent('show', 'bot')
         rows = [l.split() for l in out.splitlines()]
         self.assertEqual(status, 0)
-        self.assertEqual(rows[0], ['agent', 'bot', 'hermes,', 'long-running,', 'active'])
+        self.assertEqual(rows[0], ['agent', 'bot', 'hermes,', 'daemon,', 'active'])
         self.assertEqual([r[:2] for r in rows[1:4]], [['network', 'open'], ['telemetry', 'off'], ['approvals', 'off']])
         self.assertEqual((rows[4], rows[5]), (['log', 'journalctl', '-u', 'agent-bot.service'], ['systemd', 'systemctl', 'status', 'agent-bot.service']))
         self.assertEqual(out.splitlines()[6:8], ['', 'What its sandbox allows it to see and reach:'])
@@ -1342,7 +1342,7 @@ class Network(Adopt):
         ran = []
         saved = (keys_cli._inside, keys_cli._sleep); self.addCleanup(lambda: (setattr(keys_cli, '_inside', saved[0]), setattr(keys_cli, '_sleep', saved[1])))
         keys_cli._inside, keys_cli._sleep = (lambda agent, argv, text: (ran.append(argv), (0, ''))[1]), (lambda s: None)
-        base = ['--in-place', '--no-model', '--long-running', '--kind', 'openclaw', '--code', self.proj, '--', '/usr/bin/python3', index, 'gateway']
+        base = ['--in-place', '--no-model', '--daemon', '--kind', 'openclaw', '--code', self.proj, '--', '/usr/bin/python3', index, 'gateway']
         status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', *base)
         self.assertEqual((status, err, ran), (0, '', [])); self.assertIn('kind = openclaw\n', self.hosts())
         self.assertIn('Once it runs, configure OpenClaw\'s own component for the egress proxy:  sudo nobby network limit bot', out)
@@ -1357,7 +1357,7 @@ class Network(Adopt):
 
     def test_a_kind_is_one_the_harness_knows_and_is_kept_in_the_unit_whatever_its_network(self):
         from nobby_harness import agents
-        base = ['adopt', 'bot', '--in-place', '--no-model', '--long-running', '--yes', '--no-run']
+        base = ['adopt', 'bot', '--in-place', '--no-model', '--daemon', '--yes', '--no-run']
         status, _, err = self.agent(*base, '--kind', 'nobody', *self.command)
         self.assertEqual(status, 1); self.assertIn('does not support the agent kind "nobody"', err); self.assertIn('Nothing was written', err)
         self.assertEqual((os.listdir(self.units), self.hosts()), ([], None))

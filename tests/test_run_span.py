@@ -404,18 +404,19 @@ class Decision5(Programs):
         for value in ('', 'Has Spaces', 'x' * 65, '../etc'):
             self.assertNotIn('nobby.agent.kind', self.about({'NOBBY_AGENT_KIND': value}), value)
 
-    def test_the_mode_is_long_running_for_the_sandbox_option_and_scheduled_without_it(self):
-        self.assertEqual(self.about(ExecStart=execstart('--long-running', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'long-running')
-        self.assertEqual(self.about(ExecStart=execstart('--stays-up', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'long-running')      # the option's name before 0.8.3
+    def test_the_mode_is_daemon_for_the_sandbox_option_and_scheduled_without_it(self):
+        self.assertEqual(self.about(ExecStart=execstart('--daemon', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'daemon')
+        self.assertEqual(self.about(ExecStart=execstart('--stays-up', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'daemon')      # the option's name before 0.8.3
+        self.assertEqual(self.about(ExecStart=execstart('--long-running', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'daemon')  # its name in 0.8.3 to 0.8.4.1
         self.assertEqual(self.about(ExecStart=execstart('--ro', '/srv/code', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'scheduled')
 
     def test_the_mode_and_the_model_service_are_omitted_when_execstart_does_not_run_the_sandbox(self):
-        got = self.about(ExecStart=execstart('--long-running', '--model', 'local', program='/usr/bin/agent'))
+        got = self.about(ExecStart=execstart('--daemon', '--model', 'local', program='/usr/bin/agent'))
         self.assertNotIn('nobby.agent.mode', got); self.assertNotIn('nobby.model.service', got)
         self.assertNotIn('nobby.agent.mode', self.about())                                   # systemctl reported no ExecStart
 
     def test_an_option_after_the_double_dash_is_the_agents_own_and_is_not_read(self):
-        got = self.about(ExecStart=execstart('--', '/usr/bin/agent', '--long-running', '--model', 'theirs'))
+        got = self.about(ExecStart=execstart('--', '/usr/bin/agent', '--daemon', '--model', 'theirs'))
         self.assertEqual(got['nobby.agent.mode'], 'scheduled'); self.assertNotIn('nobby.model.service', got)
 
     def test_the_model_service_is_each_name_given_with_model_joined_with_commas(self):
@@ -492,11 +493,11 @@ class Decision5(Programs):
     def test_the_run_span_in_the_journal_has_the_units_settings_with_their_types(self):
         self.allowlist('mail', '[hosts]\naddress = 127.0.0.9\nnames = api.example.com\n')
         self.unit('agent-mail.service', InvocationID=RUN, Environment='NOBBY_AGENT=mail NOBBY_AGENT_KIND=hermes', User='nobby-agents', MemoryMax='2147483648',
-                  IPAddressDeny='::/0 0.0.0.0/0', ExecStart=execstart('--long-running', '--model', 'local', '--', '/usr/bin/agent'))
+                  IPAddressDeny='::/0 0.0.0.0/0', ExecStart=execstart('--daemon', '--model', 'local', '--', '/usr/bin/agent'))
         self.assertEqual(self.run_it(), (0, ''))
         e = self.entry()
         self.assertEqual({k: e[k] for k in e if k.startswith('SPAN_NOBBY_') and k != 'SPAN_NOBBY_SOURCE' or k == 'SPAN_PROCESS_OWNER'},
-                         {'SPAN_NOBBY_VERSION': rs.__version__, 'SPAN_NOBBY_UNIT': 'agent-mail.service', 'SPAN_NOBBY_AGENT_KIND': 'hermes', 'SPAN_NOBBY_AGENT_MODE': 'long-running',
+                         {'SPAN_NOBBY_VERSION': rs.__version__, 'SPAN_NOBBY_UNIT': 'agent-mail.service', 'SPAN_NOBBY_AGENT_KIND': 'hermes', 'SPAN_NOBBY_AGENT_MODE': 'daemon',
                           'SPAN_NOBBY_MODEL_SERVICE': 'local', 'SPAN_NOBBY_NETWORK_LIMITED': 'true', 'SPAN_NOBBY_NETWORK_ALLOWED_HOSTS': '1', 'SPAN_NOBBY_MEMORY_MAX': '2147483648',
                           'SPAN_PROCESS_OWNER': 'nobby-agents'})
         self.assertEqual(e['NOBBY_SOURCE'], 'harness')

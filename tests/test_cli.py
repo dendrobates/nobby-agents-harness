@@ -101,7 +101,7 @@ class Owner(Base):
                 self.addCleanup(setattr, part, name, getattr(part, name)); setattr(part, name, to)
             self.assertEqual(self.nobby('list'), 0)
             rows = [line.split() for line in self.out.getvalue().splitlines()]
-            self.assertEqual(rows[:3], [['AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK', 'TELEMETRY'], ['hermes', 'hermes', 'long-running', 'active', 'limited', '-'],
+            self.assertEqual(rows[:3], [['AGENT', 'KIND', 'RUNS', 'STATE', 'NETWORK', 'TELEMETRY'], ['hermes', 'hermes', 'daemon', 'active', 'limited', '-'],
                                         ['mail', '-', 'scheduled', 'inactive', 'open', '-']])
             self.assertEqual(len(rows), 4)                # and one line that names the next command
             self.assertEqual(self.nobby('list', 'mail'), 2)
@@ -313,7 +313,7 @@ class Guides(unittest.TestCase):
     def test_no_guide_names_a_command_or_an_option_that_is_gone(self):
         for name, text in self.texts():
             for gone in (r'nobby-(hosts|run-agent)\b', r'nobby-(approve|service|keys|model) [a-z]', r'`nobby-(approve|service|keys|model)`',
-                         r'nobby-agent (adopt|new|run|see|in|remove)\b', r'nobby-telemetry (step|note)', r'--stays-up', r'--groups\b', r'--resolver', r'--as (KIND|openclaw|hermes)',
+                         r'nobby-agent (adopt|new|run|see|in|remove)\b', r'nobby-telemetry (step|note)', r'--stays-up', r'--long-running', r'--groups\b', r'--resolver', r'--as (KIND|openclaw|hermes)',
                          r'--limited\b', 'the way out', 'administrator'):
                 self.assertIsNone(re.search(gone, text), (name, gone))
 

@@ -104,7 +104,7 @@ the run span as its parent only with that variable and a valid `$INVOCATION_ID` 
 | `nobby-agent step` and `nobby-agent note`, from any language | A span with no enclosing step has the run span's id as its `parentSpanId` | No `parentSpanId`, as before |
 | `nobby_harness.otel` | The same, for a step, a note and a model call. Its `atexit` handler sends no root span | Its own root span, `invoke_agent NAME`, sent at exit, as before |
 | A process started by `nobby-agent step NAME -- COMMAND` | Its spans are under that step, and it sends no root span | Its own root span, under that step, as before |
-| An agent's own OpenTelemetry SDK | `libexec/sandbox` sets `TRACEPARENT` (W3C Trace Context) to the run's trace id and the run span's id, unless the agent is long-running or `TRACEPARENT` is already set. An SDK that reads `TRACEPARENT` from the environment joins the trace | `TRACEPARENT` is not set |
+| An agent's own OpenTelemetry SDK | `libexec/sandbox` sets `TRACEPARENT` (W3C Trace Context) to the run's trace id and the run span's id, unless the agent is a daemon or `TRACEPARENT` is already set. An SDK that reads `TRACEPARENT` from the environment joins the trace | `TRACEPARENT` is not set |
 
 Without the variable: a unit with another name, a user unit, `nobby run AGENT -- COMMAND`,
 and a process started outside systemd. The harness sends no run span for those.
@@ -112,7 +112,7 @@ and a process started outside systemd. The harness sends no run span for those.
 `nobby_harness.otel` and `nobby-agent` ignore `TRACEPARENT`. They take a trace id and a
 parent span id from `AGENT_TRACE_ID` and `AGENT_PARENT_SPAN` ([#59](https://github.com/dendrobates/nobby-agents-harness/issues/59)).
 
-`TRACEPARENT` is not set for a long-running agent. Its run span is sent when it stops, and
+`TRACEPARENT` is not set for a daemon agent. Its run span is sent when it stops, and
 each unit of its work, such as a turn of the Hermes Agent plugin, is a trace of its own with
 the attribute `nobby.run_id`. With `TRACEPARENT` set, every span of an SDK in the agent would
 be in one trace with no root span until the agent stops.
@@ -166,7 +166,7 @@ otherwise from the unit name: `agent-NAME.service` gives `NAME`. So the run span
 [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)), including for a unit
 the harness did not write (decision 3).
 
-## A long-running agent
+## A daemon agent
 
 A unit with `Type=exec` and `Restart=` gets one run span each time its main process exits or
 it is stopped. With the default `RestartMode=normal` the unit passes through `failed` or
@@ -202,7 +202,7 @@ Decision 5 adds what the harness and systemd know about the run
 | `nobby.version` | The harness's version, such as `0.8.3` | `nobby_harness.__version__` |
 | `nobby.unit` | The agent unit's name, `agent-NAME.service` | The argument of `run-span` |
 | `nobby.agent.kind` | The agent's kind, such as `hermes`. Omitted when not set | `NOBBY_AGENT_KIND` in the unit's `Environment=` lines |
-| `nobby.agent.mode` | `scheduled` or `long-running`. Omitted when `ExecStart=` does not run `libexec/sandbox` | Whether `ExecStart=` gives `libexec/sandbox` the option `--long-running` |
+| `nobby.agent.mode` | `scheduled` or `daemon`. Omitted when `ExecStart=` does not run `libexec/sandbox` | Whether `ExecStart=` gives `libexec/sandbox` the option `--daemon` |
 | `nobby.model.service` | The model service the unit names. More than one: the names joined with commas, in the unit's order. Omitted when it names none | Each `--model NAME` given to `libexec/sandbox` in `ExecStart=` |
 | `nobby.network.limited` | `true` or `false` | Whether the unit's `IPAddressDeny` property is set |
 | `nobby.network.allowed_hosts` | The number of entries in the agent's egress allowlist. Omitted when `nobby.network.limited` is `false`, when the file cannot be parsed, and while its `watch` allows every host | `names` in `/etc/nobby-agents/hosts/AGENT.conf` |
@@ -286,7 +286,7 @@ transient unit's name. It is omitted from every other run span.
 - It does not delay or fail a run. The template unit is started after the agent unit is
   already `inactive` or `failed`, as a separate job, and its result does not affect the agent
   unit. The run span is sent after the unit stops, when systemd runs the template unit's job.
-- The attributes of decision 5 are on the run span only. A long-running agent gets a run span
+- The attributes of decision 5 are on the run span only. A daemon agent gets a run span
   when it stops or restarts, and the spans of its turns, model calls and tool calls are in
   other traces. No query on those spans can filter by these attributes. Spans from the key
   proxy and the egress proxy
@@ -355,7 +355,7 @@ transient unit's name. It is omitted from every other run span.
    [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) in 0.8.3: the same
    attributes as resource attributes on every span the agent's own process sends, and
    `host.name`. Those stay in [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43). The costs: `run-span`, a UID 0 process, reads one file that
-   is not systemd's, the agent's egress allowlist; and for a long-running agent the
+   is not systemd's, the agent's egress allowlist; and for a daemon agent the
    attributes are on no span of a turn, a model call or a tool call (see "Not implemented").
 6. A process uses the run span as its parent only where the harness says a run span is sent,
    with `NOBBY_RUN_SPAN=1` set by the drop-in and by `libexec/run-agent`, beside the
@@ -380,7 +380,7 @@ Each step stops for review, and each is run in the trial virtual machine.
    status, `SIGKILL`, an OOM kill and a `TimeoutStartSec=` timeout, and checked that an agent
    inside bubblewrap cannot connect to the socket and that `nobby.source` is rejected on TCP
    port 4318. Built (`trials/run-span.md`).
-2. The attributes of decision 5. Run for a scheduled agent, a long-running agent that
+2. The attributes of decision 5. Run for a scheduled agent, a daemon agent that
    restarts, an OOM kill at `MemoryMax=`, and an agent with and without an egress allowlist.
    Built (`trials/run-span.md`).
 3. `parentSpanId`: `nobby-agent step` and `note`, `nobby_harness.otel` under a unit,
@@ -408,4 +408,4 @@ Not run:
   (`trials/agent-identity.md`); its attributes were not read there.
 - Whether a given OpenTelemetry SDK reads `TRACEPARENT` from its environment. Claude Code
   does. No SDK was run in an agent with the `TRACEPARENT` that `libexec/sandbox` sets.
-- A user unit, and a long-running Python agent that uses `otel.step`.
+- A user unit, and a daemon Python agent that uses `otel.step`.

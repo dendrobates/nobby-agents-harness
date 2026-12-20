@@ -74,7 +74,7 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 | `list` column | Definition |
 |---|---|
 | `AGENT` | `gen_ai.agent.name`. `-` for spans with none |
-| `TRACES` | Distinct trace IDs. One run of a scheduled agent's unit is one trace. A long-running agent sends one trace per conversation or task |
+| `TRACES` | Distinct trace IDs. One run of a scheduled agent's unit is one trace. A daemon agent sends one trace per conversation or task |
 | `FAILED` | Traces whose root span has status `error` |
 | `TOKENS IN`, `TOKENS OUT` | Sums of `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` over spans other than `invoke_agent` spans. Two `chat` spans of one agent with the same `gen_ai.response.id` are counted once |
 | `LAST` | Latest span end time |
@@ -89,7 +89,7 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
   spans have the same token counts in and out and the key proxy's span lies within the time
   of the agent's, 2 s allowed at each end. Two calls of one agent with the same counts at
   the same time, one of them not through the key proxy, are counted as one.
-- A request of a long-running agent through the key proxy or the egress proxy is a trace of
+- A request of a daemon agent through the key proxy or the egress proxy is a trace of
   one span. `list` does not count it under `TRACES` or `FAILED` and counts its tokens.
   `show` prints the latest 50 after the traces, by run ID, and one line with the count of
   the rest. `show --json` returns at most 500 in the section `proxy_spans`.
@@ -208,7 +208,7 @@ Specification: `design/proxy-spans.md`. Both services send their spans to
 | `nobby.end` | `service-stopped` | `no-longer-allowed`, `silent`, `service-stopped` |
 
 - No span has a request body, a response body, a header, a query or a token.
-- A scheduled agent's spans are in the run's trace, under the run span. A long-running
+- A scheduled agent's spans are in the run's trace, under the run span. A daemon
   agent's are each the root span of a trace of their own. A valid `traceparent` request
   header sets the trace and the parent of the key proxy's span.
 - The key proxy does not forward `traceparent`, `tracestate` or `baggage` to the model
@@ -246,7 +246,7 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
 | `nobby.unit` | The agent unit's name |
 | `nobby.run.trigger` | `manual` on the run span of `sudo nobby run AGENT`. Omitted from every other run span |
 | `nobby.agent.kind` | `NOBBY_AGENT_KIND` from the unit, such as `hermes`. Omitted when unset |
-| `nobby.agent.mode` | `scheduled` or `long-running`. Omitted when `ExecStart=` does not run `libexec/sandbox` |
+| `nobby.agent.mode` | `scheduled` or `daemon`. Omitted when `ExecStart=` does not run `libexec/sandbox` |
 | `nobby.model.service` | The `--model NAME` arguments of `libexec/sandbox`, comma-separated. Omitted when none |
 | `nobby.network.limited` | `true` when the unit has `IPAddressDeny=` set, else `false` |
 | `nobby.network.allowed_hosts` | Number of entries in the agent's egress allowlist. Omitted when `nobby.network.limited` is `false`, and while `nobby network watch` allows every host |
@@ -279,7 +279,7 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
 | `on` | Copies the plugin into the agent's plugins directory, enables it with Hermes Agent's own command, grants the directory read-only in the agent unit, restarts the agent. For a stopped agent: the same, without a start |
 | `off` | Reverses each step of `on` |
 
-- `nobby adopt --kind hermes` runs `on` for a long-running agent. `--no-telemetry` skips it.
+- `nobby adopt --kind hermes` runs `on` for a daemon agent. `--no-telemetry` skips it.
   `nobby remove` removes the plugin.
 - `nobby list` and `nobby show AGENT` print the state: `on`, `off`, `partly`, or `-` for an
   agent kind with no plugin.
@@ -357,7 +357,7 @@ A backend view that selects on `gen_ai.operation.name` omits a step that has non
   run's trace ID and the run span's ID, unless the unit sets `TRACEPARENT`. An OpenTelemetry
   SDK that reads `TRACEPARENT` from the environment sends its spans as children of the run
   span.
-- `TRACEPARENT` is not set for a long-running agent. Its run span is sent when the unit
+- `TRACEPARENT` is not set for a daemon agent. Its run span is sent when the unit
   stops or restarts.
 - `nobby_harness.otel` and `nobby-agent` do not read `TRACEPARENT`
   ([#59](https://github.com/dendrobates/nobby-agents-harness/issues/59)).
@@ -403,7 +403,7 @@ Set by the harness, not by the owner:
   hand-written unit does not set `NOBBY_AGENT`. The journald entry has `NOBBY_AGENT` from the
   sender's unit, and the run span has the name from the unit name
   ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)).
-- Run span attributes on other spans. For a long-running agent, the spans of turns, model
+- Run span attributes on other spans. For a daemon agent, the spans of turns, model
   calls and tool calls are in other traces than the run span.
 - The run span at an endpoint that an agent unit sets. A unit that sets `NOBBY_OTEL_ENDPOINT`,
   `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` sends the spans of its

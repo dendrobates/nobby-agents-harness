@@ -63,7 +63,7 @@ It does a whole release in order and stops at the first failure:
 4. Installs that build on this machine.
 5. As root, with the installed build: creates an agent, has systemd start it, runs it, shows
    what it can reach, and removes it. Then it adopts an existing agent, in place and as a
-   copy, and removes those. Then it adopts a long-running agent, stops it and checks that it shut
+   copy, and removes those. Then it adopts a daemon agent, stops it and checks that it shut
    down, kills it and checks that systemd restarts it, and removes it. This is the only test that
    runs as root from the installed package, and every release gets it. Since 0.8.1 an agent
    adopted with `--yes` has a limited network (`docs/private-network.md`), so these checks

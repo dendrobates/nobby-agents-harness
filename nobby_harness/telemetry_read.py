@@ -14,7 +14,7 @@ in full, with each attribute as a field, so any other question is answered with 
     journalctl NOBBY_TRACE_ID=ID -o json
 
 list counts traces, under the heading TRACES. A run of a scheduled agent's unit is one trace. A
-long-running agent's unit runs once and sends a trace for each conversation or task, so the
+daemon agent's unit runs once and sends a trace for each conversation or task, so the
 number is not a count of runs. Below, "run" is one trace. Its agent is the name on its spans; a
 run whose spans carry none is listed under "-". A run failed when a root span of it ended with an error status: a step that failed inside a
 run that continued is shown as failed in show, and does not mark the run as failed. Tokens are summed
@@ -29,7 +29,7 @@ within its time, NEAR seconds allowed at each end; each span of the key proxy is
 one span at most. Hermes Agent 0.23.5 gives its plugin no response ID. Any other chat span
 with no gen_ai.response.id is counted.
 
-The key proxy and the egress proxy send each request of a long-running agent as a trace of one
+The key proxy and the egress proxy send each request of a daemon agent as a trace of one
 span. Such a trace is not a run: list does not count it under TRACES or FAILED and does count
 its tokens, and show prints those spans after the traces, by run ID, the latest APART of them.
 show --json returns them in the section proxy_spans, at most PROXY.
@@ -421,7 +421,7 @@ def show(agent, out, since='today'):
             print(f'  {"  " * min(depth, DEEP)}{_named(s)}' + ('    ' + '    '.join(parts) if parts else ''), file=out)
             todo += [(c, depth + 1) for c in reversed(under.get(s['id'], []))]
     if apart:
-        # One span of the key proxy or the egress proxy with no other span in its trace: a request of a long-running agent.
+        # One span of the key proxy or the egress proxy with no other span in its trace: a request of a daemon agent.
         print('Requests the key proxy and the egress proxy served, each a trace of one span, by run ID:', file=out)
         by_run = {}
         for s in apart[:APART]: by_run.setdefault(s['run_id'], []).append(s)       # the latest first, and so each run's

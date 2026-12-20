@@ -233,11 +233,11 @@ the telemetry proxy against the peer's unit.
   (`design/commands.md`). Approvals through the plugin are later ([#34](https://github.com/dendrobates/nobby-agents-harness/issues/34)).
 - 0.8.1.1: what was fixed since 0.8.1, the documentation rewritten as guides, and a package
   that installs the documentation and the examples.
-- 0.8.1: an agent that manages itself (`long-running-agents.md`); the key proxy, which holds a
+- 0.8.1: an agent that manages itself (`daemon-agents.md`); the key proxy, which holds a
   model service's key so that an agent holds none (`key-proxy.md`); and an egress allowlist for
   each agent (`private-network.md`).
-- 0.8.0: `nobby adopt` for a long-running agent, such as a gateway that listens
-  (`long-running-agents.md`). It was tested with a mock agent, and since with OpenClaw and Hermes
+- 0.8.0: `nobby adopt` for a daemon agent, such as a gateway that listens
+  (`daemon-agents.md`). It was tested with a mock agent, and since with OpenClaw and Hermes
   Agent.
 - 0.7.0: `nobby adopt` for an agent that already exists (`existing-agent.md`).
 
@@ -337,5 +337,5 @@ terminal, and `nobby show` prints what its sandbox lets it reach.
 Built, in 0.7.0 (`existing-agent.md`). `nobby adopt NAME -- COMMAND` gives an agent that
 already runs a unit: the sandbox, a timer, a model service its own client finds, and a first
 run. It asks its owner for facts and looks at nothing, shows the unit before writing it, and
-changes nothing in the agent. Since 0.8.0 it also takes a long-running agent: `--long-running` gives
-it a unit that keeps it running and lets it shut down on a stop (`long-running-agents.md`).
+changes nothing in the agent. Since 0.8.0 it also takes a daemon agent: `--daemon` gives
+it a unit that keeps it running and lets it shut down on a stop (`daemon-agents.md`).

@@ -73,7 +73,7 @@ with the agent's own command for removing a plugin, and the plugin's directory.
 An agent that is running is restarted once.
 .PP
 .B nobby adopt
-offers the same for a long-running agent given
+offers the same for a daemon agent given
 .BR "\-\-kind hermes" ,
 and
 .B nobby remove
@@ -97,7 +97,7 @@ Run both as root: they change the agent's unit.
 .B nobby telemetry list
 prints one line for each agent that sent a span today: its traces, how many of them failed, the
 tokens its model calls used, and when the last one ended. For a scheduled agent a trace is one
-run of its unit. For a long-running agent it is one conversation or task. A trace whose
+run of its unit. For a daemon agent it is one conversation or task. A trace whose
 spans have no agent name is listed under
 .BR \- .
 A model call that has two spans with the same
@@ -116,7 +116,7 @@ print the number of suppressed entries. The spans in them are not stored.
 .I AGENT
 prints that agent's runs, the latest first, and under each run its spans, with how long each
 took, its tokens, and whether it failed. After the runs it prints the requests of a
-long-running agent that the key proxy and the egress proxy served, by run ID: the latest 50,
+daemon agent that the key proxy and the egress proxy served, by run ID: the latest 50,
 and one line with the count of the rest.
 .PP
 .BI \-\-since " WHEN"
@@ -205,7 +205,7 @@ and
 .B show
 marks each
 .BR "sent by the harness" .
-For a scheduled agent they are in the run's trace, under the run span. For a long-running
+For a scheduled agent they are in the run's trace, under the run span. For a daemon
 agent each is a trace of one span;
 .B list
 does not count those under TRACES or FAILED, and counts their tokens.

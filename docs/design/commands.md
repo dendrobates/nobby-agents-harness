@@ -57,7 +57,7 @@ harness, and it has to be one consistent interface.
 |---|---|---|
 | `nobby new AGENT [--shell] [--model SERVICE] [--no-run]` | Creates an agent that runs | `nobby-agent new NAME` |
 | `nobby adopt AGENT [OPTIONS] -- COMMAND` | Puts an existing agent under the harness | `nobby-agent adopt NAME` |
-| `nobby list` | Every agent: its kind, scheduled or long-running, whether it is running, whether its network is limited, whether telemetry from inside it is on | none |
+| `nobby list` | Every agent: its kind, scheduled or a daemon, whether it is running, whether its network is limited, whether telemetry from inside it is on | none |
 | `nobby show AGENT [--all]` | One agent: its state, what its sandbox allows it to reach, what is enabled for it, and the `systemctl` and `journalctl` commands for it | `nobby-agent see NAME` |
 | `nobby run AGENT [-- COMMAND]` | Runs it now, as its unit does, or another command the same way | `nobby-agent run NAME`, `nobby-run-agent` |
 | `nobby exec AGENT -- COMMAND` | Runs a command inside a running agent's sandbox | `nobby-agent in NAME` |
@@ -68,7 +68,7 @@ Options of `adopt` that change:
 | Option | Was | Why |
 |---|---|---|
 | `--kind KIND` | `--as KIND` | It names what it is: the kind of agent (`hermes`, `openclaw`). Stored with the agent, and never given again |
-| `--long-running` | `--stays-up` | The term the guides use |
+| `--daemon` | `--long-running` in 0.8.3 to 0.8.4.1, `--stays-up` before | The standard term for a service that is started once and keeps running |
 | `--network limited` or `--network open` | `--limited`, `--open` | One option for one question |
 | `--keys SERVICE` | `--keys SERVICE --as KIND` | The kind is already known |
 | `--cgroup NAME` | `--groups NAME` | It is a control group, not a Unix group |

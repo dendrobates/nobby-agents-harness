@@ -591,8 +591,8 @@ class Spans(Base):
         text = json.dumps(s)
         for secret in (self.token, REAL, 'secret words', 'one two three'): self.assertNotIn(secret, text)
 
-    def test_a_long_running_agent_unit_has_each_span_as_the_root_span_of_a_trace_of_its_own(self):
-        self.shown['ExecStart'] = self.shown['ExecStart'].replace('sandbox --code', 'sandbox --long-running --code')
+    def test_a_daemon_agent_unit_has_each_span_as_the_root_span_of_a_trace_of_its_own(self):
+        self.shown['ExecStart'] = self.shown['ExecStart'].replace('sandbox --code', 'sandbox --daemon --code')
         self.ask('/openai/v1/chat/completions'); self.ask('/openai/v1/chat/completions')
         self.assertTrue(until(lambda: len(self.spans.got) == 2))
         a, b = self.spans.got

@@ -69,7 +69,7 @@ class Plan(Base):
 
     def test_a_path_the_agents_user_owns_and_an_option_that_is_not_a_path_get_none(self):
         d = self.make('code', mode=0o700); self.owners[d] = (A, AG)
-        self.assertEqual(idmap.plan([('--rw', d), ('--tmp', d), ('--long-running', None), ('--ro', '/nowhere/x')], A, AG), ([], []))
+        self.assertEqual(idmap.plan([('--rw', d), ('--tmp', d), ('--daemon', None), ('--ro', '/nowhere/x')], A, AG), ([], []))
 
     def test_a_path_root_owns_is_not_mapped_and_rw_for_it_is_refused(self):
         d = self.make('code', mode=0o700); self.owners[d] = (0, 0)

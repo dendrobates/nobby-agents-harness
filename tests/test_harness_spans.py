@@ -135,11 +135,11 @@ class Context(unittest.TestCase):
 
     def test_context_by_the_header_then_the_kind_of_unit_then_the_mode(self):
         header = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00'
-        self.assertEqual(hs.context(header, 'agent-a.service', RUN, 'long-running'), ('0af7651916cd43dd8448eb211c80319c', 'b7ad6b7169203331'))
+        self.assertEqual(hs.context(header, 'agent-a.service', RUN, 'daemon'), ('0af7651916cd43dd8448eb211c80319c', 'b7ad6b7169203331'))
         self.assertEqual(hs.context(None, 'agent-a.service', RUN, 'scheduled'), (RUN, RUN[:16]))
         self.assertEqual(hs.context('junk', 'agent-a.run-0123456789abcdef.service', RUN, None), (RUN, RUN[:16]))
         self.assertEqual(hs.context(None, 'agent-a.cmd-0123456789abcdef.service', RUN, 'scheduled'), (RUN, None))
-        for unit, run, mode in (('agent-a.service', RUN, 'long-running'), ('agent-a.service', RUN, None), ('agent-a.service', None, 'scheduled'), ('agent-a.run-0123456789abcdef.service', None, None)):
+        for unit, run, mode in (('agent-a.service', RUN, 'daemon'), ('agent-a.service', RUN, None), ('agent-a.service', None, 'scheduled'), ('agent-a.run-0123456789abcdef.service', None, None)):
             trace, parent = hs.context(None, unit, run, mode)
             self.assertIsNone(parent); self.assertRegex(trace, r'\A[0-9a-f]{32}\Z'); self.assertNotEqual(trace, RUN)
 
@@ -153,8 +153,10 @@ class UnitSettings(unittest.TestCase):
     def test_the_mode_is_from_the_options_execstart_gives_the_sandbox_and_off_from_environment(self):
         self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'NOBBY_AGENT=a'}).of('agent-a.service', RUN), ('scheduled', False))
         self.assertEqual(self.reads, [('agent-a.service', ('ExecStart', 'Environment'))])
-        self.assertEqual(self.units({'ExecStart': self.SANDBOX % '--long-running ', 'Environment': 'NOBBY_OTEL=off NOBBY_AGENT=a'}).of('agent-a.service', RUN), ('long-running', True))
-        self.assertEqual(self.units({'ExecStart': '{ path=/bin/true ; argv[]=/bin/true --long-running ; ignore_errors=no }'}).of('agent-a.service', RUN), ('scheduled', False))
+        self.assertEqual(self.units({'ExecStart': self.SANDBOX % '--daemon ', 'Environment': 'NOBBY_OTEL=off NOBBY_AGENT=a'}).of('agent-a.service', RUN), ('daemon', True))
+        self.assertEqual(self.units({'ExecStart': '{ path=/bin/true ; argv[]=/bin/true --daemon ; ignore_errors=no }'}).of('agent-a.service', RUN), ('scheduled', False))
+        for old in ('--long-running ', '--stays-up '):                              # the option's names in units an earlier release wrote
+            self.assertEqual(self.units({'ExecStart': self.SANDBOX % old}).of('agent-a.service', RUN), ('daemon', False), old)
         self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'X=NOBBY_OTEL=off NOBBY_OTEL=offline'}).of('agent-a.service', RUN)[1], False)
 
     def test_a_unit_is_read_once_for_a_run_id_and_again_for_the_next_run_id(self):

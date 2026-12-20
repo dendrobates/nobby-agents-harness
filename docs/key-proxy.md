@@ -43,7 +43,7 @@ Design decisions: `design/key-proxy.md`. Test record: `trials/key-proxy.md`.
 - The agent's kind is read from its unit, where `nobby adopt --kind KIND` writes it. For an
   agent adopted before 0.8.2, pass `--kind openclaw` or `--kind hermes` once.
 - `nobby adopt --keys SERVICE --kind KIND` issues the token at adoption.
-- The form without `--show`, and `adopt --keys`, require a long-running agent. For a
+- The form without `--show`, and `adopt --keys`, require a daemon agent. For a
   scheduled agent use `--show`.
 - Hermes Agent receives its token as a command-line argument. Other processes of the same
   Unix user can read it while that command runs.

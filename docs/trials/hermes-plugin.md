@@ -8,7 +8,7 @@ The text below is as it was written at the time of each run.
 ### 2026-12-06: step 1, telemetry from a read-only directory
 
 One virtual machine with Ubuntu 26.04, a test build of 0.8.2, Hermes Agent 0.23.5 adopted as a
-long-running agent with with an egress allowlist, and a hosted model reached through the key proxy.
+daemon agent with an egress allowlist, and a hosted model reached through the key proxy.
 A mock collector on 127.0.0.1:4318 wrote down what it was sent. There was no real
 collector and no backend.
 

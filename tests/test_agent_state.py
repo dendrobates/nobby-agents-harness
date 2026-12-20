@@ -93,13 +93,18 @@ class Show(Base):
         self.nobby('show', 'mail', '--json')
         self.assertNotIn(SECRET, self.out.getvalue() + self.err.getvalue())
 
-    def test_a_long_running_agent_has_no_timer_and_one_that_never_ran_has_no_result(self):
-        self.unit('gateway', UNIT.format(secret='x').replace('    --ro /etc', '    --long-running \\\n    --ro /etc'))
+    def test_a_daemon_agent_has_no_timer_and_one_that_never_ran_has_no_result(self):
+        self.unit('gateway', UNIT.format(secret='x').replace('    --ro /etc', '    --daemon \\\n    --ro /etc'))
         self.shown.update(ActiveState='inactive', SubState='dead', Result='success', ExecMainStatus='0', InvocationID='', ExecMainStartTimestamp='', ExecMainExitTimestamp='')
         status, d = self.nobby('show', 'gateway', '--json')
-        self.assertEqual((d['agent']['mode'], d['systemd']['timer']), ('long-running', None))
+        self.assertEqual((d['agent']['mode'], d['systemd']['timer']), ('daemon', None))
         self.assertEqual([d['systemd'][k] for k in ('result', 'exit_status', 'invocation_id', 'started', 'exited')], [None] * 5)
         self.assertIsNone(self.nobby('list', '--json')[1]['agents']['agents'][0]['last_result'])
+
+    def test_a_unit_an_earlier_release_wrote_with_long_running_or_stays_up_is_a_daemon_agent(self):
+        for old in ('--long-running', '--stays-up'):
+            self.unit('gateway', UNIT.format(secret='x').replace('    --ro /etc', f'    {old} \\\n    --ro /etc'))
+            self.assertEqual(self.nobby('show', 'gateway', '--json')[1]['agent']['mode'], 'daemon', old)
 
     def test_a_result_of_success_is_reported_only_with_the_time_the_main_process_exited_and_a_failure_always(self):
         self.shown.update(Result='success', ExecMainStatus='0')
@@ -169,14 +174,14 @@ class Show(Base):
 
 class Listing(Base):
     def test_list_json_has_one_object_for_each_agent_in_order_with_the_state_and_the_result_of_the_last_invocation(self):
-        self.unit('alpha', UNIT.format(secret='x').replace('    --ro /etc', '    --long-running \\\n    --ro /etc'))
+        self.unit('alpha', UNIT.format(secret='x').replace('    --ro /etc', '    --daemon \\\n    --ro /etc'))
         self.unit('Not-An-Agent', '[Service]\n')
         self.allowlist('mail')
         status, d = self.nobby('list', '--json')
         self.assertEqual((status, d['status'], d['command'], [a['name'] for a in d['agents']['agents']]), (0, 'ok', 'list', ['alpha', 'mail']))
         self.assertEqual(d['agents']['agents'][1], {'name': 'mail', 'unit': 'agent-mail.service', 'kind': None, 'mode': 'scheduled', 'active_state': 'failed',
                                                     'last_result': 'exit-code', 'last_exit': '2026-12-11T14:40:04Z', 'network': 'limited_not_loaded', 'telemetry': 'none'})
-        self.assertEqual(d['agents']['agents'][0]['mode'], 'long-running')
+        self.assertEqual(d['agents']['agents'][0]['mode'], 'daemon')
 
     def test_a_machine_with_no_agent_is_an_empty_array_and_status_0(self):
         os.remove(os.path.join(self.units, 'agent-mail.service'))

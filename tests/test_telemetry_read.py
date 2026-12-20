@@ -450,7 +450,7 @@ class ProxySpans(Base):
                         run_span('digest', t)]
         self.assertEqual(self.row('digest'), ['1', '0', '1,200', '80'])
 
-    def test_a_long_running_agents_call_is_counted_once_across_its_own_trace_and_the_key_proxys_trace_of_one_span(self):
+    def test_a_daemon_agents_call_is_counted_once_across_its_own_trace_and_the_key_proxys_trace_of_one_span(self):
         self.entries = [own('lr', 'a' * 32, 'c1', 't1', 'msg_1', 1200, 80), span('lr', 'a' * 32, 't1', 'invoke_agent lr', '', 0, 900, operation='invoke_agent'),
                         proxied('lr', 'b' * 32, 'k1', 'chat small-model', rid='msg_1', tin=1200, tout=80)]
         self.assertEqual(self.row('lr'), ['1', '0', '1,200', '80'])                  # one trace: the key proxy's span is no trace of the agent's

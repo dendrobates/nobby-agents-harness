@@ -220,7 +220,7 @@ array and kvlist as compact JSON. Span events and span links are in `NOBBY_SPAN_
 
 | `list` column | Definition |
 |---|---|
-| `TRACES` | Distinct `NOBBY_TRACE_ID`. One run of a scheduled agent is one trace; a long-running agent has many per run |
+| `TRACES` | Distinct `NOBBY_TRACE_ID`. One run of a scheduled agent is one trace; a daemon agent has many per run |
 | `FAILED` | Traces with a root span of status `error` |
 | `TOKENS IN`, `TOKENS OUT` | Sum of `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` over spans whose `gen_ai.operation.name` is not `invoke_agent` |
 | `LAST` | Latest span end time |

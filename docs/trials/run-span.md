@@ -400,7 +400,7 @@ Not run on this build:
 - A user unit (`systemctl --user`).
 - A real OpenTelemetry Collector on TCP port 4318. The run above used a mock.
 - A unit that sets `NOBBY_OTEL_ENDPOINT` to another address.
-- A long-running Python agent that uses `otel.step`, and the Hermes Agent plugin.
+- A daemon Python agent that uses `otel.step`, and the Hermes Agent plugin.
 - systemd 255 on Ubuntu 24.04.
 
 ## Run: the upgrade from 0.8.2, and another program on TCP port 4318

@@ -1,12 +1,16 @@
-# Adopt a long-running agent: `nobby adopt --long-running`
+# Adopt a daemon agent: `nobby adopt --daemon`
 
-A long-running agent is a process that does not exit: it listens and serves, as the OpenClaw
-gateway and the Hermes Agent gateway do. `nobby adopt NAME --long-running -- COMMAND` writes
+A daemon agent is a process that does not exit: it listens and serves, as the OpenClaw
+gateway and the Hermes Agent gateway do. `nobby adopt NAME --daemon -- COMMAND` writes
 `agent-NAME.service`, which runs COMMAND in the sandbox with `Restart=`. `adopt` does not
 modify the agent's code.
 
 For a scheduled agent, which a timer starts and which exits, see `existing-agent.md`. Test
 record: `trials/openclaw-hermes.md`.
+
+The option had other names before release 0.8.5 (`releases/0.8.5.md`). A unit written by an
+earlier release has the earlier name in `ExecStart=`: `libexec/sandbox` accepts it, the unit
+starts unchanged, and every command reads the unit as a daemon agent.
 
 ## Before `adopt`
 
@@ -18,7 +22,7 @@ record: `trials/openclaw-hermes.md`.
 
 ## Command
 
-    sudo nobby adopt openclaw --long-running -- /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
+    sudo nobby adopt openclaw --daemon -- /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
 
 `adopt` prompts as for a scheduled agent (`existing-agent.md`), and for the memory limit. It
 prints the unit, prompts `Write it? [y/N]`, writes the unit and starts it. After 3 seconds
@@ -27,7 +31,7 @@ systemd does not restart it repeatedly, and prints the commands that show the ca
 
 | Option | Effect |
 |---|---|
-| `--long-running` | Selects a long-running agent. Without it, `adopt` prompts |
+| `--daemon` | Selects a daemon agent. Without it, `adopt` prompts |
 | `--memory SIZE` | `MemoryMax=`. Default `2G` |
 | `--cgroup NAME` | Starts the agent in the cgroup `NAME`, for an agent that creates its own cgroups |
 | `--kind KIND` | `openclaw` or `hermes`. Stored in the unit; later commands read it there |
@@ -71,7 +75,7 @@ command is not a process of the unit and none of this applies.
 
 ## OpenClaw
 
-    sudo nobby adopt openclaw --long-running --cgroup gateway --memory 4G --in-place --no-model --network open -- \
+    sudo nobby adopt openclaw --daemon --cgroup gateway --memory 4G --in-place --no-model --network open -- \
         /home/someone/oc/node_modules/.bin/openclaw gateway --port 18789
 
 | Setting | Value | Reason |
@@ -105,7 +109,7 @@ command is not a process of the unit and none of this applies.
 - A COMMAND under `/snap/bin`
   ([#18](https://github.com/dendrobates/nobby-agents-harness/issues/18)).
 - `--keys` for a scheduled agent.
-- A long-running agent from `nobby new`.
+- A daemon agent from `nobby new`.
 - Installation of the agent, Node or Python.
 
 ## Test coverage

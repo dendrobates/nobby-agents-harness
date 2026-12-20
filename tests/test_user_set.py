@@ -183,7 +183,7 @@ class Change(Base):
         self.assertNotIn(mine, [path for path, _, _ in self.given])
         self.assertIn(f'{paths.STATE} is now mode 0751', out); self.assertIn(f'  {mine}/    not changed now: systemd gives it to _nobby-agent-mail when the unit next starts\n', out)
 
-    def test_a_long_running_agent_and_its_timer_are_stopped_first_and_started_last(self):
+    def test_a_daemon_agent_and_its_timer_are_stopped_first_and_started_last(self):
         self.agent('mail', stays=True); self.state('agent-mail.service', 'active'); self.state('agent-mail.timer', 'active')
         status, out, _ = self.set('mail', '--yes')
         self.assertEqual(status, 0)

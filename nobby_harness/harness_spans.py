@@ -57,7 +57,7 @@ def context(header, unit, run_id, mode):
         the transient unit of `nobby run NAME`                  the run ID; the run span
         the transient unit of `nobby run NAME -- COMMAND`       the run ID; no parent: no run span is sent for it
         a scheduled agent unit                                  the run ID; the run span
-        a long-running agent unit, or mode or run ID unknown    a new trace ID; no parent
+        a daemon agent unit, or mode or run ID unknown    a new trace ID; no parent
 
     The run span's ID is the first 16 hexadecimal digits of the run ID (nobby_harness/run_span.py)."""
     got = traceparent(header)
@@ -75,8 +75,8 @@ class Units:
         self.known, self.lock = collections.OrderedDict(), threading.Lock()
 
     def of(self, unit, run_id):
-        """-> (mode, off). mode: 'long-running' when the unit's ExecStart= gives libexec/sandbox the
-        option --long-running, 'scheduled' when it does not or runs no sandbox, None when the
+        """-> (mode, off). mode: 'daemon' when the unit's ExecStart= gives libexec/sandbox the
+        option --daemon or one of its earlier names (run_span.DAEMON), 'scheduled' when it does not or runs no sandbox, None when the
         property cannot be read. off: the unit sets NOBBY_OTEL=off, so no span is sent for it, as
         no run span is. With no run ID nothing is read: (None, False)."""
         if not unit or not run_id: return None, False
@@ -87,7 +87,7 @@ class Units:
             if 'ExecStart' not in got: mode = None
             else:
                 options = run_span.sandbox_options(got['ExecStart'])
-                mode = 'long-running' if options is not None and ('--long-running' in options or '--stays-up' in options) else 'scheduled'
+                mode = 'daemon' if options is not None and any(o in options for o in run_span.DAEMON) else 'scheduled'
             off = 'NOBBY_OTEL=off' in (got.get('Environment') or '').split()
             if mode is not None:                                  # a failed read is retried at the next request
                 self.known[(unit, run_id)] = (mode, off)

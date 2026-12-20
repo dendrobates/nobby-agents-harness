@@ -1,8 +1,8 @@
 # OpenClaw and Hermes Agent: trial record
 
-The dated runs behind `long-running-agents.md`: what was tested, on what, and what was not.
+The dated runs behind `daemon-agents.md`: what was tested, on what, and what was not.
 The text below is as it was written at the time of each run. It says "an agent that stays up"
-for a long-running agent, and "an agent that finishes" for a scheduled one.
+for a daemon agent, and "an agent that finishes" for a scheduled one.
 
 ## Test results and gaps
 

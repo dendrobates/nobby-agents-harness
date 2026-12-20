@@ -213,7 +213,7 @@ def started_under(pid):
     return found
 
 class Stop(Base):
-    """docs/long-running-agents.md: what a stop does to an agent that takes a moment to shut
+    """docs/daemon-agents.md: what a stop does to an agent that takes a moment to shut
     down. Every process is signalled at once, as systemd does with a unit by default. That is
     imitated here with signals; it is not a run under systemd."""
     def finishes(self, *options):
@@ -245,13 +245,16 @@ class Stop(Base):
     def test_without_the_option_a_stop_kills_the_agent_before_it_has_shut_down(self):
         self.assertFalse(self.finishes())
 
-    def test_with_long_running_the_agent_shuts_down_and_nothing_is_left_running(self):
-        self.assertTrue(self.finishes('--long-running'))
+    def test_with_daemon_the_agent_shuts_down_and_nothing_is_left_running(self):
+        self.assertTrue(self.finishes('--daemon'))
         time.sleep(0.3)
         self.assertEqual([l for l in subprocess.run(['pgrep', '-f', os.path.join(self.tmp.name, 'out')], capture_output=True, text=True).stdout.split()], [])
 
     def test_stays_up_the_name_of_the_option_before_0_8_3_is_still_accepted(self):
         self.assertTrue(self.finishes('--stays-up'))
+
+    def test_long_running_the_name_of_the_option_in_0_8_3_to_0_8_4_1_is_still_accepted(self):
+        self.assertTrue(self.finishes('--long-running'))
 
 PACKAGED = ('/var/lib/nobby-agents', '/etc/nobby-agents')
 HERE_PACKAGED = [d for d in PACKAGED if os.path.isdir(d)]
@@ -288,13 +291,13 @@ class HandedToBwrap(unittest.TestCase):
         return r.stdout.split('\n')
 
 class TiedHandedToBwrap(HandedToBwrap):
-    """docs/long-running-agents.md: whether the agent is tied to the sandbox. Stop proves what
+    """docs/daemon-agents.md: whether the agent is tied to the sandbox. Stop proves what
     that does, where bwrap runs."""
     def test_without_the_option_bwrap_is_asked_to_kill_the_agent_when_the_sandbox_ends(self):
         self.assertEqual(self.given().count('--die-with-parent'), 1)
 
     def test_stays_up_leaves_out_that_one_option_and_changes_nothing_else(self):
-        tied, free = self.given(), self.given('--long-running')
+        tied, free = self.given(), self.given('--daemon')
         self.assertNotIn('--die-with-parent', free)
         self.assertEqual([w for w in tied if w != '--die-with-parent'], free)
 
@@ -416,8 +419,8 @@ class TraceParent(Base):
         self.assertEqual(self.traceparent(INVOCATION_ID='not-an-id', NOBBY_RUN_SPAN='1'), 'none')
         self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1', NOBBY_OTEL='off'), 'none')
 
-    def test_it_is_not_set_for_a_long_running_agent(self):
-        self.assertEqual(self.traceparent('--long-running', INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1'), 'none')
+    def test_it_is_not_set_for_a_daemon_agent(self):
+        self.assertEqual(self.traceparent('--daemon', INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1'), 'none')
 
     def test_one_that_is_already_set_is_kept(self):
         mine = '00-' + 'a' * 32 + '-' + 'b' * 16 + '-01'

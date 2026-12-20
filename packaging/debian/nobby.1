@@ -161,7 +161,7 @@ below. Whatever started the agent before is not removed.
 .TP
 .BI run " AGENT"
 Runs a scheduled agent now, as its unit does, with its output on the
-terminal, and then prints its exit status and duration. A long-running
+terminal, and then prints its exit status and duration. A daemon
 agent is not run as a second instance: it is restarted in its own
 unit, and its output is shown until Ctrl-C. It keeps running.
 .IP
@@ -177,7 +177,7 @@ identified as the agent by the harness services.
 .TP
 .B list
 Every agent on the machine, one line each: its name, its kind when the harness
-knows one, whether it is long-running or scheduled, the state systemd reports,
+knows one, whether it is a daemon or scheduled, the state systemd reports,
 whether its network is limited, and whether telemetry from inside it is on.
 The network is
 .B limited, not loaded
@@ -231,7 +231,7 @@ agent, the login and the program, without its arguments:
 .BI remove " AGENT"
 Removes the agent. It lists what it will remove and asks for confirmation. It
 then stops and disables the agent's timer, stops the agent (and disables it,
-when it is long-running), and removes its unit, its timer, any drop-ins of the
+when it is a daemon), and removes its unit, its timer, any drop-ins of the
 unit, its list of hosts and its code. Its settings and its state are left
 unless
 .B \-\-purge
@@ -331,7 +331,7 @@ through the unit.
 How often the timer of a scheduled agent runs it, in systemd calendar syntax:
 hourly, daily, Mon..Fri 08:00. The timer is not enabled.
 .TP
-.B \-\-long\-running
+.B \-\-daemon
 The agent does not run and exit: it keeps running, as a gateway that listens
 does. Its unit keeps it running: systemd restarts it whenever it exits,
 starts it at boot once the unit is enabled, and on a stop leaves it
@@ -342,10 +342,10 @@ reports whether it is still running a few seconds later; one that is not is
 stopped again.
 .TP
 .BI \-\-memory " SIZE"
-The memory limit of a long-running agent, 2G by default.
+The memory limit of a daemon agent, 2G by default.
 .TP
 .BI \-\-cgroup " NAME"
-For a long-running agent that keeps the processes it starts in cgroups
+For a daemon agent that keeps the processes it starts in cgroups
 of its own: it starts in the cgroup
 .IR NAME ,
 sees the unit's real cgroup path, and may write the unit's own cgroup directory and
@@ -364,7 +364,7 @@ that model service, as
 .B nobby keys grant
 does. It needs
 .B \-\-kind
-and a long-running agent.
+and a daemon agent.
 .BI \-\-provider " NAME"
 is the agent's name for the service, when it is not
 .IR SERVICE .
@@ -388,7 +388,7 @@ reports what the limit means for the agent. The limit is applied before the
 agent's first start; when it cannot be, the agent is not started.
 .TP
 .B \-\-no\-telemetry
-For a long-running agent of a kind the harness has a plugin for
+For a daemon agent of a kind the harness has a plugin for
 .RB ( hermes ),
 whose own directory is among the directories it writes:
 .B adopt
@@ -418,7 +418,7 @@ and for
 .BR show ,
 the agent's own; for
 .B run
-of a long-running agent, 0 once it is restarted. 1 when something could
+of a daemon agent, 0 once it is restarted. 1 when something could
 not be done, there is no such agent, the answer to
 .B remove
 was not yes, or
@@ -458,7 +458,7 @@ creates an agent from. A starter is a directory holding one file.
 .nf
 sudo nobby new my-agent
 sudo nobby adopt mailbot \-\- /usr/bin/python3 /home/someone/mailbot/run.py
-sudo nobby adopt gateway \-\-long\-running \-\- /home/someone/gw/bin/gateway \-\-port 8700
+sudo nobby adopt gateway \-\-daemon \-\- /home/someone/gw/bin/gateway \-\-port 8700
 nobby list
 sudo nobby run my-agent
 sudo nobby show my-agent

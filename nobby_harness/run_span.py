@@ -71,8 +71,8 @@ And what the harness and systemd know about the run (decision 5 of the design no
     nobby.run.trigger             `manual` for a run by `nobby run AGENT`. Omitted for every other run: systemd
                                   does not report what started a unit
     nobby.agent.kind              NOBBY_AGENT_KIND from Environment=, when set
-    nobby.agent.mode              `long-running` when the unit's ExecStart= gives libexec/sandbox the option
-                                  --long-running, else `scheduled`. Omitted when ExecStart= does not run libexec/sandbox
+    nobby.agent.mode              `daemon` when the unit's ExecStart= gives libexec/sandbox the option
+                                  --daemon or one of its earlier names (DAEMON), else `scheduled`. Omitted when ExecStart= does not run libexec/sandbox
     nobby.model.service           the NAME of each --model NAME given to libexec/sandbox, joined with commas
     nobby.network.limited         true when the unit's IPAddressDeny property is not empty
     nobby.network.allowed_hosts   the number of entries in the agent's egress allowlist, when limited. Omitted
@@ -105,6 +105,8 @@ the two programs has the same timeout.
 """
 import json, os, re, shlex, socket, subprocess, sys, time
 from . import __version__, peer, telemetry_proxy as tp
+
+DAEMON = ('--daemon', '--long-running', '--stays-up')      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
 
 SYSTEMCTL, JOURNALCTL = '/usr/bin/systemctl', '/usr/bin/journalctl'
 UNIT = re.compile(r'agent-([A-Za-z0-9][A-Za-z0-9_.@:-]{0,200})\.service\Z')
@@ -185,7 +187,7 @@ def about(unit, given, described, held, manual=False):
     if KIND.match(given.get('NOBBY_AGENT_KIND') or ''): out.append(('nobby.agent.kind', given['NOBBY_AGENT_KIND']))
     options = sandbox_options(described.get('ExecStart'))
     if options is not None:
-        out.append(('nobby.agent.mode', 'long-running' if '--long-running' in options or '--stays-up' in options else 'scheduled'))
+        out.append(('nobby.agent.mode', 'daemon' if any(o in options for o in DAEMON) else 'scheduled'))
         models = [options[i + 1] for i, word in enumerate(options[:-1]) if word == '--model' and MODEL.match(options[i + 1])]
         if models: out.append(('nobby.model.service', ','.join(models)[:TEXT]))
     if 'IPAddressDeny' in described:

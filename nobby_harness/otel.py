@@ -378,8 +378,8 @@ def trace_for(conversation):
 def record(trace, name, start_ns, end_ns, values=None, *, ok=True, error=None, span_id=None, parent=None, client=False):
     """Send one finished span in a trace the caller names. Returns the span's id. Never raises.
 
-    For a long-running agent. Everything else here puts a process's spans in one trace, the run
-    of its unit, and a long-running agent's run has no end: it serves many conversations. Code
+    For a daemon agent. Everything else here puts a process's spans in one trace, the run
+    of its unit, and a daemon agent's run has no end: it serves many conversations. Code
     inside such an agent (the Hermes Agent plugin) names a trace for each conversation with
     trace_for() and sends each span here. The run of the unit is then an attribute, nobby.run_id,
     the systemd invocation ID: it finds the run's journal and every span of that start of the agent.

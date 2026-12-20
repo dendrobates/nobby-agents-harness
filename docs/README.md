@@ -9,7 +9,7 @@ not mitigate, and its test coverage.
 |---|---|
 | [new-agent.md](new-agent.md) | `nobby new`: create a scheduled agent from a starter |
 | [existing-agent.md](existing-agent.md) | `nobby adopt`: write a unit for a scheduled agent that already exists |
-| [long-running-agents.md](long-running-agents.md) | `nobby adopt --long-running`: OpenClaw, Hermes Agent and other gateways |
+| [daemon-agents.md](daemon-agents.md) | `nobby adopt --daemon`: OpenClaw, Hermes Agent and other gateways |
 
 ## Confinement and credentials
 

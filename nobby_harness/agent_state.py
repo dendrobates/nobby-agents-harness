@@ -29,7 +29,7 @@ from . import approve_cli, agents, hosts_cli, host_proxy, json_document as jd, t
 SERVICE = ('ActiveState', 'SubState', 'Result', 'ExecMainStatus', 'InvocationID', 'ExecMainStartTimestamp', 'ExecMainExitTimestamp',
            'NRestarts', 'MemoryMax', 'IPAddressDeny')
 TIMER = ('ActiveState', 'LastTriggerUSec', 'NextElapseUSecRealtime')
-LONG = ('--long-running', '--stays-up')      # --stays-up: the name before 0.8.3, in units written then
+DAEMON = ('--daemon', '--long-running', '--stays-up')      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
 NETWORK = ('open', 'limited', 'limited_not_loaded', 'unknown')
 
 
@@ -101,8 +101,8 @@ def result(shown):
 
 
 def mode(text):
-    """scheduled or long-running, from the options ExecStart= gives libexec/sandbox."""
-    return 'long-running' if any(l.strip().rstrip('\\').strip() in LONG for l in text) else 'scheduled'
+    """scheduled or a daemon, from the options ExecStart= gives libexec/sandbox."""
+    return 'daemon' if any(l.strip().rstrip('\\').strip() in DAEMON for l in text) else 'scheduled'
 
 
 def _value(text, key):

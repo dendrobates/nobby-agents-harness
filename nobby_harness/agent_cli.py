@@ -7,7 +7,7 @@ run it, show what it can reach, and remove it (docs/new-agent.md, docs/existing-
                                                              make an agent, and run it once
     nobby adopt AGENT [OPTIONS] -- COMMAND [ARGS...]         put the harness on an agent that exists
     nobby run AGENT [-- COMMAND [ARGS...]]                   run it now, the way its unit does, or another command the same way
-                                                             (a long-running agent: restart it)
+                                                             (a daemon agent: restart it)
     nobby list [--json]                                      every agent: its kind, whether it runs, its network, its telemetry
     nobby show AGENT [--all | --json]                        its state, what is on for it, and what its sandbox lets it see and reach
     nobby exec AGENT -- COMMAND [ARGS...]                    run a command inside a running agent's sandbox
@@ -26,7 +26,7 @@ the kernel does not separate agents of one user from each other.
 
 run and show start the agent in a transient unit with the settings of its own unit, through
 libexec/run-agent: run starts its own command and shows its output, show starts the probe. A
-long-running agent is not run a second time beside itself: run restarts it in its own unit and
+daemon agent is not run a second time beside itself: run restarts it in its own unit and
 follows its journal until Ctrl-C, and it keeps running.
 
 show prints the probe's lines unchanged, except for two kinds a machine can have a hundred of:
@@ -49,9 +49,9 @@ and each can be given as an option in place of the question:
     --rw PATH       one it writes; may be given more than once
     --model SERVICE the model service it asks; --no-model for none
     --every WHEN    how often its timer runs it, as systemd writes it: hourly, daily, Mon..Fri 08:00
-    --long-running  it is long-running: it does not run and exit, as a gateway that listens
-    --memory SIZE   the most memory a long-running agent may use, as systemd writes it: 2G
-    --cgroup NAME   a long-running agent keeps the processes it starts in cgroups of its
+    --daemon        it is a daemon: it does not run and exit, as a gateway that listens
+    --memory SIZE   the most memory a daemon agent may use, as systemd writes it: 2G
+    --cgroup NAME   a daemon agent keeps the processes it starts in cgroups of its
                     own, and itself starts in the cgroup NAME
     --kind KIND     the kind of agent it is, for one the harness knows (hermes, openclaw). It is
                     stored in the unit, and no later command asks for it
@@ -61,12 +61,12 @@ and each can be given as an option in place of the question:
     --network limited   its network is limited: it reaches this machine and the hosts on a list
                     of its own, which starts empty (nobby network). This is what Enter and --yes take
     --network open  its network is left as it is: it reaches any host
-    --no-telemetry  for a long-running agent of a kind the harness has a plugin for (hermes): do
+    --no-telemetry  for a daemon agent of a kind the harness has a plugin for (hermes): do
                     not install the plugin. Without it adopt asks, and Enter and --yes take yes
                     (nobby telemetry)
     --yes           write the unit without asking; --no-run starts nothing
-A long-running agent gets a unit that keeps it running and no timer, and is started in place
-of a first run (docs/long-running-agents.md). systemd restarts it whenever it exits, also
+A daemon agent gets a unit that keeps it running and no timer, and is started in place
+of a first run (docs/daemon-agents.md). systemd restarts it whenever it exits, also
 when it exits in order to be restarted; only a stop keeps it down.
 The agent runs as a Unix user of its own. Its code and the directories it is granted stay
 where they are, with their owner: for each one the agent's user cannot use, adopt writes a
@@ -96,7 +96,7 @@ by a pidfd while it is inspected; root enters the namespaces that were inspected
 descriptors of them.
 
 remove lists what it will delete and asks for a yes. It stops and disables the agent's
-timer, stops the agent (and disables it, when it is long-running), and removes its unit,
+timer, stops the agent (and disables it, when it is a daemon), and removes its unit,
 its timer, any drop-ins of the unit and its code. Nothing is deleted until systemd reports that
 neither the agent nor its timer is running: when one could not be stopped, remove says so,
 removes nothing, and exits with status 1.
@@ -135,7 +135,7 @@ STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
 RUN_AGENT = os.path.join(LIBEXEC, 'run-agent')    # starts a command the way the agent's unit does
 USER = 'nobby-agents'
-WAIT = 3                                        # seconds between starting a long-running agent and checking that it is active
+WAIT = 3                                        # seconds between starting a daemon agent and checking that it is active
 NSENTER = '/usr/bin/nsenter'                    # by absolute path: it is never resolved through PATH
 CGROUP = '/sys/fs/cgroup'                       # the cgroup v2 hierarchy
 # exec: what runs first inside the sandbox, as the agent's user. It reads the agent's environment
@@ -162,7 +162,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     None. grants: (option, path) pairs for the sandbox, in order; by default the agent's settings
     read-only and its state writable. state: whether systemd creates a state directory for it under the
     harness's state root, which only the service user can reach. code_note: one line saying where
-    its code is and who can read it. stays: the agent is long-running (docs/long-running-agents.md), so
+    its code is and who can read it. stays: the agent is a daemon (docs/daemon-agents.md), so
     its unit keeps it running and lets it shut down on a stop; memory is then its memory limit.
     groups: the cgroup such an agent starts in when it manages cgroups of its own, or None.
     kind: the kind of agent it is, for one the harness knows, or None (agents.kind_of reads it).
@@ -200,7 +200,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
               '#   --model NAME   a model service it may call (nobby model list)',
               code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
               f'ExecStart={LIBEXEC}/sandbox \\']
-    if stays: lines.append('    --long-running \\')
+    if stays: lines.append('    --daemon \\')
     if groups: lines.append('    --cgroup \\')
     lines += [f'    {option} {path} \\' for option, path in grants]
     if service: lines.append(f'    --model {service["name"]} \\')
@@ -212,7 +212,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
     lines.append(f'#LoadCredential=NAME:{paths.etc("private", "NAME")}')
     if stays:
         lines += ['# What it may use.', f'MemoryMax={memory}', 'NoNewPrivileges=yes',
-                  '# It is long-running. systemd restarts it whenever it exits, also when it exits in order to be',
+                  '# It is a daemon. systemd restarts it whenever it exits, also when it exits in order to be',
                   '# restarted; a stop leaves it stopped, and gives it this long to shut down before killing',
                   '# the processes that remain.',
                   'Restart=always', 'RestartSec=5', 'TimeoutStopSec=90',
@@ -483,22 +483,22 @@ def adopt(name, command, given, out, stdin):
     elif there: service = asked('model', f'The model service it calls: {", ".join(there)}, or none', there[0], which)
     else: service = None
 
-    # 5. Whether it is scheduled or long-running, and for a long-running one, its memory limit.
+    # 5. Whether it is scheduled or a daemon, and for a daemon, its memory limit.
     def kind(text):
         text = text.strip().lower()
         if text in ('scheduled', 'sched'): return False
-        if text in ('long-running', 'long'): return True
-        raise ValueError('answer "scheduled" or "long-running"')
+        if text == 'daemon': return True
+        raise ValueError('answer "scheduled" or "daemon"')
     def size(text):
         text = text.strip()
         if not re.fullmatch(r'[1-9][0-9]*[KMGT]|infinity', text): raise ValueError('give a size in systemd syntax, such as 512M or 2G')
         return text
-    stays = asked('stays', 'Is it scheduled, to run and exit, or long-running? "scheduled" or "long-running"', 'scheduled', kind)
-    if stays and given.get('every') is not None: raise Refused('a long-running agent has no timer: --every does not go with --long-running. Nothing was written.')
-    if not stays and given.get('memory') is not None: raise Refused('--memory is for a long-running agent. Nothing was written.')
+    stays = asked('stays', 'Is it scheduled, to run and exit, or a daemon, which keeps running? "scheduled" or "daemon"', 'scheduled', kind)
+    if stays and given.get('every') is not None: raise Refused('a daemon agent has no timer: --every does not go with --daemon. Nothing was written.')
+    if not stays and given.get('memory') is not None: raise Refused('--memory is for a daemon agent. Nothing was written.')
     memory = asked('memory', 'The most memory it may use', '2G', size) if stays else None
     groups = given.get('groups')
-    if groups is not None and not stays: raise Refused('--cgroup is for a long-running agent. Nothing was written.')
+    if groups is not None and not stays: raise Refused('--cgroup is for a daemon agent. Nothing was written.')
     if groups is not None and not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', groups): raise Refused('a cgroup name is letters, digits, "_", "-" and ".". Nothing was written.')
     # Its network: limited to this machine and a list of its own, unless the person says open.
     def net(text):
@@ -528,7 +528,7 @@ def adopt(name, command, given, out, stdin):
         if not here: listed = [host if url.port in (None, 443, 80) else f'{host}:{url.port}']
         if not here and named: private = _leads_inside(host)      # the one DNS lookup adopt makes
     if keys is not None:
-        if not stays: raise Refused('--keys is for a long-running agent: its own commands are run inside it while it runs. Nothing was written.')
+        if not stays: raise Refused('--keys is for a daemon agent: its own commands are run inside it while it runs. Nothing was written.')
         from . import keys_cli
         try: keys_cli.ready(keys, kind, command, given.get('provider'))
         except keys_cli.Refused as e: raise Refused(f'{e}. Nothing was written.') from None
@@ -894,13 +894,13 @@ def inside(name, command, input=None, capture=False):
     return (r.returncode, (r.stdout or '') + (r.stderr or '')) if capture else r.returncode
 
 def _stays(unit):
-    """Whether a unit file is that of a long-running agent: its ExecStart= line says so."""
+    """Whether a unit file is that of a daemon agent: its ExecStart= line says so."""
     try:
-        with open(unit) as f: return any(line.strip().rstrip('\\').strip() in ('--long-running', '--stays-up') for line in f)
+        with open(unit) as f: return any(line.strip().rstrip('\\').strip() in ('--daemon', '--long-running', '--stays-up') for line in f)      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
     except OSError: return False
 
 def follow(name, out):
-    """run, for a long-running agent: restart it in its own unit and follow its journal
+    """run, for a daemon agent: restart it in its own unit and follow its journal
     until Ctrl-C. The agent keeps running. -> 0, or 1 when it could not be restarted."""
     service, since = f'agent-{name}.service', time.strftime('%Y-%m-%d %H:%M:%S')
     if not _systemctl('restart', service):
@@ -919,7 +919,7 @@ def _systemctl(*argv, wait=60):
 
 def listing(out, err=None, as_json=False):
     """Every agent on this machine, one line each: its name, its kind when the harness knows
-    one, whether it is long-running or scheduled, what systemd says of it, whether its
+    one, whether it is a daemon or scheduled, what systemd says of it, whether its
     network is limited, and whether telemetry from inside it is on (for a kind that has a plugin). An agent is a unit agent-NAME.service where the owner's units are.
     With as_json: one JSON document (docs/design/desktop.md). A directory of units that this user
     cannot list is an error, exit status 1: it is not a machine with no agent."""
@@ -956,7 +956,7 @@ def about(name):
     limited = agent_state.network(name, agent_state.show(service, agent_state.SERVICE))
     limited = {'limited_not_loaded': 'limited, not loaded', 'unknown': 'not known'}.get(limited, limited)
     kind, telemetry = agents.kind_of(name, UNITS), telemetry_cli.status(name, UNITS)
-    rows = [('agent', name, f'{kind or "no supported kind"}, {"long-running" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
+    rows = [('agent', name, f'{kind or "no supported kind"}, {"daemon" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
             ('network', limited, f'nobby network show {name}'),
             ('telemetry', telemetry, 'the harness has no plugin for this agent' if telemetry == '-' else f'sudo nobby telemetry on {name}    sudo nobby telemetry off {name}'),
             ('approvals', approve_cli.status(name, UNITS), f'sudo nobby approvals on {name}    sudo nobby approvals off {name}'),
@@ -1124,7 +1124,7 @@ def main(argv, out=None, err=None, stdin=None):
                         given['net'] = value
                     else: given[{'--cgroup': 'groups', '--kind': 'as'}.get(word, word[2:])] = value
                 elif word == '--no-model': given['model'] = 'none'
-                elif word == '--long-running': given['stays'] = 'long-running'
+                elif word == '--daemon': given['stays'] = 'daemon'
                 elif word == '--copy': given['copy'] = True
                 elif word == '--in-place': given['copy'] = False
                 elif word == '--yes': given['yes'] = True

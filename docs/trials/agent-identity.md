@@ -425,7 +425,7 @@ installed, whose shared-service code and `postinst` are those of 0.8.3: the grou
 The service was `examples/echo-service`, set up with `nobby services add echo` and run by
 `nobby-service@echo.service`. Its `echo` operation returns the agent's name the service
 received. Five agent units were written by hand, each with `libexec/sandbox` and one
-`--ro-try` grant: `sa`, `sb` and the long-running `sl` as `nobby-agents`, each granting its own
+`--ro-try` grant: `sa`, `sb` and the daemon `sl` as `nobby-agents`, each granting its own
 socket directory; `su` as another system user, granting its own; `sx` as `nobby-agents`,
 granting the service's whole directory and calling on the socket of `sa`. The owner's file
 listed `sa sb sl su`.
@@ -673,7 +673,7 @@ are from the third build, which has no code that deletes one.
 | `s3d`, the last agent of `nobby-agent-s3b` | The same. The user kept |
 | `s3c`, whose user the owner made | Nothing printed about the user. Its file in `DIR` is still its own |
 | `s3f`, with approvals on and a file in a directory granted with `--rw` | The user kept, with its UID. The approval requests directory and the file kept their owner |
-| `s3g`, long-running and active | Stopped and removed. The user kept. No process of it was left |
+| `s3g`, daemon and active | Stopped and removed. The user kept. No process of it was left |
 
 ### After the removals
 
@@ -758,7 +758,7 @@ Each machine was first put in the state release 0.8.3 leaves:
 - `old1` and `old3`, scheduled agents with `User=nobby-agents` and settings directories
   `root:root` 0755. The program of each wrote three files in its state directory, modes 0644,
   0600 and 0640, two of them in nested directories, and called the shared service.
-- `old2`, a long-running agent from `adopt --copy`, running as `nobby-agents`, its copy in
+- `old2`, a daemon agent from `adopt --copy`, running as `nobby-agents`, its copy in
   the group `nobby-agents`.
 - The example shared service, running, with the `tmpfiles.d` line of 0.8.3 (socket directory
   `nobby-svc-echo:nobby-callers` 2750), serving `old1`. Approvals on for `old1`.
@@ -790,7 +790,7 @@ command `sudo nobby user set AGENT`, and `nothing wrong found`.
   three files were owned by `_nobby-agent-old1`, with their modes unchanged.
   `sudo nobby run old1`: exit 0.
 
-### `sudo nobby user set old2 --yes`, a long-running agent that was running
+### `sudo nobby user set old2 --yes`, a daemon agent that was running
 
 - The unit was stopped and started: `active` afterwards, a new main process, running as
   `_nobby-agent-old2`.
@@ -909,7 +909,7 @@ modes 644 and 600.
 - Outside the unit, the agent's user could open neither the code directory nor a mount, and
   `P` could not open a mount.
 
-### A long-running agent, and a reboot
+### A daemon agent, and a reboot
 
 - `sudo nobby adopt s4b --long-running`: `active` as `_nobby-agent-s4b`. `sudo nobby exec
   s4b -- stat` showed its code as its own.

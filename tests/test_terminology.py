@@ -63,7 +63,8 @@ RULES = (
     ('way-out',          r'\b(?:the|a) way out\b',                                'egress proxy, or egress'),
     ('name-server-file', r'\bname server files?\b',                               'resolver configuration, /etc/resolv.conf'),
     ('memory-stop',      r'\bmemory stops?\b',                                    'OOM kill'),
-    ('stays-up',         r'\b(?:stay|stays|stayed|staying) up\b',                 'long-running'),
+    ('stays-up',         r'\b(?:stay|stays|stayed|staying) up\b',                 'daemon'),
+    ('long-running',     r'(?<!--)\blong[- ]running\b',                                  'daemon, for an agent whose unit is started once and keeps running'),
     ('sent-on',          r'\b(?:send|sends|sent|sending) (?:\w+ ){0,3}on to\b'
                          r'|\b(?:send|sends|sent|sending) on(?=\s*[.,;:)]|\s+(?:and|or|unchanged)\b)', 'forwarded, or exported'),
     ('does-not-read',    r'\b(?:does|do|did) not read(?=\s*[.,;:)\'"]|\s+(?:as|and|or|is|lets|grants)\b)', 'cannot be parsed, or invalid'),
@@ -213,6 +214,7 @@ class Scanner(unittest.TestCase):
         for rule, text in (('private-item', 'kept as a private item of the unit'), ('folder', 'the agent\'s own Folders'),
                            ('way-out', 'gives it a way out through the proxy'), ('name-server-file', 'the name server file'),
                            ('memory-stop', 'a memory stop ended the run'), ('stays-up', 'an agent that stays up'),
+                           ('long-running', 'a long-running agent'), ('long-running', 'the agent is long running'),
                            ('sent-on', 'spans are sent on to a backend'), ('sent-on', 'sends telemetry on to a backend'),
                            ('sent-on', 'nothing is sent on.'), ('does-not-read', 'a file that does not read lets nothing through'),
                            ('does-not-read', 'the request does not read.'), ('again', 'the unit is started again'),

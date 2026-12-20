@@ -3,7 +3,7 @@
 # Copyright 2026 Rick Clark
 # sandbox: runs an agent's command inside a bubblewrap (bwrap) sandbox.
 #
-#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--tmp PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--cgroup] [--long-running] -- COMMAND [ARGS...]
+#   sandbox [--ro PATH]... [--ro-try PATH]... [--rw PATH]... [--tmp PATH]... [--hide PATH]... [--model NAME]... [--systemd] [--host-pids] [--cgroup] [--daemon] -- COMMAND [ARGS...]
 #
 # The agent sees the system read-only and a private /tmp and /var/tmp. These are replaced by
 # empty read-only directories: /run, /home, /srv, the runtime directory ($XDG_RUNTIME_DIR), and the
@@ -35,7 +35,7 @@
 #   --cgroup     for an agent that keeps the processes it starts in cgroups of its own,
 #                under a unit with Delegate=yes: it sees the unit's real cgroup path and may
 #                write the unit's own cgroup directory, and no other. Outside a unit it does nothing.
-#   --long-running  for a long-running agent under a systemd unit (docs/long-running-agents.md).
+#   --daemon        for a daemon agent under a systemd unit (docs/daemon-agents.md).
 #                Without it the agent is killed when the sandbox exits, so that a manual run
 #                leaves nothing behind; a stop then kills the agent before it can shut down. With
 #                it the agent is not tied to the sandbox: systemd signals every process of the
@@ -92,7 +92,7 @@ while [ $# -gt 0 ]; do
     --systemd) a+=(--ro-bind "$R/bus" "$R/bus" --ro-bind "$R/systemd/private" "$R/systemd/private"); pids=host; shift;;
     --host-pids) pids=host; shift;;
     --cgroup|--groups) groups=1; shift;;                # --groups: the name before 0.8.3, in units written then
-    --long-running|--stays-up) tied=0; shift;;          # --stays-up: the name before 0.8.3, in units written then
+    --daemon|--long-running|--stays-up) tied=0; shift;;   # --long-running (0.8.3 to 0.8.4.1) and --stays-up (before 0.8.3): the names in units written then
     --) shift; break;;
     *) echo "sandbox: unknown option $1" >&2; exit 2;;
   esac
@@ -128,7 +128,7 @@ if [ "$tied" = 1 ]; then a+=(--die-with-parent); fi
 # TRACEPARENT (W3C Trace Context), for an agent's own OpenTelemetry SDK: the trace id is the
 # systemd invocation ID, and the parent is the run span, whose span id is the first 16 hex digits
 # of that ID (docs/design/run-span.md). Set only where the harness sends a run span for this run
-# (NOBBY_RUN_SPAN=1). Not set for --long-running: such an agent's spans are in a trace for each
+# (NOBBY_RUN_SPAN=1). Not set for --daemon: such an agent's spans are in a trace for each
 # unit of its work, not in the trace of a run that ends when the agent stops. A TRACEPARENT that
 # is already set is kept.
 if [ "$tied" = 1 ] && [ "${NOBBY_RUN_SPAN:-}" = 1 ] && [ "${NOBBY_OTEL:-}" != off ] && [ -z "${TRACEPARENT:-}" ] \

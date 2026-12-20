@@ -19,7 +19,7 @@
 #   4. installs that build on this machine
 #   5. as root, with the installed build: creates an agent, has systemd start it, runs it, shows
 #      what it can reach, and removes it; then adopts an existing agent, in place and as a
-#      copy, and removes those too; then adopts a long-running one, stops it and checks that it
+#      copy, and removes those too; then adopts a daemon, stops it and checks that it
 #      shut down, kills it and checks that systemd restarts it, and removes it. Each of the four
 #      runs as a Unix user of its own, _nobby-agent-NAME. The names are fixed (rel-new,
 #      rel-inplace, rel-copy, rel-long): nobby remove never deletes a user, so the four users
@@ -221,7 +221,7 @@ for x in "$b" "$c"; do sudo nobby remove "$x" --purge --yes > "$log" 2>&1 || { t
 rm -rf "$work"
 echo "   ok both removed; the agent's original directory was not touched"
 
-# A long-running agent (docs/long-running-agents.md), adopted in place. The mock takes a
+# A daemon agent (docs/daemon-agents.md), adopted in place. The mock takes a
 # second to shut down and leaves a file when it has, and writes a line each time it starts.
 work=$(mktemp -d "$HOME/.nobby-release-check.XXXXXX"); mkdir "$work/state"
 d="rel-long"
@@ -238,25 +238,25 @@ signal.signal(signal.SIGTERM, stop)
 open(os.path.join(state, 'starts'), 'a').write(f'{os.getuid()}\n')
 while True: time.sleep(0.2)
 PY
-sudo nobby adopt "$d" --in-place --long-running --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --long-running"; }
-grep -q 'It is still running' "$log" || { tail -20 "$log"; gone; fail "adopt did not say the long-running agent was running"; }
-[ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "the long-running agent is not running under systemd"; }
-[ "$(head -1 "$work/state/starts")" = "$(id -u "_nobby-agent-$d")" ] || { gone; fail "the long-running agent did not run as _nobby-agent-$d"; }
-[ ! -e "/etc/systemd/system/agent-$d.timer" ] || { gone; fail "a long-running agent was given a timer"; }
-echo "   ok adopted as long-running: systemd started it, it runs as _nobby-agent-$d, and it has no timer"
-sudo systemctl stop "agent-$d.service" || { gone; fail "systemd could not stop the long-running agent"; }
-[ -e "$work/state/finished" ] || { gone; fail "a stop killed the long-running agent before it had shut down"; }
+sudo nobby adopt "$d" --in-place --daemon --memory 256M --rw "$work/state" --no-model --yes -- /usr/bin/python3 "$work/stay.py" "$work/state" > "$log" 2>&1 || { tail -20 "$log"; gone; fail "nobby adopt --daemon"; }
+grep -q 'It is still running' "$log" || { tail -20 "$log"; gone; fail "adopt did not say the daemon agent was running"; }
+[ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "the daemon agent is not running under systemd"; }
+[ "$(head -1 "$work/state/starts")" = "$(id -u "_nobby-agent-$d")" ] || { gone; fail "the daemon agent did not run as _nobby-agent-$d"; }
+[ ! -e "/etc/systemd/system/agent-$d.timer" ] || { gone; fail "a daemon agent was given a timer"; }
+echo "   ok adopted as a daemon: systemd started it, it runs as _nobby-agent-$d, and it has no timer"
+sudo systemctl stop "agent-$d.service" || { gone; fail "systemd could not stop the daemon agent"; }
+[ -e "$work/state/finished" ] || { gone; fail "a stop killed the daemon agent before it had shut down"; }
 echo "   ok a stop let it shut down"
-sudo systemctl start "agent-$d.service" || { gone; fail "systemd could not start the long-running agent a second time"; }
+sudo systemctl start "agent-$d.service" || { gone; fail "systemd could not start the daemon agent a second time"; }
 sleep 1
-sudo pkill -KILL -f "^/usr/bin/python3 $work/stay.py" || { gone; fail "the long-running agent was not there to be killed"; }
+sudo pkill -KILL -f "^/usr/bin/python3 $work/stay.py" || { gone; fail "the daemon agent was not there to be killed"; }
 again=0; for _ in $(seq 40); do sleep 0.5; if [ "$(wc -l < "$work/state/starts")" -ge 3 ]; then again=1; break; fi; done
-[ "$again" = 1 ] && [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "systemd did not restart the long-running agent after it was killed"; }
+[ "$again" = 1 ] && [ "$(sudo systemctl is-active "agent-$d.service")" = active ] || { gone; fail "systemd did not restart the daemon agent after it was killed"; }
 echo "   ok killed, systemd restarted it"
-sudo nobby remove "$d" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby remove of the long-running agent"; }
-[ "$(sudo systemctl is-active "agent-$d.service" 2>/dev/null || true)" != active ] || { gone; fail "nobby remove left the long-running agent running"; }
-! sudo test -e "/etc/systemd/system/agent-$d.service" || fail "nobby remove left the unit of the long-running agent"
-[ -f "$work/stay.py" ] || fail "removing the long-running agent touched the directory it was left in"
+sudo nobby remove "$d" --purge --yes > "$log" 2>&1 || { tail -15 "$log"; gone; fail "nobby remove of the daemon agent"; }
+[ "$(sudo systemctl is-active "agent-$d.service" 2>/dev/null || true)" != active ] || { gone; fail "nobby remove left the daemon agent running"; }
+! sudo test -e "/etc/systemd/system/agent-$d.service" || fail "nobby remove left the unit of the daemon agent"
+[ -f "$work/stay.py" ] || fail "removing the daemon agent touched the directory it was left in"
 rm -rf "$work"
 echo "   ok removed; it is not running, and the directory it was in was not touched"
 echo "   left on this machine, because the harness never deletes a user: $(getent passwd "_nobby-agent-$a" "_nobby-agent-$b" "_nobby-agent-$c" "_nobby-agent-$d" | cut -d: -f1 | tr '\n' ' ')"

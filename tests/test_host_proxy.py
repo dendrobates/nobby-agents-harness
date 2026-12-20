@@ -557,8 +557,8 @@ class Spans(StaysOpen):
         self.assertEqual(r.status, 200)
         self.assertEqual(values(self.sent()[0])['nobby.network.bytes_sent'], 70000)
 
-    def test_a_long_running_agent_unit_has_each_span_as_the_root_span_of_a_trace_of_its_own(self):
-        self.shown['ExecStart'] = self.shown['ExecStart'].replace('sandbox --code', 'sandbox --long-running --code')
+    def test_a_daemon_agent_unit_has_each_span_as_the_root_span_of_a_trace_of_its_own(self):
+        self.shown['ExecStart'] = self.shown['ExecStart'].replace('sandbox --code', 'sandbox --daemon --code')
         self.tunnel('bot', 'site.test:443'); self.tunnel('bot', 'site.test:443')
         one, two = self.sent(2)
         self.assertNotIn(RUN, (one['traceId'], two['traceId'])); self.assertNotEqual(one['traceId'], two['traceId'])

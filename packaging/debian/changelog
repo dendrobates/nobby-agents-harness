@@ -38,7 +38,7 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     agent from the systemd unit of the peer, the model service, the
     method, path, status and sizes. No token counts yet. A request with a
     valid traceparent header has that trace and parent; the span of a
-    scheduled agent is a child of the run span; the span of a long-running
+    scheduled agent is a child of the run span; the span of a daemon
     agent is the root span of a new trace. A request the key proxy refuses
     after reading it has a span, at most 16 for each agent in 10 s. A unit
     with NOBBY_OTEL=off has no such span. On SIGTERM the spans of the
@@ -61,7 +61,7 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     verdict allowed, watched or refused with the reason, and the bytes
     relayed. No path, header or content. The span is in the run's trace
     for a scheduled agent and the root span of its own trace for a
-    long-running agent. At most 16 spans for refusals of one agent in
+    daemon agent. At most 16 spans for refusals of one agent in
     10 s; the rest are counted in one journald entry. On SIGTERM the
     spans of the connections in progress are sent with
     nobby.end=service-stopped. The journald entry of each connection is
@@ -73,7 +73,7 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     and the span of nobby-key-proxy.service.
   * nobby telemetry list and show: a trace of one span that
     nobby-key-proxy.service or nobby-host-proxy.service sent, which is
-    each request of a long-running agent, is not counted under TRACES or
+    each request of a daemon agent, is not counted under TRACES or
     FAILED. show prints the latest 50 after the traces, by run ID, and
     prints a span of the egress proxy with its host and port.
   * nobby telemetry show AGENT --json: each span has server_address,
@@ -85,6 +85,15 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     of nobby-key-proxy.service for the same agent that has the same token
     counts and lies within its time. Hermes Agent 0.23.5 gives its plugin
     no response ID.
+  * An agent whose unit is started once and keeps running is named a
+    daemon agent. nobby adopt takes --daemon in place of
+    --long-running, and its question takes the answer "daemon".
+    nobby list and nobby show AGENT print "daemon", the JSON key mode
+    and the run span attribute nobby.agent.mode have the value "daemon",
+    and the guide is docs/daemon-agents.md. libexec/sandbox takes
+    --daemon; it still takes --long-running and --stays-up, so that a
+    unit written by an earlier release starts unchanged, and every
+    command reads such a unit as a daemon agent.
   * nobby check prints the number of connections the telemetry proxy
     closed today on /run/nobby-telemetry/harness.sock because their peer
     is not one it admits. The exit status is unchanged.

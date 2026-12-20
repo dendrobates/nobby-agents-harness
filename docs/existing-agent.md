@@ -5,7 +5,7 @@ agent that already runs from cron or a shell: a script or a Python project with 
 model client. The unit runs COMMAND in the sandbox with a model service set in its
 environment. `adopt` does not modify the agent's code.
 
-For a gateway or another agent that does not exit, see `long-running-agents.md`. Test
+For a gateway or another agent that does not exit, see `daemon-agents.md`. Test
 record: `trials/adopt.md`.
 
 ## Command
@@ -19,7 +19,7 @@ path. `adopt` does not inspect the agent. It prompts:
     Other directories or files it reads, with spaces between (empty for none):
     Directories or files it writes, with spaces between (empty for none): /home/someone/mailbot/state
     The model service it calls: hosted, local, or none [hosted]:
-    Is it scheduled, to run and exit, or long-running? "scheduled" or "long-running" [scheduled]:
+    Is it scheduled, to run and exit, or a daemon, which keeps running? "scheduled" or "daemon" [scheduled]:
     Its network, "limited" or "open" [limited]:
     How often its timer runs it, as systemd writes it [hourly]: Mon..Fri 08:00
 

@@ -53,13 +53,13 @@ connection has no span.
 | Key proxy | Any | Valid | From the header | From the header |
 | Key proxy | Scheduled, or the transient unit of `nobby run NAME` | Absent or invalid | The run ID | The first 16 hexadecimal digits of the run ID (the run span) |
 | Key proxy | The transient unit of `nobby run NAME -- COMMAND` | Absent or invalid | The run ID | None: no run span is sent for that unit |
-| Key proxy | Long-running | Absent or invalid | New, random | None |
+| Key proxy | Daemon | Absent or invalid | New, random | None |
 | Egress proxy | Scheduled, or the transient unit of `nobby run NAME` | Not applicable | The run ID | The run span |
 | Egress proxy | The transient unit of `nobby run NAME -- COMMAND` | Not applicable | The run ID | None |
-| Egress proxy | Long-running | Not applicable | New, random | None |
+| Egress proxy | Daemon | Not applicable | New, random | None |
 
-- A long-running agent unit is one whose `ExecStart=` gives `libexec/sandbox` the option
-  `--long-running`, as `nobby_harness/run_span.py` decides `nobby.agent.mode`. A unit whose
+- A daemon agent unit is one whose `ExecStart=` gives `libexec/sandbox` the option
+  `--daemon`, as `nobby_harness/run_span.py` decides `nobby.agent.mode`. A unit whose
   `ExecStart=` does not run `libexec/sandbox` is treated as scheduled.
 - The service reads the `ExecStart` property of the agent unit with `systemctl show`, once
   for each run ID, and keeps the result for the life of that run ID. A unit file is not
@@ -67,7 +67,7 @@ connection has no span.
   directories. Measured under each service's
   unit settings: 3.1 to 8.9 ms (`trials/proxy-spans.md`).
 - When the property cannot be read, or the run ID cannot, the span is the root span of a
-  new trace, as for a long-running agent unit: a parent span ID that no span has is not
+  new trace, as for a daemon agent unit: a parent span ID that no span has is not
   sent. A property that could not be read is read again at the unit's next request.
 - A unit that sets `NOBBY_OTEL=off` in `Environment=` has no span from either service, as it
   has no run span (`design/run-span.md`, decision 4). The service reads the `Environment`
@@ -334,7 +334,7 @@ span object gains three fields, `null` where a span has no value:
 1. The key proxy reads the usage fields of each response, on by default, with a setting for
    each model service that turns the reader off. Token counts that the agent did not report
    are required for accounting for each agent, and exist only in the response.
-2. Trace ID and parent as in "Trace ID and parent span". A run of a long-running agent lasts
+2. Trace ID and parent as in "Trace ID and parent span". A run of a daemon agent lasts
    days and its run span is sent when the unit stops, so its spans are not put in the run's
    trace. This supersedes the comment of 2026-12-07 on the issue.
 3. Token counts are under the `gen_ai.usage.*` names on the key proxy's span and on the
@@ -395,12 +395,12 @@ Run on 2026-12-19 in two virtual machines, Ubuntu 26.04.1 (systemd 259) and Ubun
 stored with `NOBBY_SOURCE=harness`; a connection reset for a login session, for transient
 units as `nobody` and as `nobby-keys`, and for a transient unit named
 `nobby-key-proxy-2.service`; no path to the socket inside an agent's sandbox; the run span
-from UID 0 still stored; the run ID and the `ExecStart` property of a long-running and a
+from UID 0 still stored; the run ID and the `ExecStart` property of a daemon and a
 scheduled agent unit read by each service's unit.
 
 Run on 2026-12-19 in the same two machines, with the modules of implementation step 2 and a
 mock model service on the machine's loopback (`trials/proxy-spans.md`): the key proxy's span
-for requests of a scheduled agent unit, of `nobby run NAME` and of a long-running agent
+for requests of a scheduled agent unit, of `nobby run NAME` and of a daemon agent
 unit; a request with a `traceparent` header, and the three headers absent at the model
 service; a status of 400 from the model service; a refused request; 40 refusals in under
 10 s, with 16 spans and a count of 24; `systemctl stop` with a request in progress; a unit
@@ -433,7 +433,7 @@ a model service that does not respond, and a `traceparent` header that is not va
 Run on 2026-12-19 for implementation step 4 (`trials/proxy-spans.md`), in the two virtual
 machines, with a server on the same machine as the host, listed by its address: a tunnel, a
 plain request and a refused host of a scheduled agent unit, each span under the run span and
-printed by `nobby telemetry show`; two tunnels of a long-running agent unit, each span the
+printed by `nobby telemetry show`; two tunnels of a daemon agent unit, each span the
 root of its own trace; 40 refusals, 16 spans and one line with the count 24; a host removed
 from the allowlist while a tunnel is open, `nobby.end=no-longer-allowed`; `systemctl stop`
 with a tunnel open, `nobby.end=service-stopped`; and a unit with `NOBBY_OTEL=off`, no span.
@@ -445,10 +445,10 @@ bytes, a URL that names no host, and the telemetry proxy's own allowlist.
 
 Run on 2026-12-19 for implementation step 5 (`trials/proxy-spans.md`), in the two virtual
 machines, with the mock model service giving each response its own ID: a scheduled and a
-long-running agent unit each made two model calls through the key proxy and sent a span of
+daemon agent unit each made two model calls through the key proxy and sent a span of
 its own for each with the response's ID through `nobby_harness.otel.span`. Eight `chat`
 spans were stored; `nobby telemetry list` printed 24 tokens in and 6 out for each agent,
-and one trace for the long-running agent. `nobby telemetry show` printed the long-running
+and one trace for the daemon agent. `nobby telemetry show` printed the daemon
 agent's four spans from the two services after its trace, by run ID, and `--json` returned
 them in `proxy_spans`.
 

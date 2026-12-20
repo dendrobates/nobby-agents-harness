@@ -21,11 +21,16 @@ private-item        1  docs/releases/0.3.0.md
 folder              1  docs/releases/0.6.0.md
 private-item        2  docs/releases/0.6.0.md
 again               1  docs/releases/0.8.0.md
+long-running        3  docs/releases/0.8.0.md
 again               1  docs/releases/0.8.1.1.md
 sent-on             1  docs/releases/0.8.1.1.md
 again               1  docs/releases/0.8.1.md
 folder              5  docs/releases/0.8.1.md
+long-running        2  docs/releases/0.8.1.md
 folder              3  docs/releases/0.8.2.md
+long-running        2  docs/releases/0.8.2.md
+long-running        3  docs/releases/0.8.3.md
+long-running        1  docs/trials/desktop.md
 again               5  docs/trials/hermes-plugin.md
 does-not-read       1  docs/trials/hermes-plugin.md
 fixed-word          1  docs/trials/hermes-plugin.md
@@ -42,6 +47,7 @@ again               1  docs/trials/telemetry-proxy.md
 sent-on             3  docs/trials/telemetry-proxy.md
 again               9  packaging/debian/changelog
 folder             32  packaging/debian/changelog
+long-running        6  packaging/debian/changelog
 name-server-file    1  packaging/debian/changelog
 private-item       10  packaging/debian/changelog
 request-head        1  packaging/debian/changelog

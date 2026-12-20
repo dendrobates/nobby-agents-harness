@@ -13,7 +13,7 @@ about an agent unit.
 
 The two virtual machines of `trials/desktop.md` (QEMU with KVM, 2 CPUs, 4 GiB), started from
 their kept disks, with the released packages version 0.8.4-0ppa1 and the agents `sched`
-(scheduled, with an egress allowlist), `failer` and `lr` (long-running).
+(scheduled, with an egress allowlist), `failer` and `lr` (daemon).
 
 | Machine | Ubuntu | systemd | Linux |
 |---|---|---|---|
@@ -116,7 +116,7 @@ No request left the machine, and no API key of a provider was used.
   `baggage` headers; `GET /v1/models`; `POST /v1/bad`; and a path with `%2e%2e`, which the
   key proxy refuses. Started with `systemctl start agent-sched.service`, and again with
   `nobby run sched`.
-- `agent-lr.service`, long-running: the same program run with `nobby exec lr`, for two
+- `agent-lr.service`, daemon: the same program run with `nobby exec lr`, for two
   `POST /v1/messages`, one with the three headers, 40 refused paths in one loop, and
   `POST /v1/slow` with `systemctl stop nobby-key-proxy.service` 3 s after it began.
 - `agent-lr.service` restarted with a drop-in `Environment=NOBBY_OTEL=off`, then one
@@ -237,7 +237,7 @@ other machine was reached. The results were the same on both machines.
 | The same run: a plain `GET` with a path and a query | Span `GET`, `allowed`, 0 bytes sent, 645 received. The entry stored in journald has neither the path, the query nor the request's `Proxy-Authorization` value |
 | The same run: `CONNECT unlisted.example:443` | Answered 403. Span `CONNECT`, `refused`, `error.type=host-not-allowed`, no byte counts |
 | `nobby telemetry show sched` | The three spans under `invoke_agent sched` in the run's trace, each with `sent by the harness`; the third with `failed: host-not-allowed` |
-| `agent-lr.service`, long-running: two tunnels | Two spans, each the root span of its own trace |
+| `agent-lr.service`, daemon: two tunnels | Two spans, each the root span of its own trace |
 | The same unit: 40 refused requests | 40 answers of 403, 40 journald entries, 16 spans, and the line `agent=lr spans-not-sent=refusal-limit n=24` |
 | `nobby network deny lr 127.0.0.1:8099` with a tunnel open | The tunnel was closed 5.0 s after it opened. Span with 10 bytes sent and `nobby.end=no-longer-allowed`, no error |
 | `systemctl stop nobby-host-proxy.service` with a tunnel open | The stop took 0.03 s, `Result=success`. One span with 10 bytes sent and `nobby.end=service-stopped` |
@@ -272,7 +272,7 @@ machines.
 |---|---|
 | `agent-sched.service`: two model calls, one tunnel | Four `chat` spans stored: two with `NOBBY_UNIT=agent-sched.service`, two with `NOBBY_SOURCE=harness`, in pairs with the same `SPAN_GEN_AI_RESPONSE_ID`, each with 12 tokens in |
 | `nobby telemetry show sched` | One trace: `invoke_agent sched`, under it the four `chat` spans and `CONNECT 127.0.0.1:8099`, the three from the two services with `sent by the harness` |
-| `agent-lr.service`, long-running: two model calls, one tunnel, one refused host | `nobby telemetry show lr` printed one trace with the agent's two `chat` spans, then the line for requests the two services served, `run RUN_ID`, and four spans: `CONNECT unlisted.example:443` with `failed: host-not-allowed`, `CONNECT 127.0.0.1:8099`, and two `chat mock-model-1` with `12 in, 3 out` |
+| `agent-lr.service`, daemon: two model calls, one tunnel, one refused host | `nobby telemetry show lr` printed one trace with the agent's two `chat` spans, then the line for requests the two services served, `run RUN_ID`, and four spans: `CONNECT unlisted.example:443` with `failed: host-not-allowed`, `CONNECT 127.0.0.1:8099`, and two `chat mock-model-1` with `12 in, 3 out` |
 | `nobby telemetry list` | `lr`: 1 trace, 0 failed, 24 tokens in, 6 out. `sched`: 1 trace, 0 failed, 24 in, 6 out. Each agent made two calls of 12 in and 3 out |
 | `nobby telemetry show lr --json` | `traces`: 1 trace, `tokens_in` 0. `proxy_spans`: `ok`, `truncated` false, 4 spans, each with `server_address`, `server_port`, `run_id`, `trace_id` and `provenance` `harness` |
 | The same as a user who cannot read the system journal | Status `partial`; `traces` and `proxy_spans` `unavailable`, `permission_denied` |
@@ -335,7 +335,7 @@ recorded. Each check ran every agent once.
 ## 2026-12-19: Hermes Agent and OpenClaw through the key proxy to hosted model services
 
 One virtual machine, Ubuntu 26.04.1, that holds Hermes Agent 0.23.5 and OpenClaw, each
-adopted as a long-running agent with a token of the key proxy and an egress allowlist of
+adopted as a daemon agent with a token of the key proxy and an egress allowlist of
 one host. The test build `0.8.5-0ppa1~test202612192005` was installed over a test build of
 0.8.4, and the key proxy and the egress proxy were restarted. `nobby check`: exit status 0.
 Six requests reached hosted model services.
