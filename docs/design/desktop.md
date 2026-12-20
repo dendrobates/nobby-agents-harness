@@ -296,8 +296,10 @@ Built in implementation step 3, the Agents view:
 - Each agent is one row of a list: its name, its kind and mode, and four cells with a
   title each, `State`, `Last result`, `Network` and `Telemetry`. The cells wrap to more
   lines in a narrow window, and each has one width in every row.
-- `active_state` `null` is shown as `not loaded`, `last_result` `null` as `no run recorded`,
-  `limited_not_loaded` as `limited, not loaded`. A value that is absent or of another type
+- `active_state` `null` is shown as `not loaded`. `last_result` `null` is shown as "none
+  yet: the unit has not exited" when `active_state` is `active`, `activating` or
+  `reloading`, and as `no run recorded` otherwise, in this view and in Activity.
+- `limited_not_loaded` is shown as `limited, not loaded`. A value that is absent or of another type
   is shown as `unknown`, and a word this version does not know as itself.
 - `State` is green for `active` and red for `failed`; `Last result` is green for `success`
   and red for any other result. The word is shown in every case.

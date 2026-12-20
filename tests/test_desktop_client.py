@@ -98,7 +98,9 @@ class AgentsView(unittest.TestCase):
         self.assertEqual((hermes.name, hermes.about, mail.name, mail.about), ('hermes', 'hermes, daemon', 'mail', 'scheduled'))
         self.assertEqual([c.title for c in mail.cells], ['State', 'Last result', 'Network', 'Telemetry'])
         self.assertEqual([(c.value, c.tone) for c in mail.cells], [('failed', 'error'), ('exit-code, 2026-12-11 14:40 UTC', 'error'), ('limited, not loaded', None), ('none', None)])
-        self.assertEqual([(c.value, c.tone) for c in hermes.cells], [('active', 'success'), ('no run recorded', None), ('limited', None), ('on', None)])
+        self.assertEqual([(c.value, c.tone) for c in hermes.cells], [('active', 'success'), ('none yet: the unit has not exited', None), ('limited', None), ('on', None)])
+        never = documents.agents(listing({**HERMES, 'active_state': 'inactive'}))[0][0]
+        self.assertEqual(never.cells[1].value, 'no run recorded')                       # a unit that is not running and has no result
 
     def test_every_status_is_text_and_the_row_has_one_sentence_as_its_accessible_name(self):
         mail, = self.rows(MAIL)

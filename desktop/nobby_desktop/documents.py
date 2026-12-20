@@ -37,6 +37,9 @@ Trace = collections.namedtuple('Trace', 'title about lines tone')
 Activity = collections.namedtuple('Activity', 'last tokens traces proxy proxy_note connections')
 
 UNKNOWN = 'unknown'
+RUNNING = ('active', 'activating', 'reloading')            # systemd's ActiveState of a unit that has not exited
+NO_RESULT = 'none yet: the unit has not exited'
+NO_RUN = 'no run recorded'
 NETWORK = {'open': 'open', 'limited': 'limited', 'limited_not_loaded': 'limited, not loaded', 'unknown': UNKNOWN}
 TELEMETRY = {'on': 'on', 'off': 'off', 'partly': 'partly', 'none': 'none', 'unknown': UNKNOWN}
 REASON = {'permission_denied': 'this user has no permission to read the source', 'not_found': 'the source does not exist',
@@ -77,7 +80,7 @@ def agents(document):
         about = f'{clean(kind, 40)}, {mode}' if isinstance(kind, str) and kind else mode
         state = _word(a.get('active_state')) if a.get('active_state') is not None else 'not loaded'
         result = a.get('last_result')
-        if result is None: last, tone = 'no run recorded', None
+        if result is None: last, tone = NO_RESULT if a.get('active_state') in RUNNING else NO_RUN, None
         else:
             last, tone = _word(result), 'success' if result == 'success' else 'error'
             if a.get('last_exit') is not None: last += f', {when(a["last_exit"])}'
@@ -212,7 +215,7 @@ def activity(show, telemetry, network):
         if isinstance(systemd.get('sub_state'), str) and systemd['sub_state'] and systemd['sub_state'] != systemd.get('active_state'):
             state += f', {clean(systemd["sub_state"], 40)}'
         result = systemd.get('result')
-        said = _word(result) if result is not None else 'none yet: the unit has not exited' if systemd.get('active_state') in ('active', 'activating', 'reloading') else 'no run recorded'
+        said = _word(result) if result is not None else NO_RESULT if systemd.get('active_state') in RUNNING else NO_RUN
         if result is not None and _whole(systemd.get('exit_status')) is not None: said += f', exit status {systemd["exit_status"]}'
         rows = [Cell('State', state, 'success' if systemd.get('active_state') == 'active' else 'error' if systemd.get('active_state') == 'failed' else None),
                 Cell('Result', said, None if result is None else 'success' if result == 'success' else 'error')]
