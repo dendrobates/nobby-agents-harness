@@ -181,9 +181,10 @@ The next release is 0.8.5. It has two features.
 `nobby-host-proxy.service` one span for each connection, in the agent's trace, with the
 attribute `nobby.source=harness` (`design/proxy-spans.md`). Its six implementation
 steps are built: the key proxy sends its span, with the token counts of the response, the
-egress proxy sends its span, and `nobby telemetry list` and `show` read both. Not run: a
-package build, a hosted model service through the key proxy, Hermes Agent, export to a
-backend, and an upgrade from 0.8.4.1. It is built before the package `nobby-desktop`.
+egress proxy sends its span, and `nobby telemetry list` and `show` read both. A test build
+and the upgrade from 0.8.4.1 were run. Not run: a hosted model service through the key
+proxy, Hermes Agent, and export to a backend. It is built before the package
+`nobby-desktop`.
 
 [#78](https://github.com/dendrobates/nobby-agents-harness/issues/78): the package `nobby-desktop`
 with its read-only views, and `--json` on `nobby list`, `nobby show AGENT`,
@@ -314,8 +315,8 @@ Not built:
   services on `harness.sock`, the key proxy's span of each request with the token counts of
   the response, the egress proxy's span of each connection, the response ID on the
   harness's own model call spans, the changes to `nobby telemetry list` and `show`, the
-  guides, the man pages and the release notes. Not run: a package build, a hosted model
-  service through the key proxy, Hermes Agent, and an upgrade from 0.8.4.1.
+  guides, the man pages and the release notes. Not run: a hosted model service through the
+  key proxy, Hermes Agent, and export to a backend.
 
 Open: a process in no agent's unit can send a span under a name that no installed agent has,
 and when another program has TCP port 4318 no name is verified (`threat-model.md`).

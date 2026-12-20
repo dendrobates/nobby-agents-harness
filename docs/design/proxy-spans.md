@@ -437,9 +437,15 @@ response ID from `model.ask` and from the plugin is covered by offline tests onl
 (`tests/test_model.py`, `tests/test_hermes_plugin.py`), as are the limits of 50 and 500
 (`tests/test_telemetry_read.py`, class `ProxySpans`).
 
-Not run: a package build with lintian; Hermes Agent and OpenClaw. Implementation step 6
+Not run: Hermes Agent and OpenClaw. Implementation step 6
 changed documents, and one line of `nobby check` that an offline test covers
 (`tests/test_telemetry_read.py`); nothing of it was run in a virtual machine.
+
+Run on 2026-12-19 (`trials/proxy-spans.md`): a test build of commit `d64b3b3` with lintian,
+no error and no warning; and the upgrade from the package files of release 0.8.4.1 in two
+new virtual machines. After the upgrade the key proxy and the egress proxy run the code of
+0.8.4.1 and send no span until they are restarted: the package does not restart them
+(`releases/0.8.5.md`, "Read before upgrading").
 
 To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.04 and Ubuntu
 26.10:
@@ -455,4 +461,3 @@ To run before release 0.8.5, as root, in one virtual machine each of Ubuntu 26.0
 - `systemctl stop` of each service with a connection open.
 - Export to Honeycomb, environment `harness-trials`: the token totals of an agent that sends
   its own `chat` spans, with and without the filter on `nobby.source`.
-- The upgrade from the released 0.8.4.1 packages.

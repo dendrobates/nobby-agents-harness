@@ -290,3 +290,44 @@ machines.
 - Hermes Agent: whether its `post_api_request` hook passes the response's ID.
 - More than 50 such spans, and more than 500.
 - A package build, lintian, and an upgrade from the released packages.
+
+## 2026-12-19: a test build, lintian, and the upgrade from release 0.8.4.1
+
+### Build
+
+A test build of commit `d64b3b3` with `packaging/build-deb.sh`, on the machine that holds
+the clone, Ubuntu 26.04.1, as a user who is not root: version `0.8.5-0ppa1~test202612192005`.
+Both packages were built. `lintian --info --display-info --pedantic`, lintian 2.129.0,
+printed no `E:` line and no `W:` line. `python3-nobby-harness` contains `usage.py` and
+`harness_spans.py`.
+
+### Upgrade
+
+Two new virtual machines from the distributions' cloud images, Ubuntu 26.04.1 (systemd 259)
+and Ubuntu 26.10 (systemd 261). The results were the same on both, except the number of
+requests the mock backend received after the reboot, 16 and 15. The spans stored in journald
+were the same. The count is of requests, each with one span or more; the reason for the
+difference was not determined.
+
+Before the upgrade, with the package files of release 0.8.4.1 and its commands: two agents
+from `nobby new` and one unit written by hand; `nobby-key-proxy.service` with a mock model
+service and a token for two agents; an egress allowlist for one agent with a host at the
+machine's own address on its network interface; the shared service `echo`; telemetry
+exported to a mock backend at that address. The SHA-256 of 30 files of the setup was
+recorded. Each check ran every agent once.
+
+| Check | Result |
+|---|---|
+| On release 0.8.4.1 | Each agent ran. One span with `NOBBY_SOURCE=harness` for each agent, the run span. `/run/nobby-telemetry` mode 0700 |
+| After `apt-get install` of the test build, with no other action | Exit status 0. Each agent ran; the model call was answered 200 and the listed host was reached. 30 of 30 files unchanged. `nobby check` exit status 0, no failed unit. The package restarted `nobby-telemetry-proxy.service`: `/run/nobby-telemetry` mode 0755, `harness.sock` mode 0666. `nobby-key-proxy.service` and `nobby-host-proxy.service` were not restarted and sent no span. Neither wrote a line about spans |
+| After `systemctl restart` of those two | Spans with `NOBBY_SOURCE=harness` for the agent with the allowlist: its run span, one `chat` and two `CONNECT`; for the second agent: its run span and one `chat`. The mock backend received 16 requests, 12 before |
+| After a reboot | The same spans. Every service active. `nobby telemetry show` printed `chat`, `CONNECT ADDRESS:4340` and `CONNECT ADDRESS:4349` with `failed: host-not-allowed` under the run span, each with `sent by the harness` |
+| `NOBBY_TELEMETRY=not-admitted` entries | None |
+
+### Not run
+
+- The mock model service of this run states no usage, so no span had token counts.
+- The listed host is on the same machine.
+- `nobby telemetry show AGENT --json` and the other `--json` commands with the installed
+  test build.
+- Removal and purge of the test build.
