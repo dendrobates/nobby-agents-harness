@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.5-0ppa1) resolute; urgency=medium
 
   * New option --json on nobby list, nobby show AGENT, nobby network show
     AGENT and nobby telemetry show AGENT: one JSON object on one line,
@@ -110,7 +110,7 @@ nobby-agents-harness (0.8.5-0ppa1) UNRELEASED; urgency=medium
     nobby-network(1) describe the spans of the key proxy and the egress
     proxy. Implementation step 6 of docs/design/proxy-spans.md (#13).
 
- -- Rick Clark <dendrocloud@gmail.com>  Mon, 14 Dec 2026 10:32:33 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 02:05:53 -0500
 
 nobby-agents-harness (0.8.4.1-0ppa1) resolute; urgency=medium
 
