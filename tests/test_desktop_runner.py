@@ -116,5 +116,76 @@ class Runs(unittest.TestCase):
         r, = self.wait()
         self.assertEqual((r.failure.code, r.failure.message), ('not_json', 'The command "nobby list" did not print one JSON document of nobby (exit status 3).'))
 
+RESULT = {'schema': 1, 'nobby': '0.8.6', 'command': 'adopt', 'generated': '2026-12-21T03:20:02Z', 'status': 'ok',
+          'result': {'status': 'ok', 'exit_status': 0, 'steps': [{'step': 'write_unit', 'status': 'done', 'message': None}], 'output': []}}
+
+@unittest.skipIf(GLib is None, 'PyGObject is not installed')
+class Applies(Runs):
+    """A privileged request. In place of /usr/bin/pkexec a script runs the rest of its arguments, or
+    exits as pkexec does; in place of /usr/bin/nobby a script prints a document."""
+    def setUp(self):
+        super().setUp()
+        was = client.PKEXEC, client.GRACE
+        def back(): client.PKEXEC, client.GRACE = was
+        self.addCleanup(back)
+        client.PKEXEC = self.script('pkexec', 'exec "$@"')
+
+    def write(self, body, pkexec=None):
+        client.NOBBY = self.script('nobby', body)
+        if pkexec is not None: client.PKEXEC = self.script('pkexec', pkexec)
+        return client.adopt('bot', ['/usr/bin/true'], {}, 'c' * 64)
+
+    def test_the_result_document_and_what_was_printed_on_standard_error_are_given_to_done(self):
+        req = self.write(f"echo 'from the agent' >&2; echo '{json.dumps(RESULT)}'")
+        self.assertTrue(self.runner.apply(req, self.got.append))
+        r, = self.wait()
+        self.assertEqual((r.failure, r.document, r.stderr), (None, RESULT, 'from the agent\n'))
+        self.assertEqual(r.request.argv[:4], [client.PKEXEC, client.NOBBY, 'adopt', 'bot'])
+        self.assertIsNone(self.runner.applying)
+
+    def test_one_runs_at_a_time_and_neither_a_timeout_nor_cancel_ends_it(self):
+        client.TIMEOUT['adopt'] = 1
+        req = self.write(f"sleep 2; echo '{json.dumps(RESULT)}'")
+        self.assertTrue(self.runner.apply(req, self.got.append))
+        self.assertFalse(self.runner.apply(req, self.got.append))                 # the second is not started
+        self.runner.cancel('adopt')
+        r, = self.wait()
+        self.assertEqual((r.failure, r.document), (None, RESULT)); self.assertEqual(len(self.got), 1)
+        self.assertTrue(self.runner.apply(self.write(f"echo '{json.dumps(RESULT)}'"), self.got.append))      # after it, the next starts
+        self.assertEqual(len(self.wait(results=2)), 2)
+
+    def test_run_refuses_a_privileged_request_and_apply_one_that_is_not(self):
+        self.assertRaises(ValueError, self.runner.run, 'adopt', self.write('true'), self.got.append)
+        self.assertRaises(ValueError, self.runner.apply, client.adopt('bot', ['/usr/bin/true']), self.got.append)
+
+    def test_the_exit_statuses_of_pkexec_with_no_document_are_the_two_failures(self):
+        for status, code in ((126, 'not_authorized'), (127, 'no_authorization')):
+            self.got.clear()
+            self.runner.apply(self.write('true', f'echo "Error executing command as another user" >&2; exit {status}'), self.got.append)
+            r, = self.wait()
+            self.assertEqual((r.failure.code, r.document), (code, None)); self.assertIn('Error executing', r.stderr)
+
+    def test_pkexec_that_is_not_installed_is_the_failure_not_installed_and_nothing_is_started(self):
+        req = self.write('true')
+        os.unlink(client.PKEXEC)
+        self.runner.apply(req, self.got.append)
+        r, = self.wait()
+        self.assertEqual(r.failure.code, 'not_installed'); self.assertIsNone(self.runner.applying)
+
+    def test_only_the_last_bytes_of_standard_error_are_kept(self):
+        req = self.write(f"head -c 200000 /dev/zero | tr '\\0' a >&2; echo the-end >&2; echo '{json.dumps(RESULT)}'")
+        self.runner.apply(req, self.got.append)
+        r, = self.wait()
+        self.assertEqual(r.document, RESULT); self.assertEqual(len(r.stderr), client.ERR); self.assertTrue(r.stderr.endswith('the-end\n'))
+
+    def test_a_process_it_started_that_keeps_the_pipes_open_does_not_keep_the_result_back(self):
+        client.GRACE = 1
+        req = self.write(f"sleep 30 & echo '{json.dumps(RESULT)}'")               # the sleep inherits both pipes
+        started = time.monotonic()
+        self.runner.apply(req, self.got.append)
+        r, = self.wait()
+        self.assertEqual(r.document, RESULT); self.assertLess(time.monotonic() - started, 8)
+
+
 if __name__ == '__main__':
     unittest.main(warnings='ignore')            # PyGObject's own deprecation warnings

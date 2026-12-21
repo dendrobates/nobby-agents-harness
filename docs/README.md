@@ -10,7 +10,7 @@ not mitigate, and its test coverage.
 | [new-agent.md](new-agent.md) | `nobby new`: create a scheduled agent from a starter |
 | [existing-agent.md](existing-agent.md) | `nobby adopt`: write a unit for a scheduled agent that already exists |
 | [daemon-agents.md](daemon-agents.md) | `nobby adopt --daemon`: OpenClaw, Hermes Agent and other gateways |
-| [desktop.md](desktop.md) | `nobby-desktop`: the graphical interface. Agents, their permissions and their activity; read-only |
+| [desktop.md](desktop.md) | `nobby-desktop`: the graphical interface. Agents, their permissions and their activity; adopting an agent |
 
 ## Confinement and credentials
 

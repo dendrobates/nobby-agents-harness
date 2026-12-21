@@ -10,8 +10,8 @@ opens one window that displays the agents of this machine. It runs
 with
 .B \-\-json
 and displays the result. It runs as the user who started it, with that user's groups and no
-other privilege. It changes no unit, setting, credential or agent, and starts and stops nothing.
-It installs no unit and opens no socket, and no process of it remains after the window closes.
+other privilege. It installs no unit and opens no socket, and no process of it remains after
+the window closes. It changes an agent in one way, "Adopt an agent" below.
 .TP
 .B Agents
 One row for each agent, from
@@ -50,6 +50,28 @@ Each span line states who sent it:
 or
 .BR "sender not verified" .
 A span sent by the agent's unit is the agent's statement.
+.TP
+.B Adopt an agent
+The + button, or Ctrl+N. A dialog takes a name and a command and runs
+.B nobby adopt
+.I NAME
+.B \-\-preview \-\-json \-\-
+.I COMMAND
+as the user, which writes nothing. It shows what adopting does, the unit the agent will
+have, and under Advanced each value
+.B nobby
+resolved, to change. Adopt runs
+.B pkexec /usr/bin/nobby adopt
+with
+.B \-\-yes \-\-expect
+.I SHA256
+.BR \-\-json ,
+the SHA-256 being the one of the preview shown, so that only the unit shown is written.
+polkit asks for the password, for the action
+.BR dev.nobbyagents.nobby.adopt .
+The result lists each step. See
+.BR nobby (1),
+PREVIEW AND APPLY.
 .PP
 The window reads when it opens, when an agent is selected, and on Refresh (Ctrl+R or F5). It
 has no timer. "Copy command" copies the text form of each command the visible view ran. After
@@ -76,6 +98,20 @@ The command it runs. It imports no module of the harness and reads no file of it
 .TP
 .I /usr/share/nobby-desktop
 The program.
+.TP
+.I /usr/bin/pkexec
+Runs
+.B nobby adopt
+as root, once polkit has authorized it.
+.TP
+.I /usr/share/polkit-1/actions/dev.nobbyagents.nobby.policy
+The polkit actions for
+.BR "/usr/bin/nobby adopt" ,
+.BR paths ,
+.B remove
+and
+.BR run ,
+each with the default auth_admin. The window uses the first.
 .SH SEE ALSO
 .BR nobby (1),
 .BR nobby-telemetry (1),

@@ -28,7 +28,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(client.request('show', 'mail').argv, ['/usr/bin/nobby', 'show', 'mail', '--json'])
         self.assertEqual(client.request('network show', 'mail', since='yesterday').argv, ['/usr/bin/nobby', 'network', 'show', 'mail', '--since', 'yesterday', '--json'])
         self.assertEqual(client.request('telemetry show', 'a-1').argv, ['/usr/bin/nobby', 'telemetry', 'show', 'a-1', '--json'])
-        self.assertEqual(sorted(client.COMMANDS), ['list', 'network show', 'show', 'telemetry show'])
+        self.assertEqual(sorted(client.COMMANDS), ['adopt', 'list', 'network show', 'show', 'telemetry show'])
 
     def test_a_command_it_does_not_run_and_a_name_that_is_no_agents_name_are_refused(self):
         for command, agent in (('remove', 'mail'), ('run', 'mail'), ('list', 'mail'), ('show', None), ('show', '--all'), ('show', '-x'), ('show', 'a b'),
@@ -79,7 +79,7 @@ class Outcomes(unittest.TestCase):
         slow = client.interpret(client.request('telemetry show', 'mail'), client.Outcome(b'', None, 'timeout'))
         self.assertIn('did not finish in 30 seconds', slow.failure.message)
         self.assertEqual(self.failure(client.Outcome(b'', None, 'cancelled')).code, 'cancelled')
-        self.assertEqual((client.LIMIT, client.KILL, client.TIMEOUT), (8 * 1024 * 1024, 2, {'list': 15, 'show': 15, 'network show': 15, 'telemetry show': 30}))
+        self.assertEqual((client.LIMIT, client.KILL, client.TIMEOUT), (8 * 1024 * 1024, 2, {'list': 15, 'show': 15, 'network show': 15, 'telemetry show': 30, 'adopt': 30}))
 
     def test_text_of_a_document_in_a_message_has_no_control_character_and_a_fixed_length(self):
         f = self.failure(printed({**jd.error('list', 'x\x1b[2J', 'a\x1b]0;title\x07b' + 'c' * 900)}, status=1))
@@ -324,6 +324,143 @@ class Boundary(unittest.TestCase):
             with open(os.path.join(top, name)) as f: text = f.read()
             for word in ('Subprocess', 'subprocess', 'spawn', 'Popen', 'os.exec'): self.assertNotIn(word, text, (name, word))
             self.assertIsNone(re.search(r'^\s*(import|from)\s+.*\bsocket\b', text, re.M), name)
+
+CMD = ['/usr/bin/python3', '/home/me/bot/run.py']
+
+def preview(**values):
+    """An adopt preview document: nobby's defaults for a scheduled agent in place, with these values given."""
+    shown = {'code': '/home/me/bot', 'copy': False, 'user': '_nobby-agent-bot', 'ro': [], 'rw': [], 'model': None, 'mode': 'scheduled', 'memory': None,
+             'cgroup': None, 'network': 'limited', 'every': 'hourly', 'kind': None, 'keys': None, 'telemetry': False, 'run': True}
+    section = {k: {'value': values.get(k, v), 'source': 'given' if k in values else 'default'} for k, v in shown.items()}
+    return jd.document('adopt', {
+        'values': jd.ok(**section, choices={'model': ['local'], 'kind': ['hermes', 'openclaw']}),
+        'unit': jd.ok(path='/etc/systemd/system/agent-bot.service', text='[Unit]\nDescription=Agent: bot\n', timer_path='/etc/systemd/system/agent-bot.timer',
+                      timer_text='[Timer]\nOnCalendar=hourly\n', sha256='c' * 64),
+        'mounts': jd.ok(mounts=[{'path': '/home/me/bot', 'owner': 'me', 'group': 'me', 'foreign_count': 2, 'foreign_first': '/home/me/bot/x'}]),
+        'network': jd.ok(policy='limited', hosts=['models.example'], private_address=None),
+        'effects': jd.ok(effects=[{'effect': 'create_user', 'detail': '_nobby-agent-bot'}, {'effect': 'start_mounts', 'detail': '1 mount unit'},
+                                  {'effect': 'write_unit', 'detail': '/etc/systemd/system/agent-bot.service'}, {'effect': 'limit_network', 'detail': None},
+                                  {'effect': 'run_once', 'detail': 'agent-bot.service'}, {'effect': 'of_a_later_nobby', 'detail': 'x'}])}, now=1797000000)
+
+def applied(status=0, *steps):
+    steps = steps or (('write_unit', 'done', None), ('run_once', 'done', None))
+    return jd.document('adopt', {'result': jd.ok(exit_status=status, steps=[{'step': s, 'status': how, 'message': m} for s, how, m in steps], output=['x'])}, now=1797000000)
+
+class AdoptRequests(unittest.TestCase):
+    def test_the_preview_runs_as_this_user_with_preview_and_json_before_the_two_dashes(self):
+        req = client.adopt('bot', CMD)
+        self.assertEqual(req.argv, ['/usr/bin/nobby', 'adopt', 'bot', '--preview', '--json', '--', *CMD])
+        self.assertEqual((req.command, req.privileged, client.text_form(req)), ('adopt', False, 'nobby adopt bot --preview -- /usr/bin/python3 /home/me/bot/run.py'))
+
+    def test_the_apply_runs_through_pkexec_with_yes_expect_and_json_and_its_text_form_is_the_sudo_command(self):
+        req = client.adopt('bot', CMD, {'copy': True}, 'c' * 64)
+        self.assertEqual(req.argv, ['/usr/bin/pkexec', '/usr/bin/nobby', 'adopt', 'bot', '--copy', '--yes', '--expect', 'c' * 64, '--json', '--', *CMD])
+        self.assertEqual((req.privileged, client.text_form(req)), (True, 'sudo nobby adopt bot --copy -- /usr/bin/python3 /home/me/bot/run.py'))
+        for sha in ('', 'c' * 63, 'C' * 64, '--yes', 5): self.assertRaises(ValueError, client.adopt, 'bot', CMD, {}, sha)
+
+    def test_only_a_value_the_owner_changed_is_sent_each_as_its_option_in_one_order(self):
+        self.assertEqual(client.adopt('bot', CMD, {}).argv[3:5], ['--preview', '--json'])
+        edited = {'run': False, 'telemetry': False, 'keys': 'local', 'kind': 'hermes', 'network': 'open', 'cgroup': 'g', 'memory': '4G', 'every': 'daily', 'mode': 'daemon',
+                  'model': 'local', 'rw': ['/srv/out'], 'ro': ['/srv/a', '/srv/b c'], 'user': 'me', 'copy': False, 'code': '/home/me/bot'}
+        self.assertEqual(client.adopt('bot', CMD, edited).argv[3:-5],
+                         ['--code', '/home/me/bot', '--in-place', '--user', 'me', '--ro', '/srv/a', '--ro', '/srv/b c', '--rw', '/srv/out', '--model', 'local', '--daemon',
+                          '--every', 'daily', '--memory', '4G', '--cgroup', 'g', '--network', 'open', '--kind', 'hermes', '--keys', 'local', '--no-telemetry', '--no-run'])
+        for edited, options in (({'model': None}, ['--no-model']), ({'mode': 'scheduled'}, []), ({'telemetry': True}, []), ({'run': True}, []), ({'ro': []}, [])):
+            self.assertEqual(client.adopt('bot', CMD, edited).argv[3:-5], options, edited)
+
+    def test_a_word_of_the_agents_command_is_passed_as_it_is_after_the_two_dashes_json_included(self):
+        req = client.adopt('bot', ['/usr/bin/tool', '--json', '--yes', 'a b'], {}, 'c' * 64)
+        self.assertEqual(req.argv[req.argv.index('--') + 1:], ['/usr/bin/tool', '--json', '--yes', 'a b'])
+        self.assertEqual(client.text_form(req), "sudo nobby adopt bot -- /usr/bin/tool --json --yes 'a b'")
+
+    def test_a_name_a_word_a_key_or_a_value_that_is_not_given_to_nobby_is_refused(self):
+        for name in ('', 'Bot', '-x', 'a b', '--yes', None): self.assertRaises(ValueError, client.adopt, name, CMD)
+        for command in ([], None, [''], ['-x'], ['/bin/a', 'b\nc'], ['/bin/a', 3], '/bin/a'): self.assertRaises(ValueError, client.adopt, 'bot', command)
+        for edited in ({'expect': 'x'}, {'yes': True}, {'user': '--yes'}, {'user': ''}, {'code': 'a\x00b'}, {'network': 'none'}, {'mode': 'other'}, {'copy': 'yes'},
+                       {'ro': '/srv/a'}, {'ro': ['--rw']}, {'run': None}, {'every': 5}):
+            self.assertRaises(ValueError, client.adopt, 'bot', CMD, edited)
+        self.assertRaises(ValueError, client.request, 'adopt', 'bot')
+
+    def test_a_command_typed_on_one_line_is_split_as_a_shell_splits_it_and_nothing_is_expanded(self):
+        self.assertEqual(client.words("/usr/bin/python3  '/home/me/my bot/run.py' $HOME *"), ['/usr/bin/python3', '/home/me/my bot/run.py', '$HOME', '*'])
+        self.assertEqual(client.words('  '), [])
+        self.assertRaises(ValueError, client.words, "/bin/a 'b")
+
+class AdoptOutcomes(unittest.TestCase):
+    def setUp(self):
+        self.read, self.write = client.adopt('bot', CMD), client.adopt('bot', CMD, {}, 'c' * 64)
+
+    def test_a_dismissed_authentication_and_no_authentication_agent_are_failures_that_say_nothing_was_changed(self):
+        dismissed = client.interpret(self.write, client.Outcome(b'', 126, None, b'Error executing command as another user: Request dismissed\n'))
+        self.assertEqual((dismissed.failure.code, dismissed.document), ('not_authorized', None)); self.assertIn('Nothing was changed', dismissed.failure.message)
+        self.assertIn('Request dismissed', dismissed.stderr)
+        none = client.interpret(self.write, client.Outcome(b'', 127, None))
+        self.assertEqual(none.failure.code, 'no_authorization'); self.assertIn('sudo nobby adopt bot -- /usr/bin/python3 /home/me/bot/run.py', none.failure.message)
+        self.assertEqual(client.interpret(self.read, client.Outcome(b'', 126, None)).failure.code, 'not_json')        # only an apply goes through pkexec
+
+    def test_a_refusal_and_a_changed_unit_are_failures_with_nobbys_code_and_sentence(self):
+        for code in ('refused', 'preview_changed'):
+            got = client.interpret(self.write, printed(jd.error('adopt', code, 'nobby adopt: the sentence.'), 1))
+            self.assertEqual((got.failure.code, got.failure.message), (code, 'nobby adopt: the sentence.'))
+
+    def test_a_result_document_is_the_result_also_when_a_step_failed_with_what_was_printed_on_standard_error(self):
+        out = printed(applied(3, ('write_unit', 'done', None), ('run_once', 'failed', 'Its first run ended with exit status 3.')), 3)
+        got = client.interpret(self.write, out._replace(stderr=b'from the agent\n\x1b[31mred\x00\n'))
+        self.assertIsNone(got.failure); self.assertEqual(got.document['result']['exit_status'], 3)
+        self.assertEqual(got.stderr, 'from the agent\n?[31mred?\n')
+        self.assertEqual(client.interpret(self.read, printed(preview())).stderr, '')
+
+    def test_pkexec_or_nobby_that_is_not_installed_is_one_sentence_with_the_sudo_command(self):
+        got = client.interpret(self.write, client.Outcome(b'', None, 'not_installed'))
+        self.assertEqual(got.failure.code, 'not_installed')
+        for word in ('/usr/bin/pkexec', '/usr/bin/nobby', 'Nothing was changed', 'sudo nobby adopt bot'): self.assertIn(word, got.failure.message)
+
+class AdoptView(unittest.TestCase):
+    def test_the_advanced_form_has_one_row_for_each_value_prefilled_and_marks_what_the_owner_gave(self):
+        fields, problem = documents.adopt_form(preview(copy=True, ro=['/srv/a', '/srv/b']))
+        by = {f.key: f for f in fields}
+        self.assertIsNone(problem)
+        self.assertEqual([f.key for f in fields], ['code', 'copy', 'user', 'ro', 'rw', 'model', 'mode', 'every', 'network', 'kind', 'keys', 'telemetry', 'run'])
+        self.assertEqual((by['code'].kind, by['code'].value, by['code'].given), ('text', '/home/me/bot', False))
+        self.assertEqual((by['copy'].kind, by['copy'].value, by['copy'].given), ('switch', True, True))
+        self.assertEqual((by['ro'].kind, by['ro'].value, by['rw'].value), ('paths', ['/srv/a', '/srv/b'], []))
+        self.assertEqual((by['model'].value, by['model'].choices), ('none', ('none', 'local')))
+        self.assertEqual((by['kind'].value, by['kind'].choices, by['mode'].choices, by['network'].choices),
+                         ('none', ('none', 'hermes', 'openclaw'), ('scheduled', 'daemon'), ('limited', 'open')))
+        self.assertEqual((by['keys'].value, by['run'].value, by['telemetry'].value), ('', True, False))
+        for key, title, kind, about in documents._FIELDS: self.assertIn(key, client.ADOPT)       # every row can be sent back as an option
+
+    def test_a_daemon_agent_has_memory_and_cgroup_in_place_of_the_schedule_and_a_value_nobby_gives_is_among_the_choices(self):
+        fields, _ = documents.adopt_form(preview(mode='daemon', memory='2G', model='remote'))
+        by = {f.key: f for f in fields}
+        self.assertNotIn('every', by); self.assertEqual((by['memory'].value, by['cgroup'].value), ('2G', ''))
+        self.assertEqual((by['model'].value, by['model'].choices), ('remote', ('none', 'local', 'remote')))
+
+    def test_the_plan_has_the_unit_as_nobby_gave_it_its_sha256_and_one_line_for_each_effect_mount_and_the_network(self):
+        plan, problem = documents.adopt_plan(preview())
+        self.assertIsNone(problem)
+        self.assertEqual((plan.unit_path, plan.unit_text, plan.timer_path, plan.sha256), ('/etc/systemd/system/agent-bot.service', '[Unit]\nDescription=Agent: bot\n', '/etc/systemd/system/agent-bot.timer', 'c' * 64))
+        self.assertEqual(plan.effects, ['Creates the Unix user _nobby-agent-bot', 'Starts 1 mount unit, for directories of another user', 'Writes /etc/systemd/system/agent-bot.service',
+                                        'Limits its network to this machine. Its list of hosts is empty', 'Runs the agent once, as agent-bot.service', 'of_a_later_nobby: x'])
+        self.assertEqual(len(plan.mounts), 1); self.assertIn('/home/me/bot: owned by me, group me', plan.mounts[0]); self.assertIn('2 entries there have another owner', plan.mounts[0])
+        self.assertEqual(plan.network, 'Limited: it reaches this machine and models.example.')
+
+    def test_a_preview_without_its_values_or_its_unit_gives_one_sentence_and_no_row(self):
+        doc = preview(); doc['values'] = jd.unavailable('permission_denied'); del doc['unit']
+        self.assertEqual(documents.adopt_form(doc), ([], 'The values of the adopt could not be read: this user has no permission to read the source.'))
+        self.assertEqual(documents.adopt_plan(doc), (None, 'The document does not have the unit of the adopt.'))
+        doc = preview(); doc['unit']['sha256'] = None
+        self.assertEqual(documents.adopt_plan(doc)[0], None)
+        for junk in (None, 'x', [], {}): self.assertEqual(documents.adopt_form(junk)[0], []); self.assertIsNone(documents.adopt_plan(junk)[0])
+
+    def test_the_result_has_one_line_for_each_step_with_its_status_as_text_and_the_sentence_of_a_failed_one(self):
+        done = documents.adopt_result(applied())
+        self.assertEqual((done.ok, done.title, [(l.text, l.tone) for l in done.steps]), (True, 'The agent is adopted', [('Write the unit: done', 'success'), ('Run the agent once: done', 'success')]))
+        failed = documents.adopt_result(applied(3, ('write_unit', 'done', None), ('run_once', 'failed', 'Its first run ended with exit status 3.\x07')))
+        self.assertEqual((failed.ok, failed.title), (False, 'The adopt did not finish as previewed'))
+        self.assertEqual([(l.text, l.depth, l.tone) for l in failed.steps], [('Write the unit: done', 0, 'success'), ('Run the agent once: failed', 0, 'error'),
+                                                                             ('Its first run ended with exit status 3.?', 1, None), ('Exit status 3', 0, 'error')])
+        self.assertFalse(documents.adopt_result({'result': 'x'}).ok); self.assertFalse(documents.adopt_result(None).ok)
 
 if __name__ == '__main__':
     unittest.main()

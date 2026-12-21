@@ -220,12 +220,24 @@ text mode: for `adopt`, the exit status of the agent's first run. A failed step 
 | 2. Preview read | When both rows are valid, the window runs `nobby adopt NAME --preview --json -- COMMAND` with the options the owner has changed, and no others |
 | 3. Advanced | Each key of `values` is one row, prefilled with `value`: `AdwEntryRow` for a path or a schedule, `AdwComboRow` for `model`, `mode`, `network` and `kind` with `choices`, `AdwSwitchRow` for `copy`, `telemetry` and `run`. A row the owner edits is sent as its option on the next preview; a row not edited is not sent, so the command's default applies |
 | 4. Unit | "The unit it will have": `unit.text` in a monospace `GtkTextView`, not editable; the mounts with their counts; the network sentence; the list of `effects` |
-| 5. Apply | The button "Adopt", style `suggested-action`. The window runs the command of "Scope" with `--expect` and the `sha256` of the preview displayed. The authentication dialog follows |
+| 5. Apply | The button "Adopt", style `suggested-action`; Ctrl+Enter, or Enter in Name or Command. The window runs the command of "Scope" with `--expect` and the `sha256` of the preview displayed. The authentication dialog follows. Until the command exits the dialog cannot be closed, and the window neither ends the command nor limits its time |
 | 6. Result | Each step of `steps` with its status. On success an `AdwToast`, the agent's page opens, and one button offers the `systemctl enable --now UNIT` of "Scope" |
 
 The window computes no default and validates nothing but the form of the name
 (`[a-z0-9][a-z0-9-]*`) and that the command is not empty. Every other refusal is the
 command's error document.
+
+| Outcome of the apply | The dialog |
+|---|---|
+| A result document | The result page: each step, and the last 60 lines of the command's standard error |
+| `error.code` `preview_changed` | The form, with a banner that states that nothing was written, and the preview read again |
+| Another error document | The form, with the command's sentence in a banner |
+| `pkexec` exits with 126 and prints no document | The form, with "The authentication was dismissed or did not succeed. Nothing was changed." |
+| `pkexec` exits with 127 and prints no document, or `/usr/bin/pkexec` does not exist | The form, with one sentence that has the `sudo nobby adopt` command |
+
+A text or path row of the advanced form is sent when its apply button or Enter is used. A
+switch or a choice is sent when it is changed. An emptied text row, and the choice `none`
+of Kind, drop the change: `nobby adopt` has no option that states them.
 
 ### Other operations
 
@@ -279,6 +291,10 @@ the window in a GNOME session.
   `telemetry on` and `off`, `approvals`, `services`, `user set`. Each gets `--preview`,
   `--expect` and `--json` when the window gains it.
 - Editing a unit as text in the window.
+- `--provider` of `nobby adopt` in the advanced form: the preview document has no such
+  value.
+- A time limit for an apply. The first run of a scheduled agent that does not exit keeps the
+  dialog on "Adopting" until the unit's own limit ends the run.
 - Streaming the output of `nobby run AGENT`. The window shows the exit status and the
   agent's page.
 - Undo of an applied change.
@@ -338,14 +354,13 @@ the window in a GNOME session.
 12. The preview of `nobby remove` states that the agent's key proxy tokens will be revoked
     and that their number is not readable without root. No file about tokens becomes
     readable to a user other than `root`. The result of the apply states the number revoked.
+13. The adopt in the window runs the agent once after writing the unit, as the command does.
+    The window passes `--no-run` only when the owner turns off "Run once after adopting" in
+    the advanced form.
 
 ## Unresolved design decisions
 
-Each is put to the maintainer alone, before the step it affects.
-
-| # | Decision | Affects step |
-|---|---|---|
-| U3 | Whether the adopt in the window runs the agent once after writing the unit, as the command does by default, or passes `--no-run` and offers "Run once" | 4 |
+None.
 
 ## Implementation steps
 
@@ -369,7 +384,11 @@ Each step ends with the maintainer's review.
    `tests/test_agent_cli.py` and `tests/test_paths_cli.py`. Text output without the three
    options is unchanged.
 4. The window: `client.py` request builders and `pkexec`; the adopt dialog; the policy file
-   and `Depends: pkexec`.
+   and `Depends: pkexec`. Built: `client.adopt()`, `Runner.apply()` and the reading of
+   standard error in `client.py`; `adopt_form()`, `adopt_plan()` and `adopt_result()` in
+   `documents.py`; `AdoptDialog` in `app.py`; `desktop/data/dev.nobbyagents.nobby.policy`.
+   Not in this step: the button that offers `systemctl enable --now UNIT` after the result,
+   which is built with the `systemctl` controls of step 5.
 5. The window: path controls in Permissions, the `systemctl` controls, remove; the three
    guideline corrections.
 6. Package build, lintian, install and upgrade on both test targets; guides, man pages,
@@ -430,3 +449,13 @@ preview, wrote nothing and had `error.code` `preview_changed`.
 Not tested on a machine: `nobby paths remove` with the three options; the `tokens` section
 when the tokens file exists; the `access` section for an agent with a copy. Offline tests
 cover each.
+
+Run on 2026-12-21 in the same two virtual machines (`trials/desktop-operations.md`), the
+window started from the working tree and driven with the keyboard: an adopt with the two
+values only, on both machines; on one machine a refusal, a value changed in the advanced
+form and applied, a dismissed authentication, and a unit that changed between the preview
+and the apply, which wrote nothing.
+
+Not tested in the window: the pointer; a text row and a choice row of the advanced form; a
+first run that fails; a session with no authentication agent; accessibility with a screen
+reader; the installed package.

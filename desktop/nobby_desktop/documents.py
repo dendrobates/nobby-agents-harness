@@ -17,6 +17,10 @@ Every status is text. tone is a second, optional statement of it for color: succ
 permissions() and activity() take a document, or the sentence of the failure that gave none, or
 None for a command that has not finished.
 
+    adopt_form(preview)                        the rows of the adopt dialog's Advanced form, each prefilled
+    adopt_plan(preview)                        the unit it would have, and what adopting does
+    adopt_result(result)                       the steps of an adopt that was applied
+
 Python standard library only.
 """
 import collections, datetime
@@ -278,3 +282,115 @@ def activity(show, telemetry, network):
             rows.append(Cell(host, value, 'error' if _whole(h.get('refused')) else None))
         connections = Group(f'Connections through the egress proxy since {_word(reached.get("since"))}', rows, None, 'Counts for each host. They are not attached to a trace.')
     return Activity(last, tokens, traces, proxy, proxy_note, connections)
+
+
+# The adopt dialog (docs/design/desktop-operations.md, "The window"). The window computes no
+# default: each value shown is one nobby adopt --preview --json resolved.
+
+# key: a key of the section "values". kind: text, paths (a list of paths, shown with spaces between),
+# choice or switch. value: text, a list of texts, or True or False. given: whether the owner gave it.
+# choices: for a choice, the words it may take. about: one line under the row's title.
+Field = collections.namedtuple('Field', 'key title kind value given choices about')
+Plan = collections.namedtuple('Plan', 'unit_path unit_text timer_path timer_text sha256 effects mounts network')
+Applied = collections.namedtuple('Applied', 'ok title steps')
+NONE = 'none'                      # the choice that stands for no model service and no kind
+
+_FIELDS = (('code', 'Code directory', 'text', 'The directory the agent\'s code is in'),
+           ('copy', 'Run from a copy', 'switch', 'Copies the code under /usr/local, which no agent can write. Off: the code stays where it is'),
+           ('user', 'Unix user', 'text', 'The user the agent runs as. One that does not exist is created'),
+           ('ro', 'Also reads', 'paths', 'Other directories or files it may read, with spaces between'),
+           ('rw', 'Writes', 'paths', 'Directories or files it may write, with spaces between'),
+           ('model', 'Model service', 'choice', 'A model service of this machine it is given'),
+           ('mode', 'Runs', 'choice', 'scheduled: it runs and exits, on a timer. daemon: it keeps running'),
+           ('every', 'Schedule', 'text', 'How often the timer runs it, in systemd calendar syntax. The timer is not enabled'),
+           ('memory', 'Memory limit', 'text', 'For a daemon agent'),
+           ('network', 'Network', 'choice', 'limited: this machine and the hosts on its list. open: any host'),
+           ('kind', 'Kind', 'choice', 'For an agent the harness knows'),
+           ('keys', 'Key proxy service', 'text', 'Gives it a key proxy token for that model service. Needs a kind and a daemon agent'),
+           ('cgroup', 'Cgroup', 'text', 'For a daemon agent that keeps the processes it starts in cgroups of its own'),
+           ('telemetry', 'Telemetry from inside it', 'switch', 'For a kind that has a telemetry plugin'),
+           ('run', 'Run once after adopting', 'switch', 'A daemon agent is started'))
+_EFFECT = {'create_user': 'Creates the Unix user {}', 'copy_code': 'Copies the code to {}', 'start_mounts': 'Starts {}, for directories of another user',
+           'write_unit': 'Writes {}', 'limit_network': 'Limits its network to this machine and: {}', 'run_once': 'Runs the agent once, as {}',
+           'start': 'Starts {}', 'grant_key': 'Gives it a key proxy token for {}', 'telemetry_on': 'Turns on telemetry from inside it: {}'}
+_BARE = {'limit_network': 'Limits its network to this machine. Its list of hosts is empty'}
+_STEP = {'create_user': 'Create the Unix user', 'copy_code': 'Copy the code', 'start_mounts': 'Start the mount units', 'write_unit': 'Write the unit',
+         'daemon_reload': 'Reload systemd', 'limit_network': 'Limit the network', 'run_once': 'Run the agent once', 'start': 'Start the agent',
+         'grant_key': 'Give it a key proxy token', 'telemetry_on': 'Turn on telemetry from inside it'}
+
+def adopt_form(preview):
+    """The rows of the Advanced form -> (the Fields, in the order shown; a sentence when there is none).
+    Schedule is shown for a scheduled agent, Memory limit and Cgroup for a daemon agent."""
+    values = preview.get('values') if isinstance(preview, dict) else None
+    problem = unavailable(values, 'the values of the adopt')
+    if problem: return [], problem
+    choices = values.get('choices') if isinstance(values.get('choices'), dict) else {}
+    def entry(key):
+        e = values.get(key)
+        return (e.get('value'), e.get('source') == 'given') if isinstance(e, dict) else (None, False)
+    daemon = entry('mode')[0] == 'daemon'
+    fields = []
+    for key, title, kind, about in _FIELDS:
+        if key not in values or (key == 'every' and daemon) or (key in ('memory', 'cgroup') and not daemon): continue
+        value, given = entry(key)
+        among = ()
+        if kind == 'switch': value = value is True
+        elif kind == 'paths': value = _texts(value, 4096)
+        elif kind == 'choice':
+            among = {'mode': ['scheduled', 'daemon'], 'network': ['limited', 'open']}.get(key) or [NONE, *_texts(choices.get(key), 120)]
+            value = clean(value, 120) if isinstance(value, str) and value else NONE
+            if value not in among: among = [*among, value]
+        else: value = clean(value, 4096) if isinstance(value, str) else ''
+        fields.append(Field(key, title, kind, value, given, tuple(among), about))
+    return fields, None
+
+def adopt_plan(preview):
+    """What the preview says adopting does -> (Plan, None) or (None, the sentence that says why not).
+    unit_text and timer_text are the files as nobby would write them; the other values are lines to show."""
+    unit = preview.get('unit') if isinstance(preview, dict) else None
+    problem = unavailable(unit, 'the unit of the adopt')
+    if problem: return None, problem
+    sha, text = unit.get('sha256'), unit.get('text')
+    if not isinstance(sha, str) or not isinstance(text, str): return None, 'The document does not have the unit and its SHA-256.'
+    def section(key): return preview[key] if isinstance(preview.get(key), dict) and preview[key].get('status') == 'ok' else {}
+    effects = []
+    for e in _list(section('effects').get('effects')):
+        if not isinstance(e, dict): continue
+        name, detail = _word(e.get('effect')), e.get('detail')
+        if isinstance(detail, str) and detail: effects.append(_EFFECT.get(name, name + ': {}').format(clean(detail)))
+        else: effects.append(_BARE.get(name) or _EFFECT.get(name, name).replace(' {}', '').replace(': {}', '').replace(', as', ''))
+    mounts = []
+    for m in _list(section('mounts').get('mounts')):
+        if not isinstance(m, dict): continue
+        line = f'{clean(m.get("path"))}: owned by {_word(m.get("owner"))}, group {_word(m.get("group"))}. It is mounted with that owner mapped to the agent\'s user.'
+        count = _whole(m.get('foreign_count'))
+        if count: line += f' {count:,} entries there have another owner or group and stay closed to the agent, the first {clean(m.get("foreign_first"))}.'
+        elif count is None: line += ' The entries there with another owner were not counted: this user cannot read the directory.'
+        mounts.append(line)
+    net = section('network')
+    hosts = _texts(net.get('hosts'))
+    network = {'open': 'Open: it reaches any host.',
+               'limited': 'Limited: it reaches this machine' + (f' and {", ".join(hosts)}.' if hosts else ', and no other host until one is on its list.')}.get(net.get('policy'), UNKNOWN)
+    if isinstance(net.get('private_address'), str):
+        network += f' The model service resolves to a private address, {clean(net["private_address"], 80)}, which the egress proxy refuses.'
+    def path(key): return clean(unit[key]) if isinstance(unit.get(key), str) else None
+    return Plan(path('path') or UNKNOWN, text, path('timer_path'), unit.get('timer_text') if isinstance(unit.get('timer_text'), str) else None, sha,
+                effects, mounts, network), None
+
+def adopt_result(result):
+    """The steps of an adopt that was applied -> Applied(ok, title, steps). steps: Lines, one for each
+    step with its status as text, and under a failed one its sentence. ok: every step was done and
+    the exit status is 0."""
+    section = result.get('result') if isinstance(result, dict) else None
+    if not isinstance(section, dict) or section.get('status') != 'ok':
+        return Applied(False, 'The result was not read', [Line(unavailable(section, 'the result of the adopt') or 'The document does not have the steps.', 0, 'error')])
+    status, lines, failed = _whole(section.get('exit_status')), [], False
+    for s in _list(section.get('steps')):
+        if not isinstance(s, dict): continue
+        how = _word(s.get('status'))
+        failed = failed or how != 'done'
+        lines.append(Line(f'{_STEP.get(s.get("step"), _word(s.get("step")))}: {how}', 0, 'success' if how == 'done' else 'error'))
+        if isinstance(s.get('message'), str) and s['message']: lines.append(Line(clean(s['message'], 600), 1, None))
+    ok = status == 0 and not failed
+    if status not in (0, None): lines.append(Line(f'Exit status {status}', 0, 'error'))
+    return Applied(ok, 'The agent is adopted' if ok else 'The adopt did not finish as previewed', lines)

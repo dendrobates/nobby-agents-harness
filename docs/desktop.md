@@ -1,27 +1,31 @@
 # `nobby-desktop`: the graphical interface for agents on one machine
 
-Specification: `design/desktop.md`. Test record: `trials/desktop.md`. Man page:
-`nobby-desktop(1)`.
+Specification: `design/desktop.md` and, for what changes an agent,
+`design/desktop-operations.md`. Test records: `trials/desktop.md`,
+`trials/desktop-operations.md`. Man page: `nobby-desktop(1)`.
 
 `nobby-desktop` is one window that displays the agents of the machine it runs on: each
 agent, the permissions its unit states, and its activity. It is a client of the `nobby`
-command. In release 0.8.5 it is read-only.
+command. Release 0.8.5 was read-only. Since release 0.8.6 it adopts an agent.
 
 ## Install
 
     sudo apt install nobby-desktop
 
-The package depends on `nobby-agents-harness (>= 0.8.5)`, `python3-gi`, `gir1.2-gtk-4.0` and
-`gir1.2-adw-1 (>= 1.9)`. `nobby-agents-harness` does not depend on it or recommend it.
+The package depends on `nobby-agents-harness (>= 0.8.6)`, `pkexec`, `python3-gi`,
+`gir1.2-gtk-4.0` and `gir1.2-adw-1 (>= 1.9)`. `nobby-agents-harness` does not depend on it or recommend it.
 Start it from the desktop launcher, where its name is Nobby, or with `nobby-desktop`.
 
 ## What the program does and does not do
 
-- It runs as the signed-in user, with that user's groups and no other privilege. It asks
-  for no password.
+- It runs as the signed-in user, with that user's groups and no other privilege. It reads
+  no password.
 - It runs `/usr/bin/nobby` with `--json` and displays the result. It imports no module of
   the harness and reads no file of it.
-- It changes no unit, setting, credential or agent, and starts and stops nothing.
+- It changes an agent in one way: it runs `pkexec /usr/bin/nobby adopt ...`, which polkit
+  authorizes with its own dialog and which runs as `root` ("Adopt an agent"). It changes no
+  other unit, setting or credential, and has no control that starts, stops or removes an
+  agent.
 - It installs no unit and opens no socket. No process of it remains after the window
   closes.
 - It reads when the window opens, when an agent is selected, and on Refresh (Ctrl+R or
@@ -38,6 +42,35 @@ Start it from the desktop launcher, where its name is Nobby, or with `nobby-desk
 Activating an agent's row (Enter, Space or a click) opens that agent with Permissions and
 Activity. "Copy command" copies the text form of each command the visible view ran, one on
 each line, for use in a terminal.
+
+## Adopt an agent
+
+The + button of the Agents view, or Ctrl+N, opens the dialog "Adopt an agent". It does what
+`sudo nobby adopt NAME -- COMMAND` does (`existing-agent.md`).
+
+| Part | Content |
+|---|---|
+| Name, Command | The two values to give. The command is split into words as a shell splits it; nothing in it is expanded. The button in the Command row adds the path of a chosen file |
+| Preview | After each change the window runs `nobby adopt NAME [OPTIONS] --preview --json -- COMMAND` as the signed-in user. It writes nothing and needs no password |
+| What adopting does | From the preview: each thing the apply does, in order; the network sentence; the directories of another user that get an ID-mapped mount |
+| The unit it will have | The text of the unit file, and of the timer, as `nobby` would write them |
+| Advanced | One row for each value `nobby` resolved, prefilled with it. A row that is changed is sent as its option from the next preview on; a row that is not changed is not sent. "Use nobby's values again" drops every change |
+| Adopt | Ctrl+Enter, or Enter in Name or Command. Runs `pkexec /usr/bin/nobby adopt NAME [OPTIONS] --yes --expect SHA256 --json -- COMMAND`, with the SHA-256 of the preview shown. The password dialog is polkit's, for the action `dev.nobbyagents.nobby.adopt` |
+| Result | Each step with `done` or `failed`, the sentence of a failed step, and the last 60 lines the command printed on standard error, which include the output of the agent's first run. Close opens the agent's page |
+
+- The window computes no default. It checks that the name has the form of a name and that
+  the command has a word. Every other refusal is the sentence `nobby` prints, shown in a
+  banner at the top of the dialog.
+- `nobby` writes the unit only when it is the one that was shown. When something it depends
+  on changed after the preview, nothing is written, the banner states that, and the new
+  preview is shown.
+- The agent runs once after it is adopted, as with the command. "Run once after adopting"
+  in Advanced turns that off. A daemon agent is started.
+- The timer of a scheduled agent is not enabled. `sudo systemctl enable --now
+  agent-NAME.timer` enables it.
+- During the apply the dialog cannot be closed. The window does not end the command and
+  sets no time limit for it: it runs as `root`, and the agent's first run takes as long as
+  the agent takes.
 
 ### Permissions
 
@@ -101,6 +134,9 @@ system journal.
 | A command prints more than 8 MiB, or output that is not one JSON document of `nobby` | The read fails, with one sentence |
 | `nobby` is newer and prints a schema above 1 | "This version of nobby-desktop does not read the output of nobby VERSION" |
 | A refresh fails after an earlier one succeeded | The earlier result stays, with the time it was read, and a banner states the failure |
+| The password dialog is dismissed, or the authentication fails | "The authentication was dismissed or did not succeed. Nothing was changed." The form stays as it was |
+| No authentication agent runs in the session, or `pkexec` is not installed | One sentence with the `sudo nobby adopt` command that does the same at a terminal |
+| A second change is started while one runs | It is not started |
 
 ## Not enforced, and not implemented
 
@@ -108,7 +144,10 @@ system journal.
 - Network policy `limited` states that the allowlist file exists and the unit's
   `IPAddressDeny` is set. Every agent reaches every port on `127.0.0.1` and every abstract
   socket (`threat-model.md`).
-- Any operation that changes an agent, a unit or a setting. Use the `nobby` command.
+- Any operation that changes an agent, a unit or a setting, other than adopt. Use the
+  `nobby` command.
+- A time limit for an apply, and a way to end one from the window.
+- `--provider` of `nobby adopt`. Use the command.
 - Automatic refresh, notifications, a background process, translation, another host.
 
 ## Removal

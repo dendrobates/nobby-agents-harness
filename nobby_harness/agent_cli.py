@@ -684,7 +684,7 @@ def _adopt(name, command, given, todo, stdin):
             if os.access(path, os.R_OK | os.X_OK): entry['foreign_count'], entry['foreign_first'] = idmap.foreign(path, o, g)
             described.append(entry)
         effects = ([{'effect': 'create_user', 'detail': user}] if fresh else []) + ([{'effect': 'copy_code', 'detail': dest}] if copy else [])
-        if described: effects.append({'effect': 'start_mounts', 'detail': f'{len(described)} mount units'})
+        if described: effects.append({'effect': 'start_mounts', 'detail': '1 mount unit' if len(described) == 1 else f'{len(described)} mount units'})
         effects.append({'effect': 'write_unit', 'detail': unit})
         if limited: effects.append({'effect': 'limit_network', 'detail': ', '.join(listed) or None})
         if given.get('run', True): effects.append({'effect': 'start' if stays else 'run_once', 'detail': f'agent-{name}.service'})

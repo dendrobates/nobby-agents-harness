@@ -4,3 +4,4 @@ desktop/data/dev.nobbyagents.Desktop.desktop usr/share/applications/
 desktop/data/dev.nobbyagents.Desktop.metainfo.xml usr/share/metainfo/
 desktop/data/dev.nobbyagents.Desktop.svg usr/share/icons/hicolor/scalable/apps/
 desktop/data/dev.nobbyagents.Desktop-symbolic.svg usr/share/icons/hicolor/symbolic/apps/
+desktop/data/dev.nobbyagents.nobby.policy usr/share/polkit-1/actions/

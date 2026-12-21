@@ -354,3 +354,48 @@ after they were recorded, and in process IDs; no other line differed.
   a first run that fails.
 - A polkit dialog that is dismissed, with `--json`: `pkexec` exits with 126 and prints no
   document (first trial).
+
+## 2026-12-21: the dialog "Adopt an agent" of `nobby-desktop`
+
+Step 4 of `design/desktop-operations.md`.
+
+### Environment
+
+Machines A and B of the trials above, with the working tree's `nobby_harness` copied over the
+installed package and `nobby-desktop` started from the working tree's `desktop/bin` in the
+GNOME session of `tester`, with `systemd-run --user`. The policy file was the one of the
+first trial, which is byte for byte `desktop/data/dev.nobbyagents.nobby.policy`. `dpkg -S
+/usr/bin/pkexec` printed the package `pkexec` on both.
+
+The window was driven with key presses sent through QMP, and read from screen captures. No
+pointer was used. The package `nobby-desktop` was not built or installed.
+
+### Observed
+
+| Action, in order | Machine | Observed |
+|---|---|---|
+| Ctrl+N; name `web`; Tab; command `/usr/bin/python3 /home/tester/bot/run.py` | A, B | The dialog. Under the two rows: "What adopting does, in order" with five lines, the first "Creates the Unix user _nobby-agent-web"; "Its network"; "Directories of another user"; "The unit it will have". The button Adopt became sensitive |
+| Enter | A, B | "Adopting web", then polkit's dialog "Authentication is required to adopt an agent" |
+| The trial password | A, B | The result page: "The agent is adopted", six steps each `done`, and `ran`, the output of the agent's first run, under the standard error title. `nobby list` had `web`. `agent-web.timer` was `disabled` |
+| Enter | A, B | The dialog closed, the toast "web is adopted", and the page of `web` with Permissions |
+| Ctrl+N; name `web` again; the same command | A, first build | The sentence `nobby adopt: there is an agent "web" already: /etc/systemd/system/agent-web.service. Nothing was changed.` in the line under Advanced. Adopt not sensitive. Not run again with the build that shows a failure in the banner |
+| Name `adv`; in Advanced, Space on "Run from a copy" | A | The switch on; the subtitle of Advanced "Changed: Run from a copy"; a new preview |
+| Ctrl+Enter; Escape in polkit's dialog; Ctrl+Enter; the trial password | A, first build | The form again after the Escape, then the result page. `/usr/local/share/nobby-agents/adv` existed: the changed value was applied |
+| Name `dis`, previewed; Ctrl+Enter; Escape in polkit's dialog | A | The form again, with the banner "The authentication was dismissed or did not succeed. Nothing was changed." No `agent-dis.service` |
+| Name `chg`, previewed; then `chown root /home/tester/bot` as root; Ctrl+Enter; the trial password | A | The form again, with the banner "What nobby would write changed after it was shown here. Nothing was written. ..." and the new preview, which had no line for a mount unit. No `agent-chg.service` |
+
+The first build under test showed a failure in the line under Advanced, which was out of
+view with Advanced open; the build recorded here shows it in the banner. The first build
+also left the sentence about a changed unit to be replaced by the new preview; this one
+keeps it.
+
+### Not run
+
+- The pointer: no click, no drag, the file chooser's result.
+- A text row and a choice row of Advanced; a daemon agent; a model service; a kind.
+- A first run that fails, in the dialog. The result document of that case is covered by an
+  offline test, and its display by `documents.adopt_result()` offline.
+- A session with no authentication agent; a machine without `pkexec`.
+- A screen reader, a narrow window, the dark style, a larger text size.
+- The installed package: its policy file path, its dependency on `pkexec`, lintian.
+- Fedora and Debian.

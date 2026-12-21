@@ -42,7 +42,7 @@ class Package(unittest.TestCase):
     def test_the_control_stanza_depends_on_the_harness_of_this_release_and_on_gtk_and_nothing_depends_on_or_recommends_it(self):
         stanzas = {re.search(r'^Package: (\S+)', s, re.M).group(1): s for s in read(DEBIAN, 'control').split('\n\n') if s.startswith('Package:')}
         desktop = stanzas['nobby-desktop']
-        for needed in ('nobby-agents-harness (>= 0.8.5)', 'python3-gi', 'gir1.2-gtk-4.0', 'gir1.2-adw-1 (>= 1.9)', '${python3:Depends}', '${misc:Depends}'): self.assertIn(needed, desktop)
+        for needed in ('nobby-agents-harness (>= 0.8.6)', 'pkexec', 'python3-gi', 'gir1.2-gtk-4.0', 'gir1.2-adw-1 (>= 1.9)', '${python3:Depends}', '${misc:Depends}'): self.assertIn(needed, desktop)
         self.assertIn('Architecture: all', desktop)
         for name, stanza in stanzas.items():
             if name != 'nobby-desktop': self.assertNotIn('nobby-desktop', stanza, name)
@@ -80,12 +80,29 @@ class Data(unittest.TestCase):
             text = read(DATA, name)
             for refused in ('<image', 'href', '<script', '<text'): self.assertNotIn(refused, text, name)      # nothing fetched, embedded or scripted, and no font
 
+    def test_the_policy_file_has_one_action_for_each_command_run_through_pkexec_each_auth_admin_for_usr_bin_nobby(self):
+        import xml.etree.ElementTree as ET
+        self.assertIn(('desktop/data/dev.nobbyagents.nobby.policy', 'usr/share/polkit-1/actions/'), installs())
+        sys.path.insert(0, os.path.join(REPO, 'desktop'))
+        from nobby_desktop import client
+        actions = ET.parse(os.path.join(REPO, 'desktop', 'data', 'dev.nobbyagents.nobby.policy')).getroot().findall('action')
+        first = {}
+        for action in actions:
+            notes = {a.get('key'): a.text for a in action.findall('annotate')}
+            self.assertEqual(notes['org.freedesktop.policykit.exec.path'], client.NOBBY)
+            self.assertEqual(action.get('id'), 'dev.nobbyagents.nobby.' + notes['org.freedesktop.policykit.exec.argv1'])
+            self.assertEqual({d.tag: d.text for d in action.find('defaults')}, {'allow_any': 'auth_admin', 'allow_inactive': 'auth_admin', 'allow_active': 'auth_admin'})
+            self.assertTrue(action.find('message').text.startswith('Authentication is required to '))
+            first[notes['org.freedesktop.policykit.exec.argv1']] = action.get('id')
+        self.assertEqual(sorted(first), ['adopt', 'paths', 'remove', 'run'])
+        self.assertEqual(client.adopt('bot', ['/usr/bin/true'], {}, 'c' * 64).argv[:3], [client.PKEXEC, client.NOBBY, 'adopt'])      # argv1 of the apply is the action's
+
     def test_the_guide_and_the_man_page_name_no_view_or_command_the_program_does_not_have(self):
         sys.path.insert(0, os.path.join(REPO, 'desktop'))
         from nobby_desktop import client
         guide, man = read(REPO, 'docs', 'desktop.md'), read(DEBIAN, 'nobby-desktop.1')
         for command in client.COMMANDS: self.assertIn(f'nobby {command}', guide)
-        self.assertEqual(sorted(set(re.findall(r'`nobby ((?:network |telemetry )?(?:list|show))[ `]', guide))), sorted([*client.COMMANDS, 'telemetry list']))
+        self.assertEqual(sorted(set(re.findall(r'`nobby ((?:network |telemetry )?(?:list|show))[ `]', guide))), sorted([*(c for c in client.COMMANDS if c != 'adopt'), 'telemetry list']))
         for view in ('Agents', 'Permissions', 'Activity'): self.assertIn(f'.B {view}\n', man); self.assertIn(f'| {view} |', guide)
         self.assertIn(f'{client.TIMEOUT["list"]} s', guide); self.assertIn(f'{client.TIMEOUT["telemetry show"]} s', guide); self.assertIn(f'{client.LIMIT // (1024 * 1024)} MiB', guide)
 

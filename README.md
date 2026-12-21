@@ -60,7 +60,7 @@ agent's actions at run time, and the model's input includes text the owner did n
   agent's unit.
 - **Shows the agents in a window.** `nobby-desktop`, an optional package, displays each agent,
   the permissions its unit states and its activity. It runs the `nobby` command as the
-  signed-in user and changes nothing.
+  signed-in user. It adopts an agent with `nobby adopt`, which polkit authorizes.
 
 ## Architecture
 

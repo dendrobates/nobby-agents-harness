@@ -366,6 +366,19 @@ Built in implementation step 4, selection and the Permissions and Activity views
 | The name of an agent | Given to `nobby` only when it matches `[a-z0-9][a-z0-9-]*`, so that a name is never read as an option |
 | Text of a document in a message | No control character, at most 300 characters |
 
+Since release 0.8.6 the module also starts the apply of a change (`desktop-operations.md`),
+a privileged request:
+
+| Property | Value |
+|---|---|
+| Invocation | `Gio.Subprocess` with `['/usr/bin/pkexec', '/usr/bin/nobby', ...]`. No shell |
+| Timeout | None. The process is not sent a signal by a newer request, by a closed view or by time: it runs as `root`, and a change ended part-way is worse than one that is late |
+| Number in progress | One. A second is not started |
+| Standard error | Read. The last 64 KiB are kept and shown, with each control character replaced |
+| A pipe held open after the exit, by a process the command started | The result is given 1 s after the exit |
+| Exit status 126 or 127 with no document | The failures `not_authorized` and `no_authorization` |
+| A value given as an option | Text with no control character that is not empty and does not begin with `-` |
+
 `client.py` has two parts. `request()`, `text_form()` and `interpret()` use the Python
 standard library only and are tested with no display and no import of `gi`
 (`tests/test_desktop_client.py`). `Runner` starts the process with `Gio.Subprocess` and

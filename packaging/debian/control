@@ -25,7 +25,8 @@ Package: nobby-desktop
 Architecture: all
 Depends: gir1.2-adw-1 (>= 1.9),
          gir1.2-gtk-4.0,
-         nobby-agents-harness (>= 0.8.5),
+         nobby-agents-harness (>= 0.8.6),
+         pkexec,
          python3-gi,
          python3:any,
          ${misc:Depends},
@@ -38,8 +39,9 @@ Description: graphical interface for agents run under nobby-agents-harness
  connections through the egress proxy.
  .
  It is a client of the nobby command: it runs /usr/bin/nobby with --json as
- the signed-in user and displays the result. It changes nothing, installs no
- unit, opens no socket, and has no process after its window closes.
+ the signed-in user and displays the result. It installs no unit, opens no
+ socket, and has no process after its window closes. It adopts an agent by
+ running "nobby adopt" through pkexec, which polkit authorizes.
  .
  It uses GTK 4 and libadwaita through PyGObject.
 

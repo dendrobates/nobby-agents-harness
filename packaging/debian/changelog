@@ -13,6 +13,11 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     unchanged (#86).
   * A command run through pkexec records the login of PKEXEC_UID as the
     person who ran it.
+  * nobby-desktop adopts an agent: the dialog "Adopt an agent" (the +
+    button, Ctrl+N) previews nobby adopt as the signed-in user and applies
+    it through pkexec, which polkit authorizes. The package installs
+    /usr/share/polkit-1/actions/dev.nobbyagents.nobby.policy and depends
+    on pkexec (#86).
   * nobby reads an agent's unit file from /etc/systemd/system,
     /run/systemd/system and /usr/lib/systemd/system, in systemd's order.
     nobby list, nobby show AGENT, nobby run AGENT, nobby exec AGENT,
