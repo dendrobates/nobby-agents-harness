@@ -1,7 +1,7 @@
 # `nobby-desktop`: operations that change an agent, and `nobby paths`
 
 Status: proposal for [#86](https://github.com/dendrobates/nobby-agents-harness/issues/86),
-2026-12-20. No release is named. No code is written. Decisions 1 to 7 are the maintainer's. The section "Behavior of
+2026-12-20. No release is named. No code is written. Decisions 1 to 9 are the maintainer's. The section "Behavior of
 the commands in release 0.8.5" is from reading the source at commit `92c9d5f`. Nothing in
 this note is measured. Earlier note: `design/desktop.md`, the read-only views of release
 0.8.5.
@@ -68,11 +68,14 @@ From source: `nobby_harness/agent_cli.py`, `unit_file.py`, `idmap.py`,
 |---|---|
 | Invocation | `Gio.Subprocess`, argument vector `['/usr/bin/pkexec', '/usr/bin/nobby', ...]`. No shell |
 | Policy file | `/usr/share/polkit-1/actions/dev.nobbyagents.nobby.policy`, installed by the package `nobby-desktop` |
-| Action | `dev.nobbyagents.nobby.change`, with `org.freedesktop.policykit.exec.path` `/usr/bin/nobby` |
+| Actions | Four: `dev.nobbyagents.nobby.adopt`, `dev.nobbyagents.nobby.paths`, `dev.nobbyagents.nobby.remove`, `dev.nobbyagents.nobby.run`. Each has `org.freedesktop.policykit.exec.path` `/usr/bin/nobby` and `org.freedesktop.policykit.exec.argv1` `adopt`, `paths`, `remove` or `run` |
+| Defaults of each action | `allow_active` `auth_admin`; `allow_inactive` and `allow_any` `auth_admin`. polkit retains no authorization: each change is one authentication |
+| Message of each action | Names the operation: "Authentication is required to adopt an agent", "to change the paths of an agent", "to remove an agent", "to run an agent" |
+| A `nobby` command with none of those first arguments | Matches no action of the file. `pkexec` then asks for its own action, `org.freedesktop.policykit.exec` |
 | Package dependency | `nobby-desktop` gains `Depends: pkexec`, as the Debian maintainers of polkit require of a package that runs `/usr/bin/pkexec` |
 | Environment | `pkexec` clears the environment and sets `PKEXEC_UID`. `_author()` and `_login()` read `PKEXEC_UID` when `SUDO_UID` is absent |
 | Dismissed or failed authentication | `pkexec` exits with status 126 or 127 and `nobby` is not started. The window states that nothing was changed |
-| Owner's control | A polkit rule on the action, by user or group. The harness installs no rule |
+| Owner's control | A polkit rule on each action, by user or group. The harness installs no rule |
 
 ### systemd's own polkit actions, for `systemctl`
 
@@ -192,8 +195,9 @@ the window in a GNOME session.
   between the two changes the unit hash, and nothing is written. A change the unit hash does not
   cover (the owner of a path, and so a mount unit's `X-mount.idmap=` values) is applied as
   computed at the apply.
-- `dev.nobbyagents.nobby.change` authorizes `/usr/bin/nobby` with any arguments. A process
-  of the signed-in user that the owner authenticates for runs any `nobby` command as `root`.
+- An action is selected by the first argument only. `dev.nobbyagents.nobby.paths` authorizes
+  `nobby paths add` and `nobby paths remove` alike, with any agent and any path, and the
+  unit hash is checked by `nobby`, not by polkit.
 - systemd's `manage-units` authorization, once given and kept by polkit, covers every unit
   for polkit's retention time, not only agent units.
 
@@ -226,7 +230,7 @@ the window in a GNOME session.
 2026-12-20, by the maintainer:
 
 1. The window runs a changing `nobby` command as `pkexec /usr/bin/nobby`, with a polkit
-   action the package `nobby-desktop` installs. It adds no service and no listener, and the
+   policy file the package `nobby-desktop` installs. It adds no service and no listener, and the
    owner changes who is authorized with a polkit rule. `pkexec` is packaged on Debian,
    Ubuntu and Fedora; a D-Bus helper is the later form ("Not implemented").
 2. A changing command has `--preview`, which runs without root and writes nothing, and
@@ -248,6 +252,14 @@ the window in a GNOME session.
    document; the window computes none.
 7. The window follows the GNOME Human Interface Guidelines and uses libadwaita's widgets
    with their default style.
+8. Each polkit action of the policy file has the default `auth_admin`. An authorization that
+   polkit retains is not tied to the change the owner read, and the owner changes the
+   default with a polkit rule.
+9. The policy file has one action for each command the window runs through `pkexec`:
+   `adopt`, `paths`, `remove`, `run`. The authentication dialog then names the operation,
+   and an owner's polkit rule can allow one and not another. If `pkexec` on a test target
+   does not select an action by the first argument, the file has one action for
+   `/usr/bin/nobby`.
 
 ## Unresolved design decisions
 
@@ -255,8 +267,6 @@ Each is put to the maintainer alone, before the step it affects.
 
 | # | Decision | Affects step |
 |---|---|---|
-| U1 | The polkit default of `dev.nobbyagents.nobby.change` for an active session: `auth_admin` (a dialog for every change) or `auth_admin_keep` (polkit retains it for its retention time) | 1 |
-| U2 | One polkit action for every `nobby` command, or one for each command, so that an owner can allow `paths add` without `remove` | 1 |
 | U3 | Whether the adopt in the window runs the agent once after writing the unit, as the command does by default, or passes `--no-run` and offers "Run once" | 4 |
 | U4 | `nobby remove --preview` as the signed-in user cannot count the agent's key proxy tokens: shown as not read, or the count moved to a file that user reads | 3 |
 | U5 | Whether `nobby paths remove` may remove the grant of the code directory of an agent adopted in place | 2 |
@@ -266,7 +276,8 @@ Each is put to the maintainer alone, before the step it affects.
 Each step ends with the maintainer's review.
 
 1. Measurement on both test targets, desktop installations: whether `pkexec` is installed;
-   the dialog of `pkexec /usr/bin/nobby` with the policy file, in a GNOME session; the
+   the dialog of `pkexec /usr/bin/nobby` with the policy file, in a GNOME session, and
+   whether the action is selected by the first argument; the
    dialogs of `systemctl start` and `enable --now` as the signed-in user, and their number;
    the modes of `/etc/nobby-agents/models/*.conf` and of the key proxy's settings; the exit
    statuses of a dismissed dialog. `trials/desktop-operations.md` begun. No code.
