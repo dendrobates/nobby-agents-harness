@@ -1,0 +1,287 @@
+# `nobby-desktop`: operations that change an agent, and `nobby paths`
+
+Status: proposal for [#86](https://github.com/dendrobates/nobby-agents-harness/issues/86),
+2026-12-20. No release is named. No code is written. Decisions 1 to 7 are the maintainer's. The section "Behavior of
+the commands in release 0.8.5" is from reading the source at commit `92c9d5f`. Nothing in
+this note is measured. Earlier note: `design/desktop.md`, the read-only views of release
+0.8.5.
+
+"Owner" is the person who administers the host. "Agent unit" is `agent-NAME.service`.
+"Window" is the process `nobby-desktop`, which runs as the signed-in user. "Changing command"
+is a `nobby` command that writes a unit, a settings file, a Unix user or a mount unit.
+"Preview" is the JSON document a changing command prints with `--preview`, having written
+nothing. "Unit hash" is the SHA-256, in hexadecimal, of the bytes a changing command would
+write to the agent unit and the timer, concatenated with one `\n` between.
+
+## Scope
+
+The window gains the operations below. The command line gains `nobby paths`, and
+`--preview`, `--expect` and `--json` on each changing command the window runs.
+
+| Operation in the window | Command the window runs | Privilege |
+|---|---|---|
+| Adopt an agent | `nobby adopt AGENT [OPTIONS] --yes --expect SHA256 --json -- COMMAND` | `pkexec` |
+| Add or remove a path grant | `nobby paths add AGENT [--ro PATH]... [--rw PATH]...`, `nobby paths remove AGENT PATH...`, each with `--expect SHA256 --json` | `pkexec` |
+| Remove an agent | `nobby remove AGENT [--purge] --yes --expect SHA256 --json` | `pkexec` |
+| Run an agent once | `nobby run AGENT` | `pkexec` |
+| Enable, disable | `systemctl enable --now UNIT`, `systemctl disable --now UNIT` | polkit, asked by systemd |
+| Start, stop, restart | `systemctl start UNIT`, `stop`, `restart` | polkit, asked by systemd |
+
+UNIT is `agent-AGENT.timer` for a scheduled agent and `agent-AGENT.service` for a daemon
+agent, as `nobby adopt` prints them today.
+
+## Default behavior
+
+- The window starts no privileged process until the owner activates a control that changes
+  something and confirms the preview.
+- A changing command run through `pkexec` produces one authentication dialog, after the
+  preview is displayed. The unit written is the unit displayed, or nothing is written.
+- With `pkexec` not installed, or with no polkit authentication agent in the session, each
+  changing control is insensitive and states the reason. The read-only views are unchanged.
+- At a terminal, each changing command behaves as in release 0.8.5 when none of `--preview`,
+  `--expect` and `--json` is given.
+
+## Behavior of the commands in release 0.8.5
+
+From source: `nobby_harness/agent_cli.py`, `unit_file.py`, `idmap.py`,
+`desktop/nobby_desktop/client.py`.
+
+| Subject | Behavior | Consequence for this note |
+|---|---|---|
+| `adopt()`, before its first prompt | Refuses unless `/etc/systemd/system`, `/usr/local/share/nobby-agents` and `/etc/nobby-agents` are writable, and creates the three with `os.makedirs` | A preview as the signed-in user needs that check moved to the write |
+| `adopt()`, from its first prompt to `Write it? [y/N]` | Reads only: path existence and owners (`idmap.plan`, `idmap.foreign`), NSS, `/etc/nobby-agents/models/*.conf`, the key proxy's settings with `--keys`, one DNS lookup for a model service named by host | The unit text can be computed without root where those files are readable. Not verified: their modes on an installed machine |
+| `adopt()`, after the confirmation | Creates the user, writes and starts the mount units, writes the unit and the timer, `daemon-reload`, `nobby network limit`, then runs the agent once or starts it, then `keys grant`, `telemetry on` | One invocation does several changes. Its JSON result has one entry for each |
+| `adopt()`, defaults | `asked()` returns the option when given, else with `--yes` the default of the prompt | The defaults exist in one place. A preview returns them |
+| `adopt()`, last lines printed | `sudo systemctl enable --now agent-NAME.timer` or `.service` | The window runs that command |
+| `_author()`, `_login()` | Read `SUDO_UID`, `SUDO_GID`, `SUDO_USER` | `pkexec` sets `PKEXEC_UID` and none of those. With `--copy`, the copy is then owned by `root` and not by the invoking user |
+| `unit_file.add()`, `unit_file.remove()` | Add or remove one `--OPTION PATH` line of `ExecStart=`. Return `None` and write nothing for a unit that does not have the form the harness writes | `nobby paths` uses both |
+| `idmap.write()` | Refuses when the agent has mount units already | Adding a path that needs an ID-mapped mount to an agent adopted in place replaces the agent's whole set of mount units, as `nobby user set` does (`user_set.py`) |
+| `remove()` | Prints what it deletes and what it leaves, then prompts. Reads the key proxy's tokens file for the count of tokens | The count is not readable by the signed-in user |
+| No command | Changes a path grant. `existing-agent.md` instructs the owner to edit `ExecStart=` and run `systemctl daemon-reload` | `nobby paths` |
+| `client.py` | `COMMANDS` is four read commands. `request()` refuses any other | New request builders, one for each changing command, in the same module |
+
+## Authorization
+
+### `pkexec`, for `nobby` commands
+
+| Property | Value |
+|---|---|
+| Invocation | `Gio.Subprocess`, argument vector `['/usr/bin/pkexec', '/usr/bin/nobby', ...]`. No shell |
+| Policy file | `/usr/share/polkit-1/actions/dev.nobbyagents.nobby.policy`, installed by the package `nobby-desktop` |
+| Action | `dev.nobbyagents.nobby.change`, with `org.freedesktop.policykit.exec.path` `/usr/bin/nobby` |
+| Package dependency | `nobby-desktop` gains `Depends: pkexec`, as the Debian maintainers of polkit require of a package that runs `/usr/bin/pkexec` |
+| Environment | `pkexec` clears the environment and sets `PKEXEC_UID`. `_author()` and `_login()` read `PKEXEC_UID` when `SUDO_UID` is absent |
+| Dismissed or failed authentication | `pkexec` exits with status 126 or 127 and `nobby` is not started. The window states that nothing was changed |
+| Owner's control | A polkit rule on the action, by user or group. The harness installs no rule |
+
+### systemd's own polkit actions, for `systemctl`
+
+The window runs `/usr/bin/systemctl` as the signed-in user. systemd asks polkit for
+`org.freedesktop.systemd1.manage-units` (`start`, `stop`, `restart`) and
+`org.freedesktop.systemd1.manage-unit-files` (`enable`, `disable`), and passes the unit name
+and the verb to polkit, so a polkit rule can allow or deny by unit. Rule 5 of
+`design/commands.md` is unchanged: `nobby` does not wrap `systemctl`.
+
+## Preview and apply
+
+Every changing command of the table in "Scope" except `nobby run` accepts:
+
+| Option | Behavior |
+|---|---|
+| `--preview` | Computes the change, writes nothing, starts nothing, requires no root. Implies `--yes` for prompts: an option not given takes its default. With `--json` prints the preview document; without it prints the text the command prints before its confirmation prompt today |
+| `--expect SHA256` | Computes the change again. When the SHA-256 of what it would write is not SHA256, writes nothing and exits with status 1, `error.code` `preview_changed` |
+| `--json` | One result document, as `design/desktop.md`, "JSON output". Requires `--yes` or `--preview`: a prompt and a JSON document are not combined |
+
+The value of `--expect` is the unit hash. `nobby remove` writes no unit: its value is the
+SHA-256, in hexadecimal, of the sorted list of paths it would delete, one on each line.
+
+### Preview document
+
+`command` is `adopt`, `paths add`, `paths remove` or `remove`. Sections:
+
+| Section | Keys | Unavailable when |
+|---|---|---|
+| `values` | For `adopt`: every option with the value the command resolved: `code`, `copy`, `user`, `ro`, `rw`, `model`, `mode`, `memory`, `cgroup`, `network`, `every`, `kind`, `keys`, `telemetry`, `run`. Each is `{value, source}`, `source` `given` or `default`. `choices`: for `model` the names of the model services, for `kind` the kinds the harness supports | `/etc/nobby-agents/models` cannot be listed: `model` is `null` |
+| `unit` | `path`, `text`, `timer_path`, `timer_text` (`null` for a daemon agent), `sha256` | |
+| `mounts` | Array of `{path, owner, group, foreign_count, foreign_first}`: each path that gets an ID-mapped mount, and the entries there with another owner or group, as `adopt` prints them | A directory the signed-in user cannot read: `foreign_count` is `null` for that path, with `reason` `permission_denied` |
+| `network` | `policy`, `hosts` (the allowlist entries the command would write), `private_address` (the address a named model service resolves to, when private, else `null`) | |
+| `effects` | Array, in order, of what the apply does besides writing the unit: `create_user`, `start_mounts`, `limit_network`, `run_once` or `start`, `grant_key`, `telemetry_on`. Each `{effect, detail}` | |
+| `deletes`, `keeps` | For `remove`: arrays of `{path, what}` | `tokens` (the count of key proxy tokens) is `null` when the tokens file is not readable |
+
+A refusal the command can determine before writing (a name in use, a command that is not an
+absolute path, `--rw` for a path `root` owns, a user that cannot be created) is an error
+document with the sentence the command prints today.
+
+### Result document
+
+After an apply: `status`, and `steps`, an array in the order of `effects` plus `write_unit`,
+each `{step, status, message}` with `status` `done`, `failed` or `skipped`. The exit status
+is 0 when every step is `done` or `skipped`, else 1. A failed step after `write_unit` leaves
+the unit written, as today, and `message` is the sentence the command prints today.
+
+## `nobby paths`
+
+| Command | Behavior |
+|---|---|
+| `nobby paths add AGENT [--ro PATH]... [--rw PATH]...` | Adds each path as a line of `ExecStart=` in the agent unit, before the command line. For an agent adopted in place, recomputes `idmap.plan` for the unit's grants plus the new ones and, when the set of mounts changes, stops the agent, replaces its mount units and the unit's `RequiresMountsFor=`, `BindPaths=` and `TemporaryFileSystem=` lines. `systemctl daemon-reload` |
+| `nobby paths remove AGENT PATH...` | Removes each `--ro PATH` or `--rw PATH` line, and a mount unit no remaining grant needs. Refuses a path the harness itself wrote for the agent: its settings directory, its state directory, its code directory |
+
+- A path already granted with the same option: exit status 0, reported as present. A path
+  granted `--ro` and added `--rw` replaces the line.
+- A unit that does not have the form the harness writes: nothing is written, exit status 1,
+  and the line to add is printed, as `nobby approvals on` does.
+- A running agent keeps the grants it started with. The command states that and does not
+  restart it. The window offers Restart after the result.
+- A unit file in `/usr/lib/systemd/system` is copied to `/etc/systemd/system` first and the
+  copy is changed
+  ([#85](https://github.com/dendrobates/nobby-agents-harness/issues/85)).
+- `nobby show AGENT` lists the paths. There is no `nobby paths list`.
+- Man page `nobby-paths(1)`, a row in `design/commands.md`, and `existing-agent.md` names the
+  command in place of the instruction to edit the unit.
+
+## The window
+
+### Adopt
+
+| Step | Content |
+|---|---|
+| 1. Entry | `AdwDialog` titled "Adopt an agent". Two rows: Name (`AdwEntryRow`), Command (`AdwEntryRow` with a button that opens `GtkFileDialog`). One `AdwExpanderRow`, "Advanced", closed |
+| 2. Preview read | When both rows are valid, the window runs `nobby adopt NAME --preview --json -- COMMAND` with the options the owner has changed, and no others |
+| 3. Advanced | Each key of `values` is one row, prefilled with `value`: `AdwEntryRow` for a path or a schedule, `AdwComboRow` for `model`, `mode`, `network` and `kind` with `choices`, `AdwSwitchRow` for `copy`, `telemetry` and `run`. A row the owner edits is sent as its option on the next preview; a row not edited is not sent, so the command's default applies |
+| 4. Unit | "The unit it will have": `unit.text` in a monospace `GtkTextView`, not editable; the mounts with their counts; the network sentence; the list of `effects` |
+| 5. Apply | The button "Adopt", style `suggested-action`. The window runs the command of "Scope" with `--expect` and the `sha256` of the preview displayed. The authentication dialog follows |
+| 6. Result | Each step of `steps` with its status. On success an `AdwToast`, the agent's page opens, and one button offers the `systemctl enable --now UNIT` of "Scope" |
+
+The window computes no default and validates nothing but the form of the name
+(`[a-z0-9][a-z0-9-]*`) and that the command is not empty. Every other refusal is the
+command's error document.
+
+### Other operations
+
+| Operation | Control | Confirmation |
+|---|---|---|
+| Add a path | Permissions view, a button in the header of "Readable paths" and of "Writable paths", `GtkFileDialog` | The preview's changed lines of the unit, then "Add" |
+| Remove a path | A button at the end of the path's row | The preview, then "Remove" |
+| Start, stop, restart, enable, disable, run once | Buttons on the agent's page | None in the window. polkit's dialog is the confirmation |
+| Remove an agent | Agent's page menu | `AdwAlertDialog` listing `deletes` and `keeps`, a switch for `--purge`, the button "Remove" with style `destructive-action` |
+
+"Copy command" on each confirmation copies the command as typed at a terminal, with `sudo`
+in place of `pkexec` and without `--expect` and `--json`.
+
+### GNOME Human Interface Guidelines
+
+Every control is a GTK 4 or libadwaita widget with its default style. No widget is drawn by
+the application and no style sheet sets a color.
+
+Differences found in `desktop/nobby_desktop/app.py` at `92c9d5f`, by its imports and
+constructors, not by running it:
+
+| Now | Guideline form |
+|---|---|
+| Agent rows and span rows are `Gtk.ListBoxRow` with boxes of labels | `AdwActionRow` in a `GtkListBox` of style `boxed-list` |
+| A trace opens with `Gtk.Expander` | `AdwExpanderRow` |
+| Groups of the Permissions view are titled boxes | `AdwPreferencesGroup` |
+
+Each is corrected in the step that adds controls to that view. Not reviewed: spacing, label
+capitalization, keyboard navigation and the header bar against the guidelines; that needs
+the window in a GNOME session.
+
+## Not enforced
+
+- The preview is computed as the signed-in user and the apply as `root`. A file that changes
+  between the two changes the unit hash, and nothing is written. A change the unit hash does not
+  cover (the owner of a path, and so a mount unit's `X-mount.idmap=` values) is applied as
+  computed at the apply.
+- `dev.nobbyagents.nobby.change` authorizes `/usr/bin/nobby` with any arguments. A process
+  of the signed-in user that the owner authenticates for runs any `nobby` command as `root`.
+- systemd's `manage-units` authorization, once given and kept by polkit, covers every unit
+  for polkit's retention time, not only agent units.
+
+## Not implemented
+
+- A helper on the system D-Bus with one polkit action for each method. The Fedora
+  maintainers of polkit describe `pkexec` as legacy and recommend that form. `client.py` is
+  the only module that starts a process, so the replacement changes that module and no
+  `nobby` command.
+- Any other changing command in the window: `nobby new`, `network`, `keys`, `model`,
+  `telemetry on` and `off`, `approvals`, `services`, `user set`. Each gets `--preview`,
+  `--expect` and `--json` when the window gains it.
+- Editing a unit as text in the window.
+- Streaming the output of `nobby run AGENT`. The window shows the exit status and the
+  agent's page.
+- Undo of an applied change.
+
+## Rejected alternatives
+
+| Alternative | Reason |
+|---|---|
+| `run0 /usr/bin/nobby` | The polkit action is systemd's, so the owner cannot authorize `nobby` apart from every other command, and it requires systemd 256 |
+| Preview as `root` | Authentication before the owner has seen what is authorized, and twice |
+| One `root` process that prints the preview and reads `y` | The output is not one JSON document, and authentication precedes the preview |
+| `nobby start`, `stop`, `enable`, `disable` | Rule 5 of `design/commands.md`; systemd has the commands and their polkit actions |
+| `nobby grant AGENT`, `nobby revoke AGENT` | `nobby keys grant` and `revoke` use those verbs for a key proxy token |
+
+## Design decisions
+
+2026-12-20, by the maintainer:
+
+1. The window runs a changing `nobby` command as `pkexec /usr/bin/nobby`, with a polkit
+   action the package `nobby-desktop` installs. It adds no service and no listener, and the
+   owner changes who is authorized with a polkit rule. `pkexec` is packaged on Debian,
+   Ubuntu and Fedora; a D-Bus helper is the later form ("Not implemented").
+2. A changing command has `--preview`, which runs without root and writes nothing, and
+   `--expect SHA256`, which writes only what was previewed. One authentication dialog, after
+   the owner has read the unit.
+3. The window enables, disables, starts, stops and restarts an agent by running `systemctl`
+   as the signed-in user. systemd's own polkit actions authorize it, on every distribution
+   with systemd and polkit. `direction.md` is amended: every operation the window offers is
+   a `nobby` command, or the `systemctl` command that `nobby show AGENT` prints.
+4. The first release of this feature has: adopt, enable and disable, start, stop and
+   restart, run once, remove, and adding and removing a path grant. A first run that fails
+   on a path the unit does not grant, the usual failure (`existing-agent.md`), is then
+   corrected in the window.
+5. The path grant commands are `nobby paths add AGENT [--ro PATH]... [--rw PATH]...` and
+   `nobby paths remove AGENT PATH...`: a group, the verbs of rule 2 of `design/commands.md`,
+   and the options `nobby adopt` and the unit's `ExecStart=` use.
+6. Each operation has a form that works with the fewest values, and an advanced form in
+   which every value is editable and prefilled. The values come from the command's preview
+   document; the window computes none.
+7. The window follows the GNOME Human Interface Guidelines and uses libadwaita's widgets
+   with their default style.
+
+## Unresolved design decisions
+
+Each is put to the maintainer alone, before the step it affects.
+
+| # | Decision | Affects step |
+|---|---|---|
+| U1 | The polkit default of `dev.nobbyagents.nobby.change` for an active session: `auth_admin` (a dialog for every change) or `auth_admin_keep` (polkit retains it for its retention time) | 1 |
+| U2 | One polkit action for every `nobby` command, or one for each command, so that an owner can allow `paths add` without `remove` | 1 |
+| U3 | Whether the adopt in the window runs the agent once after writing the unit, as the command does by default, or passes `--no-run` and offers "Run once" | 4 |
+| U4 | `nobby remove --preview` as the signed-in user cannot count the agent's key proxy tokens: shown as not read, or the count moved to a file that user reads | 3 |
+| U5 | Whether `nobby paths remove` may remove the grant of the code directory of an agent adopted in place | 2 |
+
+## Implementation steps
+
+Each step ends with the maintainer's review.
+
+1. Measurement on both test targets, desktop installations: whether `pkexec` is installed;
+   the dialog of `pkexec /usr/bin/nobby` with the policy file, in a GNOME session; the
+   dialogs of `systemctl start` and `enable --now` as the signed-in user, and their number;
+   the modes of `/etc/nobby-agents/models/*.conf` and of the key proxy's settings; the exit
+   statuses of a dismissed dialog. `trials/desktop-operations.md` begun. No code.
+2. `nobby paths add` and `remove`, text output only, with tests and the guide. Run as root
+   in the trial virtual machines for an agent adopted with `--copy` and one in place.
+3. `--preview`, `--expect` and `--json` on `adopt`, `paths add`, `paths remove` and
+   `remove`; `PKEXEC_UID`; the write-access check of `adopt` moved to the write. Offline
+   tests of each document and of `preview_changed`.
+4. The window: `client.py` request builders and `pkexec`; the adopt dialog; the policy file
+   and `Depends: pkexec`.
+5. The window: path controls in Permissions, the `systemctl` controls, remove; the three
+   guideline corrections.
+6. Package build, lintian, install and upgrade on both test targets; guides, man pages,
+   release notes; `direction.md` and `design/commands.md`.
+
+## Test coverage
+
+None. Nothing in this note has been run.
