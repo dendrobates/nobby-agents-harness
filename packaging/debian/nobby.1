@@ -40,7 +40,9 @@ nobby \- run AI agents as system services: create or adopt an agent, run it, sho
 .B nobby remove
 .I AGENT
 .RB [ \-\-purge ]
-.RB [ \-\-yes ]
+.RB [ \-\-preview " | " \-\-yes " [" \-\-expect
+.IR SHA256 ]]
+.RB [ \-\-json ]
 .br
 .B nobby check
 .br
@@ -275,6 +277,65 @@ Sends a labeled test to every notification channel the owner configured.
 .TP
 .BR help " [" \fIGROUP\fR ]
 Every command, or one group's.
+.SH PREVIEW AND APPLY
+.TP
+.B \-\-preview
+Computes the change, prints what the command prints before its prompt, writes
+nothing, stops and starts nothing, and does not require root. A path in a
+directory closed to the user who runs it is refused with exit status 1.
+.TP
+.BI \-\-expect " SHA256"
+With
+.BR \-\-yes .
+Computes the change again and writes it only when the SHA-256 of what it would
+write is
+.IR SHA256 ,
+the value
+.B sha256
+of the preview document. Otherwise nothing is written, exit status 1, and in a
+JSON document
+.B error.code
+is
+.BR preview_changed .
+For
+.B adopt
+the value is the SHA-256, in hexadecimal, of the text of the unit file, followed
+by a newline and the text of the timer file when the agent has a timer. For
+.B remove
+it is the SHA-256 of the paths the command would delete, sorted, one on each
+line.
+.TP
+.B \-\-json
+With
+.B \-\-preview
+or
+.BR \-\-yes .
+One JSON document on standard output in place of the text, with
+.B schema
+1: the preview document, the result document after an apply, whose section
+.B result
+has
+.BR exit_status ,
+.B steps
+and
+.BR output ,
+or an error document. Without
+.B \-\-preview
+or
+.B \-\-yes
+it is a wrong command line, exit status 2.
+.PP
+.B adopt
+takes these three options before the
+.BR \-\- ;
+after it they are arguments of
+.IR COMMAND .
+.B \-\-preview
+takes the default for each value not given and asks nothing.
+.B remove \-\-preview
+without root does not read the tokens of the key proxy: it prints that their
+number is not readable without root, and the result of the apply has
+.BR tokens_revoked .
 .SH OPTIONS OF ADOPT
 .TP
 .BI \-\-code " DIR"

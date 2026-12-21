@@ -213,10 +213,10 @@ def set_user(agent, user, group, units=None, mapped=None, root=None):
     return before
 
 
-def set_paths(agent, entries, units=None, mapped=None, root=None):
-    """Set the grants of the unit that name a path -> the text it had before, for put_back(); ''
-    when it has them already; None when the unit is not one to change, or an entry has a space or a
-    backslash. Then nothing is written.
+def paths_text(agent, entries, units=None, mapped=None, root=None):
+    """The text of the unit with the grants that name a path set -> (the text it has, the text it
+    would have); None when the unit is not one to change, or an entry has a space or a backslash.
+    Nothing is written.
     entries: (option, path) for every grant whose value is a path (--ro, --rw, --tmp), in the order
     the sandbox is to apply them. They take the place of the lines of that kind, where the first of
     those is; a line of another kind (--daemon, --model NAME) stays where it is. With no line of
@@ -252,9 +252,17 @@ def set_paths(agent, entries, units=None, mapped=None, root=None):
             top = [i for i, l in enumerate(lines) if l.startswith('Description=')]
             at = (top[0] if top else lines.index('[Unit]')) + 1
             lines[at:at] = MAPPED_UNIT + list(mapped[0])
-    if '\n'.join(lines) == before: return ''
-    _write(agent, units, lines)
-    return before
+    return before, '\n'.join(lines)
+
+
+def set_paths(agent, entries, units=None, mapped=None, root=None):
+    """Write what paths_text() gives -> the text the unit had before, for put_back(); '' when it
+    has that text already; None when the unit is not one to change. Then nothing is written."""
+    got = paths_text(agent, entries, units, mapped, root)
+    if got is None: return None
+    if got[0] == got[1]: return ''
+    _write(agent, units, got[1].split('\n'))
+    return got[0]
 
 
 def put_back(agent, text, units=None):

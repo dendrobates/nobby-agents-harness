@@ -116,7 +116,11 @@ def main(argv, out=None, err=None, stdin=None):
     for words in CHANGES:
         named = rest[len(words) - 1:]
         if [cmd, *rest][:len(words)] == list(words) and named and agent_cli.NAME.match(named[0]) and unit_file.packaged(named[0], agent_cli._dirs()):
-            print('nobby: ' + agent_cli.PACKAGED.format(name=named[0], unit=unit_file.packaged(named[0], agent_cli._dirs())), file=err); return 1
+            said = agent_cli.PACKAGED.format(name=named[0], unit=unit_file.packaged(named[0], agent_cli._dirs()))
+            if '--json' in rest:
+                from . import json_document
+                return json_document.write(out, json_document.error(' '.join(words), 'refused', f'nobby {" ".join(words)}: {said}'), err)
+            print('nobby: ' + said, file=err); return 1
     if cmd == 'notify':
         if not rest or rest[0] != 'test' or len(rest) > 2: return wrong(NOTIFY)
         return notify_cli.main(['--test', *rest[1:]], out, err)

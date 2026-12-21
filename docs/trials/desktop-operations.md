@@ -253,3 +253,104 @@ B it listed `fwupd-refresh.service` and `geoclue.service`.
   installed; both are covered by offline tests.
 - A command of `nobby run` in progress during a change of mounts.
 - A failure of `systemctl daemon-reload`.
+
+## 2026-12-21: `--preview`, `--expect` and `--json`, without root and through `pkexec`
+
+Step 3 of `design/desktop-operations.md`.
+
+### Environment
+
+The two virtual machines of the first trial, A (Ubuntu 26.04.1, systemd 259) and B (Ubuntu
+26.10, systemd 261), each with the GNOME session of `tester` on Wayland, the policy file of
+"The policy file under test" installed, and the working tree's `nobby_harness` copied over
+the installed package (`nobby --version`: 0.8.6). The key proxy was not set up in either: no
+tokens file existed.
+
+Commands without `sudo` or `pkexec` ran as `tester` over SSH. Each `pkexec /usr/bin/nobby`
+command was started in the GNOME session with `systemd-run --user`, and the trial password
+was typed into the polkit dialog through QMP. One screen capture on machine A showed the
+dialog "Authentication is required to change the paths of an agent".
+
+The results below were the same on both machines, apart from the SHA-256 values, which were
+also the same, and `systemctl --failed`, which listed no unit on A and
+`fwupd-refresh.service` and `upki-fetch.service` on B.
+
+### Adopt of a daemon agent in place (`pv`)
+
+The command was `/usr/bin/python3 /home/tester/bot/loop.py`, with `--in-place --no-model
+--network open --daemon`.
+
+| Command, in order | As | Exit status | Observed |
+|---|---|---|---|
+| `nobby adopt pv ... --preview` | `tester` | 0 | The unit text. No prompt |
+| `nobby adopt pv ... --preview --json` | `tester` | 0 | One document, `status` `ok`. `values`: `code` `/home/tester/bot` default, `user` `_nobby-agent-pv` default, `mode` `daemon` given. `mounts`: 1. `effects`: `create_user`, `start_mounts`, `write_unit`, `start`. No unit file and no mount unit existed afterwards |
+| `nobby adopt px ... --preview --json -- /usr/bin/python3 /home/someone/bot/run.py`, `/home/someone` mode 0750 | `tester` | 1 | `error.code` `refused`: `/home/someone/bot/run.py cannot be examined by this user` |
+| `nobby adopt pv ... --json`, with neither `--preview` nor `--yes` | `tester` | 2 | Usage |
+| `nobby adopt pv ... --preview --expect SHA256` | `tester` | 2 | Usage |
+| `nobby adopt pv ... --yes --expect SHA256 --json` | `tester` | 1 | `error.code` `refused`: `Run it as root` |
+| `pkexec /usr/bin/nobby adopt pv ... --yes --expect SHA256 --json` | `root`, after the dialog | 0 | `result.steps`: `create_user`, `start_mounts`, `write_unit`, `daemon_reload`, `start`, each `done`. `sha256sum` of the unit file was the `sha256` of the preview. `User=_nobby-agent-pv`. `agent-pv.service` `active` |
+
+The preview as `tester` and the apply as `root` under `pkexec` computed the same unit.
+
+### `nobby paths add`
+
+| Command, in order | As | Exit status | Observed |
+|---|---|---|---|
+| `nobby paths add pv --ro /srv/shared --preview --json` | `tester` | 0 | `changes`: `/srv/shared --ro added`. `unit.changed` `true`. `mounts.replaced` `false`. `effects`: `write_unit`, `daemon_reload`. `service`: `active`, `restarted` `false` |
+| `nobby paths add pv --ro /srv/shared --preview` | `tester` | 0 | The text before the prompt, and no prompt |
+| `pkexec /usr/bin/nobby paths add pv --ro /srv/shared --yes --expect SHA256 --json` | `root`, after the dialog | 0 | `result.steps`: `write_unit`, `daemon_reload`, each `done`. `sha256sum` of the unit file was the `sha256` of the preview |
+| `systemctl restart agent-pv.service`, `nobby exec pv -- /usr/bin/cat /srv/shared/f` | `root` | 0 | `the shared file` |
+
+### A unit changed between the preview and the apply
+
+| Command, in order | As | Exit status | Observed |
+|---|---|---|---|
+| `nobby paths add pv --ro /srv/other --preview --json` | `tester` | 0 | `sha256` S |
+| `nobby paths add pv --ro /srv/third --yes` | `root` | 0 | The unit is changed |
+| `pkexec /usr/bin/nobby paths add pv --ro /srv/other --yes --expect S --json` | `root`, after the dialog | 1 | `error.code` `preview_changed`. The unit file was byte for byte the file before the command |
+| `sudo nobby paths add pv --ro /srv/other --yes --expect S` | `root` | 1 | The same sentence on standard error, nothing on standard output |
+
+### `nobby remove`
+
+| Command, in order | As | Exit status | Observed |
+|---|---|---|---|
+| `nobby remove pv --preview` | `tester` | 0 | What it removes and leaves. No prompt |
+| `nobby remove pv --preview --json` | `tester` | 0 | `deletes`: 2 paths, `purge` `false`. `keeps`: 1 path, the user. `tokens`: `ok`, `count` 0. The unit was present and the agent `active` afterwards |
+| `pkexec /usr/bin/nobby remove pv --purge --yes --expect SHA256 --json`, the hash of the preview without `--purge` | `root`, after the dialog | 1 | `error.code` `preview_changed`. The unit was present |
+| `pkexec /usr/bin/nobby remove pv --yes --expect SHA256 --json` | `root`, after the dialog | 0 | `result.steps`: `stop`, `revoke_tokens`, `delete`, `daemon_reload`, each `done`. `tokens_revoked` 0. The unit was absent |
+
+### A scheduled agent with a copy (`pc`), applied with `sudo`
+
+| Command, in order | As | Exit status | Observed |
+|---|---|---|---|
+| `nobby adopt pc --copy --no-model --network open --every daily --preview --json -- /usr/bin/python3 /home/tester/bot/run.py` | `tester` | 0 | `unit.timer_path` set. `effects`: `copy_code`, `write_unit`, `run_once` |
+| The same with `--yes --expect SHA256 --json` | `root` | 0 | Standard output: one document, `run_once` `done`. Standard error: `ran`, the output of the agent's first run. The SHA-256 of the unit text, a newline and the timer text was the `sha256` of the preview |
+| `nobby adopt pc2 ... --every hourly --yes --expect`, the hash of `pc` | `root` | 1 | `error.code` `preview_changed`. No `agent-pc2.service` |
+| `nobby remove pc --purge --preview --json`, then the apply with its hash | `tester`, `root` | 0, 0 | `deletes`: 5 paths. `result.steps` each `done` |
+
+### Defects this trial found, corrected in the same step
+
+| Defect | Correction | Run again in the machines |
+|---|---|---|
+| With `--json`, the output of the agent's first run preceded the document on standard output | Standard output of every program the command runs goes to standard error (`change.Run`) | Yes |
+| `adopt --preview` without root took `/usr/bin` as the code directory when the command's argument was under a directory closed to the user | Refused | Yes |
+| `result.steps` had `create_user` when the user existed already | The step is recorded when the user is created | No. Offline test |
+
+### The step 2 trial, run again
+
+The three scripts of the trial of 2026-12-20 ran again in both machines with this build.
+The output of the last of them (design decision 11) was the same as before. The output of
+the first two differed from the recorded one where design decision 11 changed the behavior
+after they were recorded, and in process IDs; no other line differed.
+
+### Not run
+
+- `nobby remove --preview` with a tokens file the user cannot read: the key proxy was not
+  set up. Covered by an offline test with a mock.
+- `paths add --preview` for an agent with a copy as a user other than `root`, where the
+  section `access` is `unavailable`. Covered by an offline test.
+- A preview or an apply for an agent adopted in place whose mounts change.
+- A failed step after `write_unit` in JSON mode on a machine. Covered by an offline test of
+  a first run that fails.
+- A polkit dialog that is dismissed, with `--json`: `pkexec` exits with 126 and prints no
+  document (first trial).

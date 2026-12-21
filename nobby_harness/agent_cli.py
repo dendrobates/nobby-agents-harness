@@ -11,7 +11,8 @@ run it, show what it can reach, and remove it (docs/new-agent.md, docs/existing-
     nobby list [--json]                                      every agent: its kind, whether it runs, its network, its telemetry
     nobby show AGENT [--all | --json]                        its state, what is on for it, and what its sandbox lets it see and reach
     nobby exec AGENT -- COMMAND [ARGS...]                    run a command inside a running agent's sandbox
-    nobby remove AGENT [--purge] [--yes]                     remove the agent, after a yes
+    nobby remove AGENT [--purge] [--yes] [--preview] [--expect SHA256] [--json]
+                                                             remove the agent, after a yes
 
 new creates an agent's code, its unit, a timer that is not enabled, and its settings directory,
 and runs it once. The agent it creates works as it is: confined by the sandbox, recording
@@ -65,6 +66,13 @@ and each can be given as an option in place of the question:
                     not install the plugin. Without it adopt asks, and Enter and --yes take yes
                     (nobby telemetry)
     --yes           write the unit without asking; --no-run starts nothing
+    --preview       work out the unit and print it; write nothing, ask nothing, start nothing.
+                    It requires no root. An option not given takes the value Enter takes
+    --expect SHA256 write the unit only when the unit and the timer adopt would write have
+                    this SHA-256, which --preview --json prints; otherwise write nothing
+    --json          print one JSON document: with --preview the unit, its SHA-256 and the value
+                    of every option; with --yes what was done (nobby_harness/change.py)
+adopt and remove take --preview, --expect and --json (docs/design/desktop-operations.md).
 A daemon agent gets a unit that keeps it running and no timer, and is started in place
 of a first run (docs/daemon-agents.md). systemd restarts it whenever it exits, also
 when it exits in order to be restarted; only a stop keeps it down.
@@ -119,7 +127,7 @@ Run them as root. Exit status: for new with a run, and for run and show, the age
 something could not be created, there is no such agent, or the answer was not yes; 2 when the
 command line is wrong.
 """
-import grp, ipaddress, os, pwd, re, shutil, signal, socket, subprocess, sys, time, urllib.parse
+import grp, ipaddress, os, pwd, re, shutil, signal, socket, stat, subprocess, sys, time, urllib.parse
 from . import journal, model, paths, unit_file, users
 
 USAGE = __doc__.split('\n\n')[1]
@@ -414,7 +422,9 @@ def _paths(text, what):
     for p in text.split():
         p = p.rstrip('/') or '/'
         if not os.path.isabs(p): raise ValueError(f'"{p}" does not begin with /')
-        if not os.path.lexists(p): raise ValueError(f'there is no {p}')
+        try: os.lstat(p)
+        except PermissionError: raise ValueError(f'{p} cannot be examined by this user: a directory above it is closed to it. Run the command as root') from None
+        except OSError: raise ValueError(f'there is no {p}') from None
         if p not in found: found.append(p)
     return found
 
@@ -426,7 +436,22 @@ def _leads_inside(host):
     except OSError: return None
     return next((a for a in found if not host_proxy._outside(a)), None)
 
-def adopt(name, command, given, out, stdin):
+def adopt(name, command, given, out, stdin, err=None, flags=None):
+    """nobby adopt AGENT. flags: the options of nobby_harness/change.py, --preview, --expect and --json."""
+    from . import change
+    todo = change.Run('adopt', out, err or sys.stderr, flags)
+    try: status = _adopt(name, command, given, todo, stdin)
+    except (Refused, model.Error) as e:
+        if not todo.json: raise             # text mode: the caller prints it, as before these options existed
+        return todo.refused(str(e))
+    except change.Changed as e: return todo.refused(str(e), 'preview_changed')
+    return status if todo.preview else todo.result(status)
+
+
+def _adopt(name, command, given, todo, stdin):
+    from . import change, json_document as jd
+    out = todo.out
+    if todo.preview: given = {**given, 'yes': True}          # a preview asks nothing: an option not given takes its default
     def say(text=''): print(text, file=out, flush=True)
     def ask(prompt, default=None):
         out.write(f'{prompt} [{default}]: ' if default else f'{prompt}: '); out.flush()
@@ -449,17 +474,28 @@ def adopt(name, command, given, out, stdin):
     for path in (unit, timer, dest):
         if os.path.lexists(path): raise Refused(f'there is an agent "{name}" already: {path}. Nothing was changed.')
     if not os.path.isabs(command[0]): raise Refused(f'the command begins with a full path, such as /usr/bin/python3: "{command[0]}" does not.')
-    if not os.path.exists(command[0]): raise Refused(f'there is no {command[0]}.')
+    try: os.stat(command[0])
+    except PermissionError: raise Refused(f'{command[0]} cannot be examined by this user: a directory above it is closed to it. Run the command as root.') from None
+    except OSError: raise Refused(f'there is no {command[0]}.') from None
     for word in command:
         if not word or any(ch.isspace() for ch in word) or '"' in word or "'" in word or '\\' in word:
             raise Refused('an argument of the command contains a space, a quote or a backslash, which adopt does not write into a unit. Put the command in a small script and give that.')
-    try:
-        for d in (UNITS, CODE, paths.ETC): os.makedirs(d, 0o755, exist_ok=True)
-        if not all(os.access(d, os.W_OK) for d in (UNITS, CODE, paths.ETC)): raise PermissionError
-    except OSError: raise Refused(f'adopt writes in {UNITS}, {CODE} and {paths.ETC}. Run it as root.') from None
+    if not todo.preview:                                     # a preview writes nothing and requires no root
+        try:
+            for d in (UNITS, CODE, paths.ETC): os.makedirs(d, 0o755, exist_ok=True)
+            if not all(os.access(d, os.W_OK) for d in (UNITS, CODE, paths.ETC)): raise PermissionError
+        except OSError: raise Refused(f'adopt writes in {UNITS}, {CODE} and {paths.ETC}. Run it as root.') from None
 
     # 1. Where its code is: by default the directory of the last argument of the command that is a file.
-    files = [w for w in command if os.path.isabs(w) and os.path.isfile(w)]
+    # An argument in a directory closed to this user (a preview without root) cannot be told from
+    # an argument that is no file: the default would differ from the one root computes, so it is refused.
+    files = []
+    for w in command:
+        if not os.path.isabs(w): continue
+        try:
+            if stat.S_ISREG(os.stat(w).st_mode): files.append(w)
+        except PermissionError: raise Refused(f'{w} cannot be examined by this user: a directory above it is closed to it. Run the command as root.') from None
+        except OSError: pass
     def directory(text):
         found = _paths(text, 'code')
         if len(found) != 1 or not os.path.isdir(found[0]): raise ValueError('that is not one directory')
@@ -476,6 +512,7 @@ def adopt(name, command, given, out, stdin):
         else: uid, gid, group = users.resolve(own)
     except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
     user = own or users.default(name)
+    fresh = own is None and not users.exists(user)         # whether the apply creates the user: the step create_user
     if own is None and users.exists(user): uid, gid, group = users.resolve(user)      # the harness created it for an agent of this name, removed since
 
     # 3. What else it reads and what it writes.
@@ -569,6 +606,13 @@ def adopt(name, command, given, out, stdin):
         return text
     every = None if stays else asked('every', 'How often its timer runs it, as systemd writes it', 'hourly', when)
 
+    # What each option resolved to, for a preview: the value, and whether the owner gave it.
+    def value(key, got): return {'value': got, 'source': 'given' if given.get(key) is not None else 'default'}
+    values = {'code': value('code', code), 'copy': value('copy', copy), 'user': value('user', user), 'ro': value('ro', list(ro)), 'rw': value('rw', list(rw)),
+              'model': value('model', service['name'] if service else None), 'mode': value('stays', 'daemon' if stays else 'scheduled'), 'memory': value('memory', memory),
+              'cgroup': value('groups', groups), 'network': value('net', 'limited' if limited else 'open'), 'every': value('every', every), 'kind': value('as', kind),
+              'keys': value('keys', keys), 'telemetry': value('telemetry', bool(telemetry)), 'run': value('run', given.get('run', True))}
+
     etc = paths.etc(name)
     if copy:
         inside = lambda p: dest + p[len(code):] if p == code or p.startswith(code + '/') else p
@@ -597,6 +641,9 @@ def adopt(name, command, given, out, stdin):
                                    '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
                                    '# an empty directory it may write, in memory.')
 
+    # The hash of what adopt writes: with --expect, a unit that is not the one previewed is refused here, before anything is printed or written.
+    sha = change.sha256(text, None if stays else timer_text(name, every))
+    todo.check(sha)
     say(); say(f'The unit it would have, {unit}:'); say()
     for line in text.splitlines(): say(f'    {line}')
     say()
@@ -629,6 +676,25 @@ def adopt(name, command, given, out, stdin):
         say(f'Its network will be open: it reaches any host. To limit it later:  sudo nobby network limit {name}')
     if telemetry: say(f'Telemetry from inside it will be turned on once it runs: the plugin is copied into {plugin}, which it then sees read-only.')
     elif offered and not plugin: say(f'Telemetry from inside it is not offered: {recipe.SUMMARY}\'s own directory is not among the directories it writes (--rw).')
+    if todo.preview:
+        from . import agents as kinds
+        described = []
+        for path, o, g in (mounts if not copy else []):
+            entry = {'path': path, 'owner': _user_name(o), 'group': _group_name(g), 'foreign_count': None, 'foreign_first': None}
+            if os.access(path, os.R_OK | os.X_OK): entry['foreign_count'], entry['foreign_first'] = idmap.foreign(path, o, g)
+            described.append(entry)
+        effects = ([{'effect': 'create_user', 'detail': user}] if fresh else []) + ([{'effect': 'copy_code', 'detail': dest}] if copy else [])
+        if described: effects.append({'effect': 'start_mounts', 'detail': f'{len(described)} mount units'})
+        effects.append({'effect': 'write_unit', 'detail': unit})
+        if limited: effects.append({'effect': 'limit_network', 'detail': ', '.join(listed) or None})
+        if given.get('run', True): effects.append({'effect': 'start' if stays else 'run_once', 'detail': f'agent-{name}.service'})
+        if keys is not None: effects.append({'effect': 'grant_key', 'detail': keys})
+        if telemetry: effects.append({'effect': 'telemetry_on', 'detail': plugin})
+        return todo.document({'values': jd.ok(**values, choices={'model': model.names(), 'kind': kinds.names()}),
+                              'unit': jd.ok(path=unit, text=text, timer_path=None if stays else timer, timer_text=None if stays else timer_text(name, every), sha256=sha),
+                              'mounts': jd.ok(mounts=described),
+                              'network': jd.ok(policy='limited' if limited else 'open', hosts=list(listed), private_address=private),
+                              'effects': jd.ok(effects=effects)})
     if not given.get('yes'):
         say()
         if not ask('Write it? [y/N]').lower().startswith('y'):
@@ -680,9 +746,19 @@ def adopt(name, command, given, out, stdin):
                                    '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
                                    '# an empty directory it may write, in memory.')
         os.makedirs(etc, 0o750, exist_ok=True); _chown(etc, 0, gid); os.chmod(etc, 0o750)
+    if fresh: todo.step('create_user')
+    if not copy and mounts: todo.step('start_mounts')
+    # The unit that is written is the unit that was previewed: for an agent in place its text was
+    # computed again above, with the user that now exists.
+    final = change.sha256(text, None if stays else timer_text(name, every))
+    if todo.expect is not None and final != todo.expect:
+        if not copy: idmap.remove(name); _systemctl('daemon-reload')
+        todo.check(final)
     _write(unit, text, 0o644)
     if not stays: _write(timer, timer_text(name, every), 0o644)
+    todo.step('write_unit')
     reloaded = _systemctl('daemon-reload')
+    todo.step('daemon_reload', 'done' if reloaded else 'failed', None if reloaded else 'systemctl daemon-reload failed, so systemd has not loaded the new unit.')
 
     say(); say(f'The agent "{name}" has a unit:')
     say(f'  runs as   {user}' + ('    yours; the harness does not alter it' if own else '    a user of its own, created for it'))
@@ -706,7 +782,9 @@ def adopt(name, command, given, out, stdin):
         if failed:
             say(); say('It has its unit and was not started, so that it does not run with an open network.')
             say(f'Once that is fixed:  sudo nobby network limit {name}    then    sudo nobby run {name}')
+            todo.step('limit_network', 'failed', 'Its network could not be limited. It has its unit and was not started, so that it does not run with an open network.')
             return 1
+        todo.step('limit_network')
     own = limited and recipe is not None and hasattr(recipe, 'network')
     if stays:
         service = f'agent-{name}.service'
@@ -717,6 +795,7 @@ def adopt(name, command, given, out, stdin):
             if not (started and _systemctl('is-active', '--quiet', service)):
                 _systemctl('stop', service)          # or systemd would restart it every five seconds
                 say('It is not running, and was stopped so that systemd does not restart it in a loop.')
+                todo.step('start', 'failed', 'It is not running, and was stopped so that systemd does not restart it in a loop.')
                 say(); say('An agent in the sandbox often fails at first on a directory or file that was not granted.')
                 say(f'Its log:                sudo journalctl -u {service} -n 50')
                 say(f'See what it can reach:  sudo nobby show {name}')
@@ -724,15 +803,17 @@ def adopt(name, command, given, out, stdin):
                 say(f'then:                   sudo systemctl start {service}')
                 return 1
             say(f'It is still running after {WAIT} seconds.')
+            todo.step('start')
             if keys is not None:
                 say()
                 try: keys_cli.grant(name, keys, kind, None, given.get('provider'), out, command=command)
                 except keys_cli.NotUp as e:
-                    say(f'It is adopted, and {e}'); not_yet(); return 1
+                    say(f'It is adopted, and {e}'); not_yet(); todo.step('grant_key', 'failed', f'It is adopted, and {e}'); return 1
                 except (keys_cli.Refused, keys_cli.config.ConfigError, model.Error) as e:
                     say(f'It is adopted and runs, with the key it had: it was not given a token. {e}')
                     say(f'To try again:  sudo nobby keys grant {name} {keys}')
-                    not_yet(); return 1
+                    not_yet(); todo.step('grant_key', 'failed', f'It is adopted and runs, with the key it had: it was not given a token. {e}'); return 1
+                todo.step('grant_key')
             if own:
                 say()
                 try: hosts_cli.settle(name, kind, out, command=command)
@@ -749,6 +830,7 @@ def adopt(name, command, given, out, stdin):
                 except telemetry_cli.Refused as e:
                     say(f'It is adopted and runs. Telemetry from inside it was not turned on: {e}')
                     say(f'To try again:  sudo nobby telemetry on {name}'); failed = 1
+                todo.step('telemetry_on', 'failed' if failed else 'done', 'Telemetry from inside it was not turned on.' if failed else None)
                 if failed: return 1
         else:
             if own: say(); say(f'Once it runs, configure {recipe.SUMMARY}\'s own component for the egress proxy:  sudo nobby network limit {name}')
@@ -764,6 +846,7 @@ def adopt(name, command, given, out, stdin):
         say(); say('Ran it once, in its sandbox:')
         status, seconds = _run_agent(name)
         say(f'status {status}, {seconds:.1f} seconds')
+        todo.step('run_once', 'failed' if status else 'done', f'Its first run in the sandbox ended with exit status {status}.' if status else None)
         if status:
             say(); say('A first run in the sandbox often fails on a directory or file that was not granted.')
             say(f'See what it can reach:  sudo nobby show {name}')
@@ -832,6 +915,10 @@ def _login():
     """The login of the person who ran this command: the one sudo was run by, for root."""
     name = os.environ.get('SUDO_USER') if os.geteuid() == 0 else None
     if name: return name
+    # pkexec sets PKEXEC_UID, SUDO_UID and SUDO_GID and not SUDO_USER (docs/trials/desktop-operations.md).
+    if os.geteuid() == 0 and os.environ.get('PKEXEC_UID', '').isdigit():
+        try: return pwd.getpwuid(int(os.environ['PKEXEC_UID'])).pw_name
+        except KeyError: pass
     try: return pwd.getpwuid(os.getuid()).pw_name
     except KeyError: return str(os.getuid())
 
@@ -998,7 +1085,20 @@ def _state(name):
     except (OSError, subprocess.SubprocessError): return None
     return r.stdout.strip() or None if r.returncode == 0 else None
 
-def remove(name, purge, sure, out, stdin):
+def remove(name, purge, sure, out, stdin, err=None, flags=None):
+    """nobby remove AGENT. flags: the options of nobby_harness/change.py, --preview, --expect and --json."""
+    from . import change
+    todo = change.Run('remove', out, err or sys.stderr, flags)
+    try: return _remove(name, purge, sure, todo, stdin)
+    except Refused as e:
+        if not todo.json: raise
+        return todo.refused(str(e))
+    except change.Changed as e: return todo.refused(str(e), 'preview_changed')
+
+
+def _remove(name, purge, sure, todo, stdin):
+    from . import change, json_document as jd
+    out = todo.out
     def say(text=''): print(text, file=out, flush=True)
     if unit_file.packaged(name, _dirs()): raise Refused(PACKAGED.format(name=name, unit=unit_file.packaged(name, _dirs())))
     unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
@@ -1015,14 +1115,19 @@ def remove(name, purge, sure, out, stdin):
     user = users.of(name, _dirs()) if os.path.lexists(unit) else None
     stays_user = user if user and users.created(user) else None
     if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
-    for p, _ in going:
-        if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove deletes from {os.path.dirname(p)}. Run it as root.')
+    sha = change.sha256_paths([p for p, _ in going])
+    todo.check(sha)
+    if not todo.preview:
+        for p, _ in going:
+            if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove deletes from {os.path.dirname(p)}. Run it as root.')
     stays = _stays(unit)
     # Its tokens of the key proxy. The count is for the list a person reads; what is revoked
     # is decided below, from the file as it is then.
     from . import key_proxy
     tokens = key_proxy.tokens_file()
-    has = sum(1 for agent in key_proxy.known(tokens).values() if agent == name)
+    # A user who is not root cannot read the tokens file: the preview then says so (docs/design/desktop-operations.md, decision 12).
+    try: has = sum(1 for agent in key_proxy.known(tokens).values() if agent == name)
+    except PermissionError: has = None
     # The secrets the unit was granted, read before the unit is removed.
     held = []
     try:
@@ -1037,6 +1142,7 @@ def remove(name, purge, sure, out, stdin):
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
     if plugin: say(f'  {plugin}/    the harness\'s telemetry plugin, in the agent\'s own directory')
     if has: say(f'  its {has} token{"" if has == 1 else "s"} of the key proxy    the proxy then refuses {"it" if has == 1 else "them"}')
+    if has is None: say('  its tokens of the key proxy, when it has any    their number is not readable without root')
     left = [(p, what) for p, what in kept if not purge and os.path.lexists(p)]
     if left:
         say('and leaves, unless --purge is given:')
@@ -1044,6 +1150,14 @@ def remove(name, purge, sure, out, stdin):
     if stays_user:
         say(f'It leaves the user {stays_user}, with or without --purge. The harness never deletes a user: the next user')
         say('created would be given its UID, and would own every file it left.')
+    if todo.preview:
+        effects = ([{'effect': 'telemetry_off', 'detail': plugin}] if plugin else []) + [{'effect': 'stop', 'detail': f'agent-{name}.service'}]
+        if os.path.lexists(timer): effects.append({'effect': 'stop', 'detail': f'agent-{name}.timer'})
+        effects += [{'effect': 'revoke_tokens', 'detail': None}, {'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
+        return todo.document({'deletes': jd.ok(paths=[{'path': p, 'what': what} for p, what in going], sha256=sha, purge=bool(purge)),
+                              'keeps': jd.ok(paths=[{'path': p, 'what': what} for p, what in left], user=stays_user),
+                              'tokens': jd.ok(count=has) if has is not None else jd.unavailable('permission_denied', 'count'),
+                              'effects': jd.ok(effects=effects)})
     if not sure:
         out.write('Remove it? [y/N]: '); out.flush()
         if not stdin.readline().strip().lower().startswith('y'):
@@ -1062,24 +1176,31 @@ def remove(name, purge, sure, out, stdin):
     for what in (f'agent-{name}.service', f'agent-{name}.timer'):
         runs = _state(what)
         if runs not in ('inactive', 'failed'):
-            say(); say(f'{what} could not be stopped: systemd ' + (f'reports it as {runs}' if runs else 'did not report whether it is running') + '. Nothing was removed.')
+            said = f'{what} could not be stopped: systemd ' + (f'reports it as {runs}' if runs else 'did not report whether it is running') + '. Nothing was removed.'
+            say(); say(said)
             say(f'See: systemctl status {what}    then    sudo nobby remove {name}')
-            return 1
+            todo.step('stop', 'failed', said)
+            return todo.result(1)
+    todo.step('stop')
     # Its tokens are revoked before anything else is removed. The proxy identifies an agent by its
     # token alone, so a token left behind would still be accepted after the agent is removed. When
     # they cannot be revoked nothing is removed, and the command can be repeated.
     try: taken = key_proxy.revoke(tokens, name)
     except (OSError, ValueError) as e:
-        say(); say(f'Its tokens of the key proxy could not be revoked: {tokens}: {getattr(e, "strerror", None) or "it cannot be parsed"}. Nothing was removed.')
+        said = f'Its tokens of the key proxy could not be revoked: {tokens}: {getattr(e, "strerror", None) or "it cannot be parsed"}. Nothing was removed.'
+        say(); say(said)
         say(f'The agent is stopped. Once that is fixed:  sudo nobby remove {name}')
-        return 1
+        todo.step('revoke_tokens', 'failed', said)
+        return todo.result(1)
+    todo.step('revoke_tokens')
     # Its mounts, now that it is stopped: stopping a mount stops a unit that requires it.
     idmap.remove(name)
     for p, _ in going:
         if not os.path.lexists(p): continue             # a mount unit, removed above
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a symbolic link: the link is removed and its target stays
-    _systemctl('daemon-reload')
+    todo.step('delete')
+    todo.step('daemon_reload', 'done' if _systemctl('daemon-reload') else 'failed', None)
     # A unit in the failed state stays loaded after its file is removed, and systemctl --failed
     # lists it until a reboot. For a unit that is not loaded or not failed this changes nothing.
     for what in (f'agent-{name}.service', f'agent-{name}.timer'): _systemctl('reset-failed', what)
@@ -1089,7 +1210,7 @@ def remove(name, purge, sure, out, stdin):
     say(f'Removed the agent "{name}".')
     if taken: say(f'Its {taken} token{"" if taken == 1 else "s"} of the key proxy {"was" if taken == 1 else "were"} revoked. The proxy refuses {"it" if taken == 1 else "them"} from the next request.')
     if held: say(f'Its unit was granted these secrets, which are left in {paths.etc("private")}: {", ".join(held)}.')
-    return 0
+    return todo.result(0, tokens_revoked=taken)
 
 def main(argv, out=None, err=None, stdin=None):
     out, err, stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin
@@ -1123,8 +1244,10 @@ def main(argv, out=None, err=None, stdin=None):
             return status
         if cmd == 'adopt':
             if '--' not in rest: return usage()
+            from . import change
             at = rest.index('--')
             words, command, names = rest[:at], rest[at + 1:], []
+            words, how = change.options(words)
             given = {'ro': None, 'rw': None}
             while words:
                 word = words.pop(0)
@@ -1149,16 +1272,19 @@ def main(argv, out=None, err=None, stdin=None):
                 print('nobby: a name is lower-case letters, digits and "-", and begins with a letter or a digit.', file=err)
                 return 2
             if names[0] in RESERVED: return reserved(names[0])
-            return adopt(names[0], command, given, out, stdin)
+            if not change.valid(how, given.get('yes')): return usage()
+            return adopt(names[0], command, given, out, stdin, err, how)
         if cmd == 'exec':
             if len(rest) < 3 or rest[1] != '--' or not NAME.match(rest[0]): return usage()
             return inside(rest[0], rest[2:])
         if cmd == 'remove':
+            from . import change
+            rest, how = change.options(rest)
             flags = [w for w in rest if w.startswith('-')]
             rest = [w for w in rest if not w.startswith('-')]
-            if len(rest) != 1 or not NAME.match(rest[0]) or set(flags) - {'--purge', '--yes'}: return usage()
+            if len(rest) != 1 or not NAME.match(rest[0]) or set(flags) - {'--purge', '--yes'} or not change.valid(how, '--yes' in flags): return usage()
             if rest[0] in RESERVED: return reserved(rest[0])
-            return remove(rest[0], '--purge' in flags, '--yes' in flags, out, stdin)
+            return remove(rest[0], '--purge' in flags, '--yes' in flags, out, stdin, err, how)
         if cmd == 'run':
             if len(rest) != 1 or not NAME.match(rest[0]): return usage()
             if _stays(unit_file.source(rest[0], _dirs())): return follow(rest[0], out)

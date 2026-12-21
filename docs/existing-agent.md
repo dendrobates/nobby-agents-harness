@@ -158,6 +158,27 @@ Each prints what it will change and prompts `Change it? [y/N]`; `--yes` skips th
   | Reaches the path and cannot read it, or cannot write it with `--rw` | Stated before the prompt. The path is added, and the agent gets "Permission denied" there |
 - `add --rw` of a path `root` owns is refused for an agent adopted in place.
 
+### Preview a change, then apply that change
+
+`nobby adopt`, `nobby paths add`, `nobby paths remove` and `nobby remove` take three more
+options. `nobby-desktop` is their intended caller (`design/desktop-operations.md`).
+
+| Option | Behavior |
+|---|---|
+| `--preview` | Computes the change and prints what the command prints before its prompt. Writes nothing, starts and stops nothing, requires no root. `adopt --preview` asks nothing: a value not given takes its default |
+| `--yes --expect SHA256` | Computes the change again and applies it only when its SHA-256 is SHA256, the value `sha256` of the preview document. Otherwise nothing is written, exit status 1, `error.code` `preview_changed` |
+| `--json` | With `--preview` or `--yes`: one JSON document on standard output in place of the text. Without either: exit status 2 |
+
+- For `adopt` the three options go before the `--`.
+- With `--json`, what the agent prints in its first run goes to standard error.
+- `adopt --preview` without root refuses a command with an argument under a directory closed
+  to that user: it cannot tell where the code is.
+- A preview without root cannot examine a path under a directory closed to that user: it is
+  refused with exit status 1, and names the path.
+- `nobby remove NAME --preview` without root does not read the key proxy's tokens. It prints
+  that their number is not readable without root. The result of the apply states the number
+  revoked.
+
 ## Secrets and environment variables
 
 - A secret the agent reads from a file: add `LoadCredential=` to the unit, or grant the file

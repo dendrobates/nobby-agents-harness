@@ -124,27 +124,55 @@ SHA-256, in hexadecimal, of the sorted list of paths it would delete, one on eac
 
 ### Preview document
 
-`command` is `adopt`, `paths add`, `paths remove` or `remove`. Sections:
+`command` is `adopt`, `paths add`, `paths remove` or `remove`. `schema` is 1. A section has
+`status` `ok`, or `unavailable` with `reason`, as `design/desktop.md`, "JSON output".
 
-| Section | Keys | Unavailable when |
+| Command | Section | Keys |
 |---|---|---|
-| `values` | For `adopt`: every option with the value the command resolved: `code`, `copy`, `user`, `ro`, `rw`, `model`, `mode`, `memory`, `cgroup`, `network`, `every`, `kind`, `keys`, `telemetry`, `run`. Each is `{value, source}`, `source` `given` or `default`. `choices`: for `model` the names of the model services, for `kind` the kinds the harness supports | `/etc/nobby-agents/models` cannot be listed: `model` is `null` |
-| `unit` | `path`, `text`, `timer_path`, `timer_text` (`null` for a daemon agent), `sha256` | |
-| `mounts` | Array of `{path, owner, group, foreign_count, foreign_first}`: each path that gets an ID-mapped mount, and the entries there with another owner or group, as `adopt` prints them | A directory the signed-in user cannot read: `foreign_count` is `null` for that path, with `reason` `permission_denied` |
-| `network` | `policy`, `hosts` (the allowlist entries the command would write), `private_address` (the address a named model service resolves to, when private, else `null`) | |
-| `effects` | Array, in order, of what the apply does besides writing the unit: `create_user`, `start_mounts`, `limit_network`, `run_once` or `start`, `grant_key`, `telemetry_on`. Each `{effect, detail}` | |
-| `deletes`, `keeps` | For `remove`: arrays of `{path, what}` | `tokens` (the count of key proxy tokens) is `null` when the tokens file is not readable |
+| `adopt` | `values` | `code`, `copy`, `user`, `ro`, `rw`, `model`, `mode`, `memory`, `cgroup`, `network`, `every`, `kind`, `keys`, `telemetry`, `run`: each `{value, source}`, `source` `given` or `default`. `choices`: `model`, the names of the model services, and `kind`, the kinds the harness supports |
+| `adopt` | `unit` | `path`, `text`, `timer_path`, `timer_text` (both `null` for a daemon agent), `sha256` |
+| `adopt` | `mounts` | `mounts`: array of `{path, owner, group, foreign_count, foreign_first}`, one for each path that gets an ID-mapped mount. `foreign_count` is `null` with `reason` `permission_denied` for a directory the user cannot read |
+| `adopt` | `network` | `policy` (`open` or `limited`), `hosts`, `private_address` |
+| `adopt` | `effects` | `effects`: array in order of `{effect, detail}`: `create_user`, `copy_code`, `start_mounts`, `write_unit`, `limit_network`, `start` or `run_once`, `grant_key`, `telemetry_on` |
+| `paths add`, `paths remove` | `changes` | `changes`: array of `{path, option, change}` |
+| `paths add`, `paths remove` | `unit` | As for `adopt`, with `timer_path` and `timer_text` `null`, and `changed`: `false` when the unit already has the form asked for |
+| `paths add`, `paths remove` | `mounts` | `replaced`: whether the mount units are written again. `mounts`: as for `adopt`, with `new` |
+| `paths add` | `access` | `paths`: array of `{path, reach, read, write}`, the result of `access(2)` as the agent's user, for an agent with a copy. `unavailable`, `permission_denied`, when the user who runs the preview cannot start a process as the agent's user: that is every user except `root`. The apply runs the test as `root` and refuses a path the agent's user cannot reach |
+| `paths add`, `paths remove` | `effects` | As for `adopt`: `stop`, `replace_mounts`, `write_unit`, `daemon_reload`, `start` |
+| `paths add`, `paths remove` | `service` | `unit`, `active_state`, `restarted` |
+| `remove` | `deletes` | `paths`: array of `{path, what}`. `sha256`. `purge` |
+| `remove` | `keeps` | `paths`: array of `{path, what}`. `user` |
+| `remove` | `tokens` | `count`. `unavailable`, `permission_denied`, when the tokens file is not readable: that is every user except `root` (decision 12) |
+| `remove` | `effects` | `telemetry_off`, `stop`, `revoke_tokens`, `delete`, `daemon_reload` |
 
-A refusal the command can determine before writing (a name in use, a command that is not an
-absolute path, `--rw` for a path `root` owns, a user that cannot be created) is an error
-document with the sentence the command prints today.
+A refusal is an error document: `error.code` `refused`, or `preview_changed` for `--expect`,
+and `error.message`, the sentence the command prints in text mode. Exit status 1. This
+includes the refusal for an agent whose unit a package installed
+(`design/unit-location.md`).
+
+The apply of `adopt` computes the unit hash twice: before anything is written, and again
+after the user is created and the mount units are started, before the unit is written. When
+the second differs, the mount units are removed and the unit is not written.
 
 ### Result document
 
-After an apply: `status`, and `steps`, an array in the order of `effects` plus `write_unit`,
-each `{step, status, message}` with `status` `done`, `failed` or `skipped`. The exit status
-is 0 when every step is `done` or `skipped`, else 1. A failed step after `write_unit` leaves
-the unit written, as today, and `message` is the sentence the command prints today.
+After an apply with `--json`: one section, `result`, with:
+
+| Key | Value |
+|---|---|
+| `exit_status` | The exit status of the command |
+| `steps` | Array in the order run of `{step, status, message}`, `status` `done` or `failed`. `step` is a name of `effects` |
+| `output` | Array of the lines the command prints in text mode |
+| `tokens_revoked` | For `remove`: the number of key proxy tokens revoked |
+
+With `--json`, standard output carries the one document and nothing else. What a program
+the command runs prints on its standard output, the agent's first run included, goes to the
+command's standard error. It is not in the document.
+
+The document's `status` is `ok` when a step failed: the document was produced, and
+`steps` and `exit_status` state the failure. The exit status is the one the command has in
+text mode: for `adopt`, the exit status of the agent's first run. A failed step after
+`write_unit` leaves the unit written, as in text mode.
 
 ## `nobby paths`
 
@@ -307,6 +335,9 @@ the window in a GNOME session.
     cannot reach, and prints the `setfacl` commands that give it access. Measured: `bwrap`
     cannot bind such a path and the agent does not start. The test is `access(2)` as the
     agent's user, so its groups and ACLs count.
+12. The preview of `nobby remove` states that the agent's key proxy tokens will be revoked
+    and that their number is not readable without root. No file about tokens becomes
+    readable to a user other than `root`. The result of the apply states the number revoked.
 
 ## Unresolved design decisions
 
@@ -315,7 +346,6 @@ Each is put to the maintainer alone, before the step it affects.
 | # | Decision | Affects step |
 |---|---|---|
 | U3 | Whether the adopt in the window runs the agent once after writing the unit, as the command does by default, or passes `--no-run` and offers "Run once" | 4 |
-| U4 | `nobby remove --preview` as the signed-in user cannot count the agent's key proxy tokens: shown as not read, or the count moved to a file that user reads | 3 |
 
 ## Implementation steps
 
@@ -333,8 +363,11 @@ Each step ends with the maintainer's review.
    installed agent" of `existing-agent.md`. Run as root in the two trial virtual machines
    for an agent adopted with `--copy` and one in place (`trials/desktop-operations.md`).
 3. `--preview`, `--expect` and `--json` on `adopt`, `paths add`, `paths remove` and
-   `remove`; `PKEXEC_UID` in `_login()`; the write-access check of `adopt` moved to the write. Offline
-   tests of each document and of `preview_changed`.
+   `remove`; `PKEXEC_UID` in `_login()`; the write-access check of `adopt` moved to the
+   write. Built: `nobby_harness/change.py`, `unit_file.paths_text()`, the three options in
+   `agent_cli.py` and `paths_cli.py`, `tests/test_change.py` and tests in
+   `tests/test_agent_cli.py` and `tests/test_paths_cli.py`. Text output without the three
+   options is unchanged.
 4. The window: `client.py` request builders and `pkexec`; the adopt dialog; the policy file
    and `Depends: pkexec`.
 5. The window: path controls in Permissions, the `systemctl` controls, remove; the three
@@ -386,3 +419,14 @@ Not tested:
 - The modes of a model service file and of the key proxy's settings file on a machine: none
   existed. From source both are written with mode 0644.
 - Fedora and Debian.
+
+Run on 2026-12-21 in the same two virtual machines (`trials/desktop-operations.md`): `adopt`,
+`paths add` and `remove`, each previewed as an ordinary
+user without root and applied as `pkexec /usr/bin/nobby ... --yes --expect SHA256 --json`
+after the polkit dialog in the GNOME session; the unit file written had the SHA-256 of the
+preview; an apply after the unit was changed, and an apply with other options than the
+preview, wrote nothing and had `error.code` `preview_changed`.
+
+Not tested on a machine: `nobby paths remove` with the three options; the `tokens` section
+when the tokens file exists; the `access` section for an agent with a copy. Offline tests
+cover each.

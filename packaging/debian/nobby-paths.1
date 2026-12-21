@@ -8,11 +8,15 @@ nobby-paths \- nobby paths: the directories and files an agent may read and writ
 .IR PATH ]...
 .RB [ \-\-rw
 .IR PATH ]...
-.RB [ \-\-yes ]
+.RB [ \-\-preview " | " \-\-yes " [" \-\-expect
+.IR SHA256 ]]
+.RB [ \-\-json ]
 .br
 .B nobby paths remove
 .I AGENT PATH\fR...
-.RB [ \-\-yes ]
+.RB [ \-\-preview " | " \-\-yes " [" \-\-expect
+.IR SHA256 ]]
+.RB [ \-\-json ]
 .SH DESCRIPTION
 An agent sees the read-only system and the paths its unit grants: one line of
 .B ExecStart=
@@ -80,6 +84,48 @@ agent gets "Permission denied" there.
 Neither command changes a unit that does not have the form the harness writes;
 it prints the line to add or to take out. Neither changes the unit of an agent
 that a package installed.
+.SH PREVIEW AND APPLY
+.TP
+.B \-\-preview
+Computes the change, prints what the command prints before its prompt, writes
+nothing, stops and starts nothing, and does not require root. A path in a
+directory closed to the user who runs it is refused with exit status 1.
+.TP
+.BI \-\-expect " SHA256"
+With
+.BR \-\-yes .
+Computes the change again and writes it only when the SHA-256 of what it would
+write is
+.IR SHA256 ,
+the value
+.B sha256
+of the preview document. Otherwise nothing is written, exit status 1, and in a
+JSON document
+.B error.code
+is
+.BR preview_changed .
+The value is the SHA-256, in hexadecimal, of the text of the unit file the
+command would write.
+.TP
+.B \-\-json
+With
+.B \-\-preview
+or
+.BR \-\-yes .
+One JSON document on standard output in place of the text, with
+.B schema
+1: the preview document, the result document after an apply, whose section
+.B result
+has
+.BR exit_status ,
+.B steps
+and
+.BR output ,
+or an error document. Without
+.B \-\-preview
+or
+.B \-\-yes
+it is a wrong command line, exit status 2.
 .SH EXIT STATUS
 0 done, or nothing to change. 1 not done. 2 the command line is invalid.
 .SH FILES

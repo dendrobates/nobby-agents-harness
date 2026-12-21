@@ -11,14 +11,14 @@ which mount units are written and what is asked of systemd. They do not prove th
 made or that an agent reaches a path: no systemd runs here.
 Run: python3 tests/test_paths_cli.py
 """
-import io, os, shutil, sys, tempfile, unittest
+import io, json, os, shutil, sys, tempfile, unittest
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 TOP = tempfile.mkdtemp(prefix='nobby-paths-test-')
 for var, d in (('NOBBY_AGENTS_ETC', 'etc'), ('NOBBY_AGENTS_STATE', 'state'), ('NOBBY_HARNESS_APPROVALS', 'approvals'), ('NOBBY_HARNESS_SERVICES_RUN', 'run')):
     os.environ[var] = os.path.join(TOP, d)
 sys.path.insert(0, REPO)
-from nobby_harness import agent_cli, approve_cli, cli, idmap, paths, paths_cli, telemetry_cli, unit_file, user_set, users
+from nobby_harness import agent_cli, approve_cli, change, cli, idmap, paths, paths_cli, telemetry_cli, unit_file, user_set, users
 
 
 class Base(unittest.TestCase):
@@ -288,6 +288,99 @@ class InPlace(Base):
         self.transient = ['agent-bot.run-1.service']
         status, _, err = self.run_it('add', 'bot', '--rw', private)
         self.assertEqual((status, self.lines(unit)), (1, before)); self.assertIn('agent-bot.run-1.service is running', err)
+
+
+class Preview(Base):
+    """--preview, --expect and --json (nobby_harness/change.py)."""
+    def doc(self, *argv):
+        status, out, err = self.run_it(*argv, answer='')
+        self.assertEqual(out.count('\n'), 1, out)
+        return status, json.loads(out), err
+
+    def test_preview_prints_the_change_writes_nothing_asks_nothing_and_needs_no_root(self):
+        unit, docs = self.copied(), self.place('docs'); before = self.lines(unit)
+        paths_cli._root = lambda: False
+        status, out, err = self.run_it('add', 'mail', '--ro', docs, '--preview', answer='')
+        self.assertEqual((status, err, self.lines(unit), self.asked), (0, '', before, []))
+        self.assertIn('--ro, added', out); self.assertNotIn('Change it?', out)
+
+    def test_the_preview_document_has_the_text_the_unit_would_have_and_its_sha256(self):
+        unit, docs = self.copied(), self.place('docs'); before = self.lines(unit)
+        status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')
+        self.assertEqual((status, doc['status'], doc['command'], self.lines(unit)), (0, 'ok', 'paths add', before))
+        self.assertEqual(doc['changes']['changes'], [{'path': docs, 'option': '--ro', 'change': 'added'}])
+        self.assertEqual(doc['unit']['sha256'], change.sha256(doc['unit']['text'])); self.assertTrue(doc['unit']['changed'])
+        self.assertEqual([e['effect'] for e in doc['effects']['effects']], ['write_unit', 'daemon_reload'])
+        self.assertEqual(self.run_it('add', 'mail', '--ro', docs, '--yes', answer='')[0], 0)
+        self.assertEqual('\n'.join(self.lines(unit)), doc['unit']['text'])
+
+    def test_expect_with_the_sha256_of_the_preview_writes_the_previewed_unit(self):
+        unit, docs = self.copied(), self.place('docs')
+        sha = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')[1]['unit']['sha256']
+        status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--yes', '--expect', sha, '--json')
+        self.assertEqual((status, doc['result']['changed'], [s['step'] for s in doc['result']['steps']]), (0, True, ['write_unit', 'daemon_reload']))
+        self.assertTrue(all(s['status'] == 'done' for s in doc['result']['steps']))
+        self.assertEqual(change.sha256('\n'.join(self.lines(unit))), sha)
+
+    def test_a_unit_changed_since_the_preview_is_not_written_and_the_error_code_is_preview_changed(self):
+        unit, docs = self.copied(), self.place('docs')
+        sha = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')[1]['unit']['sha256']
+        with open(unit, 'a') as f: f.write('# edited since the preview\n')
+        before = self.lines(unit)
+        status, doc, err = self.doc('add', 'mail', '--ro', docs, '--yes', '--expect', sha, '--json')
+        self.assertEqual((status, doc['status'], doc['error']['code'], self.lines(unit), self.asked), (1, 'error', 'preview_changed', before, []))
+        self.assertIn('Nothing was written', err)
+        status, out, err = self.run_it('add', 'mail', '--ro', docs, '--yes', '--expect', sha, answer='')
+        self.assertEqual((status, out, self.lines(unit)), (1, '', before)); self.assertIn('is not the one that was previewed', err)
+
+    def test_a_refusal_in_json_mode_is_an_error_document_with_the_sentence(self):
+        unit = self.copied(); before = self.lines(unit)
+        status, doc, err = self.doc('remove', 'mail', paths.etc('mail'), '--preview', '--json')
+        self.assertEqual((status, doc['error']['code'], self.lines(unit)), (1, 'refused', before))
+        self.assertIn('which the agent runs from', doc['error']['message']); self.assertEqual(err.strip(), doc['error']['message'])
+
+    def test_the_preview_of_a_change_of_mounts_names_the_mounts_and_stops_nothing(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private); before = self.lines(unit)
+        self.state['agent-bot.service'] = 'active'; mounts = [os.path.basename(f) for f in idmap.of('bot')]
+        status, doc, _ = self.doc('add', 'bot', '--rw', private, '--preview', '--json')
+        self.assertEqual((status, self.lines(unit), self.asked, [os.path.basename(f) for f in idmap.of('bot')]), (0, before, [], mounts))
+        self.assertTrue(doc['mounts']['replaced'])
+        self.assertEqual([(m['path'], m['new']) for m in doc['mounts']['mounts']], [(code, False), (private, True)])
+        self.assertEqual([e['effect'] for e in doc['effects']['effects']], ['stop', 'replace_mounts', 'write_unit', 'daemon_reload', 'start'])
+        self.assertIn(f':{private}', doc['unit']['text'])
+        self.assertEqual(self.run_it('add', 'bot', '--rw', private, '--yes', '--expect', doc['unit']['sha256'], answer='')[0], 0)
+        self.assertEqual('\n'.join(self.lines(unit)), doc['unit']['text'])
+
+    def test_a_preview_with_nothing_to_change_says_so_and_expect_still_holds_the_unit_to_its_hash(self):
+        docs = self.place('docs'); unit = self.copied(extra=[('--ro', docs)])
+        status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')
+        self.assertEqual((status, doc['unit']['changed'], doc['changes']['changes'][0]['change']), (0, False, 'present'))
+        self.assertEqual(self.run_it('add', 'mail', '--ro', docs, '--yes', '--expect', doc['unit']['sha256'], answer='')[0], 0)
+        self.assertEqual(self.run_it('add', 'mail', '--ro', docs, '--yes', '--expect', 'b' * 64, answer='')[0], 1)
+
+    def test_when_the_test_as_the_agents_user_cannot_be_run_the_access_section_is_unavailable(self):
+        self.copied(); docs = self.place('docs')
+        paths_cli._can = lambda uid, gid, how, path: None; paths_cli._root = lambda: False
+        status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')
+        self.assertEqual((status, doc['status'], doc['access']), (0, 'partial', {'status': 'unavailable', 'reason': 'permission_denied', 'paths': None}))
+
+    def test_the_refusal_for_a_packaged_agent_in_json_mode_is_an_error_document(self):
+        packaged = os.path.join(TOP, 'usr'); os.makedirs(packaged); shutil.move(self.copied(), packaged)
+        agent_cli.UNIT_DIRS = (self.units, packaged); self.addCleanup(setattr, agent_cli, 'UNIT_DIRS', None)
+        status, doc, _ = self.doc('add', 'mail', '--ro', self.place('docs'), '--preview', '--json')
+        self.assertEqual((status, doc['command'], doc['error']['code']), (1, 'paths add', 'refused')); self.assertIn('which a package installed', doc['error']['message'])
+
+    def test_json_without_yes_or_preview_and_expect_with_preview_are_wrong_command_lines(self):
+        self.copied(); docs = self.place('docs')
+        for extra in (['--json'], ['--preview', '--expect', 'a' * 64], ['--yes', '--expect', 'abc'], ['--yes', '--expect']):
+            self.assertEqual(self.run_it('add', 'mail', '--ro', docs, *extra, answer='')[0], 2, extra)
+
+    def test_a_failed_daemon_reload_in_json_mode_is_a_result_with_a_failed_step_and_exit_status_1(self):
+        unit, docs = self.copied(), self.place('docs'); before = self.lines(unit); self.state['reload-fails'] = True
+        status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--yes', '--json')
+        self.assertEqual((status, doc['status'], self.lines(unit)), (1, 'ok', before))
+        self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps']], [('write_unit', 'done'), ('daemon_reload', 'failed')])
+        self.assertEqual(doc['result']['exit_status'], 1)
 
 
 class SetPaths(Base):

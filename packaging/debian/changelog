@@ -6,6 +6,13 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     adopted in place they write the ID-mapped mounts again when the paths
     that need one change (#86, docs/design/desktop-operations.md).
     nobby-paths(1).
+  * nobby adopt, nobby paths add, nobby paths remove and nobby remove take
+    --preview (compute the change, write nothing, no root), --expect SHA256
+    (apply only the change that was previewed) and --json (one JSON
+    document in place of the text). Without them the commands are
+    unchanged (#86).
+  * A command run through pkexec records the login of PKEXEC_UID as the
+    person who ran it.
   * nobby reads an agent's unit file from /etc/systemd/system,
     /run/systemd/system and /usr/lib/systemd/system, in systemd's order.
     nobby list, nobby show AGENT, nobby run AGENT, nobby exec AGENT,

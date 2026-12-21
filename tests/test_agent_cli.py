@@ -8,7 +8,7 @@ written and what systemd would be asked. They do not prove that systemd accepts 
 that the agent runs under it: no systemd runs here. Nothing leaves this machine.
 Run: python3 tests/test_agent_cli.py
 """
-import io, os, shutil, stat, subprocess, sys, tempfile, time, unittest, socket
+import io, json, os, pwd, shutil, stat, subprocess, sys, tempfile, time, unittest, socket
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 TOP = tempfile.mkdtemp(prefix='nobby-agent-test-')
@@ -17,7 +17,7 @@ os.environ['NOBBY_AGENTS_STATE'] = os.path.join(TOP, 'state')
 os.environ['NOBBY_KEY_PROXY_STATE'] = os.path.join(TOP, 'key-proxy')      # never the tokens of the machine the tests run on
 for v in ('NOBBY_MODEL', 'CREDENTIALS_DIRECTORY', 'SUDO_UID', 'SUDO_GID'): os.environ.pop(v, None)
 sys.path.insert(0, REPO)
-from nobby_harness import agent_cli
+from nobby_harness import agent_cli, change
 agent_cli._root = lambda: True        # nobby show starts the probe as root only; here the helper that starts it is a mock
 
 ETC = os.environ['NOBBY_AGENTS_ETC']
@@ -350,6 +350,44 @@ class Remove(Base):
                     os.path.join(self.code, 'digest'), os.path.join(ETC, 'digest'), self.state]
 
     def there(self): return [os.path.lexists(p) for p in self.all]
+
+    # --preview, --expect and --json (nobby_harness/change.py).
+    def test_preview_lists_what_remove_deletes_and_removes_nothing(self):
+        status, out, err = self.agent('remove', 'digest', '--preview')
+        self.assertEqual((status, err, self.there()), (0, '', [True] * 5))
+        self.assertIn('This removes the agent "digest"', out); self.assertNotIn('Remove it?', out); self.assertEqual(self.lines(self.asked), [])
+
+    def test_the_preview_document_has_the_paths_their_sha256_and_what_is_kept(self):
+        status, out, _ = self.agent('remove', 'digest', '--preview', '--json')
+        doc = json.loads(out)
+        deleted = [d['path'] for d in doc['deletes']['paths']]
+        self.assertEqual((status, doc['status'], doc['command'], self.there()), (0, 'ok', 'remove', [True] * 5))
+        self.assertEqual(set(deleted), set(self.all[:3])); self.assertEqual(doc['deletes']['sha256'], change.sha256_paths(deleted))
+        self.assertEqual({k['path'] for k in doc['keeps']['paths']}, set(self.all[3:]))
+        self.assertEqual(doc['tokens'], {'status': 'ok', 'count': 0})
+        purged = json.loads(self.agent('remove', 'digest', '--purge', '--preview', '--json')[1])
+        self.assertNotEqual(purged['deletes']['sha256'], doc['deletes']['sha256']); self.assertEqual(len(purged['deletes']['paths']), 5)
+
+    def test_expect_removes_what_was_previewed_and_another_sha256_removes_nothing(self):
+        sha = json.loads(self.agent('remove', 'digest', '--preview', '--json')[1])['deletes']['sha256']
+        status, out, err = self.agent('remove', 'digest', '--purge', '--yes', '--expect', sha, '--json')
+        self.assertEqual((status, json.loads(out)['error']['code'], self.there()), (1, 'preview_changed', [True] * 5))
+        status, out, _ = self.agent('remove', 'digest', '--yes', '--expect', sha, '--json')
+        doc = json.loads(out)
+        self.assertEqual((status, doc['status'], self.there()), (0, 'ok', [False, False, False, True, True]))
+        self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps']], [('stop', 'done'), ('revoke_tokens', 'done'), ('delete', 'done'), ('daemon_reload', 'done')])
+
+    def test_a_tokens_file_this_user_cannot_read_makes_the_tokens_section_unavailable(self):
+        from nobby_harness import key_proxy
+        def closed(path): raise PermissionError(13, 'Permission denied', path)
+        self.addCleanup(setattr, key_proxy, 'known', key_proxy.known); key_proxy.known = closed
+        status, out, _ = self.agent('remove', 'digest', '--preview', '--json')
+        doc = json.loads(out)
+        self.assertEqual((status, doc['status'], doc['tokens']), (0, 'partial', {'status': 'unavailable', 'reason': 'permission_denied', 'count': None}))
+        self.assertIn('not readable without root', self.agent('remove', 'digest', '--preview')[1])
+
+    def test_json_without_yes_or_preview_is_a_wrong_command_line(self):
+        self.assertEqual(self.agent('remove', 'digest', '--json')[0], 2); self.assertEqual(self.there(), [True] * 5)
 
     def test_it_lists_what_it_will_revoke_and_removes_nothing_without_a_yes(self):
         for typed in ('', 'n\n', 'maybe\n'):
@@ -762,6 +800,86 @@ class Adopt(Base):
         status, out, _ = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', *self.command)
         self.assertEqual(status, 1); self.assertIn('sudo nobby show bot', out); self.assertIn('sudo nobby paths add bot --ro PATH', out)
         self.assertTrue(os.path.isfile(os.path.join(self.units, 'agent-bot.service')))
+
+    # --preview, --expect and --json (nobby_harness/change.py).
+    def doc(self, *argv):
+        status, out, err = self.agent(*argv)
+        self.assertEqual(out.count('\n'), 1, out)
+        return status, json.loads(out), err
+
+    def test_preview_prints_the_unit_asks_nothing_and_writes_nothing(self):
+        before = self.made()
+        status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--preview', *self.command)
+        self.assertEqual((status, err, self.made()), (0, '', before))
+        self.assertIn('The unit it would have', out); self.assertNotIn('Write it?', out); self.assertNotIn('The agent "bot" has a unit', out)
+        self.assertEqual(self.lines(self.asked), [])
+
+    def test_the_preview_document_has_the_unit_adopt_then_writes_its_sha256_and_each_value_with_its_source(self):
+        status, doc, _ = self.doc('adopt', 'bot', '--copy', '--no-model', '--every', 'daily', '--preview', '--json', *self.command)
+        self.assertEqual((status, doc['status'], doc['command']), (0, 'ok', 'adopt'))
+        values = doc['values']
+        self.assertEqual((values['copy'], values['every'], values['mode'], values['network']['value']),
+                         ({'value': True, 'source': 'given'}, {'value': 'daily', 'source': 'given'}, {'value': 'scheduled', 'source': 'default'}, 'open'))
+        self.assertEqual(values['code'], {'value': self.proj, 'source': 'default'}); self.assertIn('kind', values['choices'])
+        self.assertEqual(doc['unit']['sha256'], change.sha256(doc['unit']['text'], doc['unit']['timer_text']))
+        self.assertIn('write_unit', [e['effect'] for e in doc['effects']['effects']])
+        self.assertEqual(self.agent('adopt', 'bot', '--copy', '--no-model', '--every', 'daily', '--yes', '--no-run', *self.command)[0], 0)
+        self.assertEqual((self.unit(), self.read(self.units, 'agent-bot.timer')), (doc['unit']['text'], doc['unit']['timer_text']))
+
+    def test_expect_with_the_sha256_of_the_preview_writes_that_unit_for_an_agent_in_place(self):
+        _, doc, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--preview', '--json', *self.command)
+        status, result, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', '--expect', doc['unit']['sha256'], '--json', *self.command)
+        self.assertEqual((status, result['status'], result['result']['exit_status']), (0, 'ok', 0))
+        self.assertIn(('write_unit', 'done'), [(s['step'], s['status']) for s in result['result']['steps']])
+        self.assertEqual(self.unit(), doc['unit']['text'])
+        self.assertTrue(any('has a unit' in line for line in result['result']['output']))
+
+    def test_the_step_and_the_effect_create_user_are_there_only_when_the_user_is_created(self):
+        argv = ('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', '--json', *self.command)
+        first = [s['step'] for s in self.doc(*argv)[1]['result']['steps']]
+        self.assertEqual(self.agent('remove', 'bot', '--purge', '--yes')[0], 0)
+        again = self.doc('adopt', 'bot', '--in-place', '--no-model', '--preview', '--json', *self.command)[1]
+        second = [s['step'] for s in self.doc(*argv)[1]['result']['steps']]
+        self.assertIn('create_user', first)
+        self.assertNotIn('create_user', [e['effect'] for e in again['effects']['effects']]); self.assertNotIn('create_user', second)
+
+    def test_another_sha256_writes_nothing_and_the_error_code_is_preview_changed(self):
+        before = self.made()
+        status, doc, err = self.doc('adopt', 'bot', '--in-place', '--no-model', '--yes', '--expect', 'b' * 64, '--json', *self.command)
+        self.assertEqual((status, doc['error']['code'], self.made(), self.lines(self.asked)), (1, 'preview_changed', before, []))
+        status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--expect', 'b' * 64, *self.command)
+        self.assertEqual((status, out, self.made()), (1, '', before)); self.assertIn('is not the one that was previewed', err)
+
+    def test_an_option_changed_since_the_preview_changes_the_sha256(self):
+        first = self.doc('adopt', 'bot', '--in-place', '--no-model', '--preview', '--json', *self.command)[1]['unit']['sha256']
+        other = self.doc('adopt', 'bot', '--in-place', '--no-model', '--every', 'daily', '--preview', '--json', *self.command)[1]['unit']['sha256']
+        self.assertNotEqual(first, other)
+
+    def test_a_first_run_that_fails_in_json_mode_is_a_result_with_a_failed_step_and_the_exit_status_of_the_run(self):
+        self.script('run-agent', 'exit 3\n')
+        status, doc, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--yes', '--json', *self.command)
+        self.assertEqual((status, doc['status'], doc['result']['exit_status']), (3, 'ok', 3))
+        steps = {s['step']: s['status'] for s in doc['result']['steps']}
+        self.assertEqual((steps['write_unit'], steps['run_once']), ('done', 'failed'))
+
+    def test_a_refusal_of_adopt_in_json_mode_is_an_error_document(self):
+        status, doc, err = self.doc('adopt', 'bot', '--in-place', '--preview', '--json', '--', 'python3', self.run_py)
+        self.assertEqual((status, doc['status'], doc['error']['code']), (1, 'error', 'refused')); self.assertIn('full path', doc['error']['message'])
+
+    def test_an_argument_of_the_command_in_a_directory_closed_to_this_user_is_refused(self):
+        real = os.stat
+        def closed(path, *a, **k):
+            if path == self.run_py: raise PermissionError(13, 'Permission denied', path)
+            return real(path, *a, **k)
+        os.stat = closed; self.addCleanup(setattr, os, 'stat', real)
+        status, doc, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--preview', '--json', *self.command)
+        self.assertEqual((status, doc['error']['code']), (1, 'refused')); self.assertIn(f'{self.run_py} cannot be examined by this user', doc['error']['message'])
+
+    def test_json_without_yes_or_preview_is_a_wrong_command_line_and_json_after_the_two_dashes_is_the_agents_own(self):
+        self.assertEqual(self.agent('adopt', 'bot', '--in-place', '--no-model', '--json', *self.command)[0], 2)
+        self.assertEqual(self.agent('adopt', 'bot', '--in-place', '--no-model', '--preview', '--expect', 'a' * 64, *self.command)[0], 2)
+        status, out, _ = self.agent('adopt', 'bot', '--in-place', '--no-model', '--preview', '--', '/usr/bin/python3', self.run_py, '--json')
+        self.assertEqual(status, 0); self.assertIn(f'{self.run_py} --json', out)
 
     def test_a_command_a_unit_cannot_carry_is_refused_and_nothing_is_written(self):
         for command, word in ((['python3', self.run_py], 'full path'), (['/nowhere/python3'], 'there is no'),
@@ -1189,6 +1307,19 @@ class Inside(unittest.TestCase):
         self.assertEqual((e['SYSLOG_IDENTIFIER'], e['PRIORITY']), ('nobby', '5'))
         self.assertEqual(e['MESSAGE'], f'nobby exec: {login} ran /bin/sh in the agent bot')
         self.assertFalse([v for v in e.values() if 'the-argument' in v or 'exit 0' in v], e)
+
+    def test_the_login_under_pkexec_is_the_user_of_PKEXEC_UID_only_for_root_and_only_without_SUDO_USER(self):
+        me = pwd.getpwuid(os.getuid()).pw_name; other = pwd.getpwuid(0).pw_name
+        os.environ.pop('SUDO_USER', None); os.environ['PKEXEC_UID'] = '0'; self.addCleanup(os.environ.pop, 'PKEXEC_UID', None)
+        real = os.geteuid; self.addCleanup(setattr, os, 'geteuid', real)
+        os.geteuid = lambda: 1000
+        self.assertEqual(agent_cli._login(), me)
+        os.geteuid = lambda: 0
+        self.assertEqual(agent_cli._login(), other)
+        os.environ['PKEXEC_UID'] = '4000000000'
+        self.assertEqual(agent_cli._login(), me)
+        os.environ['PKEXEC_UID'] = 'x'
+        self.assertEqual(agent_cli._login(), me)
 
     def test_the_login_is_the_one_sudo_was_run_by_only_for_root(self):
         os.environ['SUDO_USER'] = 'another'; self.addCleanup(os.environ.pop, 'SUDO_USER', None)
