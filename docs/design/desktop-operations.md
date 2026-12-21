@@ -1,10 +1,11 @@
 # `nobby-desktop`: operations that change an agent, and `nobby paths`
 
 Status: proposal for [#86](https://github.com/dendrobates/nobby-agents-harness/issues/86),
-2026-12-20. No release is named. No code is written. Decisions 1 to 9 are the maintainer's. The section "Behavior of
-the commands in release 0.8.5" is from reading the source at commit `92c9d5f`. Nothing in
-this note is measured. Earlier note: `design/desktop.md`, the read-only views of release
-0.8.5.
+2026-12-20. No release is named. Implementation step 1, the measurement, is run; no code is
+written. Decisions 1 to 9 are the maintainer's. The section "Behavior of the commands in
+release 0.8.5" is from reading the source at commit `92c9d5f`. The sections "Authorization"
+and "Test coverage" state what was measured. Test record: `trials/desktop-operations.md`.
+Earlier note: `design/desktop.md`, the read-only views of release 0.8.5.
 
 "Owner" is the person who administers the host. "Agent unit" is `agent-NAME.service`.
 "Window" is the process `nobby-desktop`, which runs as the signed-in user. "Changing command"
@@ -38,6 +39,9 @@ agent, as `nobby adopt` prints them today.
   preview is displayed. The unit written is the unit displayed, or nothing is written.
 - With `pkexec` not installed, or with no polkit authentication agent in the session, each
   changing control is insensitive and states the reason. The read-only views are unchanged.
+  A desktop installation of either test target has `pkexec` installed.
+- The window runs one privileged command at a time. A second request made while a dialog is
+  displayed is not shown, and `systemctl` ends such a request after about 25 seconds.
 - At a terminal, each changing command behaves as in release 0.8.5 when none of `--preview`,
   `--expect` and `--json` is given.
 
@@ -53,7 +57,7 @@ From source: `nobby_harness/agent_cli.py`, `unit_file.py`, `idmap.py`,
 | `adopt()`, after the confirmation | Creates the user, writes and starts the mount units, writes the unit and the timer, `daemon-reload`, `nobby network limit`, then runs the agent once or starts it, then `keys grant`, `telemetry on` | One invocation does several changes. Its JSON result has one entry for each |
 | `adopt()`, defaults | `asked()` returns the option when given, else with `--yes` the default of the prompt | The defaults exist in one place. A preview returns them |
 | `adopt()`, last lines printed | `sudo systemctl enable --now agent-NAME.timer` or `.service` | The window runs that command |
-| `_author()`, `_login()` | Read `SUDO_UID`, `SUDO_GID`, `SUDO_USER` | `pkexec` sets `PKEXEC_UID` and none of those. With `--copy`, the copy is then owned by `root` and not by the invoking user |
+| `_author()`, `_login()` | `_author()` reads `SUDO_UID` and `SUDO_GID`; `_login()` reads `SUDO_USER` | Measured: `pkexec` 127 sets `PKEXEC_UID`, `SUDO_UID` and `SUDO_GID`, and not `SUDO_USER`. `_author()` returns the invoking user. `_login()` returns `root` |
 | `unit_file.add()`, `unit_file.remove()` | Add or remove one `--OPTION PATH` line of `ExecStart=`. Return `None` and write nothing for a unit that does not have the form the harness writes | `nobby paths` uses both |
 | `idmap.write()` | Refuses when the agent has mount units already | Adding a path that needs an ID-mapped mount to an agent adopted in place replaces the agent's whole set of mount units, as `nobby user set` does (`user_set.py`) |
 | `remove()` | Prints what it deletes and what it leaves, then prompts. Reads the key proxy's tokens file for the count of tokens | The count is not readable by the signed-in user |
@@ -73,8 +77,11 @@ From source: `nobby_harness/agent_cli.py`, `unit_file.py`, `idmap.py`,
 | Message of each action | Names the operation: "Authentication is required to adopt an agent", "to change the paths of an agent", "to remove an agent", "to run an agent" |
 | A `nobby` command with none of those first arguments | Matches no action of the file. `pkexec` then asks for its own action, `org.freedesktop.policykit.exec` |
 | Package dependency | `nobby-desktop` gains `Depends: pkexec`, as the Debian maintainers of polkit require of a package that runs `/usr/bin/pkexec` |
-| Environment | `pkexec` clears the environment and sets `PKEXEC_UID`. `_author()` and `_login()` read `PKEXEC_UID` when `SUDO_UID` is absent |
-| Dismissed or failed authentication | `pkexec` exits with status 126 or 127 and `nobby` is not started. The window states that nothing was changed |
+| Environment, measured | `SHELL`, `LANG`, `PATH`, `LOGNAME=root`, `USER=root`, `HOME=/root`, `PKEXEC_UID`, `SUDO_UID`, `SUDO_GID`. `_login()` is changed to take the login from `PKEXEC_UID` when `SUDO_USER` is absent |
+| Dialog, measured | GNOME Shell's, titled "Authentication Required", with the action's `message`, the account's name and a password field. A wrong password leaves the dialog displayed |
+| Dismissed dialog, measured | `pkexec` exits with status 126, standard error `Request dismissed`, and `nobby` is not started. The window states that nothing was changed |
+| No authentication agent, measured | `pkexec --disable-internal-agent` exits with status 127, `No authentication agent found.` The window passes that option, so that `pkexec` never prompts on a terminal |
+| Retention, measured | None: a second `pkexec` three seconds after an authenticated one displays a dialog |
 | Owner's control | A polkit rule on each action, by user or group. The harness installs no rule |
 
 ### systemd's own polkit actions, for `systemctl`
@@ -84,6 +91,21 @@ The window runs `/usr/bin/systemctl` as the signed-in user. systemd asks polkit 
 `org.freedesktop.systemd1.manage-unit-files` (`enable`, `disable`), and passes the unit name
 and the verb to polkit, so a polkit rule can allow or deny by unit. Rule 5 of
 `design/commands.md` is unchanged: `nobby` does not wrap `systemctl`.
+
+Measured in a GNOME session on both test targets:
+
+| Command | Dialogs | Text |
+|---|---|---|
+| `systemctl enable --now UNIT`, `systemctl disable --now UNIT` | 1 | "Authentication is required to manage system service or unit files." The unit is not named |
+| `systemctl start UNIT`, `stop`, `restart` | 1 | "Authentication is required to start 'UNIT'." and the same for `stop` |
+
+- Each `systemctl` process displays a dialog. The actions' default is `auth_admin_keep`, and
+  the authorization of one `systemctl` process did not authorize the next.
+- A dismissed dialog: exit status 4, `Access denied`.
+- With no authentication agent: exit status 1, `interactive authentication has not been
+  enabled by the calling program`.
+- The window displays the unit and the verb beside the control, because the dialog of
+  `enable` and `disable` names neither.
 
 ## Preview and apply
 
@@ -198,8 +220,8 @@ the window in a GNOME session.
 - An action is selected by the first argument only. `dev.nobbyagents.nobby.paths` authorizes
   `nobby paths add` and `nobby paths remove` alike, with any agent and any path, and the
   unit hash is checked by `nobby`, not by polkit.
-- systemd's `manage-units` authorization, once given and kept by polkit, covers every unit
-  for polkit's retention time, not only agent units.
+- systemd's two actions authorize any unit, not only agent units. An owner's polkit rule on
+  `action.lookup("unit")` restricts `manage-units`; the harness installs none.
 
 ## Not implemented
 
@@ -275,7 +297,7 @@ Each is put to the maintainer alone, before the step it affects.
 
 Each step ends with the maintainer's review.
 
-1. Measurement on both test targets, desktop installations: whether `pkexec` is installed;
+1. Run on 2026-12-20 (`trials/desktop-operations.md`). Measurement on both test targets, desktop installations: whether `pkexec` is installed;
    the dialog of `pkexec /usr/bin/nobby` with the policy file, in a GNOME session, and
    whether the action is selected by the first argument; the
    dialogs of `systemctl start` and `enable --now` as the signed-in user, and their number;
@@ -284,7 +306,7 @@ Each step ends with the maintainer's review.
 2. `nobby paths add` and `remove`, text output only, with tests and the guide. Run as root
    in the trial virtual machines for an agent adopted with `--copy` and one in place.
 3. `--preview`, `--expect` and `--json` on `adopt`, `paths add`, `paths remove` and
-   `remove`; `PKEXEC_UID`; the write-access check of `adopt` moved to the write. Offline
+   `remove`; `PKEXEC_UID` in `_login()`; the write-access check of `adopt` moved to the write. Offline
    tests of each document and of `preview_changed`.
 4. The window: `client.py` request builders and `pkexec`; the adopt dialog; the policy file
    and `Depends: pkexec`.
@@ -295,4 +317,25 @@ Each step ends with the maintainer's review.
 
 ## Test coverage
 
-None. Nothing in this note has been run.
+Run on 2026-12-20 in two virtual machines installed from the desktop ISOs, Ubuntu 26.04.1
+(systemd 259, polkit 127, GNOME Shell 50.1) and Ubuntu 26.10 (systemd 261, polkit 127, GNOME
+Shell 51.0), each with a GNOME session on Wayland and released 0.8.5
+(`trials/desktop-operations.md`). The results were the same on both: `pkexec` is installed
+by a desktop installation; a policy file of four actions selects the action by the first
+argument of `/usr/bin/nobby`, and a command with another first argument gets `pkexec`'s own
+action; the text of each dialog; exit status 126 for a dismissed dialog and 127 with no
+authentication agent; no retained authorization between two `pkexec` processes; the
+environment `pkexec` gives the command; one dialog for each of `systemctl enable --now`,
+`disable --now`, `start` and `stop`, and the exit statuses of `systemctl`; the modes of the
+directories under `/etc/nobby-agents`.
+
+Not tested:
+
+- Any code of this note: none is written.
+- `pkexec` and `systemctl` started by `nobby-desktop` through `Gio.Subprocess`. Each was
+  started with `systemd-run --user`.
+- An account that is not a member of `sudo`, an owner's polkit rule, an X11 session, a
+  desktop other than GNOME.
+- The modes of a model service file and of the key proxy's settings file on a machine: none
+  existed. From source both are written with mode 0644.
+- Fedora and Debian.
