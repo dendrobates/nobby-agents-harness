@@ -38,7 +38,8 @@ def kind_of(agent, units=None):
     Environment=NOBBY_AGENT_KIND=KIND, which nobby adopt --kind writes. '' when the unit has no
     such line, when there is no such unit, and when the kind is one the harness does not know."""
     try:
-        with open(os.path.join(units or UNITS, f'agent-{agent}.service')) as f:
+        from .. import unit_file
+        with open(unit_file.source(agent, units or UNITS)) as f:
             found = [line.strip()[len(KIND):] for line in f if line.strip().startswith(KIND)]
     except OSError: return ''
     return found[-1] if found and found[-1] in names() else ''
@@ -49,7 +50,8 @@ def remember(agent, kind, units=None, reload=None):
     unit, or none with that line, and then nothing is changed. reload: called once the line is
     written, to run daemon-reload; a caller that does that itself passes none.
     The agent sees the variable from its next start."""
-    path = os.path.join(units or UNITS, f'agent-{agent}.service')
+    from .. import unit_file
+    path = unit_file.path(agent, units or UNITS)      # the file nobby writes; a package's unit is not changed
     try:
         with open(path) as f: lines = f.read().split('\n')
     except OSError: return False

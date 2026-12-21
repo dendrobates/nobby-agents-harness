@@ -71,7 +71,8 @@ class Show(Base):
         status, d = self.nobby('show', 'mail', '--json')
         self.assertEqual((status, d['status'], d['schema'], d['command'], started), (0, 'ok', 1, 'show', []))
         self.assertEqual(self.out.getvalue().count('\n'), 1); self.assertEqual(self.err.getvalue(), '')
-        self.assertEqual(d['agent'], {'status': 'ok', 'name': 'mail', 'unit': 'agent-mail.service', 'kind': None, 'mode': 'scheduled'})
+        self.assertEqual(d['agent'], {'status': 'ok', 'name': 'mail', 'unit': 'agent-mail.service', 'unit_file': os.path.join(agent_cli.UNITS, 'agent-mail.service'),
+                                      'kind': None, 'mode': 'scheduled'})
         self.assertEqual(d['systemd'], {'status': 'ok', 'active_state': 'failed', 'sub_state': 'failed', 'result': 'exit-code', 'exit_status': 2,
                                         'invocation_id': 'e7cf6a4da8f447b5bc1ce016e42db9af', 'started': '2026-12-11T14:40:00Z', 'exited': '2026-12-11T14:40:04Z',
                                         'restarts': 0, 'memory_max': 536870912,

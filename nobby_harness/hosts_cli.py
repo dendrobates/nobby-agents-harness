@@ -75,7 +75,7 @@ Run them as root; list may be run by anyone who may read the journal. Exit statu
 something could not be done, 2 when the command line is wrong.
 """
 import ipaddress, os, re, shlex, socket, subprocess, sys, time, errno
-from . import agents, config, host_proxy, journal, paths
+from . import agents, config, host_proxy, journal, paths, unit_file
 
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-host-proxy.service'
@@ -105,9 +105,13 @@ _now = time.time
 def _units():
     if DROPINS: return DROPINS
     from . import agent_cli
-    return agent_cli.UNITS
-def unit(agent): return os.path.join(_units(), f'agent-{agent}.service')
-def dropin(agent): return os.path.join(unit(agent) + '.d', DROPIN)
+    return agent_cli._dirs()
+def unit(agent):
+    """The unit file of an agent that systemd uses, read and never written here."""
+    return unit_file.source(agent, _units())
+def dropin(agent):
+    """The drop-in this module writes: in the first directory, whichever directory has the unit file."""
+    return os.path.join(unit_file.path(agent, _units()) + '.d', DROPIN)
 
 def _write(path, text):
     os.makedirs(os.path.dirname(path), 0o755, exist_ok=True)
@@ -116,7 +120,7 @@ def _write(path, text):
     os.chmod(path + '.new', 0o644); os.replace(path + '.new', path)
 
 def _agent(agent):
-    if not host_proxy.AGENT.match(agent) or not os.path.exists(unit(agent)): raise Refused(f'there is no agent "{agent}": no {unit(agent)}')
+    if not host_proxy.AGENT.match(agent) or not os.path.exists(unit(agent)): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, _units())}')
 
 def _line(name, port): return f'{name}:{port}' if port else name
 def _names(words):
@@ -431,7 +435,7 @@ def show_json(agent, out, err, since=None):
     """nobby network show AGENT --json: sections policy and connections (docs/design/desktop.md)."""
     from . import json_document as jd
     if not host_proxy.AGENT.match(agent) or not os.path.exists(unit(agent)):
-        return jd.write(out, jd.error('network show', 'agent_not_found', f'nobby network: there is no agent "{agent}": no {unit(agent)}'), err)
+        return jd.write(out, jd.error('network show', 'agent_not_found', f'nobby network: there is no agent "{agent}": {unit_file.absent(agent, _units())}'), err)
     keys, file = ('policy', 'address', 'dns', 'watch_until', 'hosts'), host_proxy.file_of(agent)
     if not os.path.exists(file): policy = jd.ok(policy='open', address=None, dns=None, watch_until=None, hosts=[])
     elif not os.access(file, os.R_OK): policy = jd.unavailable('permission_denied', *keys)

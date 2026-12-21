@@ -63,7 +63,7 @@ systemd-journal. Anyone else gets an error: an empty result is never printed as 
 Exit status: 0 done, 1 the journal was not read, 2 the command line is wrong.
 """
 import collections, datetime, json, os, re, shlex, subprocess, sys
-from . import hosts_cli, journal, telemetry_proxy as tp
+from . import hosts_cli, journal, telemetry_proxy as tp, unit_file
 
 USAGE = __doc__.split('\n\n')[1]
 UNIT = 'nobby-telemetry-proxy.service'
@@ -471,12 +471,10 @@ def _environment(units=None):
     order systemd reads them -> [(agent, variable, value)]."""
     units = units or hosts_cli._units()
     found = []
-    try: names = sorted(f for f in os.listdir(units) if f.startswith('agent-') and f.endswith('.service'))
+    try: names = unit_file.names(units)
     except OSError: return found
-    for f in names:
-        agent, files = f[len('agent-'):-len('.service')], [os.path.join(units, f)]
-        try: files += sorted(os.path.join(units, f + '.d', d) for d in os.listdir(os.path.join(units, f + '.d')) if d.endswith('.conf'))
-        except OSError: pass
+    for agent in names:
+        files = [unit_file.find(agent, units)] + unit_file.dropins(agent, units)
         for path in files:
             try:
                 with open(path, errors='replace') as h: lines = h.read().splitlines()

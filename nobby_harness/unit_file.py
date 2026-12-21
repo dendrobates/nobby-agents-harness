@@ -21,9 +21,13 @@ sandbox, then lines that are each one option, then the line of the command. Anyt
 left alone, and the caller gets None: it then prints the line for the owner to add.
 Nothing here calls systemd; the caller runs daemon-reload.
 """
-import os
+import glob, os
 
-UNITS = '/etc/systemd/system'      # where an agent's unit is
+UNITS = '/etc/systemd/system'      # where nobby writes an agent's unit, and the first directory systemd reads one from
+# Where systemd reads a unit file, the first directory that has it deciding (systemd.unit(5)). nobby reads an
+# agent's unit from these and writes in UNITS only: a file under /usr/lib/systemd/system is a package's
+# (docs/design/unit-location.md).
+UNIT_DIRS = (UNITS, '/run/systemd/system', '/usr/lib/systemd/system')
 
 # The comments above the lines of an agent adopted in place whose directories are another user's
 # (nobby_harness/idmap.py). nobby adopt writes them, and nobby user set finds its own lines by them.
@@ -33,14 +37,75 @@ MAPPED_SERVICE = ['# Each mount is bound over the path it maps, so that the agen
                   '# and nothing changes owner on disk.']
 
 
-def path(agent, units=None): return os.path.join(units or UNITS, f'agent-{agent}.service')
+def dirs(units=None):
+    """The directories an agent's unit is read from, in systemd's order. units: None or UNITS, which is
+    an installed machine: UNIT_DIRS. A tuple or a list: those. Any other directory: it alone."""
+    if units is None: units = UNITS
+    if isinstance(units, (tuple, list)): return tuple(units)
+    return UNIT_DIRS if units == UNIT_DIRS[0] else (units,)
+
+
+def path(agent, units=None):
+    """Where nobby writes the unit of an agent: in the first directory. The file may not exist."""
+    return os.path.join(dirs(units)[0], f'agent-{agent}.service')
+
+
+def find(agent, units=None):
+    """The unit file of an agent that systemd uses: the one in the first directory that has it. None when no
+    directory has one. A masked unit, a symbolic link to /dev/null, is found as the link."""
+    for d in dirs(units):
+        file = os.path.join(d, f'agent-{agent}.service')
+        if os.path.lexists(file): return file
+    return None
+
+
+def source(agent, units=None):
+    """The file to read an agent's unit from: find(), or path() when there is none, so that opening it fails
+    with the name of the file nobby would write."""
+    return find(agent, units) or path(agent, units)
+
+
+def packaged(agent, units=None):
+    """The unit file of an agent when it is in no directory nobby writes in, else None. Such a file is a
+    package's, or under /run a generator's: nobby changes and deletes none."""
+    file = find(agent, units)
+    return file if file is not None and os.path.dirname(file) != dirs(units)[0] else None
+
+
+def absent(agent, units=None):
+    """What an error says of an agent with no unit: the file, or the directories that were read."""
+    where = dirs(units)
+    if len(where) == 1: return f'no {path(agent, units)}'
+    return f'no agent-{agent}.service in {", ".join(where[:-1])} or {where[-1]}'
+
+
+def names(units=None):
+    """The name of every agent that has a unit file in one of the directories, in order. OSError when the
+    first directory cannot be listed, or another exists and cannot be listed."""
+    found = set()
+    for n, d in enumerate(dirs(units)):
+        try: files = os.listdir(d)
+        except FileNotFoundError:
+            if n == 0: raise
+            continue
+        found |= {f[len('agent-'):-len('.service')] for f in files if f.startswith('agent-') and f.endswith('.service')}
+    return sorted(found)
+
+
+def dropins(agent, units=None):
+    """The drop-in files of agent-AGENT.service.d in every directory, in the order systemd applies them: by file
+    name, and of two with one name the file of the earlier directory."""
+    by = {}
+    for d in reversed(dirs(units)):
+        for file in glob.glob(os.path.join(d, f'agent-{agent}.service.d', '*.conf')): by[os.path.basename(file)] = file
+    return [by[n] for n in sorted(by)]
 
 
 def _read(agent, units):
     """The unit's lines, and where its grants are: (lines, first grant, the command's line).
     None when there is no such unit or it cannot be parsed as one the harness wrote."""
     try:
-        with open(path(agent, units)) as f: lines = f.read().split('\n')
+        with open(source(agent, units)) as f: lines = f.read().split('\n')
     except OSError: return None
     starts = [i for i, l in enumerate(lines) if l.startswith('ExecStart=')]
     if len(starts) != 1 or not lines[starts[0]].rstrip().endswith('/sandbox \\'): return None
@@ -72,6 +137,7 @@ def _write(agent, units, lines):
 def add(agent, option, value, units=None):
     """Add one grant, last. -> 'added', 'there' when the unit already has it, None when the unit
     is not one to change (see above); then nothing is written."""
+    if packaged(agent, units): return None           # a package's unit: nothing is written (docs/design/unit-location.md)
     got = _read(agent, units)
     if got is None or not value or any(c.isspace() or c == '\\' for c in value): return None
     lines, first, command = got
@@ -85,7 +151,7 @@ def state_directory(agent, units=None):
     """Whether the unit has a StateDirectory= line: nobby new and nobby adopt --copy write one,
     and an agent adopted in place has none."""
     try:
-        with open(path(agent, units)) as f: return any(l.startswith('StateDirectory=') for l in f)
+        with open(source(agent, units)) as f: return any(l.startswith('StateDirectory=') for l in f)
     except OSError: return False
 
 
@@ -122,6 +188,7 @@ def set_user(agent, user, group, units=None, mapped=None, root=None):
     of an agent adopted in place, as idmap.lines() gives them. The lines the harness wrote for
     earlier mounts are taken out and these are written; ([], [], None) takes them out and
     writes none. None leaves the unit's lines for mounts as they are."""
+    if packaged(agent, units): return None
     got = _read(agent, units)
     if got is None: return None
     lines = got[0]
@@ -154,6 +221,7 @@ def put_back(agent, text, units=None):
 def remove(agent, option, value, units=None):
     """Remove one grant. -> 'removed', 'absent' when the unit has none such, None when the
     unit is not one to change; then nothing is written."""
+    if packaged(agent, units): return None
     got = _read(agent, units)
     if got is None: return None
     lines, first, command = got

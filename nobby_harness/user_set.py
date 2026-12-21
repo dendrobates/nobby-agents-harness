@@ -151,7 +151,10 @@ def run(agent, asked, sure, out, stdin):
     def say(text=''): print(text, file=out, flush=True)
     from . import approval, service_cli
     unit, service, timer = unit_file.path(agent, UNITS), f'agent-{agent}.service', f'agent-{agent}.timer'
-    if not os.path.isfile(unit): raise Refused(f'there is no agent "{agent}": no {unit}.')
+    if unit_file.packaged(agent, UNITS):
+        from . import agent_cli
+        raise Refused(agent_cli.PACKAGED.format(name=agent, unit=unit_file.packaged(agent, UNITS)))
+    if not os.path.isfile(unit): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, UNITS)}.')
     now = users.of(agent, UNITS)
     if unit_file.grants(agent, UNITS) is None or now is None:
         raise Refused(f'{unit} does not have the form the harness writes, so it is not changed. To change its user, set these lines in it:\n'

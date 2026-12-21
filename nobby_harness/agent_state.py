@@ -3,7 +3,7 @@
 """What is known of an agent without starting a process as it and without root: its unit file,
 systemd's properties of the unit, and its settings files (docs/design/desktop.md).
 
-    agent_state.names()            every agent: a unit agent-NAME.service in /etc/systemd/system
+    agent_state.names()            every agent: a unit agent-NAME.service in a directory of unit_file.UNIT_DIRS
     agent_state.row(name)          the keys of one agent in nobby list --json
     agent_state.sections(name)     the sections of nobby show AGENT --json
 
@@ -47,15 +47,14 @@ def names(units=None):
     """Every agent, in order. Unreadable when the directory of units cannot be listed: that is
     not the same as a machine with no agent."""
     from . import agent_cli
-    try: found = os.listdir(_units(units))
-    except OSError: raise Unreadable(_units(units)) from None
-    found = sorted(f[len('agent-'):-len('.service')] for f in found if f.startswith('agent-') and f.endswith('.service'))
+    try: found = unit_file.names(units)
+    except OSError as e: raise Unreadable(e.filename or unit_file.dirs(units)[0]) from None
     return [n for n in found if agent_cli.NAME.match(n)]
 
 
 def lines(agent, units=None):
     """The lines of the agent's unit file. NotFound, or Unreadable."""
-    path = unit_file.path(agent, units)
+    path = unit_file.source(agent, units)
     try:
         with open(path, errors='replace') as f: return f.read().split('\n')
     except FileNotFoundError: raise NotFound(agent) from None
@@ -212,7 +211,8 @@ def sections(agent, units=None):
     systemd, shown = _systemd(agent, text)
     telemetry = telemetry_cli.status(agent, _units(units))
     return {
-        'agent': jd.ok(name=agent, unit=f'agent-{agent}.service', kind=agents.kind_of(agent, _units(units)) or None, mode=mode(text)),
+        'agent': jd.ok(name=agent, unit=f'agent-{agent}.service', unit_file=unit_file.find(agent, units),
+                       kind=agents.kind_of(agent, _units(units)) or None, mode=mode(text)),
         'systemd': systemd,
         'identity': _identity(agent, text, units),
         'grants': _grants(agent, text, units),

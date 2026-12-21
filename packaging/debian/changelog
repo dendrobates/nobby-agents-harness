@@ -1,3 +1,22 @@
+nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
+
+  * nobby reads an agent's unit file from /etc/systemd/system,
+    /run/systemd/system and /usr/lib/systemd/system, in systemd's order.
+    nobby list, nobby show AGENT, nobby run AGENT, nobby exec AGENT,
+    nobby network show AGENT, nobby network list, nobby telemetry show
+    AGENT, nobby user list, nobby keys list, nobby check and nobby-desktop
+    find an agent whose unit a package installed. Through 0.8.5 they read
+    /etc/systemd/system only (#85, docs/design/unit-location.md).
+  * nobby show AGENT --json: the section agent has the new key unit_file,
+    the path of the unit file systemd uses. schema stays 1.
+  * nobby remove, nobby user set, nobby approvals on and off and nobby
+    telemetry on and off change nothing for an agent whose unit file is
+    in /usr/lib/systemd/system or /run/systemd/system: exit status 1, with
+    the command that copies the unit to /etc/systemd/system. nobby new
+    and nobby adopt refuse the name of such an agent.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
+
 nobby-agents-harness (0.8.5-0ppa1) resolute; urgency=medium
 
   * New option --json on nobby list, nobby show AGENT, nobby network show

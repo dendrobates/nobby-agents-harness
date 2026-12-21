@@ -130,6 +130,14 @@ NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 # A directory the harness starts to use there is added here: a test reads the code for them.
 RESERVED = {'private', 'models', 'hosts', 'harness', 'telemetry-backends', 'nobby-telemetry'}
 UNITS = '/etc/systemd/system'                   # where an owner's own units go
+UNIT_DIRS = None                                # for a test: the directories units are read from, the first being UNITS
+def _dirs():
+    """Where an agent's unit is read from: unit_file.UNIT_DIRS on an installed machine."""
+    return UNIT_DIRS or UNITS
+# What a command that changes an agent's unit says of one whose unit file a package installed (docs/design/unit-location.md).
+PACKAGED = ('the unit of the agent "{name}" is {unit}, which a package installed, and nobby changes no file there. '
+            'Nothing was changed. To change this agent with nobby, copy its unit first: '
+            'sudo cp {unit} /etc/systemd/system/ && sudo systemctl daemon-reload')
 CODE = '/usr/local/share/nobby-agents'          # where an owner's own agents go
 STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-harness/starters'
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
@@ -278,6 +286,7 @@ def new(name, kind, asked, run, out, user=None):
     def say(text=''): print(text, file=out, flush=True)
     unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
     code, etc = os.path.join(CODE, name), paths.etc(name)
+    if unit_file.packaged(name, _dirs()): raise Refused(f'there is an agent "{name}" already: {unit_file.packaged(name, _dirs())}. Nothing was changed.')
     for path in (unit, timer, code):
         if os.path.lexists(path): raise Refused(f'there is an agent "{name}" already: {path}. Nothing was changed.')
     source, file = starter(kind)
@@ -295,7 +304,7 @@ def new(name, kind, asked, run, out, user=None):
         if made: user = users.create(name, paths.state(name))
         uid, gid, group = users.resolve(user)
     except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was changed.') from None
-    beside = users.agents_of(user, UNITS, but=name)
+    beside = users.agents_of(user, _dirs(), but=name)
     if beside:
         say(f'The user {user} also runs: {", ".join(beside)}. The kernel does not separate agents of one user')
         say('from each other: each can read the other\'s files and signal its processes.')
@@ -436,6 +445,7 @@ def adopt(name, command, given, out, stdin):
         raise Refused('there was no usable answer. Nothing was written.')
 
     unit, timer, dest = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer'), os.path.join(CODE, name)
+    if unit_file.packaged(name, _dirs()): raise Refused(f'there is an agent "{name}" already: {unit_file.packaged(name, _dirs())}. Nothing was changed.')
     for path in (unit, timer, dest):
         if os.path.lexists(path): raise Refused(f'there is an agent "{name}" already: {path}. Nothing was changed.')
     if not os.path.isabs(command[0]): raise Refused(f'the command begins with a full path, such as /usr/bin/python3: "{command[0]}" does not.')
@@ -631,7 +641,7 @@ def adopt(name, command, given, out, stdin):
             if own is None: users.create(name, paths.state(name))
             _, gid, group = users.resolve(user)
         except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
-        beside = users.agents_of(user, UNITS, but=name)
+        beside = users.agents_of(user, _dirs(), but=name)
         if beside:
             say(); say(f'The user {user} also runs: {", ".join(beside)}. The kernel does not separate agents of one user')
             say('from each other: each can read the other\'s files and signal its processes.')
@@ -648,7 +658,7 @@ def adopt(name, command, given, out, stdin):
             if own is None: users.create(name, home or '/nonexistent')
             uid, gid, group = users.resolve(user)
         except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was written.') from None
-        beside = users.agents_of(user, UNITS, but=name)
+        beside = users.agents_of(user, _dirs(), but=name)
         if beside:
             say(); say(f'The user {user} also runs: {", ".join(beside)}. The kernel does not separate agents of one user')
             say('from each other: each can read the other\'s files and signal its processes.')
@@ -846,7 +856,7 @@ def inside(name, command, input=None, capture=False):
     and the program, without its arguments (NOBBY_EXEC_AGENT, NOBBY_EXEC_LOGIN,
     NOBBY_EXEC_PROGRAM). A journal that cannot be written does not stop the command."""
     unit = f'agent-{name}.service'
-    if not os.path.lexists(os.path.join(UNITS, unit)): raise Refused(f'there is no agent "{name}"')
+    if not unit_file.find(name, _dirs()): raise Refused(f'there is no agent "{name}"')
     main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
     pid = agent_process(main) if main.isdigit() and main != '0' else None
     if pid is None: raise Refused(f'the agent "{name}" is not running: there is no sandbox to run a command in')
@@ -925,12 +935,12 @@ def listing(out, err=None, as_json=False):
     cannot list is an error, exit status 1: it is not a machine with no agent."""
     from . import agent_state, json_document as jd
     err = err or sys.stderr
-    try: names = agent_state.names(UNITS)
+    try: names = agent_state.names(_dirs())
     except agent_state.Unreadable as e:
         said = f'nobby list: {e} cannot be listed by this user, so the agents on this machine are not known.'
         if as_json: return jd.write(out, jd.error('list', 'units_unreadable', said), err)
         print(said, file=err); return 1
-    found = [agent_state.row(name, UNITS) for name in names]
+    found = [agent_state.row(name, _dirs()) for name in names]
     if as_json: return jd.write(out, jd.document('list', {'agents': jd.ok(agents=found)}))
     if not names:
         print('There is no agent on this machine. Create one: sudo nobby new AGENT', file=out); return 0
@@ -950,18 +960,19 @@ def about(name):
     """What is on for one agent, for nobby show -> lines, and none for a name with no unit."""
     from . import agents, approve_cli, hosts_cli, telemetry_cli
     service = f'agent-{name}.service'
-    unit = os.path.join(UNITS, service)
-    if not os.path.exists(unit): return []
+    unit = unit_file.find(name, _dirs())
+    if unit is None or not os.path.exists(unit): return []
     from . import agent_state
     limited = agent_state.network(name, agent_state.show(service, agent_state.SERVICE))
     limited = {'limited_not_loaded': 'limited, not loaded', 'unknown': 'not known'}.get(limited, limited)
-    kind, telemetry = agents.kind_of(name, UNITS), telemetry_cli.status(name, UNITS)
+    kind, telemetry = agents.kind_of(name, _dirs()), telemetry_cli.status(name, _dirs())
     rows = [('agent', name, f'{kind or "no supported kind"}, {"daemon" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
             ('network', limited, f'nobby network show {name}'),
             ('telemetry', telemetry, 'the harness has no plugin for this agent' if telemetry == '-' else f'sudo nobby telemetry on {name}    sudo nobby telemetry off {name}'),
-            ('approvals', approve_cli.status(name, UNITS), f'sudo nobby approvals on {name}    sudo nobby approvals off {name}'),
+            ('approvals', approve_cli.status(name, _dirs()), f'sudo nobby approvals on {name}    sudo nobby approvals off {name}'),
             ('log', '', f'journalctl -u {service}'),
             ('systemd', '', f'systemctl status {service}')]
+    if unit_file.packaged(name, _dirs()): rows.append(('unit', '', f'{unit}, which a package installed'))
     wide = max(len(r[1]) for r in rows)
     return [f'{what:<11}{value:<{wide}}  {more}'.rstrip() for what, value, more in rows]
 
@@ -971,10 +982,10 @@ def show_json(name, out, err):
     """nobby show AGENT --json: the unit file, systemd's properties and the settings files, as one
     JSON document (docs/design/desktop.md). It starts no process as the agent and requires no root."""
     from . import agent_state, json_document as jd
-    unit = os.path.join(UNITS, f'agent-{name}.service')
-    try: found = agent_state.sections(name, UNITS)
+    unit = unit_file.source(name, _dirs())
+    try: found = agent_state.sections(name, _dirs())
     except agent_state.NotFound:
-        return jd.write(out, jd.error('show', 'agent_not_found', f'nobby show: there is no agent "{name}": no {unit}'), err)
+        return jd.write(out, jd.error('show', 'agent_not_found', f'nobby show: there is no agent "{name}": {unit_file.absent(name, _dirs())}'), err)
     except agent_state.Unreadable:
         return jd.write(out, jd.error('show', 'units_unreadable', f'nobby show: {unit} cannot be read by this user.'), err)
     if not os.path.exists(unit):
@@ -989,6 +1000,7 @@ def _state(name):
 
 def remove(name, purge, sure, out, stdin):
     def say(text=''): print(text, file=out, flush=True)
+    if unit_file.packaged(name, _dirs()): raise Refused(PACKAGED.format(name=name, unit=unit_file.packaged(name, _dirs())))
     unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
     dropins, code = unit + '.d', os.path.join(CODE, name)
     kept = [(paths.etc(name), 'its settings'), (paths.state(name), 'its state')]
@@ -1000,7 +1012,7 @@ def remove(name, purge, sure, out, stdin):
     # Its Unix user, read before the unit is removed. remove never deletes a user: the next user
     # created is given a deleted UID, and then owns every file the deleted one left
     # (docs/design/agent-identity.md, decision 17).
-    user = users.of(name, UNITS) if os.path.lexists(unit) else None
+    user = users.of(name, _dirs()) if os.path.lexists(unit) else None
     stays_user = user if user and users.created(user) else None
     if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
     for p, _ in going:
@@ -1019,7 +1031,7 @@ def remove(name, purge, sure, out, stdin):
 
     # The harness's telemetry plugin in the agent's own directory, when any part of it exists.
     from . import telemetry_cli
-    plugin = telemetry_cli.directory(name, UNITS)
+    plugin = telemetry_cli.directory(name, _dirs())
 
     say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
@@ -1097,7 +1109,7 @@ def main(argv, out=None, err=None, stdin=None):
                 # The probe runs in a transient unit, which only root starts. What needs no root is printed.
                 head = about(rest[0])
                 if not head:
-                    print(f'nobby show: there is no agent "{rest[0]}": no {os.path.join(UNITS, "agent-" + rest[0] + ".service")}', file=err); return 1
+                    print(f'nobby show: there is no agent "{rest[0]}": {unit_file.absent(rest[0], _dirs())}', file=err); return 1
                 out.write('\n'.join(head) + '\n'); out.flush()
                 print(f'nobby show: what its sandbox allows it to see and reach is measured in a transient unit, which requires root. Run: sudo nobby show {rest[0]}\n'
                       f'What its unit configures, without root: nobby show {rest[0]} --json', file=err)
@@ -1149,7 +1161,7 @@ def main(argv, out=None, err=None, stdin=None):
             return remove(rest[0], '--purge' in flags, '--yes' in flags, out, stdin)
         if cmd == 'run':
             if len(rest) != 1 or not NAME.match(rest[0]): return usage()
-            if _stays(os.path.join(UNITS, f'agent-{rest[0]}.service')): return follow(rest[0], out)
+            if _stays(unit_file.source(rest[0], _dirs())): return follow(rest[0], out)
             status, seconds = _run_agent(rest[0])
             print(f'status {status}, {seconds:.1f} seconds', file=out)
             return status

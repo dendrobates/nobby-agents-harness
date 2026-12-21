@@ -99,7 +99,8 @@ def _unit_command(agent):
     """The command that starts an agent, from its unit: what follows " -- " in its ExecStart."""
     from . import agent_cli
     try:
-        with open(os.path.join(agent_cli.UNITS, f'agent-{agent}.service')) as f: lines = f.read().splitlines()
+        from . import unit_file
+        with open(unit_file.source(agent, agent_cli._dirs())) as f: lines = f.read().splitlines()
     except OSError: raise Refused(f'there is no agent "{agent}"') from None
     found = [l.strip()[3:] for l in lines if l.strip().startswith('-- ')]
     if not found: raise Refused(f'the unit of the agent "{agent}" does not start it through the sandbox')

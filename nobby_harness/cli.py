@@ -19,7 +19,7 @@ the status is 0. A command line that is wrong gets the usage of its own part on 
 error and status 2. Exit status otherwise: 0 done, 1 not done.
 """
 import os, subprocess, sys
-from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_read, user_cli
+from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_read, unit_file, user_cli
 
 # The agent itself: the verb typed -> the name agent_cli uses for it.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'show', 'exec': 'exec', 'remove': 'remove'}
@@ -40,6 +40,9 @@ WHOLE = ('    nobby check                                              check the
          '    nobby help [GROUP]                                       every command, or one group\'s\n'
          '    nobby --version                                          the version of the harness')
 HELP = ('-h', '--help')
+# The commands that change an agent's unit file or delete it, each with the agent as its first word. For an agent
+# whose unit file a package installed they change nothing and say why (docs/design/unit-location.md).
+CHANGES = (('remove',), ('user', 'set'), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off'))
 
 
 def overview():
@@ -109,6 +112,10 @@ def main(argv, out=None, err=None, stdin=None):
         print(text, file=out); return 0
     if cmd == 'check':
         return check(out, err) if not rest else wrong(WHOLE)
+    for words in CHANGES:
+        named = rest[len(words) - 1:]
+        if [cmd, *rest][:len(words)] == list(words) and named and agent_cli.NAME.match(named[0]) and unit_file.packaged(named[0], agent_cli._dirs()):
+            print('nobby: ' + agent_cli.PACKAGED.format(name=named[0], unit=unit_file.packaged(named[0], agent_cli._dirs())), file=err); return 1
     if cmd == 'notify':
         if not rest or rest[0] != 'test' or len(rest) > 2: return wrong(NOTIFY)
         return notify_cli.main(['--test', *rest[1:]], out, err)

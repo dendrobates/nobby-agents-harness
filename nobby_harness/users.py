@@ -27,7 +27,7 @@ as Debian Policy 9.2.1 recommends for a system user, so that it cannot be a loca
 """
 import glob, grp, os, pwd, re, stat, subprocess
 
-from . import paths
+from . import paths, unit_file
 
 PREFIX = '_nobby-agent-'
 SHARED = 'nobby-agents'            # the user of every agent of release 0.8.3 or earlier; the package creates it
@@ -155,10 +155,11 @@ def of(agent, units=None):
     """The User= of an agent's unit, as systemd reads it: the unit file, then its drop-ins in the
     order of their names, the last assignment deciding. None when there is no such unit or it
     names no user (systemd then runs it as root)."""
-    unit = os.path.join(units or UNITS, f'agent-{agent}.service')
-    if not os.path.isfile(unit): return None
+    units = units or UNITS
+    unit = unit_file.find(agent, units)
+    if unit is None or not os.path.isfile(unit): return None
     user = None
-    for path in [unit] + sorted(glob.glob(os.path.join(unit + '.d', '*.conf'))):
+    for path in [unit] + unit_file.dropins(agent, units):
         for key, value in _service_lines(path):
             if key == 'User': user = value or None
     return user
@@ -168,11 +169,11 @@ def every(units=None):
     """{user: [agents]} for every agent unit, the agents in order. An agent whose unit names no
     user is under None."""
     found = {}
-    try: names = sorted(os.listdir(units or UNITS))
+    units = units or UNITS
+    try: names = unit_file.names(units)
     except OSError: return found
     for n in names:
-        m = AGENT.match(n)
-        if m: found.setdefault(of(m.group(1), units), []).append(m.group(1))
+        if AGENT.match(f'agent-{n}.service'): found.setdefault(of(n, units), []).append(n)
     return found
 
 

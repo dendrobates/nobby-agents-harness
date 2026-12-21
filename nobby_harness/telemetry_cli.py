@@ -81,7 +81,7 @@ def _owner(agent, home=None):
         return st.st_uid, st.st_gid
     user = 'nobby-agents'
     try:
-        with open(unit_file.path(agent)) as f:
+        with open(unit_file.source(agent)) as f:
             for line in f:
                 if line.startswith('User='): user = line.split('=', 1)[1].strip()
     except OSError: pass
