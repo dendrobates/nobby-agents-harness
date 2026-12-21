@@ -720,8 +720,8 @@ def adopt(name, command, given, out, stdin):
                 say(); say('An agent in the sandbox often fails at first on a directory or file that was not granted.')
                 say(f'Its log:                sudo journalctl -u {service} -n 50')
                 say(f'See what it can reach:  sudo nobby show {name}')
-                say(f'Add a line to ExecStart in {unit} (--ro PATH or --rw PATH), then:')
-                say(f'                        sudo systemctl daemon-reload && sudo systemctl start {service}')
+                say(f'Grant it a path:        sudo nobby paths add {name} --ro PATH    (--rw PATH for one it writes)')
+                say(f'then:                   sudo systemctl start {service}')
                 return 1
             say(f'It is still running after {WAIT} seconds.')
             if keys is not None:
@@ -767,8 +767,8 @@ def adopt(name, command, given, out, stdin):
         if status:
             say(); say('A first run in the sandbox often fails on a directory or file that was not granted.')
             say(f'See what it can reach:  sudo nobby show {name}')
-            say(f'Add a line to ExecStart in {unit} (--ro PATH or --rw PATH), then:')
-            say(f'                        sudo systemctl daemon-reload && sudo nobby run {name}')
+            say(f'Grant it a path:        sudo nobby paths add {name} --ro PATH    (--rw PATH for one it writes)')
+            say(f'then:                   sudo nobby run {name}')
             return status
     say()
     say(f'Run it again:           sudo nobby run {name}')

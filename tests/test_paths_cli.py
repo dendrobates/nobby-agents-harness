@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Tests of nobby paths add and nobby paths remove (nobby_harness/paths_cli.py) and of
+unit_file.set_paths().
+
+Every directory the commands write in is created here. What the commands ask of systemd is
+written down by mocks of user_set._systemctl and idmap._systemctl, and the state of a unit
+is answered from a dictionary. Which paths need an ID-mapped mount is answered by a mock of
+idmap.plan, from the paths a test names; idmap.write, idmap.of and idmap.remove are the
+real ones, on a directory made here. So these prove which lines the unit gets, in which order,
+which mount units are written and what is asked of systemd. They do not prove that a mount is
+made or that an agent reaches a path: no systemd runs here.
+Run: python3 tests/test_paths_cli.py
+"""
+import io, os, shutil, sys, tempfile, unittest
+
+REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+TOP = tempfile.mkdtemp(prefix='nobby-paths-test-')
+for var, d in (('NOBBY_AGENTS_ETC', 'etc'), ('NOBBY_AGENTS_STATE', 'state'), ('NOBBY_HARNESS_APPROVALS', 'approvals'), ('NOBBY_HARNESS_SERVICES_RUN', 'run')):
+    os.environ[var] = os.path.join(TOP, d)
+sys.path.insert(0, REPO)
+from nobby_harness import agent_cli, approve_cli, cli, idmap, paths, paths_cli, telemetry_cli, unit_file, user_set, users
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(TOP, ignore_errors=True)
+        self.units, self.data = os.path.join(TOP, 'units'), os.path.join(TOP, 'data')
+        for d in (self.units, self.data, paths.ETC, paths.STATE): os.makedirs(d)
+        self.asked, self.state, self.mapped, self.mount_fails, self.transient, self.cannot = [], {}, [], None, [], {}
+        def systemctl(*argv, wait=None):
+            self.asked.append(' '.join(argv))
+            if argv[0] == 'stop': self.state[argv[1]] = 'inactive'
+            if argv[0] == 'start': self.state[argv[1]] = 'active'
+            return not (argv[0] == 'daemon-reload' and self.state.get('reload-fails'))
+        def plan(grants, uid, gid):
+            found = sorted({p for o, p in grants if p in self.mapped})
+            return [(p, 1000, 1000) for p in found if not any(p != q and p.startswith(q + '/') for q in found)], []
+        def start(names, points=()):
+            self.asked.append('start-mounts ' + ' '.join(names))
+            return (names[0], self.mount_fails) if self.mount_fails else None
+        for module, name, value in ((paths_cli, 'UNITS', self.units), (user_set, 'UNITS', self.units), (users, 'UNITS', self.units), (idmap, 'UNITS', self.units),
+                                    (agent_cli, 'UNITS', self.units), (paths_cli, '_root', lambda: True), (user_set, '_systemctl', systemctl),
+                                    (idmap, '_systemctl', lambda *a, wait=None: (self.asked.append('idmap ' + ' '.join(a)) or True, '')),
+                                    (user_set, '_state', lambda what: self.state.get(what, 'inactive')), (user_set, '_transient', lambda agent: self.transient),
+                                    (idmap, 'plan', plan), (idmap, 'start', start), (idmap, 'foreign', lambda path, o, g, most=3: (0, [])),
+                                    (users, 'resolve', lambda user: (4000, 4001, user)), (telemetry_cli, 'directory', lambda agent, units=None: None),
+                                    (paths_cli, '_can', lambda uid, gid, how, path: how not in self.cannot.get(path, ''))):
+            self.addCleanup(setattr, module, name, getattr(module, name)); setattr(module, name, value)
+
+    def place(self, name):
+        path = os.path.join(self.data, name); os.makedirs(path, exist_ok=True); return path
+
+    def copied(self, name='mail', extra=()):
+        """An agent that runs from a copy: a state directory, its settings and its state granted."""
+        grants = [('--ro', paths.etc(name)), ('--rw', paths.state(name)), *extra]
+        with open(os.path.join(self.units, f'agent-{name}.service'), 'w') as f:
+            f.write(agent_cli.unit_text(name, '/usr/bin/python3 agent.py', {'name': 'local', 'key': None}, grants, user=f'_nobby-agent-{name}', group=f'_nobby-agent-{name}'))
+        os.chmod(f.name, 0o644)
+        return f.name
+
+    def in_place(self, name='bot', extra=()):
+        """An agent adopted in place, with one mount unit for its code directory."""
+        code = self.place('code'); self.mapped.append(code)
+        mounts = [(code, 1000, 1000)]
+        grants = [('--ro', paths.etc(name)), ('--ro', code), *extra]
+        with open(os.path.join(self.units, f'agent-{name}.service'), 'w') as f:
+            f.write(agent_cli.unit_text(name, '/usr/bin/python3 run.py', None, grants, user=f'_nobby-agent-{name}', group=f'_nobby-agent-{name}', state=False,
+                                        workdir=code, mapped=idmap.lines(name, mounts, []), home='/home/someone'))
+        os.chmod(f.name, 0o644)
+        idmap.write(name, mounts, 4000, 4001)
+        return f.name, code
+
+    def run_it(self, *argv, answer='y\n'):
+        out, err = io.StringIO(), io.StringIO()
+        status = cli.main(['paths', *argv], out, err, io.StringIO(answer))
+        return status, out.getvalue(), err.getvalue()
+
+    def lines(self, unit):
+        with open(unit) as f: return f.read().split('\n')
+
+    def grants(self, name): return [(o, p) for o, p in unit_file.grants(name, self.units) if p and p.startswith('/')]
+
+
+class Add(Base):
+    def test_add_writes_one_line_after_the_paths_the_unit_has_and_before_the_model_and_the_command(self):
+        unit, docs = self.copied(), self.place('docs')
+        status, out, err = self.run_it('add', 'mail', '--ro', docs)
+        self.assertEqual((status, err), (0, ''))
+        lines = self.lines(unit); at = lines.index(f'    --ro {docs} \\')
+        self.assertEqual(lines[at - 1], f'    --rw {paths.state("mail")} \\')
+        self.assertEqual(lines[at + 1:at + 3], ['    --model local \\', '    -- /usr/bin/python3 agent.py'])
+        self.assertEqual(self.asked, ['daemon-reload'])
+        self.assertIn('--ro, added', out)
+
+    def test_several_paths_of_both_options_are_added_in_one_command(self):
+        self.copied(); a, b = self.place('a'), self.place('b')
+        self.assertEqual(self.run_it('add', 'mail', '--ro', a, '--rw', b, '--yes', answer='')[0], 0)
+        self.assertEqual(self.grants('mail')[2:], [('--ro', a), ('--rw', b)])
+
+    def test_a_directory_is_written_before_a_path_inside_it_that_the_unit_already_has(self):
+        top = self.place('top'); inner = self.place('top/inner')
+        self.copied(extra=[('--ro', inner)])
+        self.assertEqual(self.run_it('add', 'mail', '--rw', top)[0], 0)
+        got = self.grants('mail')
+        self.assertLess(got.index(('--rw', top)), got.index(('--ro', inner)))
+
+    def test_rw_for_a_path_the_unit_has_read_only_sets_that_line_and_adds_none(self):
+        docs = self.place('docs'); self.copied(extra=[('--ro', docs)])
+        status, out, _ = self.run_it('add', 'mail', '--rw', docs)
+        self.assertEqual(status, 0)
+        self.assertEqual([g for g in self.grants('mail') if g[1] == docs], [('--rw', docs)])
+        self.assertIn('--rw, in place of --ro', out)
+
+    def test_ro_for_a_path_the_unit_has_writable_changes_nothing_and_asks_nothing(self):
+        docs = self.place('docs'); unit = self.copied(extra=[('--rw', docs)]); before = self.lines(unit)
+        status, out, _ = self.run_it('add', 'mail', '--ro', docs, answer='')
+        self.assertEqual((status, self.lines(unit), self.asked), (0, before, []))
+        self.assertIn('may write it already', out)
+
+    def test_a_path_the_unit_has_with_the_same_option_changes_nothing_and_needs_no_root(self):
+        docs = self.place('docs'); unit = self.copied(extra=[('--ro', docs)]); before = self.lines(unit)
+        paths_cli._root = lambda: False
+        status, out, _ = self.run_it('add', 'mail', '--ro', docs, answer='')
+        self.assertEqual((status, self.lines(unit)), (0, before))
+        self.assertIn('Nothing to change', out)
+
+    def test_an_answer_other_than_yes_changes_nothing_and_exits_1(self):
+        unit, docs = self.copied(), self.place('docs'); before = self.lines(unit)
+        status, out, _ = self.run_it('add', 'mail', '--ro', docs, answer='n\n')
+        self.assertEqual((status, self.lines(unit), self.asked), (1, before, []))
+        self.assertIn('Nothing was changed.', out)
+
+    def test_a_path_that_is_relative_absent_or_has_a_space_is_refused_and_nothing_is_written(self):
+        unit = self.copied(); before = self.lines(unit); spaced = self.place('with space')
+        for path, said in (('docs', 'does not begin with /'), (os.path.join(self.data, 'none'), 'there is no'), (spaced, 'a space')):
+            status, _, err = self.run_it('add', 'mail', '--ro', path)
+            self.assertEqual(status, 1, path); self.assertIn(said, err); self.assertEqual(self.lines(unit), before)
+
+    def test_without_root_a_change_is_refused(self):
+        unit, docs = self.copied(), self.place('docs'); before = self.lines(unit)
+        paths_cli._root = lambda: False
+        status, _, err = self.run_it('add', 'mail', '--ro', docs)
+        self.assertEqual((status, self.lines(unit)), (1, before)); self.assertIn('Run it as root', err)
+
+    def test_a_running_agent_is_not_stopped_and_the_command_to_restart_it_is_printed(self):
+        self.copied(); docs = self.place('docs'); self.state['agent-mail.service'] = 'active'
+        status, out, _ = self.run_it('add', 'mail', '--ro', docs)
+        self.assertEqual((status, self.asked), (0, ['daemon-reload']))
+        self.assertIn('sudo systemctl restart agent-mail.service', out)
+
+    def test_a_path_the_user_of_an_agent_with_a_copy_cannot_read_or_write_is_named_before_the_question(self):
+        self.copied(); b, c = self.place('b'), self.place('c')
+        self.cannot = {b: '-r -w', c: '-w'}
+        status, out, _ = self.run_it('add', 'mail', '--ro', b, '--rw', c, answer='n\n')
+        self.assertEqual(status, 1)
+        asked = out[:out.index('Change it?')]
+        self.assertIn(f'cannot read {b}', asked); self.assertIn(f'cannot write {c}', asked)
+
+    def test_a_path_the_user_of_an_agent_with_a_copy_cannot_reach_is_refused_with_the_directory_and_nothing_is_written(self):
+        unit = self.copied(); before = self.lines(unit); a = self.place('closed/a')
+        self.cannot = {a: '-e -r -w', os.path.dirname(a): '-x'}
+        status, out, err = self.run_it('add', 'mail', '--rw', a, '--yes', answer='')
+        self.assertEqual((status, self.lines(unit), self.asked), (1, before, []))
+        self.assertIn(f'cannot reach {a}', err); self.assertIn(f'it cannot search {os.path.dirname(a)}', err); self.assertIn('the agent would not start', err)
+        self.assertIn(f'sudo setfacl -m u:_nobby-agent-mail:x {os.path.dirname(a)}', err); self.assertIn(f'sudo setfacl -R -m u:_nobby-agent-mail:rwX {a}', err)
+
+    def test_a_path_the_user_can_use_gets_no_such_line(self):
+        self.copied(); a = self.place('a')
+        self.assertNotIn('cannot', self.run_it('add', 'mail', '--rw', a)[1])
+
+    def test_when_daemon_reload_fails_the_unit_is_put_back_and_the_status_is_1(self):
+        unit, docs = self.copied(), self.place('docs'); before = self.lines(unit); self.state['reload-fails'] = True
+        status, out, _ = self.run_it('add', 'mail', '--ro', docs)
+        self.assertEqual((status, self.lines(unit)), (1, before))
+
+    def test_a_unit_the_harness_did_not_write_is_not_changed_and_the_line_to_add_is_printed(self):
+        docs = self.place('docs')
+        with open(os.path.join(self.units, 'agent-own.service'), 'w') as f: f.write('[Service]\nExecStart=/usr/bin/true\n')
+        status, _, err = self.run_it('add', 'own', '--ro', docs)
+        self.assertEqual(status, 1); self.assertIn(f'    --ro {docs} \\', err)
+        self.assertEqual(self.lines(f.name), ['[Service]', 'ExecStart=/usr/bin/true', ''])
+
+    def test_an_agent_with_no_unit_and_a_wrong_command_line_have_their_own_exit_status(self):
+        self.assertEqual(self.run_it('add', 'none', '--ro', self.place('docs'))[0], 1)
+        self.copied()
+        for argv in (['add', 'mail'], ['add', 'mail', '--ro'], ['add', '--ro', '/srv'], ['remove', 'mail'], ['add', 'mail', '--other', '/srv'], ['add', 'Mail', '--ro', '/srv'], ['set', 'mail']):
+            self.assertEqual(self.run_it(*argv)[0], 2, argv)
+
+    def test_the_unit_of_a_packaged_agent_is_not_changed(self):
+        packaged = os.path.join(TOP, 'usr'); os.makedirs(packaged)
+        shutil.move(self.copied(), packaged); unit = os.path.join(packaged, 'agent-mail.service'); before = self.lines(unit)
+        agent_cli.UNIT_DIRS = (self.units, packaged); self.addCleanup(setattr, agent_cli, 'UNIT_DIRS', None)
+        status, _, err = self.run_it('add', 'mail', '--ro', self.place('docs'))
+        self.assertEqual((status, self.lines(unit), os.listdir(self.units)), (1, before, []))
+        self.assertIn('which a package installed', err)
+
+
+class Remove(Base):
+    def test_remove_takes_the_line_out_and_leaves_every_other_line(self):
+        docs = self.place('docs'); unit = self.copied(extra=[('--ro', docs)]); before = self.lines(unit)
+        status, out, _ = self.run_it('remove', 'mail', docs)
+        self.assertEqual(status, 0)
+        self.assertEqual(self.lines(unit), [l for l in before if l != f'    --ro {docs} \\'])
+        self.assertEqual(self.asked, ['daemon-reload'])
+
+    def test_a_path_the_unit_does_not_grant_changes_nothing_and_exits_0(self):
+        unit = self.copied(); before = self.lines(unit)
+        status, out, _ = self.run_it('remove', 'mail', self.place('docs'), answer='')
+        self.assertEqual((status, self.lines(unit)), (0, before)); self.assertIn('grants no such path', out)
+
+    def test_the_settings_the_state_and_the_code_directory_are_not_removed(self):
+        unit, code = self.in_place(); before = self.lines(unit)
+        for path in (paths.etc('bot'), paths.state('bot'), code, os.path.join(code, 'src')):
+            status, _, err = self.run_it('remove', 'bot', path)
+            self.assertEqual((status, self.lines(unit)), (1, before), path)
+            self.assertIn('which the agent runs from', err); self.assertIn('sudo nobby remove bot', err)
+
+    def test_a_path_that_nobby_approvals_on_granted_is_not_removed_and_that_command_is_named(self):
+        requests, rules = paths.approvals('mail', 'requests'), paths.etc(approve_cli.RULES)
+        unit = self.copied(extra=[('--rw', requests), ('--ro', rules)]); before = self.lines(unit)
+        for path in (requests, rules):
+            status, _, err = self.run_it('remove', 'mail', path)
+            self.assertEqual((status, self.lines(unit)), (1, before)); self.assertIn('sudo nobby approvals off mail', err)
+
+    def test_the_directory_of_the_telemetry_plugin_is_not_removed_and_that_command_is_named(self):
+        plugin = self.place('plugin'); unit = self.copied(extra=[('--ro', plugin)]); before = self.lines(unit)
+        telemetry_cli.directory = lambda agent, units=None: plugin
+        status, _, err = self.run_it('remove', 'mail', plugin)
+        self.assertEqual((status, self.lines(unit)), (1, before)); self.assertIn('sudo nobby telemetry off mail', err)
+
+
+class InPlace(Base):
+    def units_of(self, name='bot'): return [os.path.basename(f) for f in idmap.of(name)]
+
+    def test_a_path_that_needs_no_mount_changes_one_line_and_stops_nothing(self):
+        unit, code = self.in_place(); docs = self.place('docs'); self.state['agent-bot.service'] = 'active'
+        mounts = self.units_of()
+        status, out, _ = self.run_it('add', 'bot', '--ro', docs)
+        self.assertEqual((status, self.asked, self.units_of()), (0, ['daemon-reload'], mounts))
+        self.assertIn(f'    --ro {docs} \\', self.lines(unit))
+
+    def test_a_path_that_needs_a_mount_stops_the_agent_writes_the_mount_units_again_and_starts_it(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        self.state.update({'agent-bot.service': 'active', 'agent-bot.timer': 'active'})
+        status, out, err = self.run_it('add', 'bot', '--rw', private)
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(len(self.units_of()), 2)
+        lines = self.lines(unit)
+        bind = [l for l in lines if l.startswith('BindPaths=')]
+        self.assertEqual(len(bind), 1); self.assertIn(f':{code}', bind[0]); self.assertIn(f':{private}', bind[0])
+        self.assertEqual(len([l for l in lines if l.startswith('RequiresMountsFor=')]), 1)
+        self.assertEqual([l for l in lines if l.startswith('Environment=HOME=')], ['Environment=HOME=/home/someone'])
+        self.assertIn(f'    --rw {private} \\', lines)
+        order = [a for a in self.asked if not a.startswith('idmap')]
+        self.assertEqual(order[:2], ['stop agent-bot.timer', 'stop agent-bot.service'])
+        self.assertEqual(order[-3:], ['daemon-reload', 'start agent-bot.service', 'start agent-bot.timer'])
+        self.assertLess(order.index(next(a for a in order if a.startswith('start-mounts'))), order.index('daemon-reload'))
+        self.assertIn('a new mount', out); self.assertIn('agent-bot.service was restarted.', out)
+
+    def test_an_agent_that_was_not_running_is_not_started(self):
+        self.in_place(); private = self.place('private'); self.mapped.append(private)
+        self.assertEqual(self.run_it('add', 'bot', '--rw', private)[0], 0)
+        self.assertFalse([a for a in self.asked if a.startswith(('start agent', 'stop agent'))])
+
+    def test_removing_the_path_of_a_mount_writes_the_units_that_remain(self):
+        private = self.place('private')
+        unit, code = self.in_place(); self.mapped.append(private)
+        self.assertEqual(self.run_it('add', 'bot', '--rw', private)[0], 0)
+        self.assertEqual(self.run_it('remove', 'bot', private)[0], 0)
+        self.assertEqual(len(self.units_of()), 1)
+        lines = self.lines(unit)
+        self.assertNotIn(private, '\n'.join(lines))
+        self.assertEqual([l for l in lines if l.startswith('Environment=HOME=')], ['Environment=HOME=/home/someone'])
+        self.assertEqual(len([l for l in lines if l.startswith('BindPaths=')]), 1)
+
+    def test_when_a_mount_cannot_be_made_the_unit_and_the_earlier_mount_units_are_as_they_were(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        before, earlier = self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}
+        self.state['agent-bot.service'] = 'active'; self.mount_fails = 'the filesystem does not support it'
+        status, out, _ = self.run_it('add', 'bot', '--rw', private)
+        self.assertEqual((status, self.lines(unit)), (1, before))
+        self.assertEqual({f: self.lines(f) for f in idmap.of('bot')}, earlier)
+        self.assertEqual(self.state['agent-bot.service'], 'active')
+        self.assertIn('It was not changed', out); self.assertIn('What was running was restarted.', out)
+
+    def test_a_command_of_nobby_run_in_progress_refuses_a_change_of_mounts(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private); before = self.lines(unit)
+        self.transient = ['agent-bot.run-1.service']
+        status, _, err = self.run_it('add', 'bot', '--rw', private)
+        self.assertEqual((status, self.lines(unit)), (1, before)); self.assertIn('agent-bot.run-1.service is running', err)
+
+
+class SetPaths(Base):
+    def test_set_paths_with_the_entries_the_unit_has_writes_nothing(self):
+        unit = self.copied(); stamp = os.stat(unit).st_mtime_ns
+        self.assertEqual(unit_file.set_paths('mail', self.grants('mail'), self.units), '')
+        self.assertEqual(os.stat(unit).st_mtime_ns, stamp)
+
+    def test_set_paths_refuses_an_entry_with_a_space_and_a_unit_of_another_form(self):
+        unit = self.copied(); before = self.lines(unit)
+        self.assertIsNone(unit_file.set_paths('mail', [('--ro', '/a b')], self.units)); self.assertEqual(self.lines(unit), before)
+        with open(os.path.join(self.units, 'agent-own.service'), 'w') as f: f.write('[Service]\nExecStart=/usr/bin/true\n')
+        self.assertIsNone(unit_file.set_paths('own', [('--ro', '/srv')], self.units))
+
+    def test_put_back_writes_the_text_set_paths_returned(self):
+        unit = self.copied(); before = self.lines(unit)
+        text = unit_file.set_paths('mail', [('--ro', '/srv')], self.units)
+        self.assertNotEqual(self.lines(unit), before)
+        unit_file.put_back('mail', text, self.units); self.assertEqual(self.lines(unit), before)
+
+    def test_a_unit_with_no_path_gets_them_after_the_options_that_take_no_value(self):
+        with open(os.path.join(self.units, 'agent-d.service'), 'w') as f:
+            f.write('[Unit]\nDescription=x\n\n[Service]\nUser=u\nGroup=u\nExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n    --daemon \\\n    --model local \\\n    -- /bin/true\n')
+        unit_file.set_paths('d', [('--ro', '/srv')], self.units)
+        self.assertEqual(self.lines(f.name)[7:10], ['    --daemon \\', '    --ro /srv \\', '    --model local \\'])
+
+
+if __name__ == '__main__':
+    try: unittest.main()
+    finally: shutil.rmtree(TOP, ignore_errors=True)

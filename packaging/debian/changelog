@@ -1,5 +1,11 @@
 nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
 
+  * New commands nobby paths add AGENT [--ro PATH]... [--rw PATH]... and
+    nobby paths remove AGENT PATH...: add or remove a path an agent may
+    read or write, in place of an edit of ExecStart= by hand. For an agent
+    adopted in place they write the ID-mapped mounts again when the paths
+    that need one change (#86, docs/design/desktop-operations.md).
+    nobby-paths(1).
   * nobby reads an agent's unit file from /etc/systemd/system,
     /run/systemd/system and /usr/lib/systemd/system, in systemd's order.
     nobby list, nobby show AGENT, nobby run AGENT, nobby exec AGENT,

@@ -1,8 +1,10 @@
 # `nobby-desktop`: operations that change an agent, and `nobby paths`
 
 Status: proposal for [#86](https://github.com/dendrobates/nobby-agents-harness/issues/86),
-2026-12-20. No release is named. Implementation step 1, the measurement, is run; no code is
-written. Decisions 1 to 9 are the maintainer's. The section "Behavior of the commands in
+2026-12-20. The maintainer has not named the release of this feature; what is built is
+under the changelog entry of 0.8.6. Implementation step 1, the measurement, is run. Step 2,
+`nobby paths add` and `nobby paths remove` with text output, is built. Decisions 1 to 11 are
+the maintainer's. The section "Behavior of the commands in
 release 0.8.5" is from reading the source at commit `92c9d5f`. The sections "Authorization"
 and "Test coverage" state what was measured. Test record: `trials/desktop-operations.md`.
 Earlier note: `design/desktop.md`, the read-only views of release 0.8.5.
@@ -149,14 +151,30 @@ the unit written, as today, and `message` is the sentence the command prints tod
 | Command | Behavior |
 |---|---|
 | `nobby paths add AGENT [--ro PATH]... [--rw PATH]...` | Adds each path as a line of `ExecStart=` in the agent unit, before the command line. For an agent adopted in place, recomputes `idmap.plan` for the unit's grants plus the new ones and, when the set of mounts changes, stops the agent, replaces its mount units and the unit's `RequiresMountsFor=`, `BindPaths=` and `TemporaryFileSystem=` lines. `systemctl daemon-reload` |
-| `nobby paths remove AGENT PATH...` | Removes each `--ro PATH` or `--rw PATH` line, and a mount unit no remaining grant needs. Refuses a path the harness itself wrote for the agent: its settings directory, its state directory, its code directory |
+| `nobby paths remove AGENT PATH...` | Removes each `--ro PATH` or `--rw PATH` line, and a mount unit no remaining grant needs. Refuses the agent's settings directory, its state directory and its code directory, and a path inside one (decision 10). Refuses a path `nobby approvals on` or `nobby telemetry on` granted, and names the command that removes it |
 
 - A path already granted with the same option: exit status 0, reported as present. A path
-  granted `--ro` and added `--rw` replaces the line.
+  granted `--ro` and added `--rw` replaces the line. A path granted `--rw` and added `--ro`
+  changes nothing.
+- The path grants are written in the order `agent_cli._ordered()` gives: a directory before
+  a granted path inside it. `libexec/sandbox` applies them in order, and a directory applied
+  after a path inside it would replace that path's grant.
+- Both commands print what they change and prompt `Change it? [y/N]`; `--yes` skips the
+  prompt.
 - A unit that does not have the form the harness writes: nothing is written, exit status 1,
   and the line to add is printed, as `nobby approvals on` does.
 - A running agent keeps the grants it started with. The command states that and does not
-  restart it. The window offers Restart after the result.
+  restart it. The window offers Restart after the result. The exception is a change of the
+  set of ID-mapped mounts of an agent adopted in place: a mount unit cannot be replaced
+  under a running unit that requires it, so the command stops the agent and its timer,
+  replaces the mount units and the unit's lines, and starts what was running. A mount that
+  cannot be made puts back the earlier mount units and the unit.
+- For an agent that runs from a copy no mount is made. The command tests each added path as
+  the agent's user: `access(2)` in a process with that user's UID, GID and supplementary
+  groups. `test(1)` is not used: the `test` of uutils coreutils on both test targets reported
+  a directory that an ACL grants as not readable. A path the user cannot
+  reach, under a directory it cannot search, is refused (decision 11). A path it reaches and
+  cannot read, or cannot write, is added, and that is stated before the prompt.
 - A unit file in `/usr/lib/systemd/system` is copied to `/etc/systemd/system` first and the
   copy is changed
   ([#85](https://github.com/dendrobates/nobby-agents-harness/issues/85)).
@@ -282,6 +300,13 @@ the window in a GNOME session.
    and an owner's polkit rule can allow one and not another. If `pkexec` on a test target
    does not select an action by the first argument, the file has one action for
    `/usr/bin/nobby`.
+10. `nobby paths remove` refuses the agent's settings directory, its state directory and
+    its code directory, and names `nobby remove AGENT`: without one of them the agent does
+    not start, and the unit file remains editable.
+11. `nobby paths add`, for an agent that runs from a copy, refuses a path the agent's user
+    cannot reach, and prints the `setfacl` commands that give it access. Measured: `bwrap`
+    cannot bind such a path and the agent does not start. The test is `access(2)` as the
+    agent's user, so its groups and ACLs count.
 
 ## Unresolved design decisions
 
@@ -291,7 +316,6 @@ Each is put to the maintainer alone, before the step it affects.
 |---|---|---|
 | U3 | Whether the adopt in the window runs the agent once after writing the unit, as the command does by default, or passes `--no-run` and offers "Run once" | 4 |
 | U4 | `nobby remove --preview` as the signed-in user cannot count the agent's key proxy tokens: shown as not read, or the count moved to a file that user reads | 3 |
-| U5 | Whether `nobby paths remove` may remove the grant of the code directory of an agent adopted in place | 2 |
 
 ## Implementation steps
 
@@ -303,8 +327,11 @@ Each step ends with the maintainer's review.
    dialogs of `systemctl start` and `enable --now` as the signed-in user, and their number;
    the modes of `/etc/nobby-agents/models/*.conf` and of the key proxy's settings; the exit
    statuses of a dismissed dialog. `trials/desktop-operations.md` begun. No code.
-2. `nobby paths add` and `remove`, text output only, with tests and the guide. Run as root
-   in the trial virtual machines for an agent adopted with `--copy` and one in place.
+2. `nobby paths add` and `remove`, text output only, with tests and the guide. Built:
+   `nobby_harness/paths_cli.py`, `unit_file.set_paths()`, the group `paths` in `cli.py`,
+   `tests/test_paths_cli.py`, `nobby-paths(1)`, the section "Change the paths of an
+   installed agent" of `existing-agent.md`. Run as root in the two trial virtual machines
+   for an agent adopted with `--copy` and one in place (`trials/desktop-operations.md`).
 3. `--preview`, `--expect` and `--json` on `adopt`, `paths add`, `paths remove` and
    `remove`; `PKEXEC_UID` in `_login()`; the write-access check of `adopt` moved to the write. Offline
    tests of each document and of `preview_changed`.
@@ -329,9 +356,29 @@ environment `pkexec` gives the command; one dialog for each of `systemctl enable
 `disable --now`, `start` and `stop`, and the exit statuses of `systemctl`; the modes of the
 directories under `/etc/nobby-agents`.
 
+Run on 2026-12-20 in the same two virtual machines, as root, with the working tree's
+`nobby_harness` copied over the installed 0.8.5 package (`trials/desktop-operations.md`).
+The results were the same on both: `nobby paths add` and `remove` for an agent that runs
+from a copy and for a daemon agent adopted in place, each change read back from inside the
+sandbox with `nobby run` or `nobby exec`; a change of the set of ID-mapped mounts, with the
+agent restarted and a file it created owned on disk by the directory's owner; a path that
+needs no mount, with the agent not restarted; a path the user of an agent with a copy cannot reach, cannot read and cannot write, each
+followed by the behavior the command states;
+the refusals for the settings, state and code directories; a mount on `ramfs` that cannot
+be ID-mapped, after which the unit and the mount units were unchanged and the agent ran.
+
+Covered by offline tests (`tests/test_paths_cli.py`, 32 tests, with systemd and
+`idmap.plan` mocked): each case of `add` and `remove`; the order of the lines; the
+refusals, including a path `nobby approvals on` or `nobby telemetry on` granted, a unit of
+another form and a packaged agent; an answer other than yes; a failed `daemon-reload`; the
+stop, the mount units and the start for a change of mounts; a mount that fails; a command
+of `nobby run` in progress; `unit_file.set_paths()`.
+
 Not tested:
 
-- Any code of this note: none is written.
+- `--preview`, `--expect`, `--json` and the window: none is written.
+- `nobby paths` for a scheduled agent adopted in place, without `--yes` at a terminal, and
+  from a package build.
 - `pkexec` and `systemctl` started by `nobby-desktop` through `Gio.Subprocess`. Each was
   started with `systemd-run --user`.
 - An account that is not a member of `sudo`, an owner's polkit rule, an X11 session, a

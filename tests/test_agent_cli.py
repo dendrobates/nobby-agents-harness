@@ -760,7 +760,7 @@ class Adopt(Base):
     def test_a_first_run_that_fails_says_how_to_look_and_how_to_add_a_grant(self):
         self.script('run-agent', 'exit 1\n')
         status, out, _ = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', *self.command)
-        self.assertEqual(status, 1); self.assertIn('sudo nobby show bot', out); self.assertIn('--ro PATH or --rw PATH', out)
+        self.assertEqual(status, 1); self.assertIn('sudo nobby show bot', out); self.assertIn('sudo nobby paths add bot --ro PATH', out)
         self.assertTrue(os.path.isfile(os.path.join(self.units, 'agent-bot.service')))
 
     def test_a_command_a_unit_cannot_carry_is_refused_and_nothing_is_written(self):
@@ -888,7 +888,7 @@ class Adopt(Base):
         self.script('systemctl', f'printf "%s\\n" "$*" >> "{self.asked}"\ncase "$1" in is-active) exit 3;; esac\n')
         status, out, _ = self.stays('--yes')
         self.assertEqual((status, self.lines(self.asked)[-1]), (1, 'stop agent-bot.service'))
-        self.assertIn('It is not running', out); self.assertIn('journalctl -u agent-bot.service', out); self.assertIn('--ro PATH or --rw PATH', out)
+        self.assertIn('It is not running', out); self.assertIn('journalctl -u agent-bot.service', out); self.assertIn('sudo nobby paths add bot --ro PATH', out)
 
     def test_no_run_starts_nothing(self):
         status, out, _ = self.stays('--yes', '--no-run')

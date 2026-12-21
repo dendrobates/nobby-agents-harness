@@ -213,6 +213,50 @@ def set_user(agent, user, group, units=None, mapped=None, root=None):
     return before
 
 
+def set_paths(agent, entries, units=None, mapped=None, root=None):
+    """Set the grants of the unit that name a path -> the text it had before, for put_back(); ''
+    when it has them already; None when the unit is not one to change, or an entry has a space or a
+    backslash. Then nothing is written.
+    entries: (option, path) for every grant whose value is a path (--ro, --rw, --tmp), in the order
+    the sandbox is to apply them. They take the place of the lines of that kind, where the first of
+    those is; a line of another kind (--daemon, --model NAME) stays where it is. With no line of
+    that kind yet, they go after the options that take no value.
+    mapped: as for set_user(): the lines for the ID-mapped mounts under `root` are taken out and
+    these are written. Its third value, the HOME of an agent adopted in place, is written as
+    Environment=HOME= when the unit then has no such line. None leaves the lines for mounts as
+    they are."""
+    got = _read(agent, units)
+    if got is None or packaged(agent, units): return None
+    if any(not path or any(c.isspace() or c == '\\' for c in path) for _, path in entries): return None
+    lines, first, command = got
+    before = '\n'.join(lines)
+    old = lines[first:command]
+    def names_path(line): return len(line.split()) == 3 and line.split()[1].startswith('/')
+    at = [i for i, l in enumerate(old) if names_path(l)]
+    wanted = [f'    {option} {path} \\' for option, path in entries]
+    if at: block = old[:at[0]] + wanted + [l for l in old[at[0]:] if not names_path(l)]
+    else:
+        lead = 0
+        while lead < len(old) and len(old[lead].split()) == 2: lead += 1
+        block = old[:lead] + wanted + old[lead:]
+    lines[first:command] = block
+    if mapped is not None:
+        lines[:] = _without_mapped(lines, root)
+        groups = [i for i, l in enumerate(lines) if l.startswith('Group=')]
+        if len(groups) != 1 or '[Unit]' not in lines: return None
+        at = groups[0] + 1
+        if mapped[0] or mapped[1]:
+            lines[at:at] = MAPPED_SERVICE + list(mapped[1]); at += len(MAPPED_SERVICE) + len(mapped[1])
+        if mapped[2] and not any(l.startswith('Environment=HOME=') for l in lines): lines.insert(at, f'Environment=HOME={mapped[2]}')
+        if mapped[0] or mapped[1]:
+            top = [i for i, l in enumerate(lines) if l.startswith('Description=')]
+            at = (top[0] if top else lines.index('[Unit]')) + 1
+            lines[at:at] = MAPPED_UNIT + list(mapped[0])
+    if '\n'.join(lines) == before: return ''
+    _write(agent, units, lines)
+    return before
+
+
 def put_back(agent, text, units=None):
     """Write the unit's earlier text again, as set_user() returned it."""
     _write(agent, units, text.split('\n'))

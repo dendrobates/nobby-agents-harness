@@ -19,7 +19,7 @@ the status is 0. A command line that is wrong gets the usage of its own part on 
 error and status 2. Exit status otherwise: 0 done, 1 not done.
 """
 import os, subprocess, sys
-from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, telemetry_read, unit_file, user_cli
+from . import __version__, agent_cli, agents, approve_cli, config, notify, hosts_cli, keys_cli, model_cli, notify_cli, paths_cli, service_cli, telemetry_cli, telemetry_read, unit_file, user_cli
 
 # The agent itself: the verb typed -> the name agent_cli uses for it.
 AGENT = {'new': 'new', 'adopt': 'adopt', 'run': 'run', 'show': 'show', 'exec': 'exec', 'remove': 'remove'}
@@ -31,6 +31,7 @@ GROUPS = {
     'model': (model_cli, {'add': 'add', 'list': 'list', 'ask': 'ask'}, 'model services'),
     'approvals': (approve_cli, {'list': 'list', 'show': 'show', 'approve': 'approve', 'deny': 'deny', 'on': 'on', 'off': 'off'}, 'requests agents file before they act'),
     'services': (service_cli, {'list': 'list', 'add': 'add'}, 'shared services'),
+    'paths': (paths_cli, {'add': 'add', 'remove': 'remove'}, 'the directories and files an agent may read and write'),
     'user': (user_cli, {'list': 'list', 'set': 'set'}, 'the Unix user each agent runs as'),
     'telemetry': (telemetry_cli, {'list': 'list', 'show': 'show', 'on': 'on', 'off': 'off', 'export': 'export'},
                   'what agents sent, telemetry from inside an adopted agent, and where telemetry is exported'),
@@ -42,7 +43,7 @@ WHOLE = ('    nobby check                                              check the
 HELP = ('-h', '--help')
 # The commands that change an agent's unit file or delete it, each with the agent as its first word. For an agent
 # whose unit file a package installed they change nothing and say why (docs/design/unit-location.md).
-CHANGES = (('remove',), ('user', 'set'), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off'))
+CHANGES = (('remove',), ('user', 'set'), ('paths', 'add'), ('paths', 'remove'), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off'))
 
 
 def overview():
@@ -146,6 +147,6 @@ def main(argv, out=None, err=None, stdin=None):
             else: words = [*words, '--show']
         else:
             known = verbs[verb]
-        if module in (model_cli, user_cli): return module.main([known, *words], out, err, stdin)
+        if module in (model_cli, paths_cli, user_cli): return module.main([known, *words], out, err, stdin)
         return module.main([known, *words], out, err)
     return wrong(overview())

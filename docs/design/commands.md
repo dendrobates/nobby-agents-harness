@@ -77,6 +77,15 @@ Options of `adopt` that change:
 `--code`, `--in-place`, `--copy`, `--ro`, `--rw`, `--model`, `--no-model`, `--every`,
 `--memory`, `--provider`, `--yes` and `--no-run` stay as they are.
 
+### Paths
+
+Added for the release after 0.8.5 (`design/desktop-operations.md`).
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby paths add AGENT [--ro PATH]... [--rw PATH]... [--yes]` | Lets the agent read or write a directory or a file: one line of `ExecStart=` for each, and the ID-mapped mount an agent adopted in place needs | A line added to `ExecStart=` by hand |
+| `nobby paths remove AGENT PATH... [--yes]` | Takes such a path from the agent | A line removed by hand |
+
 ### Network
 
 | Command | What it does | Was |

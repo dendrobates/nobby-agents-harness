@@ -115,11 +115,48 @@ The usual cause is a path the unit does not grant. In the sandbox, `/home`, `/sr
 
     sudo nobby show mailbot
 
-`show` prints the agent's state and the paths, sockets and hosts its sandbox allows. Add
-`--ro PATH` or `--rw PATH` to `ExecStart=` in the unit, then:
+`show` prints the agent's state and the paths, sockets and hosts its sandbox allows. Grant
+the path, `--ro` for one the agent reads and `--rw` for one it writes, then run it again:
 
-    sudo systemctl daemon-reload
+    sudo nobby paths add mailbot --ro /home/someone/mailbot/templates
     sudo nobby run mailbot
+
+## Change the paths of an installed agent
+
+    sudo nobby paths add NAME [--ro PATH]... [--rw PATH]...
+    sudo nobby paths remove NAME PATH...
+
+Each prints what it will change and prompts `Change it? [y/N]`; `--yes` skips the prompt.
+
+| Case | Behavior |
+|---|---|
+| `add` of a path the unit has with the same option | Nothing is changed, exit status 0 |
+| `add --rw` of a path the unit has with `--ro` | The line is set to `--rw` |
+| `add --ro` of a path the unit has with `--rw` | Nothing is changed |
+| `add` of a directory that contains a granted path | The directory's line is written before the path's, the order `libexec/sandbox` applies them in |
+| `remove` of the settings directory, the state directory or the code directory | Refused: the agent runs from them. `nobby remove NAME` removes the agent |
+| `remove` of a path `nobby approvals on` or `nobby telemetry on` granted | Refused, with the command that removes it |
+| `remove` of a path the unit does not grant | Nothing is changed, exit status 0 |
+| A unit that does not have the form the harness writes | Not changed. The line to add or take out is printed, exit status 1 |
+| An agent whose unit a package installed | Not changed, exit status 1 |
+
+- A running agent keeps the paths it started with. Neither command restarts it:
+  `sudo systemctl restart agent-NAME.service`.
+- For an agent adopted in place, a path of another user that the agent's user cannot use
+  gets an ID-mapped mount, as at `adopt`. When a change alters which paths need a mount, the
+  command stops the agent and its timer, writes the agent's mount units again, sets the
+  unit's `RequiresMountsFor=`, `BindPaths=` and `TemporaryFileSystem=` lines, and starts what
+  was running. When a mount cannot be made, the earlier mount units and the unit are put
+  back, and what was running is started.
+- For an agent that runs from a copy, no mount is made. The command tests each added path
+  with `access(2)` in a process that has the agent's UID, GID and supplementary groups, so
+  that its groups and ACLs count:
+
+  | The agent's user | Behavior |
+  |---|---|
+  | Cannot reach the path: a directory above it is not searchable by that user | Refused, exit status 1, nothing written. `bwrap` cannot bind such a path and the agent would not start. The command names the directory and prints `setfacl` commands that give the user access |
+  | Reaches the path and cannot read it, or cannot write it with `--rw` | Stated before the prompt. The path is added, and the agent gets "Permission denied" there |
+- `add --rw` of a path `root` owns is refused for an agent adopted in place.
 
 ## Secrets and environment variables
 

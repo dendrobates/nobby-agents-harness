@@ -141,3 +141,115 @@ After the installation of the packages and `nobby new sched`, on both machines:
   account's password.
 - An X11 session, a desktop other than GNOME, a fingerprint reader.
 - `pkexec` started by a GTK application through `Gio.Subprocess`.
+
+## 2026-12-20: `nobby paths add` and `nobby paths remove`, as root
+
+Implementation step 2 of `design/desktop-operations.md`.
+
+### Environment
+
+Machines A and B of the run above. In each, the directory `nobby_harness` of the working
+tree was copied over the one the package `python3-nobby-harness` 0.8.5-0ppa1 installed;
+`nobby --version` printed `nobby 0.8.6`. The working tree was commit `4b93c4d` with the
+changes of this step, not committed. The results were the same on both machines.
+
+### Setup, as root in each machine
+
+    useradd -m someone                      (/home/someone, mode 0750)
+    /home/someone/bot/run.py                prints what it reads of /srv/shared/f and /home/someone/notes/n
+    /home/someone/bot/loop.py               sleeps
+    /home/someone/notes   someone:someone 0700, with the file n
+    /home/someone/out     someone:someone
+    /srv/shared           root:root 0755, with the file f
+    /srv/private          someone:someone 0700, with the file p
+    nobby adopt cp --copy --no-model --network open --no-run --yes -- /usr/bin/python3 /home/someone/bot/run.py
+    nobby adopt ip --daemon --no-model --network open --memory 256M --yes -- /usr/bin/python3 /home/someone/bot/loop.py
+
+`cp` runs from a copy, as `_nobby-agent-cp`. `ip` is adopted in place, as `_nobby-agent-ip`,
+with one mount unit, of `/home/someone/bot`.
+
+### An agent that runs from a copy (`cp`)
+
+| Command, in order | Exit status | Observed |
+|---|---|---|
+| `nobby run cp` | 0 | `/srv/shared/f -> No such file or directory` |
+| `nobby paths add cp --ro /srv/shared --yes` | 0 | `/srv/shared    --ro, added`. The unit has `    --ro /srv/shared \` after its two paths and before the line of the command |
+| `nobby run cp` | 0 | `/srv/shared/f -> the shared file` |
+| `nobby paths add cp --ro /srv/shared --yes` | 0 | `Nothing to change`, `the agent has it already, --ro` |
+| `nobby paths remove cp /srv/shared --yes`, after `add --rw /srv/shared` | 0 | `/srv/shared    --rw, removed`; `nobby run cp` then prints `No such file or directory` for the file |
+| `nobby paths remove cp /etc/nobby-agents/cp --yes` | 1 | `is not removed: it is its settings directory, which the agent runs from` |
+| `nobby paths remove cp /var/lib/nobby-agents/cp --yes` | 1 | The same, for its state directory |
+| `nobby paths add cp --ro /srv/shared --yes`, as `tester` | 1 | `nobby: paths changes a unit. Run it as root.` |
+
+Paths the agent's user cannot use. This run was of the build before design decision 11: it
+added a path the agent's user cannot reach, and the test was `test(1)` run with
+`setpriv(1)`.
+
+| Command | What it printed before the change | Then |
+|---|---|---|
+| `nobby paths add cp --ro /home/someone/notes --yes` | `_nobby-agent-cp cannot reach /home/someone/notes (owned by someone, group someone, mode 0700, under a directory it cannot search). The sandbox cannot bind such a path, and the agent does not start until that is changed.` | `nobby run cp`: `bwrap: Can't find source path /home/someone/notes: Permission denied`, exit status 1 |
+| `nobby paths add cp --ro /srv/private --rw /srv/shared --yes` | `cannot read /srv/private (owned by someone, group someone, mode 0700)` and `cannot write /srv/shared (owned by root, group root, mode 0755)` | `nobby run cp -- /usr/bin/cat /srv/private/p`: `Permission denied`. `nobby run cp -- /usr/bin/touch /srv/shared/w`: `Permission denied`. `nobby run cp -- /usr/bin/cat /srv/shared/f`: `the shared file` |
+
+### A daemon agent adopted in place (`ip`)
+
+| Command, in order | Exit status | Observed |
+|---|---|---|
+| `nobby exec ip -- /usr/bin/cat /home/someone/notes/n` | 1 | `No such file or directory` |
+| `nobby paths add ip --ro /home/someone/notes --yes` | 0 | `agent-ip.service    stopped, then started`; two mount units after it, `...-idmap-ip-1.mount` and `...-idmap-ip-2.mount`; one `RequiresMountsFor=` line and one `BindPaths=` line with both paths; one `Environment=HOME=/home/someone`; the `MainPID` of the unit changed; `active` |
+| `nobby exec ip -- /usr/bin/cat /home/someone/notes/n` | 0 | `the note` |
+| `nobby exec ip -- /usr/bin/touch /home/someone/notes/t` | 1 | `Read-only file system` |
+| `nobby paths add ip --rw /home/someone/out --yes` | 0 | Three mount units; restarted |
+| `nobby exec ip -- /usr/bin/touch /home/someone/out/made-by-agent` | 0 | On disk the file is `someone:someone` |
+| `nobby paths add ip --ro /srv/shared --yes` | 0 | No mount is needed. `agent-ip.service is running and keeps the paths it started with`; the `MainPID` did not change |
+| `nobby exec ip -- /usr/bin/cat /srv/shared/f` | 1 | `No such file or directory` |
+| `systemctl restart agent-ip.service`, then the same `exec` | 0 | `the shared file` |
+| `nobby paths remove ip /home/someone/bot --yes` | 1 | `is not removed: it is its code directory, which the agent runs from` |
+| `nobby paths remove ip /home/someone/notes --yes` | 0 | Two mount units remain, of `/home/someone/bot` and `/home/someone/out`; restarted; the `exec` of `cat /home/someone/notes/n` prints `No such file or directory` |
+
+### A mount that cannot be made
+
+| Source | Observed |
+|---|---|
+| A directory on a FAT filesystem (`mkfs.vfat`, mounted with `uid=someone`) | `nobby paths add ip --ro /mnt/fat/x --yes` made the ID-mapped mount: exit status 0, three mount units. FAT supports an ID-mapped mount on both kernels |
+| A directory on `ramfs`, `someone:someone` 0700 | `nobby paths add ip --ro /mnt/ram/x --yes`: `It was not changed: run-nobby\x2dagents\x2dharness-idmap-ip-3.mount: the mount was made without the ID mapping: the filesystem of its source does not support one.` and `The unit and its mount units are as they were. What was running was restarted.`, exit status 1 |
+
+After the refusal on `ramfs`: the unit file was byte for byte the file before the command;
+the names and the text of the mount units were unchanged; `agent-ip.service` was `active`
+with a new `MainPID`; the two mount units were `active mounted` and no third was loaded;
+`nobby exec ip -- /usr/bin/touch /home/someone/out/after-the-failure` exited with status 0.
+
+### A path the user of an agent with a copy cannot reach (design decision 11)
+
+A second run in both machines, with the build that refuses such a path and tests with
+`access(2)` as the agent's user.
+
+| Command, in order | Exit status | Observed |
+|---|---|---|
+| `nobby paths add cp --ro /home/someone/notes --yes` | 1 | `_nobby-agent-cp, the user of the agent "cp", cannot reach /home/someone/notes (owned by someone, group someone, mode 0700): it cannot search /home/someone. The sandbox cannot bind such a path, and the agent would not start. Nothing was changed.` and the two `setfacl` commands below. The unit file was unchanged |
+| `setfacl -m u:_nobby-agent-cp:x /home/someone`, `setfacl -R -m u:_nobby-agent-cp:rX /home/someone/notes` | 0 | |
+| `nobby paths add cp --ro /home/someone/notes --yes` | 0 | `/home/someone/notes    --ro, added`, with no statement about the path |
+| `nobby run cp` | 0 | `/home/someone/notes/n -> the note` |
+
+With the two ACL entries in place, `test -r /home/someone/notes` run as `_nobby-agent-cp`
+with `setpriv` exited with status 1 on both machines, while `ls /home/someone/notes` as the
+same user listed the file. `/usr/bin/test` there is the one of uutils coreutils. The build
+that used `test(1)` printed `cannot read /home/someone/notes` for this path, which the agent
+then read; the build with `access(2)` printed no such line.
+
+### Other commands, after the changes
+
+`nobby list` printed `cp`, `ip` and `sched` with `ip` `daemon`, `active`. `nobby show ip`
+as root printed its six lines and the probe's output. `nobby check` printed `nothing wrong
+found` for the agents' users. `systemctl --failed` listed no unit of the harness; on machine
+B it listed `fwupd-refresh.service` and `geoclue.service`.
+
+### Not run
+
+- A scheduled agent adopted in place, and an agent with a timer that is active.
+- `nobby paths` without `--yes`, at a terminal.
+- A path `nobby approvals on` or `nobby telemetry on` granted; the refusal is covered by
+  offline tests.
+- A unit that does not have the form the harness writes, and an agent whose unit a package
+  installed; both are covered by offline tests.
+- A command of `nobby run` in progress during a change of mounts.
+- A failure of `systemctl daemon-reload`.

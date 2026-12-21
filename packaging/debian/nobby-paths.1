@@ -1,0 +1,96 @@
+.TH NOBBY-PATHS 1 "December 2026" "nobby-agents-harness" "User Commands"
+.SH NAME
+nobby-paths \- nobby paths: the directories and files an agent may read and write
+.SH SYNOPSIS
+.B nobby paths add
+.I AGENT
+.RB [ \-\-ro
+.IR PATH ]...
+.RB [ \-\-rw
+.IR PATH ]...
+.RB [ \-\-yes ]
+.br
+.B nobby paths remove
+.I AGENT PATH\fR...
+.RB [ \-\-yes ]
+.SH DESCRIPTION
+An agent sees the read-only system and the paths its unit grants: one line of
+.B ExecStart=
+for each,
+.BI \-\-ro " PATH"
+for a directory or a file it may read and
+.BI \-\-rw " PATH"
+for one it may write.
+.B nobby show
+.I AGENT
+prints them. Both commands require root, print what they will change and prompt
+.BR "Change it? [y/N]" ;
+.B \-\-yes
+skips the prompt.
+.TP
+.BI add " AGENT"
+Writes a line for each
+.I PATH\fR,
+which must exist. A path the unit has with the same option changes nothing.
+.B \-\-rw
+for a path the unit has with
+.B \-\-ro
+sets that line to
+.BR \-\-rw ;
+.B \-\-ro
+for a path it has with
+.B \-\-rw
+changes nothing. A directory is written before a granted path inside it, the
+order the sandbox applies them in.
+.TP
+.BI remove " AGENT"
+Takes the line of each
+.I PATH
+out. It refuses the agent's settings directory, its state directory and its
+code directory, which the agent runs from, and a path that
+.B nobby approvals on
+or
+.B nobby telemetry on
+granted, for which it names the command that removes it. A path the unit does
+not grant changes nothing.
+.PP
+A running agent keeps the paths it started with until it is restarted. Neither
+command restarts it, with one exception. An agent adopted in place reaches a
+path of another user through an ID-mapped mount, one systemd mount unit for
+each such path. When a change alters which paths need a mount, the command
+stops the agent and its timer, writes the agent's mount units again, sets the
+unit's
+.BR RequiresMountsFor= ,
+.B BindPaths=
+and
+.B TemporaryFileSystem=
+lines and starts what was running. When a mount cannot be made, the earlier
+mount units and the unit are put back.
+.PP
+For an agent that runs from a copy of its code no mount is made. The command
+tests each added path as the agent's user. A path the user cannot reach, under
+a directory it cannot search, is refused and nothing is written: the sandbox
+cannot bind it, and the agent would not start. The command names the directory
+and prints
+.BR setfacl (1)
+commands that give the user access. A path the user reaches and cannot read,
+or cannot write, is added, and the command states before the prompt that the
+agent gets "Permission denied" there.
+.PP
+Neither command changes a unit that does not have the form the harness writes;
+it prints the line to add or to take out. Neither changes the unit of an agent
+that a package installed.
+.SH EXIT STATUS
+0 done, or nothing to change. 1 not done. 2 the command line is invalid.
+.SH FILES
+.TP
+.I /etc/systemd/system/agent-AGENT.service
+The unit both commands change.
+.TP
+.I /etc/systemd/system/run-nobby\ex2dagents\ex2dharness-idmap-AGENT-N.mount
+The mount units of an agent adopted in place.
+.SH SEE ALSO
+.BR nobby (1),
+.BR nobby-user (1),
+.BR systemd.exec (5),
+.BR systemd.mount (5)
