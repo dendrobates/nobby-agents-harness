@@ -174,8 +174,22 @@ Still open inside the sandbox:
 
 ## The next release
 
-The features of the next release are not named. The maintainer names them
-(`packaging/README.md`, "Release criteria").
+Release 0.8.6 has two features, named by the maintainer on 2026-12-21.
+
+- `nobby-desktop` operations that change an agent, with `nobby paths`
+  ([#86](https://github.com/dendrobates/nobby-agents-harness/issues/86)).
+- Telemetry: a span received as OTLP/protobuf is stored
+  ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)); spans from an agent's
+  own process carry what the harness knows about the agent
+  ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43),
+  [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)); a unit that sets
+  `NOBBY_OTEL=off` is reported
+  ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)); and a telemetry proxy
+  that is not running is stated where traces are shown
+  ([#84](https://github.com/dendrobates/nobby-agents-harness/issues/84)).
+
+Of these, built and in no release: the first feature, except its package build and its
+documents. Not built: the telemetry feature.
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
 out of that issue:
