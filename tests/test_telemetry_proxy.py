@@ -641,6 +641,37 @@ class HarnessKeys(Base):
         self.assertEqual(self.post(doc)[0], 400)                                # and on a span event
         self.assertEqual(self.post(body(span(nobby__agent='mail', nobby__other='x')))[0], 200)    # a key that is not one of them
 
+    def test_a_key_that_is_written_to_the_journal_field_of_one_of_them_is_that_key(self):
+        # field() writes `nobby.unit`, `nobby-unit` and `Nobby_Unit` to one journal field. Through commit abd35f9 the rule
+        # compared the exact key, and the sender's value, which precedes the appended one, was the value of the field (issue 88).
+        for key, other in (('nobby-unit', 'agent-other.service'), ('nobby_run_id', 'f' * 32), ('NOBBY/AGENT/KIND', 'x'), ('nobby unit', 'x'), ('nobby\u00e9unit', 'x'), (' nobby:version\t', '0')):
+            for where in ('span', 'resource'):
+                doc = body(span(**({key: other} if where == 'span' else {})))
+                if where == 'resource': doc['resourceSpans'][0]['resource']['attributes'].insert(0, named(other, key))
+                status, _, said = self.post(doc)
+                self.assertEqual(status, 400, (key, where)); self.assertIn('is an attribute the harness sets', json.loads(said)['message'])
+        self.nothing_written(); self.there.settimeout(3)
+        doc = body(span()); doc['resourceSpans'][0]['resource']['attributes'].insert(0, named('agent-mail.service', 'Nobby_Unit'))    # the same value: accepted
+        self.assertEqual(self.post(doc)[0], 200); self.assertEqual(self.entry()['RESOURCE_NOBBY_UNIT'], 'agent-mail.service')
+        self.assertEqual(self.post(body(span(nobbyunit='x', nobby__units='y')))[0], 200)       # another field: not one of them
+
+    def test_the_entry_has_the_units_values_in_their_fields_whatever_the_resource_states_and_the_run_id_in_a_field_of_its_own(self):
+        doc = {'resourceSpans': [{'resource': {'attributes': [named('agent-other.service', 'nobby-unit'), named('f' * 32, 'nobby_run_id'), named('x', 'nobby-agent-kind'), named('agents', 'service.name')]},
+                                  'scopeSpans': [{'spans': [span(), 'not a span']}]}]}
+        values = {'gen_ai.agent.name': 'mail', 'nobby.unit': 'agent-mail.service', 'nobby.run_id': self.RUN, 'nobby.network.limited': True, 'nobby.memory.max': 5}
+        e, = tp.entries(doc, '', 'agent-mail.service', 'mail', values)
+        self.assertEqual({k: e[k] for k in e if k.startswith('RESOURCE_')},
+                         {'RESOURCE_NOBBY_UNIT': 'agent-mail.service', 'RESOURCE_NOBBY_RUN_ID': self.RUN, 'RESOURCE_NOBBY_AGENT_KIND': 'x', 'RESOURCE_SERVICE_NAME': 'agents',
+                          'RESOURCE_GEN_AI_AGENT_NAME': 'mail', 'RESOURCE_NOBBY_NETWORK_LIMITED': 'true', 'RESOURCE_NOBBY_MEMORY_MAX': '5'})
+        self.assertEqual((e['NOBBY_RUN_ID'], e['NOBBY_UNIT'], e['NOBBY_AGENT']), (self.RUN, 'agent-mail.service', 'mail'))
+        e, = tp.entries(doc)                                                    # no values: a sender in no agent's unit, or the harness's socket
+        self.assertEqual((e['RESOURCE_NOBBY_UNIT'], e['NOBBY_RUN_ID']), ('agent-other.service', ''))        # an empty field is not written
+        # through the service: a key whose value could not be determined is stored as stated, and NOBBY_RUN_ID is then absent
+        self.who = peer.Peer('agent-mail.service', 'mail', 980, '/system.slice/agent-mail.service', None)
+        doc = body(span()); doc['resourceSpans'][0]['resource']['attributes'].append(named('f' * 32, 'nobby_run_id'))
+        self.assertEqual(self.post(doc)[0], 200); e = self.entry()
+        self.assertEqual((e['RESOURCE_NOBBY_RUN_ID'], e.get('NOBBY_RUN_ID'), e['RESOURCE_NOBBY_UNIT']), ('f' * 32, None, 'agent-mail.service'))
+
     def test_the_rejections_are_counted_for_each_unit_and_key_and_written_as_entries(self):
         for n in range(3): self.post(body(span(nobby__unit='x')))
         self.post(body(span(nobby__agent__kind='x')))
@@ -768,7 +799,9 @@ class HarnessKeys(Base):
         b = self.backend()
         sent = json.dumps({'resourceSpans': [{'scopeSpans': []}] * (span_context.RESOURCES + 1) + body(span())['resourceSpans']}).encode()
         self.assertEqual(self.post(sent)[0], 200)
-        self.assertNotIn('RESOURCE_NOBBY_UNIT', self.entry()); until(lambda: len(b.got) == 1); self.assertEqual(b.got[0][-1], sent)
+        e = self.entry()                                                        # the entry's fields have the unit's values; the request as stored and as forwarded has none added
+        self.assertEqual((e['RESOURCE_NOBBY_UNIT'], e['NOBBY_RUN_ID']), ('agent-mail.service', self.RUN)); self.assertNotIn('nobby.unit', e['NOBBY_SPAN_JSON'])
+        until(lambda: len(b.got) == 1); self.assertEqual(b.got[0][-1], sent)
         e, = self.proxy.tell_rejected(); self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_NOT_ADDED_COUNT']), ('not-added', '1'))
 
     def test_a_sender_in_no_agents_unit_is_not_checked_for_these_keys(self):

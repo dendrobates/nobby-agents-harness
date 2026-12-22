@@ -230,9 +230,11 @@ below are applied. `truncated` is `true` when the limit on journal entries was r
 Each span: `span_id`, `parent_span_id`, `name`, `started`, `ended`, `status` (`ok`, `error`,
 `unset`), `message`, `operation`, `error_type`, `tokens_in`, `tokens_out`, `provenance`,
 `sender`, `server_address`, `server_port`, `run_id`, and, on a run span only, `run`: `exit_code`,
-`result`, `memory_peak`, `cpu_time`, `restarts`, `trigger`. `server_address`, `server_port`
-and `run_id` are `null` on a span that has no such attribute; `nobby-key-proxy.service` and
-`nobby-host-proxy.service` send them (`design/proxy-spans.md`).
+`result`, `memory_peak`, `cpu_time`, `restarts`, `trigger`. `server_address` and `server_port`
+are `null` on a span that has no such attribute; `nobby-key-proxy.service` and
+`nobby-host-proxy.service` send them (`design/proxy-spans.md`). `run_id` is the journald field
+`NOBBY_RUN_ID`, which the telemetry proxy writes for a span from an agent unit, else the
+span's attribute `nobby.run_id`, else `null`.
 
 `proxy_spans`: section with `truncated` (boolean) and `spans`: array, latest first, at most
 500. Each is a span object with `trace_id`: a span that one of those two services sent and

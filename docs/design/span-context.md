@@ -92,6 +92,14 @@ value does not get it a second time.
 
 - Without the rule, a span attribute of the agent overrides the resource attribute in a
   backend that merges the two, and an agent could state `nobby.network.limited=false`.
+- In OTLP/JSON a key is one of these when it is written to the same journald field:
+  `nobby-unit` and `Nobby_Unit` are `nobby.unit`. The first implementation compared the
+  exact key. A resource attribute `nobby-unit` then passed the rule, and because it preceded
+  the appended attribute its value was the value of `RESOURCE_NOBBY_UNIT`
+  ([#88](https://github.com/dendrobates/nobby-agents-harness/issues/88)).
+- The journald entry has each added value in its field `RESOURCE_<KEY>` whatever the
+  request states, and the invocation ID also in `NOBBY_RUN_ID`, a field no attribute is
+  written to. `nobby telemetry show` reads the run ID from it.
 - In OTLP/protobuf the reader compares string values. A stated `nobby.network.limited` or
   `nobby.memory.max`, which are not strings, is refused whatever its value.
 - The rejection is counted and printed as the one for `gen_ai.agent.name` is.
@@ -112,8 +120,8 @@ value does not get it a second time.
   `KeyValue` records to the bytes of each `Resource` and writes the two enclosing lengths
   again. Every other byte is copied. A `Resource*` with no `Resource` gets one.
 - A gzip request is forwarded as gzip.
-- A request with more than 1,024 resources is stored and forwarded as received, and
-  counted in a journald entry. Without that limit a request of 4 MiB with one small resource
+- A request with more than 1,024 resources is forwarded as received, and counted in a
+  journald entry. The fields of its journald entries have the telemetry proxy's values. Without that limit a request of 4 MiB with one small resource
   for each 20 bytes would grow to over 100 MiB in a process limited to 256 MiB.
 
 ### `host.name`
@@ -138,6 +146,10 @@ each resource of the forwarded copy that does not state it. `nobby telemetry exp
   read again.
 - A process outside an agent unit that sends to port 4318 gets nothing added and is not
   refused for stating these keys, except `gen_ai.agent.name` of an installed agent, as today.
+- In OTLP/protobuf a key is compared without case and surrounding whitespace, not as a
+  journald field is formed. An OTLP/protobuf span is not stored; when it is
+  ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)) the comparison has
+  to be the one of OTLP/JSON.
 - A key whose value the telemetry proxy could not determine is not checked: `nobby.run_id`
   when the kernel gives no invocation ID, and the six that need `systemctl show` when it
   fails. The stated value is then stored and forwarded.

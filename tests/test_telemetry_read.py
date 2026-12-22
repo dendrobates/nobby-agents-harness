@@ -496,6 +496,18 @@ def own(agent, trace, id_, parent, rid='', tin=None, tout=None, at=0):
     if rid: e['SPAN_GEN_AI_RESPONSE_ID'] = rid
     return e
 
+class RunId(Base):
+    """The run ID of a span in show --json: the field the telemetry proxy writes from the kernel, else the attribute the span states (issue 88)."""
+    def test_the_field_of_the_telemetry_proxy_is_used_before_the_spans_own_attribute(self):
+        a, b, c = own('mail', 'a' * 32, 'c1', ''), own('mail', 'b' * 32, 'c2', ''), own('mail', 'c' * 32, 'c3', '')
+        a['NOBBY_RUN_ID'] = RUN1                                                # from the kernel
+        b.update({'NOBBY_RUN_ID': RUN1, 'SPAN_NOBBY_RUN_ID': RUN2})            # both: the field of the telemetry proxy
+        c['SPAN_NOBBY_RUN_ID'] = RUN2                                           # an entry of a release that had no such field
+        self.entries = [a, b, c]
+        got = {s['trace']: s['run_id'] for s in tr.entries('today')[0]}
+        self.assertEqual(got, {'a' * 32: RUN1, 'b' * 32: RUN1, 'c' * 32: RUN2})
+        self.assertIn('NOBBY_RUN_ID', tr.FIELDS)
+
 class ProxySpans(Base):
     """The spans of nobby-key-proxy.service and nobby-host-proxy.service in list and show
     (docs/design/proxy-spans.md, implementation step 5)."""

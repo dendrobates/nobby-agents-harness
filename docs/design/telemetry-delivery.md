@@ -140,6 +140,7 @@ One per span, sent to `/run/systemd/journal/socket` in the native protocol.
 | `NOBBY_TELEMETRY` | `span` |
 | `NOBBY_AGENT` | NAME when the sender's unit is that of the agent NAME. Otherwise the span attribute `gen_ai.agent.name`; if absent, the resource attribute |
 | `NOBBY_UNIT` | The sender's unit when it is an agent's: `agent-NAME.service`, or the transient unit of `nobby run NAME`. Absent otherwise |
+| `NOBBY_RUN_ID` | From release 0.8.6: the invocation ID of the sender's unit when it is an agent's and the kernel reports one. Absent otherwise. Written from no attribute (`span-context.md`) |
 | `NOBBY_SERVICE` | Resource attribute `service.name` |
 | `NOBBY_TRACE_ID`, `NOBBY_SPAN_ID`, `NOBBY_PARENT_SPAN_ID` | As received |
 | `NOBBY_SPAN_NAME` | As received |

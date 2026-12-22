@@ -87,8 +87,14 @@ They are the attributes the telemetry proxy adds itself.
 | `nobby.memory.max` | The unit's `MemoryMax` in bytes. No value when not set |
 | `nobby.network.allowed_hosts` | The number of entries in the agent's egress allowlist. No value for an open network, and while `watch` allows every host |
 
-- The key is compared without case and surrounding whitespace, on a resource, a scope, a
-  span, a span event, a span link, a log record and a metric, as for `gen_ai.agent.name`.
+- The key is compared on a resource, a scope, a span, a span event, a span link, a log
+  record and a metric, as for `gen_ai.agent.name`.
+- In OTLP/JSON a key is one of the nine when it is written to the same journald field. A
+  field name has `_` for every character of the key that is not a letter or a digit, and no
+  case, so `nobby-unit`, `Nobby_Unit` and `nobby/unit` are `nobby.unit`
+  ([#88](https://github.com/dendrobates/nobby-agents-harness/issues/88)).
+  Surrounding whitespace is ignored. In OTLP/protobuf the key is compared without case and
+  surrounding whitespace only; an OTLP/protobuf span is not stored.
 - The same value of the same type is accepted. `nobby_harness.otel` and the Hermes Agent
   plugin state `nobby.run_id` with the invocation ID.
 - A key for which the telemetry proxy has no value may not be stated.
@@ -114,7 +120,13 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
 
 - In the journald entry they are the fields `RESOURCE_GEN_AI_AGENT_NAME`,
   `RESOURCE_NOBBY_UNIT`, `RESOURCE_NOBBY_RUN_ID` and so on, and they are in the resource of
-  `NOBBY_SPAN_JSON`.
+  `NOBBY_SPAN_JSON`. Each of those fields has the telemetry proxy's value, whatever the
+  request's resource states under a key that is written to the same field.
+- The entry also has `NOBBY_RUN_ID`, the invocation ID of the sender's unit. Like
+  `NOBBY_UNIT` it is written from what the kernel reports and from no attribute. `nobby
+  telemetry show AGENT --json` gives it as `run_id` of the span.
+- A value the telemetry proxy could not determine has no such guarantee: its field has what
+  the request states, and with no invocation ID from the kernel `NOBBY_RUN_ID` is absent.
 - An attribute with no value for the unit is not added. When `systemctl show` fails, the
   name, `nobby.unit`, `nobby.run_id` and `nobby.version` are added and the rest are not.
 - A key the resource already states is not added a second time. A resource that is absent
@@ -134,8 +146,10 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
   ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), so for protobuf
   the attributes are in the forwarded request only.
 - A gzip request is forwarded as gzip.
-- A request with more than 1,024 resources is stored and forwarded as received. They are
-  counted in a journald entry with `NOBBY_TELEMETRY=not-added` and `NOBBY_NOT_ADDED_COUNT`.
+- A request with more than 1,024 resources is forwarded as received, and `NOBBY_SPAN_JSON`
+  has it as received. The fields `RESOURCE_NOBBY_UNIT` and so on and `NOBBY_RUN_ID` of its
+  entries have the telemetry proxy's values all the same. Such requests are counted in a
+  journald entry with `NOBBY_TELEMETRY=not-added` and `NOBBY_NOT_ADDED_COUNT`.
 - A request from a sender in no agent unit, and a request on
   `/run/nobby-telemetry/harness.sock`, are stored and forwarded as received.
 

@@ -25,6 +25,9 @@ An entry's fields:
     NOBBY_AGENT, NOBBY_SERVICE           gen_ai.agent.name of the span, or of its resource when the
                                          span has none, or NAME when the sender's unit is that of
                                          the agent NAME; and the resource's service.name
+    NOBBY_RUN_ID                         the invocation ID of the sender's unit, when it is an agent's and the
+                                         kernel gives one. From the kernel, as NOBBY_UNIT is: no attribute is
+                                         written to this field
     NOBBY_UNIT                           the sender's unit, when it is an agent's: agent-NAME.service,
                                          or the transient unit of `nobby run NAME`
     NOBBY_TRACE_ID, NOBBY_SPAN_ID, NOBBY_PARENT_SPAN_ID
@@ -191,15 +194,21 @@ def names(doc):
     return out
 
 def states(doc, keys):
-    """(key, value) for every attribute in an OTLP/JSON document whose key, without surrounding
-    whitespace and without case, is in keys: any object with a "key" member, on a resource, a scope,
-    a span, a span event or a span link. The value is a Python value (_plain()). Iterative, not recursive."""
+    """(key, value) for every attribute in an OTLP/JSON document whose key is written to the journal
+    field of one of keys: any object with a "key" member, on a resource, a scope, a span, a span
+    event or a span link. field() writes every character that is not a letter or a digit as `_` and
+    ignores case, so `nobby-unit`, `Nobby_Unit` and `nobby.unit` are the key `nobby.unit` here, as
+    they are one journal field; surrounding whitespace is ignored too. The key returned is the one
+    of keys. The value is a Python value (_plain()). Iterative, not recursive."""
+    forms = {field('', k): k for k in keys}
     out, todo = [], [doc]
     while todo:
         x = todo.pop()
         if isinstance(x, dict):
             k = x.get('key')
-            if isinstance(k, str) and k.strip().lower() in keys: out.append((k.strip().lower(), _plain(x.get('value'))))
+            if isinstance(k, str):
+                hit = forms.get(field('', k.strip()))
+                if hit is not None: out.append((hit, _plain(x.get('value'))))
             todo += x.values()
         elif isinstance(x, list): todo += x
     return out
@@ -266,9 +275,10 @@ def _whole(n):
 BUDGET = 49152                 # the bytes of one entry's fields together, excluding the span as JSON
 KINDS = {1: 'internal', 2: 'server', 3: 'client', 4: 'producer', 5: 'consumer'}
 
-def _entry(resource, shared, service, scope, span, source='', unit='', named=''):
+def _entry(resource, shared, service, scope, span, source='', unit='', named='', run=''):
     """One span as the fields of one journal entry. source: HARNESS for a span that came over SOCKET.
-    unit and named: the sender's unit and its agent's name, when the unit is an agent's."""
+    unit and named: the sender's unit and its agent's name, when the unit is an agent's. run: the
+    invocation ID of the sender's unit, for the field NOBBY_RUN_ID, which no attribute is written to."""
     cut = set()
     given = _list(span.get('attributes'))
     attrs = {}
@@ -285,7 +295,7 @@ def _entry(resource, shared, service, scope, span, source='', unit='', named='')
     kind = KINDS.get(kind, '') if isinstance(kind, int) else str(kind or '').replace('SPAN_KIND_', '').lower()
     message = f'{agent or "-"}: {name}' + (f', {ms:g} ms' if ms is not None else '') + ((', failed' + (f': {said}' if said else '')) if how == 'error' else '')
     e = {'MESSAGE': message, 'PRIORITY': '4' if how == 'error' else '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'span',
-         'NOBBY_AGENT': agent, 'NOBBY_UNIT': unit, 'NOBBY_SERVICE': service, 'NOBBY_TRACE_ID': _text(span.get('traceId') or ''),
+         'NOBBY_AGENT': agent, 'NOBBY_UNIT': unit, 'NOBBY_RUN_ID': run, 'NOBBY_SERVICE': service, 'NOBBY_TRACE_ID': _text(span.get('traceId') or ''),
          'NOBBY_SPAN_ID': _text(span.get('spanId') or ''), 'NOBBY_PARENT_SPAN_ID': _text(span.get('parentSpanId') or ''),
          'NOBBY_SPAN_NAME': name, 'NOBBY_SPAN_KIND': kind, 'NOBBY_START_NS': '' if start is None else str(start),
          'NOBBY_END_NS': '' if end is None else str(end), 'NOBBY_DURATION_MS': '' if ms is None else f'{ms:g}',
@@ -311,18 +321,27 @@ def _entry(resource, shared, service, scope, span, source='', unit='', named='')
     if cut: e['NOBBY_TRUNCATED'] = ' '.join(sorted(cut))
     return e
 
-def entries(doc, source='', unit='', named=''):
-    """The journal entries for a traces request read as JSON: one for each span it holds."""
+def entries(doc, source='', unit='', named='', values=None):
+    """The journal entries for a traces request read as JSON: one for each span it holds.
+    values: what this process has for the sender's unit (span_context.Context.of()). Each is
+    written to the field RESOURCE_<KEY> of its key in place of whatever the request's resource
+    gave that field. Several keys are one field (field()): `nobby.unit`, `nobby-unit` and
+    `nobby_unit` are RESOURCE_NOBBY_UNIT, and of those in the request the first is kept. Without
+    this an attribute of the sender's under such a key, which precedes the ones this process
+    appends, would be the value of the field."""
     out = []
+    ours = {field('RESOURCE_', k): _text(v) for k, v in (values or {}).items()}
+    run = _text((values or {}).get('nobby.run_id') or '')
     for rs in _list(_dict(doc).get('resourceSpans')):
         rs = _dict(rs); resource = _dict(rs.get('resource'))
         shared = {}
         for a in _list(resource.get('attributes'))[:FIELDS]:
             a = _dict(a); shared.setdefault(field('RESOURCE_', a.get('key')), _text(_plain(a.get('value'))))
+        shared.update(ours)
         for ss in _list(rs.get('scopeSpans')):
             ss = _dict(ss)
             for span in _list(ss.get('spans')):
-                if isinstance(span, dict): out.append(_entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span, source, unit, named))
+                if isinstance(span, dict): out.append(_entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span, source, unit, named, run))
     return out
 
 def _framed(key, value):
@@ -609,6 +628,7 @@ def _handler(proxy, harness=False):
             # answered 200, and is neither written to the journal nor forwarded.
             if harness and proxy.repeated(span_ids(doc)): return self.answer(200)
             unit = named = ''
+            added_values = None                                 # what this process has for the sender's unit, when it is an agent's
             rewritten, changed = False, None                    # an OTLP/JSON document that was added to; an OTLP/protobuf body that was
             def forwarded():
                 """The body to forward: as received, or with what was added. host.name is added here,
@@ -640,6 +660,7 @@ def _handler(proxy, harness=False):
                     # the one this process has for the sender's unit, the request is rejected.
                     try:
                         values, unknown = proxy.context.of(self.sender)
+                        added_values = values
                         theirs = states(doc, span_context.KEYS) if json_ else [(k.decode('ascii'), v) for k, v in found if k in PROTOBUF_KEYS]
                         key = span_context.differs(values, unknown, theirs)
                     except Exception: key = None
@@ -665,7 +686,7 @@ def _handler(proxy, harness=False):
                 try: self.answer(200, kind, b'{}' if json_ else b'')
                 except OSError: self.close_connection = True
                 return proxy.send(path, kind, packed, forwarded())
-            try: found = entries(doc, HARNESS if harness else '', unit, named)
+            try: found = entries(doc, HARNESS if harness else '', unit, named, added_values)
             except Exception: found = []
             # The response is written before the journal entries. A client that has already closed the
             # connection makes that write raise EPIPE; its request was received whole, so the entries

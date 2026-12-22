@@ -72,7 +72,7 @@ FIELDS = ('NOBBY_TELEMETRY', 'NOBBY_AGENT', 'NOBBY_TRACE_ID', 'NOBBY_SPAN_ID', '
           'SPAN_GEN_AI_USAGE_INPUT_TOKENS', 'SPAN_GEN_AI_USAGE_OUTPUT_TOKENS', 'SPAN_ERROR_TYPE', 'NOBBY_REJECTED_COUNT', 'NOBBY_UNIDENTIFIED_COUNT',
           'NOBBY_NOT_ADMITTED_COUNT',
           'NOBBY_UNIT', 'SPAN_PROCESS_EXIT_CODE', 'SPAN_NOBBY_MEMORY_PEAK', 'SPAN_NOBBY_CPU_TIME', 'SPAN_NOBBY_RESTARTS', 'SPAN_NOBBY_RUN_TRIGGER',
-          'SPAN_GEN_AI_RESPONSE_ID', 'SPAN_SERVER_ADDRESS', 'SPAN_SERVER_PORT', 'SPAN_NOBBY_RUN_ID', 'SPAN_NOBBY_NETWORK_VERDICT', 'SPAN_URL_PATH')
+          'SPAN_GEN_AI_RESPONSE_ID', 'SPAN_SERVER_ADDRESS', 'SPAN_SERVER_PORT', 'SPAN_NOBBY_RUN_ID', 'SPAN_NOBBY_NETWORK_VERDICT', 'SPAN_URL_PATH', 'NOBBY_RUN_ID')
 JOURNALS = journal.JOURNALS
 ENTRIES = 50000                    # the journal entries read at most, the latest first
 TRACES, SPANS = 100, 5000          # show --json: the traces returned at most, and the spans of all of them
@@ -204,7 +204,7 @@ def entries(since='today', agent=None):
                       'cpu_time': _text(e.get('SPAN_NOBBY_CPU_TIME')), 'restarts': _whole(_text(e.get('SPAN_NOBBY_RESTARTS'))),
                       'trigger': _text(e.get('SPAN_NOBBY_RUN_TRIGGER')), 'response_id': _text(e.get('SPAN_GEN_AI_RESPONSE_ID')),
                       'server_address': _text(e.get('SPAN_SERVER_ADDRESS')), 'server_port': _whole(_text(e.get('SPAN_SERVER_PORT'))),
-                      'run_id': _text(e.get('SPAN_NOBBY_RUN_ID')),
+                      'run_id': _text(e.get('NOBBY_RUN_ID')) or _text(e.get('SPAN_NOBBY_RUN_ID')),    # the telemetry proxy's, from the kernel; else the one the span states
                       'egress': bool(_text(e.get('SPAN_NOBBY_NETWORK_VERDICT'))), 'request': bool(_text(e.get('SPAN_URL_PATH'))),
                       'operation': _text(e.get('SPAN_GEN_AI_OPERATION_NAME')), 'harness': _text(e.get('NOBBY_SOURCE')) == tp.HARNESS,
                       'in': _whole(_text(e.get('SPAN_GEN_AI_USAGE_INPUT_TOKENS'))), 'out': _whole(_text(e.get('SPAN_GEN_AI_USAGE_OUTPUT_TOKENS')))})
