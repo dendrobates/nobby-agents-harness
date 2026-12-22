@@ -78,12 +78,15 @@ confirmed by the maintainer).
   a parser per feature. First applied in `design/notifications.md`.
 - No dashboard in the core. It may become an optional add-on.
 - `nobby-desktop` is the graphical interface for configuring and managing agents on one
-  machine. It is a separate, optional package and a client of the `nobby` command: every
-  operation it offers is a `nobby` command with the same validation and authorization, and
-  the command line stays complete without it. It holds no state and runs no service. The
+  machine. It is a separate, optional package and a client of the command line: every
+  operation it offers is a `nobby` command, or the `systemctl` command that `nobby show AGENT`
+  prints, and the command line stays complete without it. A `nobby` command the window runs
+  validates as it does at a terminal and is authorized through `pkexec`; a `systemctl` command
+  is authorized by systemd's own polkit actions. It holds no state and runs no service. The
   agent's unit remains the only place its policy is stored, and systemd starts, restarts and
-  stops agents. Release 0.8.5 has its read-only views. Decided by the maintainer, 2026-12-13.
-  See `design/desktop.md`.
+  stops agents. Release 0.8.5 has its read-only views; release 0.8.6 adds the operations that
+  change an agent (`design/desktop-operations.md`). Decided by the maintainer, 2026-12-13;
+  amended 2026-12-20. See `design/desktop.md`.
 - bwrap is kept, beside systemd's own confinement.
 - The harness's shared services stay consistent with the direction of a declarative way to
   state what an agent may do: the owner states what, the platform honours it. Settings are
@@ -178,9 +181,7 @@ Release 0.8.6 has two features, named by the maintainer on 2026-12-21.
 
 - `nobby-desktop` operations that change an agent, with `nobby paths`
   ([#86](https://github.com/dendrobates/nobby-agents-harness/issues/86)).
-- Telemetry: a span received as OTLP/protobuf is stored
-  ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)); spans from an agent's
-  own process carry what the harness knows about the agent
+- Telemetry: spans from an agent's own process carry what the harness knows about the agent
   ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43),
   [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)); a unit that sets
   `NOBBY_OTEL=off` is reported, and `NOBBY_OTEL=harness` keeps the harness's own spans
@@ -188,8 +189,15 @@ Release 0.8.6 has two features, named by the maintainer on 2026-12-21.
   that is not running is stated where traces are shown
   ([#84](https://github.com/dendrobates/nobby-agents-harness/issues/84)).
 
-Of these, built and in no release: the first feature, except its package build and its
-documents. Not built: the telemetry feature.
+Both are built and in no release. Moved to a later release by the maintainer on 2026-12-22:
+storing a span received as OTLP/protobuf
+([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), and the copy of a
+packaged unit before a change, the second step of
+[#85](https://github.com/dendrobates/nobby-agents-harness/issues/85).
+
+The release also has the corrections from two outside code reviews
+([#87](https://github.com/dendrobates/nobby-agents-harness/issues/87) to
+[#97](https://github.com/dendrobates/nobby-agents-harness/issues/97)).
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
 out of that issue:

@@ -456,3 +456,92 @@ Neither was changed.
 - A session with no authentication agent; a machine without `pkexec`.
 - A screen reader, a narrow window, the dark style, a larger text size.
 - The installed package.
+
+## 2026-12-22: package build, installation and upgrade
+
+Step 6 of `design/desktop-operations.md`.
+
+### Environment
+
+A test build of 0.8.6 made with `dpkg-buildpackage` from the source tree: the packages
+`nobby-agents-harness`, `python3-nobby-harness` and `nobby-desktop`. Four virtual machines
+made from Ubuntu cloud images, with no desktop: C and E with Ubuntu 26.04 (systemd 259), D
+and F with Ubuntu 26.10 (systemd 261). Machine B of the trials above, Ubuntu 26.10 with a
+GNOME session, with the working tree copied over the installed package.
+
+### The build
+
+| Check | Observed |
+|---|---|
+| `dpkg-buildpackage` | Three packages built |
+| `lintian` on the three packages | No tag, exit status 0 |
+
+### Installation on a machine that never had the harness (E and F)
+
+The results were the same on both.
+
+| Action | Observed |
+|---|---|
+| `apt-get install` of the three package files | Exit status 0. `nobby-telemetry-proxy.service` and `nobby-host-proxy.service` active |
+| `sudo nobby check` | 7 lines `ok`, none `WRONG`, none `note` |
+| `nobby adopt AGENT --copy --no-model --every daily --preview --json -- COMMAND` as an ordinary user, then the same with `sudo`, `--yes --expect SHA256` | `status` `ok`. The agent ran and its output was in the journal |
+| `nobby show AGENT --json` | `identity.source` is `systemd` |
+| `man -w nobby nobby-paths nobby-telemetry nobby-desktop` | A path for each |
+| `systemctl --failed` | No unit |
+| `apt-get purge` of the three packages | Exit status 0. The unit file of the adopted agent remained. Not compared with what the guides state for a purge |
+
+### Upgrade from released 0.8.5 (C and D)
+
+Set up with the commands of 0.8.5: two agents from `nobby new`, one unit written by hand,
+one daemon agent adopted in place with one ID-mapped mount, the key proxy with a model
+service that answers on the machine, an egress allowlist, one shared service, and a telemetry
+export to a receiver on the machine. The SHA-256 of 30 files was recorded: each unit file,
+mount unit, settings file and allowlist.
+
+The same check was run four times: with 0.8.5, after `apt-get install` of the three package
+files of the test build, after a restart of `nobby-key-proxy.service` and
+`nobby-host-proxy.service`, and after a reboot. The results were the same on both machines.
+
+| Check | Observed, each of the four times |
+|---|---|
+| Each agent started | `Result=success` |
+| The 30 recorded files | Unchanged |
+| `sudo nobby check` | No line `WRONG` |
+| `systemctl --failed` | No unit |
+| `nobby telemetry show AGENT` | The spans stored before the upgrade |
+| `MemoryPeak` of `nobby-telemetry-proxy.service` | 13 MB to 15 MB |
+
+After the upgrade, for the agents of 0.8.5: `nobby show AGENT --json` had `identity.source`
+`systemd`, and `nobby paths add AGENT --ro PATH --preview --json` gave a preview document.
+
+The receiver of the export counted 15 requests in some checks and 16 in others. The cause
+was not found.
+
+### The corrections of the code reviews, on Ubuntu 26.10 (B)
+
+The nine scripts that were run on Ubuntu 26.04 for
+[#88](https://github.com/dendrobates/nobby-agents-harness/issues/88) to
+[#97](https://github.com/dendrobates/nobby-agents-harness/issues/97) were run on B. Each
+case had the result it had on 26.04. `MemoryPeak` of the telemetry proxy after the requests
+of the span limit was 128 MB, under its `MemoryMax=256M`.
+
+After the cases of the ID-mapped mounts, `systemctl --failed` listed a mount unit that
+`nobby` had deleted, as `not-found failed`. `idmap.remove()` now runs `systemctl
+reset-failed` for each unit it deletes; with that change the same cases left no such unit.
+
+In the window on B: the adopt dialog, the Permissions page with the Unix user, and the
+Activity page for a trace of more than 5000 spans, with the sentence that states how many
+are not shown.
+
+### Found, and not corrected in 0.8.6
+
+- The window showed "no run recorded" for a scheduled agent that had just run and whose timer
+  was not active ([#98](https://github.com/dendrobates/nobby-agents-harness/issues/98)).
+- With `nobby adopt --json`, what the agent printed in its first run was not in the result
+  document ([#99](https://github.com/dendrobates/nobby-agents-harness/issues/99)).
+
+### Not run
+
+- `nobby-desktop` started from the installed package.
+- An agent whose unit a package installs.
+- Fedora and Debian.

@@ -32,7 +32,10 @@ harness, and it has to be one consistent interface.
 7. Exit status: 0 done, 1 not done, 2 the command line is invalid. A command that needs root
    reports that in one sentence.
 8. A command that changes something reports what it changed. One that removes something asks
-   for confirmation first, and `--yes` skips that for a script.
+   for confirmation first, and `--yes` skips that for a script. A changing command that
+   `nobby-desktop` runs also has `--preview`, which writes nothing and needs no root,
+   `--expect SHA256`, which writes only what was previewed, and `--json`
+   (`design/desktop-operations.md`).
 
 ## Design decisions
 
@@ -44,7 +47,7 @@ harness, and it has to be one consistent interface.
 | Whether `nobby-telemetry` keeps working | Yes, as a second name for `nobby-agent step` and `note`, and it is removed in 0.9. `nobby help` does not list it | It is called from inside agents' own code: the shell starter wrote it into every agent created with `--shell`. The other seven are typed by an owner, and removing them breaks nothing that runs |
 | Where the version comes from | `nobby_harness.__version__`, which a test checks against the changelog's | The source states its own version, with nothing read from the packaging system at run time |
 | Where an agent's kind is stored | In its unit, as the line `Environment=NOBBY_AGENT_KIND=KIND`, which `nobby adopt --kind` writes. For an agent adopted before, `--kind` on `nobby network limit` or `nobby keys grant` sets it once and writes the line | The unit is the only place an agent's facts are stored, and an owner who reads it sees the kind. No new file. Every command reads it through one function, so moving it later is small |
-| `nobby list` and `--json` | `nobby list` is in 0.8.2. `--json` is later | A command line built around `AGENT` needs a way to list the agents. The shape of each output for a script is a design of its own, and nothing needs it yet |
+| `nobby list` and `--json` | `nobby list` is in 0.8.2. `--json` is in 0.8.5 for the four commands `nobby-desktop` reads, and in 0.8.6 for the changing commands it runs | A command line built around `AGENT` needs a way to list the agents. The shape of each output for a script is a design of its own (`design/desktop.md`, `design/desktop-operations.md`) |
 
 ## Command syntax
 
@@ -56,12 +59,12 @@ harness, and it has to be one consistent interface.
 | Command | What it does | Was |
 |---|---|---|
 | `nobby new AGENT [--shell] [--model SERVICE] [--no-run]` | Creates an agent that runs | `nobby-agent new NAME` |
-| `nobby adopt AGENT [OPTIONS] -- COMMAND` | Puts an existing agent under the harness | `nobby-agent adopt NAME` |
+| `nobby adopt AGENT [OPTIONS] [--preview \| --expect SHA256] [--json] -- COMMAND` | Puts an existing agent under the harness | `nobby-agent adopt NAME` |
 | `nobby list` | Every agent: its kind, scheduled or a daemon, whether it is running, whether its network is limited, whether telemetry from inside it is on | none |
 | `nobby show AGENT [--all]` | One agent: its state, what its sandbox allows it to reach, what is enabled for it, and the `systemctl` and `journalctl` commands for it | `nobby-agent see NAME` |
 | `nobby run AGENT [-- COMMAND]` | Runs it now, as its unit does, or another command the same way | `nobby-agent run NAME`, `nobby-run-agent` |
 | `nobby exec AGENT -- COMMAND` | Runs a command inside a running agent's sandbox | `nobby-agent in NAME` |
-| `nobby remove AGENT [--purge] [--yes]` | Removes the agent, after confirmation | `nobby-agent remove NAME` |
+| `nobby remove AGENT [--purge] [--yes] [--preview \| --expect SHA256] [--json]` | Removes the agent, after confirmation. Refuses when another unit file of the same name is in systemd's search path (`design/unit-location.md`). Keeps a mount unit that does not stop, and then exits 1 (`design/agent-identity.md`) | `nobby-agent remove NAME` |
 
 Options of `adopt` that change:
 
@@ -79,12 +82,21 @@ Options of `adopt` that change:
 
 ### Paths
 
-Added for the release after 0.8.5 (`design/desktop-operations.md`).
+Added in 0.8.6 (`design/desktop-operations.md`).
 
 | Command | What it does | Was |
 |---|---|---|
-| `nobby paths add AGENT [--ro PATH]... [--rw PATH]... [--yes]` | Lets the agent read or write a directory or a file: one line of `ExecStart=` for each, and the ID-mapped mount an agent adopted in place needs | A line added to `ExecStart=` by hand |
-| `nobby paths remove AGENT PATH... [--yes]` | Takes such a path from the agent | A line removed by hand |
+| `nobby paths add AGENT [--ro PATH]... [--rw PATH]... [--yes] [--preview \| --expect SHA256] [--json]` | Lets the agent read or write a directory or a file: one line of `ExecStart=` for each, and the ID-mapped mount an agent adopted in place needs | A line added to `ExecStart=` by hand |
+| `nobby paths remove AGENT PATH... [--yes] [--preview \| --expect SHA256] [--json]` | Takes such a path from the agent | A line removed by hand |
+
+### Users
+
+Added in 0.8.4 (`design/agent-identity.md`).
+
+| Command | What it does | Was |
+|---|---|---|
+| `nobby user list` | Every agent's Unix user, and the agents that share one | none |
+| `nobby user set AGENT [--user USER] [--yes]` | Gives an installed agent a user of its own, or the user named. Refuses an agent for which a drop-in sets `User=` or `Group=` | `User=` and `Group=` changed by hand |
 
 ### Network
 
@@ -177,7 +189,7 @@ running.
 | A collector for telemetry ([#23](https://github.com/dendrobates/nobby-agents-harness/issues/23)) | `nobby telemetry setup` |
 | Approvals for an adopted agent ([#34](https://github.com/dendrobates/nobby-agents-harness/issues/34)) | `nobby approvals ask AGENT TOOL...` |
 | Another kind of agent | nothing new: `--kind` at `adopt` |
-| Output for scripts | `--json` on every `list` and `show`. Release 0.8.5 adds it to `nobby list`, `nobby show AGENT`, `nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`); the others follow |
+| Output for scripts | `--json` on every `list` and `show`. Release 0.8.5 adds it to `nobby list`, `nobby show AGENT`, `nobby network show AGENT` and `nobby telemetry show AGENT` (`design/desktop.md`). Release 0.8.6 adds it to `nobby adopt`, `nobby remove`, `nobby paths add` and `nobby paths remove` (`design/desktop-operations.md`); the others follow |
 | Completion in the shell | a completion file the package installs |
 
 ## Order of work

@@ -479,7 +479,10 @@ Each step ends with the maintainer's review.
    `paths_plan()`, `remove_plan()`, `applied()`, `controls()` in `documents.py`; the agent's
    menu, `ChangeDialog`, `PathDialog` and `RemoveDialog` in `app.py`.
 6. Package build, lintian, install and upgrade on both test targets; guides, man pages,
-   release notes; `direction.md` and `design/commands.md`.
+   release notes; `direction.md` and `design/commands.md`. Run on 2026-12-22
+   (`trials/desktop-operations.md`): the three packages built with no lintian tag, an
+   installation on a machine that never had the harness, and an upgrade from released 0.8.5,
+   on both test targets. `direction.md` and `design/commands.md` are revised.
 
 ## Test coverage
 
@@ -515,9 +518,7 @@ of `nobby run` in progress; `unit_file.set_paths()`.
 
 Not tested:
 
-- `--preview`, `--expect`, `--json` and the window: none is written.
-- `nobby paths` for a scheduled agent adopted in place, without `--yes` at a terminal, and
-  from a package build.
+- `nobby paths` for a scheduled agent adopted in place, and without `--yes` at a terminal.
 - `pkexec` and `systemctl` started by `nobby-desktop` through `Gio.Subprocess`. Each was
   started with `systemd-run --user`.
 - An account that is not a member of `sudo`, an owner's polkit rule, an X11 session, a
@@ -556,3 +557,20 @@ adopt.
 Not tested in the window: `--purge`; a changed preview in the path and removal dialogs; a
 path that needs an ID-mapped mount; a path the agent's user cannot reach; "Copy command" of
 the dialogs; a failed run.
+
+Run on 2026-12-22 (`trials/desktop-operations.md`), with a test build of 0.8.6 made by
+`dpkg-buildpackage` from the source tree: lintian reported no tag for the three packages. In
+two virtual machines made from the cloud images of Ubuntu 26.04 and Ubuntu 26.10 that never
+had the harness: the three packages installed, `nobby check` reported nothing wrong, an
+agent was adopted with `--preview` and then `--expect` and ran, and no unit was failed. In
+two more, with released 0.8.5 installed and in use (four agents, one of them adopted in
+place with an ID-mapped mount, the key proxy, an egress allowlist, a shared service and a
+telemetry export): the upgrade to the test build. Every agent started with the result
+`success` before the upgrade, after it, after a restart of the key proxy and the egress
+proxy, and after a reboot; the unit files, settings and allowlists recorded before the
+upgrade were unchanged after it; `nobby check` reported nothing wrong; and `nobby paths add
+--preview` and `nobby show --json` gave their documents for the agents of 0.8.5.
+
+Not tested: `nobby-desktop` started from the installed package, in a session; the four
+machines had no desktop, and the window was driven from the working tree. An agent whose unit a package installs. Fedora and
+Debian.
