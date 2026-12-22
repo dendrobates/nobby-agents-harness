@@ -4,8 +4,8 @@ Status: draft for [#43](https://github.com/dendrobates/nobby-agents-harness/issu
 the rest of [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
 2026-12-21, for release 0.8.6. Implementation steps 1 to 4 are built: the values, the rule
 for a stated key, the attributes on an OTLP/JSON and an OTLP/protobuf request, and
-`host.name`. Step 5 is not done: the run on a machine with a backend. No decision is
-unresolved.
+`host.name`. Step 5, the run on a machine with a backend, is recorded in
+`trials/span-context.md`. No decision is unresolved.
 
 "Port 4318" is TCP 127.0.0.1:4318 of `nobby-telemetry-proxy.service`, where an agent's own
 process sends OTLP/HTTP. "The sender's unit" is the systemd unit of the process at the other
@@ -146,6 +146,9 @@ each resource of the forwarded copy that does not state it. `nobby telemetry exp
 - The attributes on a span the harness itself sends, where they are absent today: the
   egress proxy's and the key proxy's spans have no `nobby.agent.kind`.
 - Whether the agent was adopted in place: on no span.
+- `nobby.run_id` on the run span. Its trace ID is the invocation ID, and it has no attribute
+  with it, so one filter on `nobby.run_id` in a backend does not return the run span with
+  the spans of the agent's own process (`trials/span-context.md`).
 - Removing an attribute a sender states under one of the `nobby.` keys, in place of
   refusing the request.
 
@@ -159,9 +162,10 @@ each resource of the forwarded copy that does not state it. `nobby telemetry exp
 
 ## Not verified
 
-- That a backend accepts the changed protobuf. The result is parsed by
-  `python3-opentelemetry-proto` in the tests to the request sent with the attributes added.
-  No backend has received one.
+- A daemon agent, the Hermes Agent plugin and a `claude -p` child with these changes, and
+  Ubuntu 26.10: see "Not run" in `trials/span-context.md`.
+- A backend other than Honeycomb with the changed OTLP/protobuf. Honeycomb stored one span
+  of it with every added attribute (`trials/span-context.md`).
 
 ## Design decisions
 
@@ -223,4 +227,4 @@ Step 4, offline: the setting in `Settings` and the forwarded request in `Harness
 `WhoseName` of `tests/test_telemetry_proxy.py`, the option in
 `tests/test_telemetry_export.py`, the line of `nobby check` in `tests/test_telemetry_read.py`.
 
-Step 5 is a run on a machine and has no offline test.
+Step 5 is a run on a machine and has no offline test: `trials/span-context.md`.
