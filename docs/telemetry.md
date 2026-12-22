@@ -129,7 +129,8 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
 - OTLP/protobuf: `nobby_harness/otlp_protobuf.py` appends the encoded attributes to the
   bytes of each `Resource` and writes the lengths of the `Resource` and of the message that
   holds it again. Every other byte is copied, fields it does not know included. No message
-  is built. An OTLP/protobuf span is not stored
+  is built, and no list of the request's fields: for a body of 4 MiB at most 10 MB is
+  allocated beyond the body. An OTLP/protobuf span is not stored
   ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), so for protobuf
   the attributes are in the forwarded request only.
 - A gzip request is forwarded as gzip.

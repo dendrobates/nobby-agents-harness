@@ -157,7 +157,15 @@ each resource of the forwarded copy that does not state it. `nobby telemetry exp
 
 - One `systemctl show` for each start of an agent unit that sends telemetry.
 - Each request is written again: one JSON encoding, or one copy of the protobuf body.
-  Not measured.
+- OTLP/protobuf, measured for bodies of 4 MiB in eight shapes made to be expensive: at most
+  9.6 MB allocated beyond the body, and at most 0.7 s. A request over the limit of 1,024
+  resources is refused for adding before anything is built. The first implementation made a
+  list of every field before it compared the count with the limit and allocated 453 MB for
+  one such body ([#87](https://github.com/dendrobates/nobby-agents-harness/issues/87)).
+- OTLP/JSON: not bounded. Parsing a body of 4 MiB allocates over 100 MB, and one journald
+  entry is built for each span before any is written
+  ([#97](https://github.com/dendrobates/nobby-agents-harness/issues/97)). Both were so
+  before this design.
 - About 280 bytes more in each journald entry of a span.
 - One `stat` of the allowlist file for each request of an agent with a limited network.
 
@@ -222,7 +230,8 @@ for traces, logs, metrics and gzip.
 Step 3, offline: `Add` in `tests/test_otlp_protobuf.py` compares the bytes with this
 repository's own encoder; `AddDecoded` parses the result with `python3-opentelemetry-proto`
 where it is installed, for traces, logs and metrics and for 200 requests made at random, and
-is skipped where it is not. `HarnessKeys` has what a mock backend receives.
+is skipped where it is not. `Memory` bounds the peak allocation of `add()` for bodies of
+4 MiB. `HarnessKeys` has what a mock backend receives.
 
 Step 4, offline: the setting in `Settings` and the forwarded request in `HarnessKeys` and
 `WhoseName` of `tests/test_telemetry_proxy.py`, the option in

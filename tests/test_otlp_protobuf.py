@@ -185,7 +185,7 @@ class Add(unittest.TestCase):
             # the Resource* is: Resource{service.name, then the records}, then what followed the Resource
             inner = next(f for f in op._whole(data, 0, len(data)) if f[0] == 10); a, b = inner[2], inner[3]
             res = next(f for f in op._whole(data, a, b) if f[0] == 10)
-            want = ld(1, ld(1, data[res[2]:res[3]] + records()) + data[res[4]:b])
+            want = ld(1, ld(1, data[res[2]:res[3]] + records()) + data[res[3]:b])
             self.assertEqual(got, want, make.__name__)
 
     def test_a_resource_star_with_no_resource_gets_one_and_an_empty_resource_gets_the_records(self):
@@ -231,12 +231,53 @@ class Add(unittest.TestCase):
             got = op.add(make(), [('nobby.unit', 'agent-mail.service'), ('nobby.memory.max', 5)])
             self.assertEqual(op.attributes(got, signal, (b'nobby.unit', b'nobby.memory.max')), {(b'nobby.unit', 'agent-mail.service'), (b'nobby.memory.max', None)})
 
+    def test_a_malformed_body_after_the_first_resource_is_malformed_and_not_half_changed(self):
+        for bad in (ld(1, b'') + b'\x0a\x05ab', ld(1, ld(1, b'')) + ld(1, b'\x0a\x09a'), ld(1, b'') * 3 + b'\x0b'):
+            with self.assertRaises(op.Malformed, msg=bad): op.add(bad, PAIRS)
+
     def test_a_request_of_4_mib_is_changed_in_under_twenty_seconds(self):
         attribute = ld(9, kv('k' * 8, text('v' * 8)))
         for what, data in (('one resource with many spans', ld(1, ld(1, b'') + ld(2, ld(2, attribute * (4 * 1024 * 1024 // len(attribute)))))),
                            ('1,024 resources', ld(1, ld(1, ld(1, kv('a', text('b')))) + ld(2, b'x' * 4000)) * 1024)):
             t = time.monotonic(); got = op.add(data, PAIRS)
             self.assertLess(time.monotonic() - t, 20, what); self.assertGreater(len(got), len(data))
+
+class Memory(unittest.TestCase):
+    """What add() allocates for a request of the largest size the telemetry proxy accepts (issue 87). The service has
+    MemoryMax=256M. Through commit 42e0e4b add() made a list of every field before it compared the number of
+    resources with its limit: 453 MB for the first body here."""
+    MOST = 4 * 1024 * 1024
+    BOUND = 16 * 1024 * 1024                # the output, one copy of one Resource* message, and the pieces before they are joined
+    def peak(self, data, pairs=PAIRS):
+        import tracemalloc
+        tracemalloc.start()
+        try: got = op.add(data, pairs); return got, tracemalloc.get_traced_memory()[1]
+        finally: tracemalloc.stop()
+
+    def test_more_resources_than_the_limit_is_refused_before_anything_is_built(self):
+        got, peak = self.peak(b'\x0a\x00' * (self.MOST // 2))                 # 2.1 million empty Resource* messages
+        self.assertIsNone(got); self.assertLess(peak, 64 * 1024)
+        got, peak = self.peak(ld(1, ld(1, b'')) * 1025 + b'\x12\x00' * 1000000)
+        self.assertIsNone(got); self.assertLess(peak, 64 * 1024)
+
+    def test_no_shape_of_a_4_mib_request_takes_more_than_the_bound(self):
+        one = ld(1, kv('k', text('v')))
+        shapes = {'1,024 empty resources, then 2 million fields it does not know': b'\x0a\x00' * 1024 + b'\x12\x00' * ((self.MOST - 2048) // 2),
+                  'one Resource* with 2 million empty Resource fields': ld(1, b'\x0a\x00' * ((self.MOST - 8) // 2)),
+                  'one Resource with 800,000 attributes': ld(1, ld(1, one * ((self.MOST - 16) // len(one)))),
+                  'one Resource with 260,000 attributes whose keys differ': ld(1, ld(1, b''.join(ld(1, kv(f'k{n:06d}', text('v'))) for n in range(260000)))),
+                  'one Resource* with one field of 4 MiB': ld(1, ld(1, b'') + ld(2, b'x' * (self.MOST - 32))),
+                  '1,024 resources of 4 KiB': ld(1, ld(1, one) + ld(15, b'x' * 4000)) * 1024,
+                  '2 million top-level fields that are not length-delimited': num(3, 1) * (self.MOST // 2),
+                  'every key of the pairs stated, 100,000 times': ld(1, ld(1, b''.join(ld(1, kv(k, text('x'))) for k, _ in PAIRS) * 20000))}
+        for what, data in shapes.items():
+            self.assertLessEqual(len(data), self.MOST + 4096, what)
+            got, peak = self.peak(data)
+            self.assertIsNotNone(got, what); self.assertLess(peak, self.BOUND, f'{what}: {peak / 1e6:.1f} MB')
+
+    def test_the_time_for_those_shapes_is_under_twenty_seconds(self):
+        for data in (b'\x0a\x00' * 1024 + b'\x12\x00' * ((self.MOST - 2048) // 2), ld(1, b'\x0a\x00' * ((self.MOST - 8) // 2))):
+            t = time.monotonic(); op.add(data, PAIRS); self.assertLess(time.monotonic() - t, 20)
 
 try:
     from opentelemetry.proto.collector.trace.v1 import trace_service_pb2

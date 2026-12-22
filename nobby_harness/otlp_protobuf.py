@@ -155,36 +155,38 @@ def key_value(key, value):
     return _delimited(1, key.encode('utf-8')) + _delimited(2, any_value)
 
 def _whole(data, at, end):
-    """Every field of the message in data[at:end] -> (tag, the index of its first byte, the start
-    and the end of its value, the index after it). For a field that is not length-delimited the
-    value is the bytes after the tag."""
+    """The length-delimited fields of the message in data[at:end] -> (tag, the index of the tag's
+    first byte, the start and the end of the value). A field of another wire type is skipped, as
+    _fields() skips it: add() copies it with the bytes around it."""
     while at < end:
         first = at
-        tag, at = _varint(data, at)
+        tag = data[at]; at += 1
+        if tag >= 0x80: tag, at = _varint(data, at - 1)
         wire = tag & 7
         if tag < 8: raise Malformed('field number 0')
         if wire == 2:
-            n, at = _varint(data, at)
+            n = data[at]; at += 1
+            if n >= 0x80: n, at = _varint(data, at - 1)
             if at + n > end: raise Malformed('a field longer than its message')
-            yield tag, first, at, at + n, at + n
+            yield tag, first, at, at + n
             at += n
-        else:
-            start = at
-            if wire == 0: _, at = _varint(data, at)
-            elif wire == 1: at += 8
-            elif wire == 5: at += 4
-            else: raise Malformed(f'wire type {wire}')
-            if at > end: raise Malformed('a field longer than its message')
-            yield tag, first, start, at, at
+        elif wire == 0:
+            while data[at] >= 0x80: at += 1
+            at += 1
+        elif wire == 1: at += 8
+        elif wire == 5: at += 4
+        else: raise Malformed(f'wire type {wire}')
+    if at != end: raise Malformed('a field longer than its message')
 
-def _keys(data, at, end):
-    """The keys of the KeyValue records in the Resource in data[at:end], without surrounding whitespace and case."""
-    out = set()
-    for tag, _, a, b, _ in _whole(data, at, end):
+def _stated(data, at, end, wanted, found):
+    """Adds to found each key of wanted that a KeyValue of the Resource in data[at:end] states,
+    compared without surrounding whitespace and case. Nothing else is kept."""
+    for tag, _, a, b in _whole(data, at, end):
         if tag != 10: continue                                  # attributes = 1
-        for inner, _, c, d, _ in _whole(data, a, b):
-            if inner == 10: out.add(bytes(data[c:d]).strip().lower())
-    return out
+        for inner, _, c, d in _whole(data, a, b):
+            if inner == 10:
+                key = bytes(data[c:d]).strip().lower()
+                if key in wanted: found.add(key)
 
 def add(data, pairs, most=RESOURCES):
     """The export request `data` with each of pairs appended to the attributes of every Resource
@@ -193,25 +195,42 @@ def add(data, pairs, most=RESOURCES):
     Resource states already, in any of its occurrences, is not added a second time. A Resource*
     with no Resource gets one; of several Resource fields in one Resource*, which a parser merges,
     the last gets the records. The same for traces, logs and metrics. Malformed when the body
-    cannot be read."""
+    cannot be read.
+
+    Memory. The body is read twice and no list of its fields is made at any level: the first pass
+    counts the Resource* messages and returns None at `most` + 1, before anything is built. The
+    second keeps, for one Resource* at a time, the position of its last Resource field and which of
+    the keys of pairs it states. What is allocated beyond the body is the output and at most one
+    copy of one Resource* message (tests/test_otlp_protobuf.py, Memory)."""
     if not pairs: return bytes(data)
     try:
-        top = list(_whole(data, 0, len(data)))
-        if sum(1 for tag, *_ in top if tag == 10) > most: return None
-        encoded = [(key.strip().lower().encode('utf-8'), key_value(key, value)) for key, value in pairs]
+        count = 0
+        for tag, _, _, _ in _whole(data, 0, len(data)):
+            if tag == 10:                                       # resource_spans, resource_logs or resource_metrics = 1
+                count += 1
+                if count > most: return None
+        encoded = [(key.strip().lower().encode('utf-8'), _delimited(1, key_value(key, value))) for key, value in pairs]
+        wanted = frozenset(key for key, _ in encoded)
         out, copied = [], 0
-        for tag, first, a, b, after in top:
-            if tag != 10: continue                              # resource_spans, resource_logs or resource_metrics = 1
-            inner = [f for f in _whole(data, a, b) if f[0] == 10]                    # resource = 1
-            stated = set()
-            for _, _, c, d, _ in inner: stated |= _keys(data, c, d)
-            more = b''.join(_delimited(1, record) for key, record in encoded if key not in stated)
+        for tag, first, a, b in _whole(data, 0, len(data)):
+            if tag != 10: continue
+            last, stated = None, set()
+            for inner, r_first, c, d in _whole(data, a, b):
+                if inner != 10: continue                        # resource = 1
+                last = (r_first, c, d, d)
+                _stated(data, c, d, wanted, stated)
+            more = b''.join(record for key, record in encoded if key not in stated)
             if not more: continue
-            if inner:
-                _, r_first, c, d, r_after = inner[-1]
-                body = bytes(data[a:r_first]) + _delimited(1, bytes(data[c:d]) + more) + bytes(data[r_after:b])
-            else: body = bytes(data[a:b]) + _delimited(1, more)
-            out.append(bytes(data[copied:first])); out.append(_delimited(1, body)); copied = after
+            if copied < first: out.append(bytes(data[copied:first]))
+            if last:
+                r_first, c, d, r_after = last
+                size = (r_first - a) + len(_number(10)) + len(_number(d - c + len(more))) + (d - c) + len(more) + (b - r_after)
+                out += [_number(10), _number(size), bytes(data[a:r_first]), _number(10), _number(d - c + len(more)), bytes(data[c:d]), more, bytes(data[r_after:b])]
+            else:
+                field = _delimited(1, more)
+                out += [_number(10), _number(b - a + len(field)), bytes(data[a:b]), field]
+            copied = b
+        if not out: return bytes(data)
         out.append(bytes(data[copied:]))
         return b''.join(out)
     except IndexError: raise Malformed('truncated') from None
