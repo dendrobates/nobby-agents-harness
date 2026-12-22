@@ -180,11 +180,12 @@ def _run(agent, add, remove, sure, todo, stdin):
     changes = [{'path': path, 'option': option, 'change': what} for path, option, what in did]
     if not changed:
         now_text = _text(unit)
-        todo.check(change.sha256(now_text))
+        same = change.plan(todo.command, files=[(unit, now_text)], changed=False)
+        todo.check(same)
         say(f'Nothing to change for the agent "{agent}":')
         for d in did: say(report(*d))
         if todo.preview:
-            return todo.document({'changes': jd.ok(changes=changes), 'unit': jd.ok(path=unit, text=now_text, timer_path=None, timer_text=None, sha256=change.sha256(now_text), changed=False),
+            return todo.document({'changes': jd.ok(changes=changes), 'unit': jd.ok(path=unit, text=now_text, timer_path=None, timer_text=None, sha256=same, changed=False),
                                   'mounts': jd.ok(replaced=False, mounts=[]), 'access': jd.ok(paths=[]), 'effects': jd.ok(effects=[])})
         return todo.result(0, changed=False)
     if not todo.preview and not _root(): raise Refused('paths changes a unit. Run it as root.')
@@ -234,9 +235,6 @@ def _run(agent, add, remove, sure, todo, stdin):
     mapped = (*idmap.lines(agent, mounts, closed), _home(unit)) if remount else None
     texts = unit_file.paths_text(agent, entries, UNITS, mapped=mapped, root=os.path.join(idmap.ROOT, agent) if remount else None)
     if texts is None: raise Refused(f'{unit} could not be changed. Nothing was changed.')
-    sha = change.sha256(texts[1])
-    todo.check(sha)
-
     say(f'This changes the paths of the agent "{agent}" in {unit}:')
     for d in did: say(report(*d))
     effects, described = [], []
@@ -265,6 +263,11 @@ def _run(agent, add, remove, sure, todo, stdin):
     effects += [{'effect': 'write_unit', 'detail': unit}, {'effect': 'daemon_reload', 'detail': None}]
     if remount and restart: effects.append({'effect': 'start', 'detail': service})
     if remount and was[timer] == 'active': effects.append({'effect': 'start', 'detail': timer})
+    # The hash of the whole plan, compared before anything is changed: the unit's text, the mounts and each effect. An agent
+    # that became active since the preview has a stop and a start among its effects, and then another hash.
+    sha = change.plan(todo.command, files=[(unit, texts[1])], mounts=[{k: m[k] for k in ('path', 'owner', 'group', 'new')} for m in described],
+                      effects=effects, replaces_mounts=bool(remount), changed=True)
+    todo.check(sha)
     for note in notes: say(note)
     if todo.preview:
         tested = jd.ok(paths=access) if not any(a['reach'] is None for a in access) else jd.unavailable('permission_denied', 'paths')

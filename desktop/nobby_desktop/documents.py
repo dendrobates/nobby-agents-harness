@@ -455,7 +455,7 @@ def paths_plan(preview):
     unit = preview.get('unit') if isinstance(preview, dict) else None
     problem = unavailable(unit, 'the unit of the change')
     if problem: return None, problem
-    if not isinstance(unit.get('sha256'), str): return None, 'The document does not have the SHA-256 of the unit.'
+    if not isinstance(unit.get('sha256'), str): return None, 'The document does not have the SHA-256 of the change.'
     def section(key): return preview[key] if isinstance(preview.get(key), dict) and preview[key].get('status') == 'ok' else {}
     changes = [f'{clean(c.get("path"))}: {clean(c.get("change"), 120)}' + (f' ({clean(c["option"], 20)})' if isinstance(c.get('option'), str) and c['option'] else '')
                for c in _list(section('changes').get('changes')) if isinstance(c, dict)]

@@ -304,12 +304,39 @@ class Preview(Base):
         self.assertEqual((status, err, self.lines(unit), self.asked), (0, '', before, []))
         self.assertIn('--ro, added', out); self.assertNotIn('Change it?', out)
 
+    def plan_of(self, doc):
+        """The hash a preview document's own sections give: what the document states is what is hashed (issue 90)."""
+        return change.plan(doc['command'], files=[(doc['unit']['path'], doc['unit']['text'])],
+                           mounts=[{k: m[k] for k in ('path', 'owner', 'group', 'new')} for m in doc['mounts']['mounts']],
+                           effects=doc['effects']['effects'], replaces_mounts=doc['mounts']['replaced'], changed=True)
+
+    def test_an_agent_that_became_active_since_the_preview_is_not_stopped_and_the_error_code_is_preview_changed(self):
+        # Through commit 00dc7b6 the hash was of the unit's text: this apply stopped and started the agent, which the preview had not stated.
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private); before = self.lines(unit)
+        doc = self.doc('add', 'bot', '--rw', private, '--preview', '--json')[1]
+        self.assertEqual([e['effect'] for e in doc['effects']['effects']], ['replace_mounts', 'write_unit', 'daemon_reload'])
+        self.assertEqual(doc['unit']['sha256'], self.plan_of(doc))
+        self.state['agent-bot.service'] = 'active'
+        status, got, err = self.doc('add', 'bot', '--rw', private, '--yes', '--expect', doc['unit']['sha256'], '--json')
+        self.assertEqual((status, got['error']['code'], self.lines(unit), self.asked, self.state['agent-bot.service']), (1, 'preview_changed', before, [], 'active'))
+        again = self.doc('add', 'bot', '--rw', private, '--preview', '--json')[1]
+        self.assertEqual([e['effect'] for e in again['effects']['effects']], ['stop', 'replace_mounts', 'write_unit', 'daemon_reload', 'start'])
+        self.assertNotEqual(again['unit']['sha256'], doc['unit']['sha256']); self.assertEqual(again['unit']['text'], doc['unit']['text'])
+        self.assertEqual(self.doc('add', 'bot', '--rw', private, '--yes', '--expect', again['unit']['sha256'], '--json')[0], 0)
+        self.assertIn('stop agent-bot.service', self.asked)
+
+    def test_a_timer_that_became_active_since_the_preview_changes_the_hash_too(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        first = self.doc('add', 'bot', '--rw', private, '--preview', '--json')[1]['unit']['sha256']
+        self.state['agent-bot.timer'] = 'active'
+        self.assertNotEqual(self.doc('add', 'bot', '--rw', private, '--preview', '--json')[1]['unit']['sha256'], first)
+
     def test_the_preview_document_has_the_text_the_unit_would_have_and_its_sha256(self):
         unit, docs = self.copied(), self.place('docs'); before = self.lines(unit)
         status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')
         self.assertEqual((status, doc['status'], doc['command'], self.lines(unit)), (0, 'ok', 'paths add', before))
         self.assertEqual(doc['changes']['changes'], [{'path': docs, 'option': '--ro', 'change': 'added'}])
-        self.assertEqual(doc['unit']['sha256'], change.sha256(doc['unit']['text'])); self.assertTrue(doc['unit']['changed'])
+        self.assertEqual(doc['unit']['sha256'], self.plan_of(doc)); self.assertTrue(doc['unit']['changed'])
         self.assertEqual([e['effect'] for e in doc['effects']['effects']], ['write_unit', 'daemon_reload'])
         self.assertEqual(self.run_it('add', 'mail', '--ro', docs, '--yes', answer='')[0], 0)
         self.assertEqual('\n'.join(self.lines(unit)), doc['unit']['text'])
@@ -320,7 +347,7 @@ class Preview(Base):
         status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--yes', '--expect', sha, '--json')
         self.assertEqual((status, doc['result']['changed'], [s['step'] for s in doc['result']['steps']]), (0, True, ['write_unit', 'daemon_reload']))
         self.assertTrue(all(s['status'] == 'done' for s in doc['result']['steps']))
-        self.assertEqual(change.sha256('\n'.join(self.lines(unit))), sha)
+        self.assertEqual('\n'.join(self.lines(unit)), self.doc('add', 'mail', '--ro', docs, '--preview', '--json')[1]['unit']['text'])    # the unit now holds what was previewed
 
     def test_a_unit_changed_since_the_preview_is_not_written_and_the_error_code_is_preview_changed(self):
         unit, docs = self.copied(), self.place('docs')

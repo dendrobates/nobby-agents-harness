@@ -51,6 +51,9 @@ def escape(path):
     return '-'.join(out)
 
 
+def _euid(): return os.geteuid()
+
+
 def owner(path):
     """(uid, gid) of a path, or None when it is not there."""
     try: st = _stat(path)
@@ -99,11 +102,19 @@ def plan(grants, uid, gid):
 
     A path is mapped when its owner is neither root nor the agent's user, and the agent's
     user cannot already use it: read it, for --ro, or write it, for --rw. Raises Refused for a
-    path granted --rw that root owns."""
+    path granted --rw that root owns, and, without root, for a path whose owner cannot be read."""
     wanted = []
     for option, path in grants:
         if option not in ('--ro', '--rw') or not path: continue
         try: st = _stat(path)
+        except PermissionError:
+            # Without root, a path below a directory closed to the user who runs the command has an owner
+            # that cannot be read. Leaving it out gave the preview a plan without its mount, which root's
+            # plan has. Root gets this error from some file systems only, and for root it stays as it was.
+            if _euid() != 0:
+                raise Refused(f'{path} cannot be read by the user who runs this command, so the mounts the agent needs cannot be '
+                              f'computed. Run the command with sudo') from None
+            continue
         except OSError: continue
         folder = stat.S_ISDIR(st.st_mode)
         if st.st_uid == uid: continue

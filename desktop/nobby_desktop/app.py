@@ -407,6 +407,7 @@ class AdoptDialog(Adw.Dialog):
         self.window, self.runner = window, window.runner
         self.edited, self.rows, self.keys, self.filling = {}, {}, (), False     # the values changed; the Advanced rows by key
         self.current, self.pending, self.done = None, 0, None                   # (name, words, edited, sha256) of the preview shown
+        self.revisions = client.Revisions()
         self.changed = None                  # the sentence to show with the next preview, after an apply that found another unit
         self.timer = False                   # whether the preview shown has a timer
 
@@ -469,7 +470,7 @@ class AdoptDialog(Adw.Dialog):
 
     def schedule(self, delay=DELAY):
         """A value changed: the preview shown is of other values. Read it again after `delay` ms."""
-        self.current = None; self.adopt.set_sensitive(False)
+        self.current = None; self.adopt.set_sensitive(False); self.revisions.changed()
         if self.pending: GLib.source_remove(self.pending)
         self.pending = GLib.timeout_add(delay, self.preview)
 
@@ -494,11 +495,11 @@ class AdoptDialog(Adw.Dialog):
             return False
         asked = (name, words, dict(self.edited))
         self.say(f'Reading what nobby would do: {client.text_form(req)}')
-        self.runner.run('adopt', req, lambda result: self.previewed(asked, result))
+        self.runner.run('adopt', req, lambda result, revision=self.revisions.now: self.previewed(revision, asked, result))
         return False
 
-    def previewed(self, asked, result):
-        if self.stack.get_visible_child_name() != 'form': return
+    def previewed(self, revision, asked, result):
+        if not self.revisions.current(revision) or self.stack.get_visible_child_name() != 'form': return
         if result.failure:
             self.plan.set_visible(False)
             return self.say(result.failure.message, True)
@@ -702,6 +703,7 @@ class ChangeDialog(Adw.Dialog):
         super().__init__(title=self.heading, content_width=560, content_height=560)
         self.window, self.runner, self.agent = window, window.runner, agent
         self.current, self.pending, self.applied_ok, self.changed = None, 0, None, None     # the sha256 of the preview shown
+        self.revisions = client.Revisions()
 
         self.cancel = Gtk.Button(label='Cancel')
         self.cancel.connect('clicked', lambda *a: self.close())
@@ -747,7 +749,7 @@ class ChangeDialog(Adw.Dialog):
         self.note.set_label('' if error else text); self.note.set_visible(bool(text) and not error)
 
     def schedule(self, delay=DELAY):
-        self.current = None; self.apply.set_sensitive(False)
+        self.current = None; self.apply.set_sensitive(False); self.revisions.changed()
         if self.pending: GLib.source_remove(self.pending)
         self.pending = GLib.timeout_add(delay, self.preview)
 
@@ -761,11 +763,11 @@ class ChangeDialog(Adw.Dialog):
             self.runner.cancel('change'); self.plan.set_visible(False); self.say(f'Not given to nobby: {client.clean(e)}', True)
             return False
         self.say(f'Reading what nobby would do: {client.text_form(req)}')
-        self.runner.run('change', req, lambda result: self.previewed(req, result))
+        self.runner.run('change', req, lambda result, revision=self.revisions.now: self.previewed(revision, req, result))
         return False
 
-    def previewed(self, req, result):
-        if self.stack.get_visible_child_name() != 'form': return
+    def previewed(self, revision, req, result):
+        if not self.revisions.current(revision) or self.stack.get_visible_child_name() != 'form': return
         change, problem = (None, result.failure.message) if result.failure else self.read(result.document)
         if problem:
             self.plan.set_visible(False)

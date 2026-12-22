@@ -93,7 +93,11 @@ and the button at the end of a path's row opens "Remove a path", which runs
 - "Add a path", "Remove a path" and "Remove the agent" work as "Adopt an agent" does: the
   preview is read as the signed-in user, the button runs the command through `pkexec` with
   `--yes --expect SHA256 --json`, and `nobby` makes the change only when it is the one that
-  was shown. The result lists each step.
+  was shown: the same text of the unit, the same mounts and the same effects in the same
+  order. An agent that started after the preview was read makes it another change, and the
+  window then reads and shows the preview again. The result lists each step.
+- A preview that arrives after a value in the form changed is discarded. The button is
+  available only for a preview of the values the form shows.
 - The preview of a path states whether the agent is restarted, and that a running agent
   that is not restarted keeps the paths it started with.
 - `nobby` refuses to remove an agent's settings, state and code directories, and to add a

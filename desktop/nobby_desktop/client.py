@@ -250,6 +250,20 @@ def _programs(req):
     """The programs a privileged request needs installed."""
     return req.argv[:2] if req.argv[0] == PKEXEC else req.argv[:1]
 
+class Revisions:
+    """Which values of a form a preview is of. The form counts a revision at each change of a value.
+    A preview is requested for the revision at that moment, and its result is used only while that
+    is still the form's revision: a result that arrives after a value changed, and before the next
+    request has ended the first, is of values the form no longer shows (issue 93)."""
+    def __init__(self): self.now = 0
+
+    def changed(self):
+        self.now += 1
+        return self.now
+
+    def current(self, revision): return revision == self.now
+
+
 class Runner:
     """Runs requests with Gio.Subprocess, one at a time for each view. Use it from the main loop."""
     def __init__(self):

@@ -104,8 +104,10 @@ JSON document
 .B error.code
 is
 .BR preview_changed .
-The value is the SHA-256, in hexadecimal, of the text of the unit file the
-command would write.
+The value is the SHA-256, in hexadecimal, of the whole plan: the text of the
+unit file the command would write, the mounts with their owners, and each
+effect in order, so that an agent that became active after the preview is
+another plan.
 .TP
 .B \-\-json
 With

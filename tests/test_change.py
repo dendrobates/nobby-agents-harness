@@ -47,16 +47,52 @@ class Options(unittest.TestCase):
 
 
 class Hash(unittest.TestCase):
-    def test_the_hash_of_a_unit_alone_is_the_sha256_of_its_text(self):
-        self.assertEqual(change.sha256('[Unit]\n'), hashlib.sha256(b'[Unit]\n').hexdigest())
+    """plan(): the hash of the whole change, and not of the unit's text alone (issue 90)."""
+    E = [{'effect': 'write_unit', 'detail': '/u'}, {'effect': 'daemon_reload', 'detail': None}]
 
-    def test_the_hash_with_a_timer_is_of_the_two_texts_with_one_newline_between(self):
-        self.assertEqual(change.sha256('unit', 'timer'), hashlib.sha256(b'unit\ntimer').hexdigest())
-        self.assertNotEqual(change.sha256('unit', ''), change.sha256('unit'))
+    def test_it_is_the_sha256_of_one_json_document_with_sorted_keys_and_no_white_space(self):
+        got = change.plan('paths add', files=[('/u', '[Unit]\n')], effects=self.E, changed=True)
+        doc = {'command': 'paths add', 'files': [{'path': '/u', 'text': '[Unit]\n'}], 'deletes': [], 'mounts': [], 'network': None, 'effects': self.E, 'changed': True}
+        self.assertEqual(got, hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
+        self.assertRegex(got, r'\A[0-9a-f]{64}\Z')
 
-    def test_the_hash_of_paths_does_not_depend_on_their_order(self):
-        self.assertEqual(change.sha256_paths(['/b', '/a']), change.sha256_paths(['/a', '/b']))
-        self.assertNotEqual(change.sha256_paths(['/a']), change.sha256_paths(['/a', '/b']))
+    def test_each_part_of_the_plan_changes_it(self):
+        base = dict(files=[('/u', 'unit'), ('/t', 'timer')], mounts=[{'path': '/srv', 'owner': 'a', 'group': 'a'}], network={'policy': 'limited', 'hosts': ['example.com']}, effects=self.E)
+        first = change.plan('adopt', **base)
+        self.assertEqual(first, change.plan('adopt', **base))
+        for name, other in (('files', [('/u', 'unit'), ('/t', 'timer ')]), ('files', [('/u', 'unit')]), ('files', [('/x', 'unit'), ('/t', 'timer')]),
+                            ('mounts', []), ('mounts', [{'path': '/srv', 'owner': 'b', 'group': 'a'}]),
+                            ('network', {'policy': 'limited', 'hosts': ['example.org']}), ('network', None),
+                            ('effects', self.E + [{'effect': 'start', 'detail': 'agent-a.service'}]), ('effects', self.E[::-1]), ('effects', [])):
+            self.assertNotEqual(first, change.plan('adopt', **dict(base, **{name: other})), (name, other))
+        self.assertNotEqual(first, change.plan('paths add', **base)); self.assertNotEqual(first, change.plan('adopt', purge=True, **base))
+
+    def test_the_paths_deleted_do_not_depend_on_their_order_and_the_effects_do(self):
+        self.assertEqual(change.plan('remove', deletes=['/b', '/a']), change.plan('remove', deletes=['/a', '/b']))
+        self.assertNotEqual(change.plan('remove', deletes=['/a']), change.plan('remove', deletes=['/a', '/b']))
+
+    def test_an_effect_is_its_name_and_detail_and_nothing_else_of_it(self):
+        self.assertEqual(change.plan('x', effects=[{'effect': 'stop', 'detail': 'u', 'note': 'ignored'}]), change.plan('x', effects=[{'effect': 'stop', 'detail': 'u'}]))
+
+
+class Held(unittest.TestCase):
+    """With --expect, what a command prints is kept until the hash has been compared."""
+    def test_nothing_is_printed_for_another_hash_and_everything_for_the_expected_one(self):
+        for expect, printed in ((SHA, 'worked out\n'), ('b' * 64, '')):
+            out = io.StringIO()
+            run = change.Run('paths add', out, io.StringIO(), {'preview': False, 'expect': expect, 'json': False})
+            print('worked out', file=run.out, flush=True)
+            self.assertEqual(out.getvalue(), '')
+            try: run.check(SHA)
+            except change.Changed: pass
+            self.assertEqual(out.getvalue(), printed)
+        print('after', file=run.out); self.assertEqual(out.getvalue(), '')                 # refused: still kept
+        out = io.StringIO(); run = change.Run('paths add', out, io.StringIO(), {'preview': False, 'expect': SHA, 'json': False})
+        run.check(SHA); print('after', file=run.out); self.assertEqual(out.getvalue(), 'after\n')
+        out = io.StringIO(); run = change.Run('paths add', out, io.StringIO(), {'preview': False, 'expect': SHA, 'json': False})
+        print('a result with no comparison', file=run.out); run.result(0); self.assertEqual(out.getvalue(), 'a result with no comparison\n')
+        out = io.StringIO(); run = change.Run('paths add', out, io.StringIO())
+        print('no --expect', file=run.out); self.assertEqual(out.getvalue(), 'no --expect\n')
 
 
 class TheRun(unittest.TestCase):

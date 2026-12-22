@@ -362,7 +362,7 @@ class Remove(Base):
         doc = json.loads(out)
         deleted = [d['path'] for d in doc['deletes']['paths']]
         self.assertEqual((status, doc['status'], doc['command'], self.there()), (0, 'ok', 'remove', [True] * 5))
-        self.assertEqual(set(deleted), set(self.all[:3])); self.assertEqual(doc['deletes']['sha256'], change.sha256_paths(deleted))
+        self.assertEqual(set(deleted), set(self.all[:3])); self.assertEqual(doc['deletes']['sha256'], change.plan('remove', deletes=deleted, effects=doc['effects']['effects'], purge=False))
         self.assertEqual({k['path'] for k in doc['keeps']['paths']}, set(self.all[3:]))
         self.assertEqual(doc['tokens'], {'status': 'ok', 'count': 0})
         purged = json.loads(self.agent('remove', 'digest', '--purge', '--preview', '--json')[1])
@@ -821,13 +821,15 @@ class Adopt(Base):
         self.assertEqual((values['copy'], values['every'], values['mode'], values['network']['value']),
                          ({'value': True, 'source': 'given'}, {'value': 'daily', 'source': 'given'}, {'value': 'scheduled', 'source': 'default'}, 'open'))
         self.assertEqual(values['code'], {'value': self.proj, 'source': 'default'}); self.assertIn('kind', values['choices'])
-        self.assertEqual(doc['unit']['sha256'], change.sha256(doc['unit']['text'], doc['unit']['timer_text']))
+        self.assertEqual(doc['unit']['sha256'], change.plan('adopt', files=[(doc['unit']['path'], doc['unit']['text']), (doc['unit']['timer_path'], doc['unit']['timer_text'])],
+                                                            mounts=[{k: m[k] for k in ('path', 'owner', 'group')} for m in doc['mounts']['mounts']],
+                                                            network={k: doc['network'][k] for k in ('policy', 'hosts', 'private_address')}, effects=doc['effects']['effects']))
         self.assertIn('write_unit', [e['effect'] for e in doc['effects']['effects']])
         self.assertEqual(self.agent('adopt', 'bot', '--copy', '--no-model', '--every', 'daily', '--yes', '--no-run', *self.command)[0], 0)
         self.assertEqual((self.unit(), self.read(self.units, 'agent-bot.timer')), (doc['unit']['text'], doc['unit']['timer_text']))
 
     def test_expect_with_the_sha256_of_the_preview_writes_that_unit_for_an_agent_in_place(self):
-        _, doc, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--preview', '--json', *self.command)
+        _, doc, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--no-run', '--preview', '--json', *self.command)
         status, result, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', '--expect', doc['unit']['sha256'], '--json', *self.command)
         self.assertEqual((status, result['status'], result['result']['exit_status']), (0, 'ok', 0))
         self.assertIn(('write_unit', 'done'), [(s['step'], s['status']) for s in result['result']['steps']])
@@ -849,6 +851,29 @@ class Adopt(Base):
         self.assertEqual((status, doc['error']['code'], self.made(), self.lines(self.asked)), (1, 'preview_changed', before, []))
         status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--expect', 'b' * 64, *self.command)
         self.assertEqual((status, out, self.made()), (1, '', before)); self.assertIn('is not the one that was previewed', err)
+
+    def test_an_option_that_changes_an_effect_and_not_the_unit_changes_the_sha256_and_the_apply_is_refused(self):
+        # The preview states that the agent is run once. An apply that would not run it is another plan (issue 90).
+        doc = self.doc('adopt', 'bot', '--in-place', '--no-model', '--preview', '--json', *self.command)[1]
+        other = self.doc('adopt', 'bot', '--in-place', '--no-model', '--no-run', '--preview', '--json', *self.command)[1]
+        self.assertEqual(doc['unit']['text'], other['unit']['text']); self.assertNotEqual(doc['unit']['sha256'], other['unit']['sha256'])
+        status, got, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', '--expect', doc['unit']['sha256'], '--json', *self.command)
+        self.assertEqual((status, got['error']['code'], os.path.exists(os.path.join(self.units, 'agent-bot.service'))), (1, 'preview_changed', False))
+
+    def test_a_unit_that_differs_once_its_user_exists_is_not_written_and_the_message_names_what_remains(self):
+        # The second comparison follows the creation of the user. Through commit 00dc7b6 its message said "Nothing was written" (issue 94).
+        doc = self.doc('adopt', 'bot', '--in-place', '--no-model', '--no-run', '--preview', '--json', *self.command)[1]
+        real, calls = agent_cli.unit_text, []
+        def other(*a, **k):
+            calls.append(1)
+            return real(*a, **k) + ('# computed again with the user that now exists\n' if len(calls) > 1 else '')
+        self.addCleanup(setattr, agent_cli, 'unit_text', real); agent_cli.unit_text = other
+        status, got, _ = self.doc('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', '--expect', doc['unit']['sha256'], '--json', *self.command)
+        said = got['error']['message']
+        self.assertEqual((status, got['error']['code'], len(calls), os.path.exists(os.path.join(self.units, 'agent-bot.service'))), (1, 'preview_changed', 2, False))
+        self.assertIn('No unit was written', said); self.assertNotIn('Nothing was written', said)
+        self.assertIn(f'the directory {os.path.join(ETC, "bot")}', said); self.assertIn('Preview it again.', said)
+        if 'create_user' in [e['effect'] for e in doc['effects']['effects']]: self.assertIn('the user _nobby-agent-bot, which was created', said)
 
     def test_an_option_changed_since_the_preview_changes_the_sha256(self):
         first = self.doc('adopt', 'bot', '--in-place', '--no-model', '--preview', '--json', *self.command)[1]['unit']['sha256']

@@ -67,6 +67,21 @@ class Plan(Base):
         d = self.make('code', mode=0o700); self.owners[d] = (1700, 27)
         self.assertEqual(idmap.plan([('--ro', d)], A, AG), ([(d, 1700, 27)], []))
 
+    def test_without_root_a_path_whose_owner_cannot_be_read_is_refused_and_not_left_out_of_the_plan(self):
+        # Left out, the preview of a user without root had no mount where root's plan has one.
+        d = self.make('home', 'bot'); real = idmap._stat
+        def closed(path, *a, **k):
+            if str(path) == d: raise PermissionError(13, 'Permission denied', path)
+            return real(path, *a, **k)
+        idmap._stat = closed
+        for name, value in (('_euid', lambda: 1000),): self.addCleanup(setattr, idmap, name, getattr(idmap, name)); setattr(idmap, name, value)
+        with self.assertRaises(idmap.Refused) as e: idmap.plan([('--ro', d)], A, AG)
+        self.assertIn(f'{d} cannot be read by the user who runs this command', str(e.exception)); self.assertIn('sudo', str(e.exception))
+        idmap._euid = lambda: 0
+        self.assertEqual(idmap.plan([('--ro', d)], A, AG), ([], []))                 # root: as before
+        idmap._euid = lambda: 1000
+        self.assertEqual(idmap.plan([('--ro', os.path.join(self.top, 'not-there'))], A, AG), ([], []))    # a path that is not there: as before
+
     def test_a_path_the_agents_user_owns_and_an_option_that_is_not_a_path_get_none(self):
         d = self.make('code', mode=0o700); self.owners[d] = (A, AG)
         self.assertEqual(idmap.plan([('--rw', d), ('--tmp', d), ('--daemon', None), ('--ro', '/nowhere/x')], A, AG), ([], []))

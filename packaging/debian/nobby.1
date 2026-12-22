@@ -297,13 +297,14 @@ JSON document
 .B error.code
 is
 .BR preview_changed .
-For
+The value is the SHA-256, in hexadecimal, of the whole plan. For
 .B adopt
-the value is the SHA-256, in hexadecimal, of the text of the unit file, followed
-by a newline and the text of the timer file when the agent has a timer. For
+that is the text of the unit file and of the timer file, the mounts with their
+owners, the network policy with its hosts, and each effect in order. For
 .B remove
-it is the SHA-256 of the paths the command would delete, sorted, one on each
-line.
+it is the paths the command would delete and each effect in order. The options
+of the preview are given again: an option that changes an effect changes the
+value.
 .TP
 .B \-\-json
 With

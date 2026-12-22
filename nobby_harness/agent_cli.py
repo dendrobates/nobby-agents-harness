@@ -641,9 +641,6 @@ def _adopt(name, command, given, todo, stdin):
                                    '# /home, /srv and /run are empty for it but for what is added back here. Its own home is\n'
                                    '# an empty directory it may write, in memory.')
 
-    # The hash of what adopt writes: with --expect, a unit that is not the one previewed is refused here, before anything is printed or written.
-    sha = change.sha256(text, None if stays else timer_text(name, every))
-    todo.check(sha)
     say(); say(f'The unit it would have, {unit}:'); say()
     for line in text.splitlines(): say(f'    {line}')
     say()
@@ -676,24 +673,33 @@ def _adopt(name, command, given, todo, stdin):
         say(f'Its network will be open: it reaches any host. To limit it later:  sudo nobby network limit {name}')
     if telemetry: say(f'Telemetry from inside it will be turned on once it runs: the plugin is copied into {plugin}, which it then sees read-only.')
     elif offered and not plugin: say(f'Telemetry from inside it is not offered: {recipe.SUMMARY}\'s own directory is not among the directories it writes (--rw).')
+    # What adopt does, in order, and the hash of the whole plan: the unit and timer text, the mounts, the network policy
+    # with its hosts, and each effect. With --expect, a plan that is not the one previewed is refused here, before
+    # anything is printed or written (nobby_harness/change.py).
+    planned = [{'path': path, 'owner': _user_name(o), 'group': _group_name(g)} for path, o, g in (mounts if not copy else [])]
+    effects = ([{'effect': 'create_user', 'detail': user}] if fresh else []) + ([{'effect': 'copy_code', 'detail': dest}] if copy else [])
+    if planned: effects.append({'effect': 'start_mounts', 'detail': '1 mount unit' if len(planned) == 1 else f'{len(planned)} mount units'})
+    effects.append({'effect': 'write_unit', 'detail': unit})
+    if limited: effects.append({'effect': 'limit_network', 'detail': ', '.join(listed) or None})
+    if given.get('run', True): effects.append({'effect': 'start' if stays else 'run_once', 'detail': f'agent-{name}.service'})
+    if keys is not None: effects.append({'effect': 'grant_key', 'detail': keys})
+    if telemetry: effects.append({'effect': 'telemetry_on', 'detail': plugin})
+    network = {'policy': 'limited' if limited else 'open', 'hosts': list(listed), 'private_address': private}
+    def hashed(text, planned):
+        return change.plan('adopt', files=[(unit, text)] + ([] if stays else [(timer, timer_text(name, every))]), mounts=planned, network=network, effects=effects)
+    sha = hashed(text, planned)
+    todo.check(sha)
     if todo.preview:
         from . import agents as kinds
         described = []
-        for path, o, g in (mounts if not copy else []):
-            entry = {'path': path, 'owner': _user_name(o), 'group': _group_name(g), 'foreign_count': None, 'foreign_first': None}
+        for entry, (path, o, g) in zip(planned, mounts if not copy else []):
+            entry = dict(entry, foreign_count=None, foreign_first=None)
             if os.access(path, os.R_OK | os.X_OK): entry['foreign_count'], entry['foreign_first'] = idmap.foreign(path, o, g)
             described.append(entry)
-        effects = ([{'effect': 'create_user', 'detail': user}] if fresh else []) + ([{'effect': 'copy_code', 'detail': dest}] if copy else [])
-        if described: effects.append({'effect': 'start_mounts', 'detail': '1 mount unit' if len(described) == 1 else f'{len(described)} mount units'})
-        effects.append({'effect': 'write_unit', 'detail': unit})
-        if limited: effects.append({'effect': 'limit_network', 'detail': ', '.join(listed) or None})
-        if given.get('run', True): effects.append({'effect': 'start' if stays else 'run_once', 'detail': f'agent-{name}.service'})
-        if keys is not None: effects.append({'effect': 'grant_key', 'detail': keys})
-        if telemetry: effects.append({'effect': 'telemetry_on', 'detail': plugin})
         return todo.document({'values': jd.ok(**values, choices={'model': model.names(), 'kind': kinds.names()}),
                               'unit': jd.ok(path=unit, text=text, timer_path=None if stays else timer, timer_text=None if stays else timer_text(name, every), sha256=sha),
                               'mounts': jd.ok(mounts=described),
-                              'network': jd.ok(policy='limited' if limited else 'open', hosts=list(listed), private_address=private),
+                              'network': jd.ok(**network),
                               'effects': jd.ok(effects=effects)})
     if not given.get('yes'):
         say()
@@ -750,10 +756,15 @@ def _adopt(name, command, given, todo, stdin):
     if not copy and mounts: todo.step('start_mounts')
     # The unit that is written is the unit that was previewed: for an agent in place its text was
     # computed again above, with the user that now exists.
-    final = change.sha256(text, None if stays else timer_text(name, every))
+    final = hashed(text, [{'path': path, 'owner': _user_name(o), 'group': _group_name(g)} for path, o, g in (mounts if not copy else [])])
     if todo.expect is not None and final != todo.expect:
+        # The user did not exist at the preview and the unit computed with it is another. What was made before
+        # this comparison is stated: a user is never deleted (docs/design/agent-identity.md, decision 17).
+        remains = ([f'the user {user}, which was created'] if fresh else []) + ([f'the directory {etc}'] if os.path.isdir(etc) else []) + ([f'the copy of its code, {dest}'] if copy and os.path.isdir(dest) else [])
         if not copy: idmap.remove(name); _systemctl('daemon-reload')
-        todo.check(final)
+        raise change.Changed(f'the change is not the one that was previewed: its SHA-256 is {final}, and --expect gave {todo.expect}. The unit computed after its user '
+                             f'existed is another than the one previewed. No unit was written' + ('' if copy else ', and the mount units that were made are removed') + '. '
+                             + (f'These remain: {"; ".join(remains)}. ' if remains else 'Nothing else was made. ') + 'Preview it again.')
     _write(unit, text, 0o644)
     if not stays: _write(timer, timer_text(name, every), 0o644)
     todo.step('write_unit')
@@ -1122,8 +1133,6 @@ def _remove(name, purge, sure, todo, stdin):
     user = users.of(name, _dirs()) if os.path.lexists(unit) else None
     stays_user = user if user and users.created(user) else None
     if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
-    sha = change.sha256_paths([p for p, _ in going])
-    todo.check(sha)
     if not todo.preview:
         for p, _ in going:
             if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove deletes from {os.path.dirname(p)}. Run it as root.')
@@ -1157,10 +1166,13 @@ def _remove(name, purge, sure, todo, stdin):
     if stays_user:
         say(f'It leaves the user {stays_user}, with or without --purge. The harness never deletes a user: the next user')
         say('created would be given its UID, and would own every file it left.')
+    # What remove does, in order, and the hash of the whole plan: the paths it deletes and each effect (nobby_harness/change.py).
+    effects = ([{'effect': 'telemetry_off', 'detail': plugin}] if plugin else []) + [{'effect': 'stop', 'detail': f'agent-{name}.service'}]
+    if os.path.lexists(timer): effects.append({'effect': 'stop', 'detail': f'agent-{name}.timer'})
+    effects += [{'effect': 'revoke_tokens', 'detail': None}, {'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
+    sha = change.plan('remove', deletes=[p for p, _ in going], effects=effects, purge=bool(purge))
+    todo.check(sha)
     if todo.preview:
-        effects = ([{'effect': 'telemetry_off', 'detail': plugin}] if plugin else []) + [{'effect': 'stop', 'detail': f'agent-{name}.service'}]
-        if os.path.lexists(timer): effects.append({'effect': 'stop', 'detail': f'agent-{name}.timer'})
-        effects += [{'effect': 'revoke_tokens', 'detail': None}, {'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
         return todo.document({'deletes': jd.ok(paths=[{'path': p, 'what': what} for p, what in going], sha256=sha, purge=bool(purge)),
                               'keeps': jd.ok(paths=[{'path': p, 'what': what} for p, what in left], user=stays_user),
                               'tokens': jd.ok(count=has) if has is not None else jd.unavailable('permission_denied', 'count'),

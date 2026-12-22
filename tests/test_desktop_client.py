@@ -572,6 +572,25 @@ class ChangeOutcomes(unittest.TestCase):
         self.assertEqual(client.interpret(client.remove('bot'), printed(paths_preview())).failure.code, 'not_json')            # the document of another command
         self.assertIsNone(client.interpret(client.remove('bot'), printed(remove_preview())).failure)
 
+class FormRevisions(unittest.TestCase):
+    """Issue 93. The dialogs' use of this in app.py needs GTK and is not run by a test."""
+    def test_a_result_is_used_only_while_the_form_has_the_revision_it_was_requested_for(self):
+        form = client.Revisions()
+        first = form.now
+        self.assertTrue(form.current(first))
+        self.assertEqual(form.changed(), first + 1)                      # a value changed while the first preview was being read
+        self.assertFalse(form.current(first)); self.assertTrue(form.current(form.now))
+        second = form.now; form.changed(); form.changed()
+        self.assertEqual([form.current(r) for r in (first, second, form.now)], [False, False, True])
+
+    def test_both_dialogs_count_a_revision_when_a_value_changes_and_discard_a_result_of_another(self):
+        with open(os.path.join(REPO, 'desktop', 'nobby_desktop', 'app.py')) as f: text = f.read()
+        self.assertEqual(text.count('self.revisions = client.Revisions()'), 2)
+        self.assertEqual(text.count('self.revisions.changed()'), 2)
+        self.assertEqual(text.count('if not self.revisions.current(revision) or'), 2)
+        self.assertEqual(text.count('revision=self.revisions.now: self.previewed(revision, '), 2)
+
+
 class ChangeView(unittest.TestCase):
     def test_the_plan_of_a_change_of_paths_states_the_change_whether_the_agent_restarts_and_each_effect(self):
         change, problem = documents.paths_plan(paths_preview())

@@ -166,7 +166,7 @@ options. `nobby-desktop` is their intended caller (`design/desktop-operations.md
 | Option | Behavior |
 |---|---|
 | `--preview` | Computes the change and prints what the command prints before its prompt. Writes nothing, starts and stops nothing, requires no root. `adopt --preview` asks nothing: a value not given takes its default |
-| `--yes --expect SHA256` | Computes the change again and applies it only when its SHA-256 is SHA256, the value `sha256` of the preview document. Otherwise nothing is written, exit status 1, `error.code` `preview_changed` |
+| `--yes --expect SHA256` | Computes the change again and applies it only when the SHA-256 of the whole plan is SHA256, the value `sha256` of the preview document: the unit and timer text, the mounts, the network policy with its hosts, and each effect in order (`design/desktop-operations.md`, "The plan hash"). The same options are given as at the preview. Otherwise nothing is written, exit status 1, `error.code` `preview_changed` |
 | `--json` | With `--preview` or `--yes`: one JSON document on standard output in place of the text. Without either: exit status 2 |
 
 - For `adopt` the three options go before the `--`.

@@ -13,8 +13,9 @@ Earlier note: `design/desktop.md`, the read-only views of release 0.8.5.
 "Window" is the process `nobby-desktop`, which runs as the signed-in user. "Changing command"
 is a `nobby` command that writes a unit, a settings file, a Unix user or a mount unit.
 "Preview" is the JSON document a changing command prints with `--preview`, having written
-nothing. "Unit hash" is the SHA-256, in hexadecimal, of the bytes a changing command would
-write to the agent unit and the timer, concatenated with one `\n` between.
+nothing. "Plan" is what a changing command computes before it changes anything: the files it
+would write with their text, the paths it would delete, the mounts, the network policy and its
+effects in order. "Plan hash" is the SHA-256, in hexadecimal, of the plan ("The plan hash").
 
 ## Scope
 
@@ -120,8 +121,40 @@ Every changing command of the table in "Scope" except `nobby run` accepts:
 | `--expect SHA256` | Computes the change again. When the SHA-256 of what it would write is not SHA256, writes nothing and exits with status 1, `error.code` `preview_changed` |
 | `--json` | One result document, as `design/desktop.md`, "JSON output". Requires `--yes` or `--preview`: a prompt and a JSON document are not combined |
 
-The value of `--expect` is the unit hash. `nobby remove` writes no unit: its value is the
-SHA-256, in hexadecimal, of the sorted list of paths it would delete, one on each line.
+The value of `--expect` is the plan hash.
+
+### The plan hash
+
+The plan hash is the SHA-256 of one JSON document in UTF-8, its keys sorted, with no white
+space between tokens (`change.plan()` in `nobby_harness/change.py`). The document has:
+
+| Key | Value | Commands |
+|---|---|---|
+| `command` | `adopt`, `paths add`, `paths remove` or `remove` | All |
+| `files` | Array of `{path, text}`: the agent unit, then the timer when the command writes one | `adopt`, `paths add`, `paths remove` |
+| `deletes` | The paths the command would delete, sorted | `remove` |
+| `mounts` | Array of `{path, owner, group}`, and `new` for `paths add` and `paths remove`: the section `mounts` of the preview without the two `foreign_` keys | `adopt`, `paths add`, `paths remove` |
+| `network` | `{policy, hosts, private_address}`: the section `network` of the preview | `adopt` |
+| `effects` | Array in order of `{effect, detail}`: the section `effects` of the preview | All |
+| `replaces_mounts`, `changed` | The keys `mounts.replaced` and `unit.changed` of the preview | `paths add`, `paths remove` |
+| `purge` | Whether `--purge` was given | `remove` |
+
+A key a command does not use is `[]` or `null`. Each value is in the preview document, so a
+program that has the preview can compute the hash and compare it with `sha256`.
+
+The apply computes the plan again as `root` and compares the hash before it changes
+anything. A plan that differs in any of these gets `preview_changed`. Examples: an agent that
+became active after the preview has a `stop` and a `start` among its effects; a model service
+whose host changed gives other `hosts`; a directory whose owner changed gives another
+`owner`; `--no-run` given at the apply and not at the preview removes `run_once`.
+
+In text mode with `--expect`, the command prints nothing it computed until the hash has been
+compared. A refusal prints the error only.
+
+Through commit `00dc7b6` the value was the SHA-256 of the unit and timer text, and for
+`nobby remove` of the paths. An apply then stopped a running agent, replaced mounts or limited
+the network to other hosts than the preview stated, when the unit text was the same
+([#90](https://github.com/dendrobates/nobby-agents-harness/issues/90), decision 14).
 
 ### Preview document
 
@@ -131,7 +164,7 @@ SHA-256, in hexadecimal, of the sorted list of paths it would delete, one on eac
 | Command | Section | Keys |
 |---|---|---|
 | `adopt` | `values` | `code`, `copy`, `user`, `ro`, `rw`, `model`, `mode`, `memory`, `cgroup`, `network`, `every`, `kind`, `keys`, `telemetry`, `run`: each `{value, source}`, `source` `given` or `default`. `choices`: `model`, the names of the model services, and `kind`, the kinds the harness supports |
-| `adopt` | `unit` | `path`, `text`, `timer_path`, `timer_text` (both `null` for a daemon agent), `sha256` |
+| `adopt` | `unit` | `path`, `text`, `timer_path`, `timer_text` (both `null` for a daemon agent), `sha256`, the plan hash |
 | `adopt` | `mounts` | `mounts`: array of `{path, owner, group, foreign_count, foreign_first}`, one for each path that gets an ID-mapped mount. `foreign_count` is `null` with `reason` `permission_denied` for a directory the user cannot read |
 | `adopt` | `network` | `policy` (`open` or `limited`), `hosts`, `private_address` |
 | `adopt` | `effects` | `effects`: array in order of `{effect, detail}`: `create_user`, `copy_code`, `start_mounts`, `write_unit`, `limit_network`, `start` or `run_once`, `grant_key`, `telemetry_on` |
@@ -141,7 +174,7 @@ SHA-256, in hexadecimal, of the sorted list of paths it would delete, one on eac
 | `paths add` | `access` | `paths`: array of `{path, reach, read, write}`, the result of `access(2)` as the agent's user, for an agent with a copy. `unavailable`, `permission_denied`, when the user who runs the preview cannot start a process as the agent's user: that is every user except `root`. The apply runs the test as `root` and refuses a path the agent's user cannot reach |
 | `paths add`, `paths remove` | `effects` | As for `adopt`: `stop`, `replace_mounts`, `write_unit`, `daemon_reload`, `start` |
 | `paths add`, `paths remove` | `service` | `unit`, `active_state`, `restarted` |
-| `remove` | `deletes` | `paths`: array of `{path, what}`. `sha256`. `purge` |
+| `remove` | `deletes` | `paths`: array of `{path, what}`. `sha256`, the plan hash. `purge` |
 | `remove` | `keeps` | `paths`: array of `{path, what}`. `user` |
 | `remove` | `tokens` | `count`. `unavailable`, `permission_denied`, when the tokens file is not readable: that is every user except `root` (decision 12) |
 | `remove` | `effects` | `telemetry_off`, `stop`, `revoke_tokens`, `delete`, `daemon_reload` |
@@ -151,9 +184,13 @@ and `error.message`, the sentence the command prints in text mode. Exit status 1
 includes the refusal for an agent whose unit a package installed
 (`design/unit-location.md`).
 
-The apply of `adopt` computes the unit hash twice: before anything is written, and again
-after the user is created and the mount units are started, before the unit is written. When
-the second differs, the mount units are removed and the unit is not written.
+The apply of `adopt` computes the plan hash twice: before anything is written, and again
+after the user is created, the code is copied and the mount units are started, before the
+unit is written. The unit's text contains the user's IDs, which exist only then. When the
+second differs, the mount units are removed and the unit is not written. The user, the
+agent's settings directory and the copy of its code remain: a user is never deleted
+(`design/agent-identity.md`, decision 17). The error message names each of them
+([#94](https://github.com/dendrobates/nobby-agents-harness/issues/94)).
 
 ### Result document
 
@@ -289,12 +326,21 @@ the window in a GNOME session.
 ## Not enforced
 
 - The preview is computed as the signed-in user and the apply as `root`. A file that changes
-  between the two changes the unit hash, and nothing is written. A change the unit hash does not
-  cover (the owner of a path, and so a mount unit's `X-mount.idmap=` values) is applied as
-  computed at the apply.
+  between the two changes the plan hash, and nothing is written. The plan hash covers what is
+  listed in "The plan hash" and nothing else. Not covered: the content of a directory that
+  is granted or copied, the result of the test in the section `access`, the number of key
+  proxy tokens, and anything that changes between the comparison and the end of the apply.
+  The commands hold no lock for that interval.
+- A preview by a user who cannot read the owner of a path the agent is granted, or of the
+  agent's code, is refused: "PATH cannot be read by the user who runs this command". The
+  mounts depend on that owner. The window shows the sentence and offers no button; the
+  change is made at a terminal with `sudo`. Through commit `00dc7b6` such a preview left
+  the path out, showed a unit without its mount, and its apply was refused each time.
+- The second comparison of `adopt` follows the creation of the user. A refusal there leaves
+  the user, the settings directory and the copy of the code.
 - An action is selected by the first argument only. `dev.nobbyagents.nobby.paths` authorizes
   `nobby paths add` and `nobby paths remove` alike, with any agent and any path, and the
-  unit hash is checked by `nobby`, not by polkit.
+  plan hash is checked by `nobby`, not by polkit.
 - systemd's two actions authorize any unit, not only agent units. An owner's polkit rule on
   `action.lookup("unit")` restricts `manage-units`; the harness installs none.
 
@@ -374,6 +420,16 @@ the window in a GNOME session.
 13. The adopt in the window runs the agent once after writing the unit, as the command does.
     The window passes `--no-run` only when the owner turns off "Run once after adopting" in
     the advanced form.
+
+2026-12-22, by the maintainer:
+
+14. The value of `--expect` is the hash of the whole plan: the files with their text, the
+    paths deleted, the mounts, the network policy with its hosts, and the effects in order.
+    This replaces the hash of the unit text, which an apply could match while it stopped an
+    agent or replaced mounts the preview had not stated ([#90](https://github.com/dendrobates/nobby-agents-harness/issues/90)). With it: the message
+    of the second refusal of `adopt` names what remains ([#94](https://github.com/dendrobates/nobby-agents-harness/issues/94)); and the window counts
+    a revision of each form and discards a preview that is not of the form's current revision
+    ([#93](https://github.com/dendrobates/nobby-agents-harness/issues/93)).
 
 ## Unresolved design decisions
 

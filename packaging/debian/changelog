@@ -11,6 +11,16 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     (apply only the change that was previewed) and --json (one JSON
     document in place of the text). Without them the commands are
     unchanged (#86).
+  * The SHA256 of --expect is of the whole plan: the text of each file
+    written, the paths deleted, the mounts, the network policy with its
+    hosts and each effect in order. It was of the unit text, so an apply
+    could stop a running agent or replace mounts the preview had not
+    stated (#90). The second refusal of nobby adopt --expect names the
+    user and directories that remain (#94). nobby-desktop discards a
+    preview that arrives after a value in its form changed (#93).
+  * --preview without root is refused when the owner of a granted path
+    cannot be read by the user who runs it, in place of a plan without
+    the path's ID-mapped mount, which no apply accepted (#90).
   * A command run through pkexec records the login of PKEXEC_UID as the
     person who ran it.
   * nobby-desktop adopts an agent: the dialog "Adopt an agent" (the +
