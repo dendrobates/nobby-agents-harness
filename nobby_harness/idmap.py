@@ -299,6 +299,43 @@ def start(names, points=(), mounts=(), uid=None, gid=None):
     return None
 
 
+def point_of(file):
+    """The mount point a mount unit file states (Where=), or None when the file cannot be read or states none."""
+    try:
+        with open(file) as f: lines = f.read().splitlines()
+    except OSError: return None
+    found = [l.partition('=')[2].strip() for l in lines if l.startswith('Where=')]
+    return found[-1] if found and found[-1] else None
+
+
+def stopped(file):
+    """Whether the mount of a mount unit file is gone -> True when its mount point is known and no mount is
+    there; False when one is there; None when that cannot be established: the unit states no mount point,
+    or /proc/self/mountinfo cannot be read. None is not True: nothing is concluded from what was not read."""
+    point = point_of(file)
+    if point is None: return None
+    there = mounted(point)
+    return None if there is None else not there
+
+
+def why_left(file):
+    """What to say of a mount unit that remove() kept."""
+    state = stopped(file)
+    name = os.path.basename(file)
+    if state is False: return f'{name} could not be stopped: its mount is still there'
+    if point_of(file) is None: return f'{name} states no mount point, so whether its mount stopped could not be verified'
+    return f'whether the mount of {name} stopped could not be verified: {MOUNTINFO} could not be read'
+
+
+def said_left(files):
+    """One sentence for mount units remove() kept, with the command that shows the first."""
+    names = [os.path.basename(f) for f in files]
+    if all(stopped(f) is False for f in files):
+        return (f'{", ".join(names)} could not be stopped, and {"its mount is" if len(files) == 1 else "their mounts are"} still there. '
+                f'A process that has a file open there keeps it: systemctl status {names[0]}')
+    return f'{"; ".join(why_left(f) for f in files)}. No mount unit is removed or replaced on that basis: systemctl status {names[0]}'
+
+
 def restore(agent, earlier):
     """Put back the mount units an agent had: earlier is {file: text}, read before they were removed
     -> what was not restored, a sentence each; [] when each unit is written, systemd has read them, and
@@ -306,7 +343,7 @@ def restore(agent, earlier):
     missing = []
     remove(agent)
     for file in of(agent):
-        if file not in earlier: missing.append(f'{file} is still there: its mount could not be stopped')
+        if file not in earlier: missing.append(f'{why_left(file)}, so {file} is left')
     for file, text_ in earlier.items():
         try:
             with open(file + '.new', 'w') as f: f.write(text_)
@@ -319,7 +356,8 @@ def restore(agent, earlier):
         ok, why = _systemctl('start', name)
         if not ok: missing.append(f'{name} could not be started{": " + (reason(name) or why) if (reason(name) or why) else ""}'); continue
         stated = parse(text_)
-        differs = check(stated[1], stated[0], *stated[2:]) if stated else None
+        # A unit that cannot be read as one nobby wrote was started and cannot be compared: that is not a verification.
+        differs = check(stated[1], stated[0], *stated[2:]) if stated else 'it does not have the form nobby writes, so its mount could not be compared with it'
         if differs: missing.append(f'{name}: {differs}')
     return missing
 
@@ -327,15 +365,15 @@ def restore(agent, earlier):
 def remove(agent):
     """Stop and delete the mount units of an agent -> the files removed. The agent's unit is
     stopped first by the caller: stopping a mount stops a unit that requires it. systemd is
-    not asked to reload here. A unit whose mount is still at its mount point after the stop is
-    not deleted: systemd would then have a mount and no unit of it. of(agent) then still has it."""
+    not asked to reload here. A unit is deleted only when its mount is confirmed absent: its mount
+    point is read from the unit and /proc/self/mountinfo has no mount there. A mount that is still
+    there, a unit whose mount point cannot be read, and mount information that cannot be read all
+    keep the unit: systemd would otherwise have a mount and no unit of it. of(agent) then still
+    has it."""
     gone = []
     for file in of(agent):
         _systemctl('stop', os.path.basename(file))
-        try:
-            with open(file) as f: stated = parse(f.read())
-        except OSError: stated = None
-        if stated and mounted(stated[1]): continue
+        if stopped(file) is not True: continue
         try: os.unlink(file); gone.append(file)
         except OSError: pass
     # The mount points systemd created: a directory each, or a file for the mount of a file.

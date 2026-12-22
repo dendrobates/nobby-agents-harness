@@ -283,8 +283,7 @@ def run(agent, asked, sure, out, stdin):
             # A mount that is still there keeps its mount point: a new mount started at it would be reported
             # as started while the earlier one is what the agent gets.
             missing = idmap.restore(agent, kept)
-            say(); say(f'It was not changed: {", ".join(os.path.basename(f) for f in left)} could not be stopped, and {"its mount is" if len(left) == 1 else "their mounts are"} still there. '
-                       f'A process that has a file open there keeps it: systemctl status {os.path.basename(left[0])}')
+            say(); say(f'It was not changed: {idmap.said_left(left)}')
             return restored(missing, 'The unit and its mount units are as they were.')
         try:
             mounts, closed = idmap.plan(used, uid, gid)

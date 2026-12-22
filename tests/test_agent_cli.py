@@ -716,6 +716,16 @@ class Adopt(Base):
         status, out, err = self.agent('remove', 'bot', '--yes')
         self.assertEqual((status, err, os.path.exists(file)), (0, '', False))
 
+    def test_remove_keeps_a_mount_unit_when_whether_its_mount_stopped_cannot_be_read(self):
+        os.chmod(self.proj, 0o700)
+        self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
+        file = os.path.join(self.units, self.idmap.unit('bot', 1))
+        self.addCleanup(setattr, self.idmap, 'mounted', self.idmap.mounted); self.idmap.mounted = lambda point: None
+        status, out, _ = self.agent('remove', 'bot', '--yes')
+        self.assertEqual((status, os.path.isfile(file)), (1, True))
+        self.assertIn(f'1 of its mount units is left: {file}.', out); self.assertIn('stopped could not be verified', out)
+        self.assertIn('A mount unit is removed only when its mount is confirmed gone.', out); self.assertNotIn('could not be stopped, so', out)
+
     def test_adopt_names_a_mount_unit_that_could_not_be_stopped_after_a_mount_failed(self):
         os.chmod(self.proj, 0o700); self.idmap.start = lambda names, points=(), *more: (names[0], 'wrong fs type, bad option')
         self.addCleanup(setattr, self.idmap, 'mounted', self.idmap.mounted); self.idmap.mounted = lambda point: True

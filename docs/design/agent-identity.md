@@ -150,10 +150,13 @@ are and runs the agent as a user of its own.
   and `--user P`. The user it created stays.
 - Stopping and restoring mounts ([#91](https://github.com/dendrobates/nobby-agents-harness/issues/91), decision 34). Through commit `324f09f` the
   result of stopping a mount, and of each step that put earlier mounts back, was not read.
-  - A mount unit is deleted only when, after `systemctl stop`, `/proc/self/mountinfo` has no
-    mount at its mount point. A unit whose mount is still there is kept, so that systemd has a
-    unit of every mount it has. A process with a file open under the mount point keeps the
-    mount.
+  - A mount unit is deleted only when, after `systemctl stop`, its mount is confirmed gone:
+    its mount point is read from the unit (`Where=`) and `/proc/self/mountinfo` has no mount
+    there. A unit whose mount is still there is kept, so that systemd has a unit of every
+    mount it has. A process with a file open under the mount point keeps the mount. A unit
+    that states no mount point, and mount information that cannot be read, keep the unit
+    too: what was not read is not taken as a stopped mount. The message says which of the
+    three it was.
   - A mount that systemd reports as started is compared with its unit (`idmap.check()`): it
     is ID-mapped, it is of the source (same device and inode), and the owner and group the
     unit maps appear through it as the agent's UID and GID. A difference is a failed start.
@@ -161,8 +164,9 @@ are and runs the agent as a user of its own.
   - `nobby paths` and `nobby user set` replace an agent's mounts. When an earlier mount does
     not stop, they write and start no new mount, start the others again and change nothing.
   - When a later step fails, the earlier mount units are written again, systemd reloads, and
-    each is started and compared (`idmap.restore()`). Every step is tried and each failure is
-    printed under "Not restored:". "The unit and its mount units are as they were" is printed
+    each is started and compared (`idmap.restore()`). An earlier unit that does not have the
+    form `nobby` writes cannot be compared, and counts as not restored. Every step is tried
+    and each failure is printed under "Not restored:". "The unit and its mount units are as they were" is printed
     only when none failed, and only then is the agent restarted. Otherwise the agent and
     its timer are left stopped. The result document has `not_restored`, an array of
     sentences.
@@ -357,8 +361,10 @@ and the run's trace id from the same lookup that authorizes the request.
   the approvals root.
 
 - The comparison of a started mount reads the mount point and the source once, after the
-  start. A mount replaced later is not detected. When `/proc/self/mountinfo` cannot be
-  read, a mount is taken as stopped and its unit is deleted, as before.
+  start. A mount replaced later is not detected.
+- On a machine where `root` cannot read `/proc/self/mountinfo`, no mount unit is deleted:
+  `nobby remove` then exits with status 1 for every agent adopted in place, and `nobby paths`
+  and `nobby user set` change no agent that has a mount. No such machine is known.
 - The restore does not put back a mount of a source that no longer exists: its start fails
   and is reported.
 

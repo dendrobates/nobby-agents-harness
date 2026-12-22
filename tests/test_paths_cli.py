@@ -27,6 +27,7 @@ class Base(unittest.TestCase):
         self.units, self.data = os.path.join(TOP, 'units'), os.path.join(TOP, 'data')
         for d in (self.units, self.data, paths.ETC, paths.STATE): os.makedirs(d)
         self.asked, self.state, self.mapped, self.mount_fails, self.transient, self.cannot = [], {}, [], None, [], {}
+        self.unknown = False                         # whether mount information cannot be read
         self.differs, self.busy = None, set()        # what idmap.check() finds of a started mount; the mount points whose mount does not stop
         def systemctl(*argv, wait=None):
             self.asked.append(' '.join(argv))
@@ -43,7 +44,7 @@ class Base(unittest.TestCase):
                                     (agent_cli, 'UNITS', self.units), (paths_cli, '_root', lambda: True), (user_set, '_systemctl', systemctl),
                                     (idmap, '_systemctl', lambda *a, wait=None: (self.asked.append('idmap ' + ' '.join(a)) or True, '')),
                                     (user_set, '_state', lambda what: self.state.get(what, 'inactive')), (user_set, '_transient', lambda agent: self.transient),
-                                    (idmap, 'plan', plan), (idmap, 'start', start), (idmap, 'check', lambda *a: self.differs), (idmap, 'mounted', lambda point: point in self.busy), (idmap, 'foreign', lambda path, o, g, most=3: (0, [])),
+                                    (idmap, 'plan', plan), (idmap, 'start', start), (idmap, 'check', lambda *a: self.differs), (idmap, 'mounted', lambda point: None if self.unknown else point in self.busy), (idmap, 'foreign', lambda path, o, g, most=3: (0, [])),
                                     (users, 'resolve', lambda user: (4000, 4001, user)), (telemetry_cli, 'directory', lambda agent, units=None: None),
                                     (paths_cli, '_can', lambda uid, gid, how, path: how not in self.cannot.get(path, ''))):
             self.addCleanup(setattr, module, name, getattr(module, name)); setattr(module, name, value)
@@ -296,6 +297,16 @@ class InPlace(Base):
         self.assertFalse([a for a in self.asked if a.startswith('start-mounts')])            # no new mount was written or started
         self.assertIn('The unit and its mount units are as they were. What was running was restarted.', out)
         self.assertEqual(self.state['agent-bot.service'], 'active')
+
+    def test_mount_information_that_cannot_be_read_changes_nothing_and_no_mount_unit_is_deleted(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        before, earlier = self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}
+        self.state['agent-bot.service'] = 'active'; self.unknown = True
+        status, out, _ = self.run_it('add', 'bot', '--rw', private)
+        self.assertEqual((status, self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}), (1, before, earlier))
+        self.assertIn('stopped could not be verified', out); self.assertIn('No mount unit is removed or replaced on that basis', out)
+        self.assertNotIn('could not be stopped, and', out)
+        self.assertFalse([a for a in self.asked if a.startswith('start-mounts')])
 
     def test_when_the_earlier_mounts_are_not_restored_that_is_said_and_the_agent_is_left_stopped(self):
         unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private); before = self.lines(unit)

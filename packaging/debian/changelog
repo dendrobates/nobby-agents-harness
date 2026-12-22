@@ -34,10 +34,11 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     --json has them in agent.other_unit_files.
   * Each step of stopping, starting and restoring an agent's ID-mapped
     mounts is checked (#91). A mount unit is deleted only when its mount
-    has stopped. A started mount is compared with its unit: its source
-    and its mapping. nobby paths and nobby user set, when a change fails,
-    print what was not restored and then leave the agent stopped; they
-    printed that everything was as it was. An exception while the unit
+    is confirmed gone; one whose state cannot be read is kept. A
+    started mount is compared with its unit: its source and its mapping.
+    nobby paths and nobby user set, when a change fails, print what was
+    not restored and then leave the agent stopped; they printed that
+    everything was as it was. An exception while the unit
     is written no longer skips that restore. nobby remove with a mount
     that does not stop keeps that mount unit, names it and exits with 1.
   * A command run through pkexec records the login of PKEXEC_UID as the

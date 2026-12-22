@@ -261,6 +261,31 @@ class Recovery(Base):
         open(self.info, 'w').close()
         self.assertEqual((idmap.remove('mail'), idmap.of('mail')), ([second], []))
 
+    def test_a_unit_is_deleted_only_when_its_mount_is_confirmed_gone_and_not_when_that_is_not_known(self):
+        # Through commit 54ae70a mount information that could not be read, and a unit with no mount point in it, counted as a stopped mount.
+        a, b = self.make('a', mode=0o700), self.make('b', mode=0o700); self.owners[a] = self.owners[b] = (1700, 27)
+        idmap.write('mail', [(a, 1700, 27), (b, 1700, 27)], A, AG); first, second = idmap.of('mail')
+        idmap.MOUNTINFO = os.path.join(self.top, 'unreadable')                         # the stop failed or not: nothing says which
+        self.assertEqual((idmap.stopped(first), idmap.remove('mail'), idmap.of('mail')), (None, [], [first, second]))
+        self.assertEqual(idmap.why_left(first), f'whether the mount of {os.path.basename(first)} stopped could not be verified: {idmap.MOUNTINFO} could not be read')
+        self.assertIn('No mount unit is removed or replaced on that basis', idmap.said_left([first, second]))
+        idmap.MOUNTINFO = self.info
+        with open(second) as f: text = f.read()
+        with open(second, 'w') as f: f.write(text.replace('Where=', '# Where='))        # edited by hand: its mount point is not stated
+        self.assertEqual((idmap.point_of(second), idmap.stopped(second)), (None, None))
+        self.assertEqual((idmap.remove('mail'), idmap.of('mail')), ([first], [second]))
+        self.assertEqual(idmap.why_left(second), f'{os.path.basename(second)} states no mount point, so whether its mount stopped could not be verified')
+        with open(second, 'w') as f: f.write(text.replace('Options=', 'Options=ro,'))    # not the form nobby writes, and its mount point is stated: that is enough here
+        self.assertEqual((idmap.stopped(second), idmap.remove('mail'), idmap.of('mail')), (True, [second], []))
+
+    def test_restore_counts_an_earlier_unit_it_cannot_compare_as_not_restored(self):
+        a = self.make('a', mode=0o700); self.owners[a] = (1700, 27)
+        idmap.write('mail', [(a, 1700, 27)], A, AG); file = idmap.of('mail')[0]
+        with open(file) as f: earlier = {file: f.read().replace('X-mount.idmap=', 'X-mount.other=')}
+        idmap.remove('mail')
+        self.addCleanup(setattr, idmap, 'check', idmap.check); idmap.check = lambda *a: self.fail('there is nothing to compare it with')
+        self.assertEqual(idmap.restore('mail', earlier), [f'{os.path.basename(file)}: it does not have the form nobby writes, so its mount could not be compared with it'])
+
     def test_restore_writes_reloads_starts_and_compares_and_reports_nothing_when_all_is_as_it_was(self):
         a = self.make('a', mode=0o700); self.owners[a] = (1700, 27)
         idmap.write('mail', [(a, 1700, 27)], A, AG); file = idmap.of('mail')[0]
@@ -293,7 +318,7 @@ class Recovery(Base):
         with open(first) as f: earlier = {first: f.read()}                                # the agent had one mount; the second is the new one
         self.mount(idmap.where('mail', 2))
         self.addCleanup(setattr, idmap, 'check', idmap.check); idmap.check = lambda *a: None
-        self.assertEqual(idmap.restore('mail', earlier), [f'{second} is still there: its mount could not be stopped'])
+        self.assertEqual(idmap.restore('mail', earlier), [f'{os.path.basename(second)} could not be stopped: its mount is still there, so {second} is left'])
 
 if __name__ == '__main__':
     unittest.main()

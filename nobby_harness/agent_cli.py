@@ -768,7 +768,8 @@ def _adopt(name, command, given, todo, stdin):
                 kept = [os.path.basename(f) for f in idmap.of(name)]          # a mount that did not stop keeps its unit
                 why = failed[1] or 'systemd gave no reason'
                 raise Refused(f'the ID-mapped mount {failed[0]} could not be made: {why}. ' + ('' if 'does not support' in why else 'The filesystem of the path may not support such a mount. ') +
-                              (f'These mount units could not be stopped and remain: {", ".join(kept)}. No unit was written for the agent. ' if kept else
+                              (f'These mount units could not be stopped and remain: {", ".join(kept)}. No unit was written for the agent. ' if kept and all(idmap.stopped(f) is False for f in idmap.of(name)) else
+                               f'These mount units remain: {"; ".join(idmap.why_left(f) for f in idmap.of(name))}. No unit was written for the agent. ' if kept else
                                'The mount units were removed, and no unit was written for the agent. ') + f'The alternatives: --copy, which runs it from a copy of its code; '
                               f'--user {_user_name(mounts[0][1])}, which runs it as the owner of its directories, with no separation from that user')
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]),
@@ -789,7 +790,7 @@ def _adopt(name, command, given, todo, stdin):
         remains = ([f'the user {user}, which was created'] if fresh else []) + ([f'the directory {etc}'] if os.path.isdir(etc) else []) + ([f'the copy of its code, {dest}'] if copy and os.path.isdir(dest) else [])
         if not copy:
             idmap.remove(name); _systemctl('daemon-reload')
-            remains += [f'the mount unit {f}, whose mount could not be stopped' for f in idmap.of(name)]
+            remains += [f'the mount unit {f} ({idmap.why_left(f)})' for f in idmap.of(name)]
         raise change.Changed(f'the change is not the one that was previewed: its SHA-256 is {final}, and --expect gave {todo.expect}. The unit computed after its user '
                              f'existed is another than the one previewed. No unit was written' + ('' if copy or idmap.of(name) else ', and the mount units that were made are removed') + '. '
                              + (f'These remain: {"; ".join(remains)}. ' if remains else 'Nothing else was made. ') + 'Preview it again.')
@@ -1260,7 +1261,7 @@ def _remove(name, purge, sure, todo, stdin):
     # is removed, and the exit status is 1 (docs/design/agent-identity.md, decision 34).
     idmap.remove(name)
     kept = idmap.of(name)
-    if kept: todo.step('stop_mounts', 'failed', f'{", ".join(os.path.basename(f) for f in kept)} could not be stopped, and {"its unit is" if len(kept) == 1 else "their units are"} left.')
+    if kept: todo.step('stop_mounts', 'failed', f'{"; ".join(idmap.why_left(f) for f in kept)}. {"Its unit is" if len(kept) == 1 else "Their units are"} left.')
     for p, _ in going:
         if not os.path.lexists(p) or p in kept: continue             # a mount unit: removed above, or kept
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
@@ -1275,8 +1276,12 @@ def _remove(name, purge, sure, todo, stdin):
         if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby network open does
     say(f'Removed the agent "{name}".')
     if kept:
-        say(f'{len(kept)} of its mounts could not be stopped, so {"its unit is" if len(kept) == 1 else "their units are"} left: {", ".join(kept)}.')
-        say(f'A process that has a file open there keeps it: systemctl status {os.path.basename(kept[0])}. Once it has ended:  sudo nobby remove {name}')
+        if all(idmap.stopped(f) is False for f in kept):
+            say(f'{len(kept)} of its mounts could not be stopped, so {"its unit is" if len(kept) == 1 else "their units are"} left: {", ".join(kept)}.')
+            say(f'A process that has a file open there keeps it: systemctl status {os.path.basename(kept[0])}. Once it has ended:  sudo nobby remove {name}')
+        else:
+            say(f'{len(kept)} of its mount units {"is" if len(kept) == 1 else "are"} left: {", ".join(kept)}.')
+            say(f'{"; ".join(idmap.why_left(f) for f in kept)}. A mount unit is removed only when its mount is confirmed gone. Once that can be read:  sudo nobby remove {name}')
     if taken: say(f'Its {taken} token{"" if taken == 1 else "s"} of the key proxy {"was" if taken == 1 else "were"} revoked. The proxy refuses {"it" if taken == 1 else "them"} from the next request.')
     if held: say(f'Its unit was granted these secrets, which are left in {paths.etc("private")}: {", ".join(held)}.')
     return todo.result(1 if kept else 0, tokens_revoked=taken, mounts_left=kept)
