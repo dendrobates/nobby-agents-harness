@@ -239,7 +239,10 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
   `nobby-telemetry-proxy.service` and, when it is not `active`, whether a program listens on
   its port and that program's name. The text form prints the same fact as one line.
 - `show AGENT --json` prints one JSON document (`design/desktop.md`): the agent's traces of
-  the last 24 hours unless `--since` is given, at most 100 traces and 5,000 spans. Each span
+  the last 24 hours unless `--since` is given, at most 100 traces and 5,000 spans. The oldest
+  traces are dropped whole. One trace that alone has more spans is returned with its latest
+  spans, the run span and its first root span, and `spans_left_out` states how many are not
+  returned; `journalctl NOBBY_TRACE_ID=ID` prints every span of a trace. Each span
   has `provenance`: `harness` for the run span and the spans of the key proxy and the
   egress proxy, which `sender` tells apart (`run_span`, `key_proxy`, `egress_proxy`),
   `agent_unit` for a span received from a

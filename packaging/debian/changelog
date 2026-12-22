@@ -48,6 +48,11 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     list and nobby check name an agent whose unit file states another
     user, with the drop-in that sets it. nobby user set refuses such an
     agent: it changed the unit file under a drop-in that still decided.
+  * nobby telemetry show AGENT --json keeps its limit of 5,000 spans when
+    one trace alone has more: it returns that trace's latest spans with
+    the run span, and spans_left_out states how many are not returned.
+    It returned such a trace whole, and nobby-desktop could then show no
+    trace for the agent (#96).
   * A command run through pkexec records the login of PKEXEC_UID as the
     person who ran it.
   * nobby-desktop adopts an agent: the dialog "Adopt an agent" (the +

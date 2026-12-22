@@ -405,6 +405,21 @@ def sections(agent, since=RECENT):
         mine = [r for r in mine if any(not s['parent'] and s['start'] is not None and s['start'] >= counts['oldest'] for s in r['spans'])]
     if len(mine) > TRACES: mine, limit = mine[:TRACES], limit or 'traces'
     while len(mine) > 1 and sum(len(r['spans']) for r in mine) > SPANS - len(apart): mine, limit = mine[:-1], 'entries' if counts['truncated'] else 'spans'
+    # One trace is left and it alone has more spans than the limit: the oldest traces could be dropped whole, this
+    # one cannot. Its latest spans are returned, with the run span the harness sent and the first root span, and
+    # the trace states how many were left out. Through release 0.8.5 it was returned whole, whatever its size.
+    left = 0
+    most = max(1, SPANS - len(apart))
+    if mine and len(mine[0]['spans']) > most:
+        r = mine[0]
+        first = [s for s in r['spans'] if s['harness'] and s['operation'] == 'invoke_agent'][:1] + r['top'][:1]
+        kept = {id(s) for s in first}
+        for s in reversed(r['spans']):                         # the spans are in the order of their start: the latest first here
+            if len(kept) >= most: break
+            kept.add(id(s))
+        left = len(r['spans']) - len(kept)
+        mine = [dict(r, spans=[s for s in r['spans'] if id(s) in kept])]
+        limit = 'entries' if counts['truncated'] else 'spans'
     def one(s):
         run = None
         if s['harness'] and s['operation'] == 'invoke_agent':
@@ -418,7 +433,7 @@ def sections(agent, since=RECENT):
     traces = [{'trace_id': jd.plain(r['trace'], 32), 'started': jd.when_ns(r['start']), 'ended': jd.when_ns(r['end']),
                'duration': None if r['start'] is None or r['end'] is None else max(0, r['end'] - r['start']) // 1000000,
                'failed': r['failed'], 'tokens_in': r['sum_in'], 'tokens_out': r['sum_out'], 'displaced': r['displaced'],
-               'spans': [one(s) for s in r['spans']]} for r in mine]
+               'spans_left_out': left if n == 0 else 0, 'spans': [one(s) for s in r['spans']]} for n, r in enumerate(mine)]
     return (jd.ok(since=since, truncated=limit is not None, limit=limit, traces=traces),
             jd.ok(truncated=more, spans=[{'trace_id': jd.plain(r['trace'], 32), **one(r['spans'][0])} for r in apart]), totals)
 

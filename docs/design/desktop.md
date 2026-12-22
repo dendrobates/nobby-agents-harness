@@ -227,7 +227,10 @@ below are applied. `truncated` is `true` when the limit on journal entries was r
 `null`), and `traces`: array, latest first. Each trace: `trace_id`, `started`, `ended`,
 `duration`, `failed`, `tokens_in`, `tokens_out`, `spans`, and from release 0.8.6 `displaced`:
 the number of stored spans not in `spans` because the harness sent a span with the same span
-ID (`telemetry.md`, "Read stored spans").
+ID (`telemetry.md`, "Read stored spans"), and `spans_left_out`: the number of the trace's
+spans not in `spans` because the trace alone has more than the limit of spans, else 0. The
+other keys of such a trace (`started`, `ended`, `duration`, `failed`, the tokens) are of
+all its spans. A span in `spans` can then name a `parent_span_id` that is not in `spans`.
 
 Each span: `span_id`, `parent_span_id`, `name`, `started`, `ended`, `status` (`ok`, `error`,
 `unset`), `message`, `operation`, `error_type`, `tokens_in`, `tokens_out`, `provenance`,
@@ -274,7 +277,7 @@ returned.
 |---|---|---|
 | `--since` default in JSON mode | `24 hours ago` | |
 | Traces | 100, latest first | `truncated`: `true`, `limit`: `traces` |
-| Spans, all traces | 5,000 | The oldest traces are dropped whole. `limit`: `spans` |
+| Spans, all traces | 5,000 | The oldest traces are dropped whole. `limit`: `spans`. When the one trace that is left has more, its latest spans are returned with the run span the harness sent and its first root span, and its `spans_left_out` is the number not returned ([#96](https://github.com/dendrobates/nobby-agents-harness/issues/96)) |
 | Spans in `proxy_spans` | 500, latest first, counted among the 5,000 | `proxy_spans.truncated`: `true` |
 | Journal entries read | 50,000 of the agent named (`journalctl NOBBY_AGENT=AGENT --reverse`, read as a stream) | Reading stops. `limit`: `entries`. A trace is then returned only when its root span was read and began at or after the time of the earliest entry read |
 | Document | 4 MiB | Follows from the limits above and the 120-character text limit |
@@ -459,7 +462,13 @@ every agent, or would need its own authentication. A GTK process has no listener
    and `show` as planned.
 5. `nobby telemetry show AGENT --json` reads 24 hours by default and at most 100 traces,
    5,000 spans and 50,000 journal entries. A trace is returned whole or not at all. The
-   values are to be measured in implementation step 2.
+   values are to be measured in implementation step 2. Changed on 2026-12-22 by the
+   maintainer ([#96](https://github.com/dendrobates/nobby-agents-harness/issues/96)): a trace that alone has more spans than the limit was returned
+   whole, so the limit did not hold, and `nobby-desktop`, which reads 8 MiB of a command's
+   output, could show nothing for such an agent. It is returned with its latest spans, the
+   run span the harness sent and its first root span, and `spans_left_out`. The alternative,
+   a document read in pages, needs a new contract of the command and is not built. Every
+   span of a trace stays in the journal: `journalctl NOBBY_TRACE_ID=ID`.
 6. A span is returned as the fixed list of keys above, with `message` at 120 characters,
    which `nobby telemetry show` prints in 0.8.4. Other attributes stay in journald and are
    forwarded to a backend unchanged.

@@ -282,11 +282,15 @@ def activity(show, telemetry, network):
             if isinstance(t.get('trace_id'), str) and t['trace_id']: about.append(f'trace {clean(t["trace_id"], 32)}')
             other = _whole(t.get('displaced'))
             if other: about.append(f'{other} span{"" if other == 1 else "s"} of the agent\'s own process with the ID of a span the harness sent {"is" if other == 1 else "are"} not shown')
+            fewer = _whole(t.get('spans_left_out'))
+            if fewer: about.append(f'{fewer} of its earlier spans {"is" if fewer == 1 else "are"} not shown, and the times, the result and the tokens are of all of them')
             lasted = took(t.get('duration'))
             found.append(Trace(f'{when(t.get("started")) or "unknown time"}' + (f', {lasted}' if lasted else ''), ', '.join(about), _lines(t.get('spans')), 'error' if failed else None))
         note = None
         if section.get('truncated') is True:
-            note = {'traces': f'The latest {len(found)} traces are shown.', 'spans': 'Older traces are not shown: the limit of spans was reached.',
+            cut = any(isinstance(t, dict) and _whole(t.get('spans_left_out')) for t in _list(section.get('traces')))
+            note = {'traces': f'The latest {len(found)} traces are shown.',
+                    'spans': 'The trace has more spans than are shown: the limit of spans was reached. Every span of a trace: journalctl NOBBY_TRACE_ID=ID' if cut else 'Older traces are not shown: the limit of spans was reached.',
                     'entries': 'Older traces are not shown: the limit of journal entries read was reached.'}.get(section.get('limit'), 'Older traces are not shown.')
         traces = Group(f'Traces since {_word(section.get("since"))}', found, 'None is stored for this time.' if stored and not found else None, note)
 

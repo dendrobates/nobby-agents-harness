@@ -247,6 +247,13 @@ class ActivityView(unittest.TestCase):
         for n, said in ((0, ''), (1, ", 1 span of the agent's own process with the ID of a span the harness sent is not shown"), (3, ", 3 spans of the agent's own process with the ID of a span the harness sent are not shown"), ('x', '')):
             t = dict(self.trace(), displaced=n)
             self.assertEqual(documents.activity(shown(), spans([t]), reached()).traces.rows[0].about, 'failed, its spans state 824 in, 192 out, trace ' + 'a' * 32 + said, n)
+        # Issue 96: one trace with more spans than the limit comes with its latest spans, and the row and the note say so.
+        doc = spans([dict(self.trace(), spans_left_out=151)]); doc['traces'].update(truncated=True, limit='spans')
+        a = documents.activity(shown(), doc, reached())
+        self.assertTrue(a.traces.rows[0].about.endswith('151 of its earlier spans are not shown, and the times, the result and the tokens are of all of them'))
+        self.assertEqual(a.traces.note, 'The trace has more spans than are shown: the limit of spans was reached. Every span of a trace: journalctl NOBBY_TRACE_ID=ID')
+        doc = spans([dict(self.trace(), spans_left_out=0)]); doc['traces'].update(truncated=True, limit='spans')
+        self.assertEqual(documents.activity(shown(), doc, reached()).traces.note, 'Older traces are not shown: the limit of spans was reached.')
         doc = spans(tin=22724, tout=127); doc['totals']['truncated'] = True
         self.assertEqual(documents.activity(shown(), doc, reached()).tokens, '22,724 tokens in, 127 out since 24 hours ago. Each model call is counted once. Not every stored span was read.')
 

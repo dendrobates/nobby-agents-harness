@@ -422,6 +422,29 @@ class Json(Base):
         self.assertEqual((got['truncated'], got['limit'], [t['trace_id'] for t in got['traces']]), (True, 'spans', [f'{3:032x}', f'{2:032x}']))
         self.assertEqual([len(t['spans']) for t in got['traces']], [2000, 2000])
 
+    def test_one_trace_with_more_spans_than_the_limit_is_returned_with_its_latest_spans_and_says_how_many_it_left_out(self):
+        # Through release 0.8.5 the loop that drops the oldest traces stopped at the last one, and it was returned whole (issue 96).
+        self.addCleanup(setattr, tr, 'SPANS', tr.SPANS); tr.SPANS = 50
+        t = 'a' * 32
+        self.entries = [run_span('digest', t, 0)] + [span('digest', t, f'{n:016x}', 'step', t[:16], n, 1) for n in range(1, 201)]
+        self.entries += [run_span('digest', 'b' * 32, -5000)]                       # an older trace, which is dropped whole first
+        status, d = self.json('digest')
+        got = d['traces']; only, = got['traces']
+        self.assertEqual((status, got['truncated'], got['limit'], only['trace_id'], len(only['spans']), only['spans_left_out']), (0, True, 'spans', t, 50, 151))
+        ids = [s['span_id'] for s in only['spans']]
+        self.assertEqual(ids[0], t[:16])                                            # the run span is kept, though it is the earliest
+        self.assertEqual(ids[1:], [f'{n:016x}' for n in range(152, 201)])           # and the latest 49 of the others, in their order
+        self.assertEqual(only['spans'][0]['provenance'], 'harness')
+        tr.SPANS = 300; status, d = self.json('digest')                             # under the limit: nothing is left out
+        self.assertEqual([(len(x['spans']), x['spans_left_out']) for x in d['traces']['traces']], [(201, 0), (1, 0)]); self.assertFalse(d['traces']['truncated'])
+
+    def test_a_trace_cut_at_the_limit_keeps_its_first_root_span_when_the_harness_sent_no_run_span(self):
+        self.addCleanup(setattr, tr, 'SPANS', tr.SPANS); tr.SPANS = 10
+        t = 'c' * 32
+        self.entries = [own('digest', t, 'f' * 16, '', at=0)] + [own('digest', t, f'{n:016x}', 'f' * 16, at=n) for n in range(1, 31)]
+        only, = self.json('digest')[1]['traces']['traces']
+        self.assertEqual(([s['span_id'] for s in only['spans']][0], len(only['spans']), only['spans_left_out']), ('f' * 16, 10, 21))
+
     def test_when_the_journal_has_more_entries_than_are_read_a_trace_whose_root_span_began_before_the_earliest_entry_read_is_not_returned(self):
         self.addCleanup(setattr, tr, 'ENTRIES', tr.ENTRIES); tr.ENTRIES = 4
         old, new = 'a' * 32, 'b' * 32

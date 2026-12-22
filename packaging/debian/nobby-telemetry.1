@@ -299,7 +299,11 @@ still runs both, for agents written before, and is removed in 0.9.
 .B \-\-json
 prints one JSON document: the agent's traces, the latest first, of the last 24 hours unless
 .B \-\-since
-is given. It returns at most 100 traces and 5,000 spans, and drops the oldest traces whole;
+is given. It returns at most 100 traces and 5,000 spans, and drops the oldest traces whole.
+One trace that alone has more spans is returned with its latest spans and the
+number left out; every span of a trace is in the journal under its
+.B NOBBY_TRACE_ID
+field.
 .B truncated
 and
 .B limit
