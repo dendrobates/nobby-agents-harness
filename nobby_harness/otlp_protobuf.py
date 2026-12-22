@@ -7,8 +7,11 @@ attributes(body, signal) reads the body of a traces, logs or metrics export requ
 the distinct attributes whose key is in KEYS, each as (key, value): the value when it is a
 string, None when it is of any other type. The telemetry proxy compares gen_ai.agent.name with the unit of
 the sender and refuses nobby.source. attributes() takes other keys in place of KEYS: the telemetry
-proxy adds those of span_context.KEYS (docs/design/span-context.md). Nothing else is read, no message is built, and there is no
-encoder: the request is forwarded as received.
+proxy adds those of span_context.KEYS (docs/design/span-context.md). Nothing else is read and no
+message is built.
+
+add(body, pairs) returns the request with resource attributes appended to every Resource (the
+comment above it). There is no general encoder.
 
 What is read. TREES holds, for each signal, the field numbers from the export request to every
 field of type KeyValue: on a resource, a scope, a span, a span event, a span link, a log record,
@@ -118,3 +121,97 @@ def attributes(data, signal, keys=KEYS):
             else: stack.pop()
     except IndexError: raise Malformed('truncated') from None
     return found
+
+
+# Adding resource attributes (docs/design/span-context.md, implementation step 3).
+#
+# In the three export requests field 1 is the repeated Resource* message (ResourceSpans,
+# ResourceLogs, ResourceMetrics), its field 1 is the Resource, and the Resource's field 1 is the
+# repeated KeyValue `attributes`. add() appends encoded KeyValue records to the bytes of the Resource
+# and writes the lengths of the Resource and of the Resource* again. Every other byte is copied. No
+# message is built, and this is no general encoder: it writes a KeyValue whose value is a string, a
+# bool or a non-negative integer, and nothing else.
+RESOURCES = 1024               # a request with more Resource* messages than this gets nothing added
+
+def _number(n):
+    """A non-negative integer as a varint."""
+    out = bytearray()
+    while True:
+        b = n & 0x7f; n >>= 7
+        if n: out.append(b | 0x80)
+        else: out.append(b); return bytes(out)
+
+def _delimited(number, data):
+    """A length-delimited field: its tag, the length of data, data."""
+    return _number(number << 3 | 2) + _number(len(data)) + data
+
+def key_value(key, value):
+    """One KeyValue: key = 1, value = 2 (AnyValue: string_value = 1, bool_value = 2, int_value = 3)."""
+    if isinstance(value, bool): any_value = b'\x10' + (b'\x01' if value else b'\x00')
+    elif isinstance(value, int):
+        if not 0 <= value < 1 << 63: raise ValueError('an integer outside 0 to 2^63 - 1')
+        any_value = b'\x18' + _number(value)
+    else: any_value = _delimited(1, str(value).encode('utf-8'))
+    return _delimited(1, key.encode('utf-8')) + _delimited(2, any_value)
+
+def _whole(data, at, end):
+    """Every field of the message in data[at:end] -> (tag, the index of its first byte, the start
+    and the end of its value, the index after it). For a field that is not length-delimited the
+    value is the bytes after the tag."""
+    while at < end:
+        first = at
+        tag, at = _varint(data, at)
+        wire = tag & 7
+        if tag < 8: raise Malformed('field number 0')
+        if wire == 2:
+            n, at = _varint(data, at)
+            if at + n > end: raise Malformed('a field longer than its message')
+            yield tag, first, at, at + n, at + n
+            at += n
+        else:
+            start = at
+            if wire == 0: _, at = _varint(data, at)
+            elif wire == 1: at += 8
+            elif wire == 5: at += 4
+            else: raise Malformed(f'wire type {wire}')
+            if at > end: raise Malformed('a field longer than its message')
+            yield tag, first, start, at, at
+
+def _keys(data, at, end):
+    """The keys of the KeyValue records in the Resource in data[at:end], without surrounding whitespace and case."""
+    out = set()
+    for tag, _, a, b, _ in _whole(data, at, end):
+        if tag != 10: continue                                  # attributes = 1
+        for inner, _, c, d, _ in _whole(data, a, b):
+            if inner == 10: out.add(bytes(data[c:d]).strip().lower())
+    return out
+
+def add(data, pairs, most=RESOURCES):
+    """The export request `data` with each of pairs appended to the attributes of every Resource
+    -> bytes, or None when the request has more than `most` Resource* messages and nothing is
+    added. pairs: (key, value), the value a str, a bool or a non-negative int. A key that the
+    Resource states already, in any of its occurrences, is not added a second time. A Resource*
+    with no Resource gets one; of several Resource fields in one Resource*, which a parser merges,
+    the last gets the records. The same for traces, logs and metrics. Malformed when the body
+    cannot be read."""
+    if not pairs: return bytes(data)
+    try:
+        top = list(_whole(data, 0, len(data)))
+        if sum(1 for tag, *_ in top if tag == 10) > most: return None
+        encoded = [(key.strip().lower().encode('utf-8'), key_value(key, value)) for key, value in pairs]
+        out, copied = [], 0
+        for tag, first, a, b, after in top:
+            if tag != 10: continue                              # resource_spans, resource_logs or resource_metrics = 1
+            inner = [f for f in _whole(data, a, b) if f[0] == 10]                    # resource = 1
+            stated = set()
+            for _, _, c, d, _ in inner: stated |= _keys(data, c, d)
+            more = b''.join(_delimited(1, record) for key, record in encoded if key not in stated)
+            if not more: continue
+            if inner:
+                _, r_first, c, d, r_after = inner[-1]
+                body = bytes(data[a:r_first]) + _delimited(1, bytes(data[c:d]) + more) + bytes(data[r_after:b])
+            else: body = bytes(data[a:b]) + _delimited(1, more)
+            out.append(bytes(data[copied:first])); out.append(_delimited(1, body)); copied = after
+        out.append(bytes(data[copied:]))
+        return b''.join(out)
+    except IndexError: raise Malformed('truncated') from None

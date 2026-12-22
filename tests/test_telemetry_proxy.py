@@ -524,7 +524,7 @@ class WhoseName(Base):
                 status, _, said = self.post(data, path=path); self.assertEqual(status, 400, data); self.assertIn(b'cannot be parsed as OTLP in JSON', said)
         self.nothing_written(); self.assertIsNone(self.proxy.tell())            # refused, not counted as received and not stored
 
-    def test_a_protobuf_body_that_is_gzip_is_read_and_forwarded_as_received(self):
+    def test_a_protobuf_body_that_is_gzip_is_read_and_forwarded_as_gzip(self):
         b = Backend(); self.addCleanup(b.close)
         sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)
         self.proxy.sender = sender
@@ -533,7 +533,13 @@ class WhoseName(Base):
         self.assertEqual(self.post(mine, path='/v1/logs', kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 200)
         self.assertEqual(self.post(gzip.compress(bytes(self.proxy.most + 1)), kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 413)
         self.assertTrue(until(lambda: len(b.got) == 1)); time.sleep(0.3); self.assertEqual(len(b.got), 1)
-        path, headers, body = b.got[0]; self.assertEqual((path, headers['content-type'], headers['content-encoding'], body), ('/v1/logs', self.PROTOBUF, 'gzip', mine))
+        path, headers, body = b.got[0]; self.assertEqual((path, headers['content-type'], headers['content-encoding']), ('/v1/logs', self.PROTOBUF, 'gzip'))
+        want = pb.op.add(pb.logs(record=[pb.name('mail')]), [('gen_ai.agent.name', 'mail'), ('nobby.unit', 'agent-mail.service'), ('nobby.version', tp.span_context.__version__)])
+        self.assertEqual(gzip.decompress(body), want)                          # from an agent's unit: with the unit's attributes (docs/design/span-context.md)
+        self.who = SHELL; self.assertEqual(self.post(mine, path='/v1/logs', kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 400)    # a sender in no agent's unit may not state an installed agent's name
+        plain = gzip.compress(pb.logs())
+        self.assertEqual(self.post(plain, path='/v1/logs', kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 200)
+        self.assertTrue(until(lambda: len(b.got) == 2)); self.assertEqual(b.got[1][-1], plain)       # and its request is forwarded as received
 
     def test_the_socket_of_the_harness_makes_no_lookup_and_its_spans_keep_the_name_they_state(self):
         path = os.path.join(TOP, f'h-{time.monotonic_ns()}.sock')
@@ -661,6 +667,9 @@ class HarnessKeys(Base):
              ('nobby.version', {'stringValue': tp.span_context.__version__}), ('nobby.agent.kind', {'stringValue': 'hermes'}), ('nobby.agent.mode', {'stringValue': 'scheduled'}),
              ('nobby.model.service', {'stringValue': 'claude'}), ('nobby.network.limited', {'boolValue': False}), ('nobby.memory.max', {'intValue': '1073741824'})]
 
+    PLAIN = {'gen_ai.agent.name': 'mail', 'nobby.unit': 'agent-mail.service', 'nobby.run_id': RUN, 'nobby.version': tp.span_context.__version__, 'nobby.agent.kind': 'hermes',
+             'nobby.agent.mode': 'scheduled', 'nobby.model.service': 'claude', 'nobby.network.limited': False, 'nobby.memory.max': 1073741824}
+
     def test_the_attributes_are_on_each_resource_of_the_forwarded_request_and_in_the_journal_entry(self):
         b = self.backend()
         doc = body(span()); doc['resourceSpans'].append({'scopeSpans': [{'spans': [span(sid='c' * 16)]}]})      # a second, with no resource
@@ -699,12 +708,28 @@ class HarnessKeys(Base):
         self.assertEqual(by['/v1/traces'][0].get('content-encoding'), 'gzip')
         self.assertEqual([a['key'] for a in json.loads(gzip.decompress(by['/v1/traces'][1]))['resourceSpans'][0]['resource']['attributes']], ['service.name'] + [k for k, _ in self.ADDED])
 
-    def test_with_a_failed_read_the_first_four_are_added_and_a_protobuf_request_is_forwarded_as_received(self):
+    def test_with_a_failed_read_the_first_four_are_added(self):
         b = self.backend(); self.shown = {}
         self.assertEqual(self.post(body(span()))[0], 200); self.entry(); until(lambda: len(b.got) == 1)
         self.assertEqual([a['key'] for a in json.loads(b.got[0][-1])['resourceSpans'][0]['resource']['attributes']], ['service.name', 'gen_ai.agent.name', 'nobby.unit', 'nobby.run_id', 'nobby.version'])
+
+    def test_a_protobuf_request_is_forwarded_with_the_attributes_for_every_signal_and_as_gzip_when_it_was(self):
+        b = self.backend()
+        want = pb.op.add(pb.traces(span=[pb.kv('a', pb.text('b'))]), [(k, self.PLAIN[k]) for k, _ in self.ADDED])
         data = pb.traces(span=[pb.kv('a', pb.text('b'))])
-        self.assertEqual(self.post(data, kind=self.PROTOBUF)[0], 200); until(lambda: len(b.got) == 2); self.assertEqual(b.got[1][-1], data)     # step 3 is not built
+        self.assertEqual(self.post(data, kind=self.PROTOBUF)[0], 200); until(lambda: len(b.got) == 1)
+        self.assertEqual(b.got[0][-1], want); self.assertNotEqual(want, data)
+        for key in (b'gen_ai.agent.name', b'nobby.unit', b'nobby.run_id', self.RUN.encode(), b'nobby.memory.max', b'nobby.network.limited'): self.assertIn(key, want)
+        self.assertEqual(self.post(pb.logs(), path='/v1/logs', kind=self.PROTOBUF)[0], 200)
+        self.assertEqual(self.post(pb.metrics(), path='/v1/metrics', kind=self.PROTOBUF)[0], 200)
+        self.assertEqual(self.post(gzip.compress(data), kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 200)
+        until(lambda: len(b.got) == 4)
+        by = {path: (headers, got) for path, headers, got in b.got[1:]}
+        self.assertEqual(by['/v1/logs'][1], pb.op.add(pb.logs(), [(k, self.PLAIN[k]) for k, _ in self.ADDED]))
+        self.assertEqual(by['/v1/metrics'][1], pb.op.add(pb.metrics(), [(k, self.PLAIN[k]) for k, _ in self.ADDED]))
+        self.assertEqual(by['/v1/traces'][0].get('content-encoding'), 'gzip'); self.assertEqual(gzip.decompress(by['/v1/traces'][1]), want)
+        self.nothing_written()                                                  # a protobuf span is not stored (issue 66)
+        self.who = SHELL; self.assertEqual(self.post(data, kind=self.PROTOBUF)[0], 200); until(lambda: len(b.got) == 5); self.assertEqual(b.got[4][-1], data)
 
     def test_a_request_with_more_resources_than_the_limit_is_stored_and_forwarded_as_received_and_counted(self):
         b = self.backend()

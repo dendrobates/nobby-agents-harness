@@ -163,6 +163,81 @@ class Cost(unittest.TestCase):
             got = op.attributes(body, 'traces')
             self.assertLess(time.monotonic() - t, 20, what); self.assertLessEqual(len(got), 1, what)
 
+PAIRS = [('gen_ai.agent.name', 'mail'), ('nobby.unit', 'agent-mail.service'), ('nobby.network.limited', True), ('nobby.memory.max', 1073741824)]
+def records(pairs=PAIRS): return b''.join(ld(1, op.key_value(k, v)) for k, v in pairs)
+
+class Add(unittest.TestCase):
+    """add(): resource attributes appended to the bytes of each Resource (docs/design/span-context.md, step 3).
+    Here against this file's encoder; AddDecoded compares the result with the reference parser where it is installed."""
+    def test_a_key_value_is_a_string_a_bool_or_a_non_negative_integer(self):
+        self.assertEqual(op.key_value('k', 'v'), ld(1, b'k') + ld(2, ld(1, b'v')))
+        self.assertEqual(op.key_value('k', True), ld(1, b'k') + ld(2, num(2, 1))); self.assertEqual(op.key_value('k', False), ld(1, b'k') + ld(2, num(2, 0)))
+        self.assertEqual(op.key_value('k', 300), ld(1, b'k') + ld(2, num(3, 300))); self.assertEqual(op.key_value('k', 0), ld(1, b'k') + ld(2, num(3, 0)))
+        self.assertEqual(op.key_value('k', 'é'), ld(1, b'k') + ld(2, ld(1, 'é'.encode())))
+        for bad in (-1, 1 << 63):
+            with self.assertRaises(ValueError): op.key_value('k', bad)
+
+    def test_the_records_are_appended_to_the_resource_and_every_other_byte_is_copied(self):
+        for make in (traces, logs, metrics):
+            had = [kv('service.name', text('x'))]
+            data = make(resource=had)
+            got = op.add(data, PAIRS)
+            # the Resource* is: Resource{service.name, then the records}, then what followed the Resource
+            inner = next(f for f in op._whole(data, 0, len(data)) if f[0] == 10); a, b = inner[2], inner[3]
+            res = next(f for f in op._whole(data, a, b) if f[0] == 10)
+            want = ld(1, ld(1, data[res[2]:res[3]] + records()) + data[res[4]:b])
+            self.assertEqual(got, want, make.__name__)
+
+    def test_a_resource_star_with_no_resource_gets_one_and_an_empty_resource_gets_the_records(self):
+        scope = ld(2, ld(2, ld(5, b'chat')))
+        self.assertEqual(op.add(ld(1, scope), PAIRS), ld(1, scope + ld(1, records())))
+        self.assertEqual(op.add(ld(1, ld(1, b'') + scope), PAIRS), ld(1, ld(1, records()) + scope))
+        self.assertEqual(op.add(ld(1, b''), PAIRS), ld(1, ld(1, records())))
+
+    def test_each_resource_star_is_changed_and_other_top_level_fields_and_unknown_fields_are_copied(self):
+        one, two = ld(1, ld(1, ld(1, kv('a', text('b')))) + num(9, 7)), ld(1, ld(2, b'x') + ld(1, b'') + ld(15, b'later'))
+        data = num(7, 1) + one + ld(3, b'unknown') + two + b'\x4d\x01\x02\x03\x04' + b'\x51' + b'\x08' * 8      # fixed32 field 9, fixed64 field 10
+        got = op.add(data, PAIRS)
+        self.assertEqual(got, num(7, 1) + ld(1, ld(1, ld(1, kv('a', text('b'))) + records()) + num(9, 7)) + ld(3, b'unknown')
+                         + ld(1, ld(2, b'x') + ld(1, records()) + ld(15, b'later')) + b'\x4d\x01\x02\x03\x04' + b'\x51' + b'\x08' * 8)
+
+    def test_a_key_the_resource_states_is_not_added_whatever_its_case_and_in_whichever_of_several_resource_fields(self):
+        data = ld(1, ld(1, ld(1, kv(' NOBBY.Unit ', text('agent-mail.service')))) + ld(2, b'') + ld(1, ld(1, kv('gen_ai.agent.name', text('mail')))))
+        rest = [p for p in PAIRS if p[0] not in ('nobby.unit', 'gen_ai.agent.name')]
+        self.assertEqual(op.add(data, PAIRS), ld(1, ld(1, ld(1, kv(' NOBBY.Unit ', text('agent-mail.service')))) + ld(2, b'')
+                                                 + ld(1, ld(1, kv('gen_ai.agent.name', text('mail'))) + records(rest))))       # the last Resource field gets them
+        all_ = ld(1, ld(1, b''.join(ld(1, kv(k, text('x'))) for k, _ in PAIRS)))
+        self.assertEqual(op.add(all_, PAIRS), all_)                             # nothing to add: the same bytes
+
+    def test_nothing_to_add_and_an_empty_body_are_returned_as_they_are_and_too_many_resources_gets_none(self):
+        data = traces(resource=[kv('a', text('b'))])
+        self.assertEqual(op.add(data, []), data); self.assertEqual(op.add(b'', PAIRS), b''); self.assertEqual(op.add(num(3, 1), PAIRS), num(3, 1))
+        many = ld(1, b'') * 4
+        self.assertIsNone(op.add(many, PAIRS, most=3)); self.assertEqual(op.add(many, PAIRS, most=4), ld(1, ld(1, records())) * 4)
+        self.assertEqual(op.RESOURCES, 1024)
+
+    def test_a_length_of_128_bytes_or_more_is_written_as_a_longer_varint(self):
+        data = ld(1, ld(1, ld(1, kv('k', text('v' * 100)))) + ld(15, b'y' * 50))           # the Resource is under 128 bytes before
+        got = op.add(data, [('long', 'z' * 300)])
+        self.assertEqual(got, ld(1, ld(1, ld(1, kv('k', text('v' * 100))) + ld(1, op.key_value('long', 'z' * 300))) + ld(15, b'y' * 50)))
+        self.assertEqual(op.attributes(got, 'traces', (b'long',)), {(b'long', 'z' * 300)})
+
+    def test_a_body_that_cannot_be_read_is_malformed(self):
+        for bad in (b'\x0a\x05ab', b'\x0a', b'\x0b', b'\x00\x00', ld(1, b'\x0a\x09a'), ld(1, ld(1, b'\x0a\x7f')), b'\x0a' + b'\xff' * 11):
+            with self.assertRaises(op.Malformed, msg=bad): op.add(bad, PAIRS)
+
+    def test_the_result_is_read_by_attributes_with_the_added_values(self):
+        for make, signal in ((traces, 'traces'), (logs, 'logs'), (metrics, 'metrics')):
+            got = op.add(make(), [('nobby.unit', 'agent-mail.service'), ('nobby.memory.max', 5)])
+            self.assertEqual(op.attributes(got, signal, (b'nobby.unit', b'nobby.memory.max')), {(b'nobby.unit', 'agent-mail.service'), (b'nobby.memory.max', None)})
+
+    def test_a_request_of_4_mib_is_changed_in_under_twenty_seconds(self):
+        attribute = ld(9, kv('k' * 8, text('v' * 8)))
+        for what, data in (('one resource with many spans', ld(1, ld(1, b'') + ld(2, ld(2, attribute * (4 * 1024 * 1024 // len(attribute)))))),
+                           ('1,024 resources', ld(1, ld(1, ld(1, kv('a', text('b')))) + ld(2, b'x' * 4000)) * 1024)):
+            t = time.monotonic(); got = op.add(data, PAIRS)
+            self.assertLess(time.monotonic() - t, 20, what); self.assertGreater(len(got), len(data))
+
 try:
     from opentelemetry.proto.collector.trace.v1 import trace_service_pb2
     from opentelemetry.proto.collector.logs.v1 import logs_service_pb2
@@ -192,6 +267,75 @@ class Schema(unittest.TestCase):
         a = rs.resource.attributes.add(); a.key = 'gen_ai.agent.name'; a.value.string_value = 'mail'
         s = rs.scope_spans.add().spans.add(); s.name = 'chat'; e = s.events.add().attributes.add(); e.key = 'nobby.source'; e.value.int_value = 3
         self.assertEqual(op.attributes(r.SerializeToString(), 'traces'), {(op.AGENT, 'mail'), (op.SOURCE, None)})
+
+@unittest.skipIf(trace_service_pb2 is None, 'python3-opentelemetry-proto is not installed')
+class AddDecoded(unittest.TestCase):
+    """What add() returns, parsed by python3-opentelemetry-proto: the message is the one sent with the attributes on each resource."""
+    def added(self, resource):
+        return [(a.key, a.value.WhichOneof('value'), getattr(a.value, a.value.WhichOneof('value'))) for a in resource.attributes]
+    WANT = [('gen_ai.agent.name', 'string_value', 'mail'), ('nobby.unit', 'string_value', 'agent-mail.service'), ('nobby.network.limited', 'bool_value', True),
+            ('nobby.memory.max', 'int_value', 1073741824)]
+
+    def check(self, request, lists):
+        sent = request.SerializeToString()
+        got = type(request)(); got.ParseFromString(op.add(sent, PAIRS))
+        want = type(request)(); want.ParseFromString(sent)
+        for rs in getattr(want, lists):
+            there = {a.key.strip().lower() for a in rs.resource.attributes}
+            for key, value in PAIRS:
+                if key in there: continue
+                a = rs.resource.attributes.add(); a.key = key
+                if isinstance(value, bool): a.value.bool_value = value
+                elif isinstance(value, int): a.value.int_value = value
+                else: a.value.string_value = value
+        self.assertEqual(got, want)
+        return got
+
+    def test_traces_with_several_resources_one_without_a_resource_and_one_that_states_a_key(self):
+        r = trace_service_pb2.ExportTraceServiceRequest()
+        rs = r.resource_spans.add(); a = rs.resource.attributes.add(); a.key = 'service.name'; a.value.string_value = 'agents'; rs.resource.dropped_attributes_count = 2; rs.schema_url = 'https://example.org/1'
+        s = rs.scope_spans.add().spans.add(); s.name = 'chat'; s.trace_id = b'\x01' * 16; s.span_id = b'\x02' * 8; s.start_time_unix_nano = 1; s.end_time_unix_nano = 2 ** 63
+        e = s.attributes.add(); e.key = 'gen_ai.usage.input_tokens'; e.value.int_value = 412; e = s.events.add(); e.name = 'x'; s.status.code = 2
+        r.resource_spans.add().scope_spans.add().spans.add().name = 'no resource'
+        rs = r.resource_spans.add(); a = rs.resource.attributes.add(); a.key = 'Nobby.Unit'; a.value.string_value = 'agent-mail.service'
+        r.resource_spans.add()
+        got = self.check(r, 'resource_spans')
+        self.assertEqual(self.added(got.resource_spans[0].resource)[1:], self.WANT); self.assertEqual(self.added(got.resource_spans[1].resource), self.WANT)
+        self.assertEqual([a[0] for a in self.added(got.resource_spans[2].resource)], ['Nobby.Unit', 'gen_ai.agent.name', 'nobby.network.limited', 'nobby.memory.max'])
+        self.assertEqual(self.added(got.resource_spans[3].resource), self.WANT)
+
+    def test_logs_and_metrics(self):
+        r = logs_service_pb2.ExportLogsServiceRequest(); rl = r.resource_logs.add(); rec = rl.scope_logs.add().log_records.add(); rec.body.string_value = 'a line'; rec.severity_number = 9
+        self.assertEqual(self.added(self.check(r, 'resource_logs').resource_logs[0].resource), self.WANT)
+        r = metrics_service_pb2.ExportMetricsServiceRequest(); rm = r.resource_metrics.add(); a = rm.resource.attributes.add(); a.key = 'service.name'; a.value.string_value = 'x'
+        m = rm.scope_metrics.add().metrics.add(); m.name = 'requests'; p = m.sum.data_points.add(); p.as_int = 5; p.time_unix_nano = 7; m.sum.is_monotonic = True
+        self.assertEqual(self.added(self.check(r, 'resource_metrics').resource_metrics[0].resource)[1:], self.WANT)
+
+    def test_two_resource_fields_in_one_resource_spans_are_merged_by_the_parser_with_the_records_once(self):
+        data = ld(1, ld(1, ld(1, kv('a', text('1')))) + ld(1, ld(1, kv('b', text('2')))))
+        got = trace_service_pb2.ExportTraceServiceRequest(); got.ParseFromString(op.add(data, PAIRS))
+        self.assertEqual([a.key for a in got.resource_spans[0].resource.attributes], ['a', 'b'] + [k for k, _ in PAIRS])
+
+    def test_requests_made_at_random_parse_to_the_request_with_the_attributes(self):
+        rng = random.Random(83)
+        for _ in range(200):
+            r = trace_service_pb2.ExportTraceServiceRequest()
+            for _ in range(rng.randrange(4)):
+                rs = r.resource_spans.add()
+                for _ in range(rng.randrange(4)):
+                    a = rs.resource.attributes.add(); a.key = rng.choice(['service.name', 'gen_ai.agent.name', 'NOBBY.UNIT', 'k' * rng.randrange(1, 200), 'host.name'])
+                    which = rng.randrange(4)
+                    if which == 0: a.value.string_value = 'v' * rng.randrange(300)
+                    elif which == 1: a.value.int_value = rng.randrange(-5, 1 << 40)
+                    elif which == 2: a.value.bool_value = bool(rng.randrange(2))
+                    else: a.value.array_value.values.add().double_value = rng.random()
+                if rng.randrange(2): rs.schema_url = 'u' * rng.randrange(150)
+                for _ in range(rng.randrange(3)):
+                    ss = rs.scope_spans.add(); ss.scope.name = 's'
+                    for _ in range(rng.randrange(4)):
+                        s = ss.spans.add(); s.name = 'n' * rng.randrange(140); s.trace_id = rng.randbytes(16); s.span_id = rng.randbytes(8); s.start_time_unix_nano = rng.randrange(1 << 62)
+                        for _ in range(rng.randrange(3)): e = s.attributes.add(); e.key = 'x'; e.value.string_value = 'y' * rng.randrange(200)
+            self.check(r, 'resource_spans')
 
 if __name__ == '__main__':
     unittest.main()

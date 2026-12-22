@@ -64,9 +64,9 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
   when a backend is selected.
 - Not read: a key inside a map value of an attribute, and an attribute in a protobuf field
   that a version of OTLP later than 1.44.0 adds.
-- Through release 0.8.5 the forwarded request was the body as received. From 0.8.6 an
-  OTLP/JSON request from an agent unit is stored and forwarded with resource attributes
-  added: see "Attributes the telemetry proxy adds".
+- Through release 0.8.5 the forwarded request was the body as received. From 0.8.6 a
+  request from an agent unit is stored and forwarded with resource attributes added: see
+  "Attributes the telemetry proxy adds".
 
 ### Attributes only the harness states
 
@@ -105,8 +105,8 @@ They are the attributes the telemetry proxy adds itself.
 
 ### Attributes the telemetry proxy adds
 
-From release 0.8.6, for an OTLP/JSON request from an agent unit, traces, logs or metrics,
-the telemetry proxy appends to `resource.attributes` of each resource `gen_ai.agent.name`,
+From release 0.8.6, for a request from an agent unit, traces, logs or metrics, as OTLP/JSON
+or OTLP/protobuf, the telemetry proxy appends to the attributes of each resource `gen_ai.agent.name`,
 the NAME of the sender's unit, and the nine attributes of the table above, each with the
 telemetry proxy's value. The journald entry is made from the request so changed, and it is
 what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43),
@@ -124,9 +124,15 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
   entry is the transient unit's name, as before.
 - A string is `stringValue`, `nobby.network.limited` is `boolValue`, and `nobby.memory.max`
   and `nobby.network.allowed_hosts` are `intValue`.
-- The forwarded body is the document written again as JSON: member order is kept, white
-  space is not, and of two members with one name in an object the last is kept. A gzip
-  request is forwarded as gzip.
+- OTLP/JSON: the forwarded body is the document written again as JSON: member order is
+  kept, white space is not, and of two members with one name in an object the last is kept.
+- OTLP/protobuf: `nobby_harness/otlp_protobuf.py` appends the encoded attributes to the
+  bytes of each `Resource` and writes the lengths of the `Resource` and of the message that
+  holds it again. Every other byte is copied, fields it does not know included. No message
+  is built. An OTLP/protobuf span is not stored
+  ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), so for protobuf
+  the attributes are in the forwarded request only.
+- A gzip request is forwarded as gzip.
 - A request with more than 1,024 resources is stored and forwarded as received. They are
   counted in a journald entry with `NOBBY_TELEMETRY=not-added` and `NOBBY_NOT_ADDED_COUNT`.
 - A request from a sender in no agent unit, and a request on
@@ -134,9 +140,7 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
 
 Not implemented
 
-- The attributes in an OTLP/protobuf request, which is forwarded as received
-  (`design/span-context.md`, implementation step 3).
-- `host.name` (implementation step 4).
+- `host.name` (`design/span-context.md`, implementation step 4).
 
 ## Read stored spans
 

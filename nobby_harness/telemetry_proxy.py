@@ -639,6 +639,12 @@ def _handler(proxy, harness=False):
                                 changed = json.dumps(doc, separators=(',', ':')).encode('ascii')
                                 sent = gzip.compress(changed, 6) if packed == 'gzip' else changed
                             except Exception: pass
+                    else:                                       # OTLP/protobuf: the same values, appended to the bytes of each Resource
+                        try:
+                            changed = otlp_protobuf.add(body, list(values.items()))
+                            if changed is None: proxy.not_added()
+                            elif changed != body: sent = gzip.compress(changed, 6) if packed == 'gzip' else changed
+                        except Exception: pass
             path = self.path.split('?', 1)[0]
             if not (json_ and traces):                          # checked, and not stored
                 proxy.count(signal, 'json' if json_ else 'protobuf')
