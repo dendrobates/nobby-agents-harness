@@ -1,0 +1,207 @@
+# What the harness knows, on every span an agent's own process sends
+
+Status: draft for [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) and
+the rest of [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
+2026-12-21, for release 0.8.6. Nothing is built. No decision is unresolved.
+
+"Port 4318" is TCP 127.0.0.1:4318 of `nobby-telemetry-proxy.service`, where an agent's own
+process sends OTLP/HTTP. "The sender's unit" is the systemd unit of the process at the other
+end of a connection, which the telemetry proxy reads from the kernel
+(`agent-identity.md`). "Forwarded copy" is the request the telemetry proxy sends to the
+backend of `nobby telemetry export`.
+
+## Behavior in release 0.8.5
+
+- The run span has the attributes of decision 5 of `run-span.md`: `nobby.version`,
+  `nobby.unit`, `nobby.agent.kind`, `nobby.agent.mode`, `nobby.model.service`,
+  `nobby.network.limited` and others. The spans of the key proxy and the egress proxy have
+  `gen_ai.agent.name`, `nobby.unit` and `nobby.run_id`.
+- A span from an agent's own process has what that process states. The telemetry proxy
+  verifies `gen_ai.agent.name` against the sender's unit and refuses `nobby.source`. It
+  forwards the request body as received (`agent-identity.md`, decision 32).
+- The journald entry of such a span has `NOBBY_AGENT` and `NOBBY_UNIT` from the sender's
+  unit. The forwarded copy does not.
+
+Two consequences in a backend:
+
+1. A span of a hand-written unit that sets no `NOBBY_AGENT` has no `gen_ai.agent.name`
+   ([#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)).
+2. For a daemon agent, a turn, a model call and a tool call are in other traces than the run
+   span. No query on them can filter by the agent's kind, its mode, its model service or
+   whether its network is limited, and a span of an agent's own OpenTelemetry SDK has no
+   `nobby.run_id` to find the run by.
+
+## Behavior in release 0.8.6
+
+For each request on port 4318 from an agent unit, the telemetry proxy adds resource
+attributes to every resource of the request, for traces, logs and metrics, in OTLP/JSON and
+OTLP/protobuf. The journald entry and the forwarded copy both have them.
+
+### Attributes added to each resource
+
+| Attribute | Value | Source |
+|---|---|---|
+| `gen_ai.agent.name` | NAME of `agent-NAME.service` | The sender's unit. Added to a resource that does not state it |
+| `nobby.unit` | `agent-NAME.service` | The sender's unit |
+| `nobby.run_id` | The invocation ID of this start of the unit, 32 hexadecimal digits. Omitted when the kernel gives none | The sender's control group |
+| `nobby.version` | The harness's version | The package |
+| `nobby.agent.kind` | `NOBBY_AGENT_KIND` of the unit. Omitted when unset | `systemctl show` |
+| `nobby.agent.mode` | `scheduled` or `daemon`. Omitted when `ExecStart=` runs no `libexec/sandbox` | `systemctl show` |
+| `nobby.model.service` | The model service names of the unit, joined with commas. Omitted when none | `systemctl show` |
+| `nobby.network.limited` | `true` or `false` | `systemctl show`, `IPAddressDeny` |
+| `nobby.memory.max` | The unit's `MemoryMax` in bytes. Omitted when not set | `systemctl show` |
+| `nobby.network.allowed_hosts` | The number of entries in the agent's egress allowlist, when the network is limited. Omitted as on the run span | The allowlist file |
+
+- The values and their rules are those of the run span (`run_span.about()`), so a span and
+  its run span agree.
+- The properties are read once for each pair of unit and invocation ID and kept for the
+  last 256 pairs, as `harness_spans.Units` does. A read that fails adds the first four
+  attributes only and is retried at the next request.
+- `nobby.network.allowed_hosts` is the value when the request arrives. The allowlist file
+  is read again when its modification time or size changes; each request costs one `stat`.
+- A request from a unit that is not an agent's is forwarded and stored as today, with
+  nothing added.
+- A request on `/run/nobby-telemetry/harness.sock`, which the harness itself sends, gets
+  none of these: those spans state their attributes themselves. It gets `host.name` (below).
+
+Not added, with the reason:
+
+| Attribute | Reason |
+|---|---|
+| `nobby.memory.peak`, `nobby.cpu.time`, `nobby.restarts`, how the run ended | Known when the run ends. They are on the run span, which `nobby.run_id` finds |
+| `process.owner` | The process resource detector of an OpenTelemetry SDK sets it. A second attribute with that key in one resource is not valid OTLP |
+| `service.version` | It is the version of the agent's software, which the harness does not know |
+
+### A sender that states one of these keys
+
+Today `nobby_harness.otel` and the Hermes Agent plugin state `nobby.run_id` on their spans,
+with the invocation ID.
+
+The rule, the one `gen_ai.agent.name` already has: a request on port 4318 that states
+one of the `nobby.` keys above, on a resource, a scope, a span or any other attribute list,
+with another value than the telemetry proxy's, is answered HTTP 400 and neither stored nor
+forwarded. The same value is accepted. A resource that already states the key with the same
+value does not get it a second time.
+
+- Without the rule, a span attribute of the agent overrides the resource attribute in a
+  backend that merges the two, and an agent could state `nobby.network.limited=false`.
+- In OTLP/protobuf the reader compares string values. A stated `nobby.network.limited` or
+  `nobby.memory.max`, which are not strings, is refused whatever its value.
+- The rejection is counted and printed as the one for `gen_ai.agent.name` is.
+- Limit of this release: one such attribute discards every span of the request. The
+  intended later behavior is to remove the stated attribute and keep the span, which for
+  OTLP/protobuf needs changes inside a span (see "Not implemented").
+
+### How the request is changed
+
+- OTLP/JSON: the body is parsed, as it is today for the check, the attributes are appended
+  to `resource.attributes` of each element of `resourceSpans`, `resourceLogs` or
+  `resourceMetrics`, and the document is written again. A resource that is absent is
+  created. Members the telemetry proxy does not know are kept. Of two members with one name
+  in an object the last is kept, which is the one the check read.
+- OTLP/protobuf: no message is built and there is no general encoder. In all three export
+  requests field 1 is the repeated `Resource*` message, and its field 1 is the `Resource`,
+  whose field 1 is the repeated `KeyValue`. The telemetry proxy appends the encoded
+  `KeyValue` records to the bytes of each `Resource` and writes the two enclosing lengths
+  again. Every other byte is copied. A `Resource*` with no `Resource` gets one.
+- A gzip request is forwarded as gzip.
+- A request that grows past the size limit after the change is forwarded as received and
+  counted. The limit is on what is received.
+
+### `host.name`
+
+When an export is set, the telemetry proxy adds `host.name`, the machine's host name, to
+each resource of the forwarded copy that does not state it. `nobby telemetry export NAME
+--no-host-name` stores the choice not to in the export's settings file.
+
+- It is not added to the journald entry, which has `_HOSTNAME`.
+- With no export nothing is forwarded, so the name does not leave the machine.
+- `nobby telemetry export` and `nobby check` state whether it is sent.
+- A `host.name` the sender states is forwarded as stated.
+- It is added to a request from any unit, an agent's or not, and to a request received on
+  `/run/nobby-telemetry/harness.sock`, which holds the run span or a span of the key proxy
+  or the egress proxy: those would otherwise be the only spans without it.
+
+## Not enforced
+
+- An attribute the agent states under a key that is not in the table is forwarded as stated.
+- The added values describe the unit as systemd reports it when the first request of an
+  invocation arrives. A property changed with `systemctl set-property` during a run is not
+  read again.
+- A process outside an agent unit that sends to port 4318 gets nothing added and is not
+  refused for stating these keys, except `gen_ai.agent.name` of an installed agent, as today.
+
+## Not implemented
+
+- Storing OTLP/protobuf spans in the journal
+  ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)). A protobuf
+  request gets the attributes in the forwarded copy and is counted, not stored, as today.
+- The attributes on a span the harness itself sends, where they are absent today: the
+  egress proxy's and the key proxy's spans have no `nobby.agent.kind`.
+- Whether the agent was adopted in place: on no span.
+- Removing an attribute a sender states under one of the `nobby.` keys, in place of
+  refusing the request.
+
+## Cost
+
+- One `systemctl show` for each start of an agent unit that sends telemetry.
+- Each request is written again: one JSON encoding, or one copy of the protobuf body.
+  Not measured.
+- About 280 bytes more in each journald entry of a span.
+- One `stat` of the allowlist file for each request of an agent with a limited network.
+
+## Not verified
+
+- That the sandbox of `nobby-telemetry-proxy.service` allows `systemctl show`. The key proxy
+  and the egress proxy call it today; the telemetry proxy does not. Implementation step 1
+  checks it and states what the unit needs.
+- That backends accept the changed protobuf. The change produces a message every protobuf
+  parser reads; it is compared with `python3-opentelemetry-proto` in the tests.
+
+## Design decisions
+
+2026-12-21, by the maintainer:
+
+1. The telemetry proxy changes the request it stores and forwards, for OTLP/JSON and
+   OTLP/protobuf in one release. This reverses decision 32 of `agent-identity.md`, which
+   forwarded a request unchanged because the change could be made in JSON only. The
+   alternative was to keep the attributes in the journal only, which leaves a backend
+   without what the harness knows.
+2. Ten attributes on each resource: the table above. The alternatives were the first four,
+   which need no `systemctl show` and leave the rest to a second query through
+   `nobby.run_id`, and nine without `nobby.network.allowed_hosts`.
+3. A request that states one of the `nobby.` keys with another value is refused with HTTP
+   400. The alternatives were to forward it as stated, after which a backend that merges
+   resource and span attributes shows the agent's value, and to remove the stated attribute
+   and keep the span, which is the intended later behavior and is not built in 0.8.6.
+4. The journald entry has the added attributes, so `nobby telemetry show`, `nobby-desktop`
+   and a backend show the same attributes for one span. The alternative was the forwarded
+   copy only.
+5. `host.name` is sent once an export is set, and `--no-host-name` turns it off. The
+   alternatives were not to send it unless the owner asks, and never to send it.
+
+## Unresolved design decisions
+
+None.
+
+## Implementation steps
+
+Each stops for review.
+
+1. The values: the telemetry proxy reads the properties for a unit and invocation ID.
+   The rule for a stated key, in OTLP/JSON and OTLP/protobuf. Nothing is added yet.
+2. OTLP/JSON: the attributes in the journald entry and the forwarded copy.
+   `nobby telemetry show` and the window need no change.
+3. OTLP/protobuf: the attributes in the forwarded copy.
+4. `host.name` and `--no-host-name`.
+5. Documents, and a run in a virtual machine: an agent with `nobby-agent`, one with an
+   OpenTelemetry SDK that sends protobuf, a hand-written unit with no `NOBBY_AGENT`, and a
+   receiver that records what the backend gets.
+
+## Test coverage
+
+Not written. Planned offline: each attribute for each state of a unit; a failed read; each
+stated key with the same and with another value, in both encodings; the allowlist count before and after the file changes; `host.name` with and
+without the option, and with one the sender states; a request with no
+resource, with several, and with unknown members and fields; gzip; the protobuf result
+decoded with `python3-opentelemetry-proto` when it is installed.

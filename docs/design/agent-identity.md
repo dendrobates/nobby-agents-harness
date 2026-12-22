@@ -514,6 +514,8 @@ and the run's trace id from the same lookup that authorizes the request.
     encode OTLP/protobuf: the spans of one agent would then differ by encoding. It is
     reconsidered after step 6
     ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)).
+    Reversed on 2026-12-21 for release 0.8.6 by decision 1 of `span-context.md`: the
+    telemetry proxy adds resource attributes to the request, in both encodings.
 
 2026-12-12:
 
