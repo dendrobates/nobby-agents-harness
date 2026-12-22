@@ -13,7 +13,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-telemetry-proxy-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
-from nobby_harness import peer, telemetry_proxy as tp
+from nobby_harness import peer, run_span, span_context, telemetry_proxy as tp
+run_span._show = lambda unit, *properties: {}     # no test here starts systemctl: span_context.Context reads a unit's properties with it
 sys.path.insert(0, os.path.join(REPO, 'tests'))
 import test_otlp_protobuf as pb     # the encoder of OTLP/protobuf requests
 tp.UNIT_DIRS = ()                # no agent of this machine is an installed agent to these tests
@@ -409,7 +410,7 @@ class WhoseName(Base):
         open(os.path.join(a, 'agent-three.timer'), 'w').close(); os.mkdir(os.path.join(b, 'agent-four.service.d'))
         self.assertEqual([tp.installed(n, (a, b)) for n in ('one', 'two', 'three', 'four', '', '.', '../x', 'one/', None)], [True, True, False, False, False, False, False, False, False])
         self.assertEqual(tp.UNIT_DIRS, ()); self.assertFalse(tp.installed('one'))
-        self.assertIs(tp.Proxy.__init__.__defaults__[-2], None)                 # peer: the kernel's answer, peer.of, unless a test gives another
+        self.assertIs(tp.Proxy.__init__.__defaults__[-4], None)                 # peer: the kernel's answer, peer.of, unless a test gives another
         p = tp.Proxy(lambda e: True, ('127.0.0.1', 0)); self.addCleanup(p.server.server_close); self.assertIs(p.peer, peer.of)
 
     def test_the_unit_is_looked_up_once_for_a_connection_and_before_a_request_is_read(self):
@@ -582,6 +583,75 @@ class WhoseName(Base):
         self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_NOT_ADMITTED_COUNT']), ('not-admitted', str(len(others))))
         self.assertEqual(self.entry()['NOBBY_NOT_ADMITTED_COUNT'], str(len(others)))
         self.assertIsNone(self.proxy.tell_unadmitted())
+
+class HarnessKeys(Base):
+    """A request that states a key only the harness states (docs/design/span-context.md, decision 3)."""
+    RUN = '5c1d0c0e2a9b4b6f8f0d3a1b2c4d5e6f'
+    SHOWN = {'ExecStart': '{ path=/usr/libexec/nobby-agents-harness/sandbox ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --model claude -- /usr/bin/true ; ignore_errors=no }',
+             'Environment': 'NOBBY_AGENT=mail NOBBY_AGENT_KIND=hermes', 'MemoryMax': '1073741824', 'IPAddressDeny': ''}
+    PROTOBUF = 'application/x-protobuf'
+    def setUp(self):
+        super().setUp()
+        self.proxy.close()
+        self.shown, self.reads = dict(self.SHOWN), 0
+        def show(unit, *properties): self.reads += 1; return dict(self.shown)
+        self.who = peer.Peer('agent-mail.service', 'mail', 980, '/system.slice/agent-mail.service', self.RUN)
+        self.proxy = tp.Proxy(self.journal.write, ('127.0.0.1', 0), most=200000, connections=8, wait=2, peer=lambda conn: self.who, units=(),
+                              context=span_context.Context(show=show, hosts=os.path.join(TOP, 'no-hosts')))
+        threading.Thread(target=self.proxy.serve, daemon=True).start()
+        self.addCleanup(self.proxy.close)
+
+    def test_the_same_value_is_accepted_and_another_is_rejected_with_400_and_not_stored(self):
+        same = dict(nobby__run_id=self.RUN, nobby__unit='agent-mail.service', nobby__agent__kind='hermes', nobby__agent__mode='scheduled', nobby__model__service='claude',
+                    nobby__network__limited=False, nobby__memory__max=1073741824, nobby__version=tp.span_context.__version__)
+        self.assertEqual(self.post(body(span(**same)))[0], 200); self.entry()
+        for key, other in (('nobby.run_id', 'f' * 32), ('nobby.unit', 'agent-news.service'), ('nobby.agent.kind', 'other'), ('nobby.agent.mode', 'daemon'),
+                           ('nobby.model.service', 'local'), ('nobby.network.limited', True), ('nobby.network.limited', 'false'), ('nobby.memory.max', 1),
+                           ('nobby.memory.max', '1073741824'), ('nobby.version', '0.0.1'), ('nobby.network.allowed_hosts', 3), (' Nobby.Unit ', 'x')):
+            status, _, said = self.post(body(span(**{key.replace('.', '__'): other})))
+            self.assertEqual(status, 400, key); self.assertIn(f'{key.strip().lower()} is an attribute the harness sets for the unit agent-mail.service', json.loads(said)['message'])
+        self.nothing_written(); self.there.settimeout(3)
+        doc = body(span()); doc['resourceSpans'][0]['resource']['attributes'].append({'key': 'nobby.agent.kind', 'value': {'stringValue': 'x'}})
+        self.assertEqual(self.post(doc)[0], 400)                                # on a resource too
+        doc = body(span()); doc['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['events'] = [{'attributes': [{'key': 'nobby.unit', 'value': {'stringValue': 'x'}}]}]
+        self.assertEqual(self.post(doc)[0], 400)                                # and on a span event
+        self.assertEqual(self.post(body(span(nobby__agent='mail', nobby__other='x')))[0], 200)    # a key that is not one of them
+
+    def test_the_rejections_are_counted_for_each_unit_and_key_and_written_as_entries(self):
+        for n in range(3): self.post(body(span(nobby__unit='x')))
+        self.post(body(span(nobby__agent__kind='x')))
+        out = self.proxy.tell_rejected()
+        self.assertEqual([(e['NOBBY_REJECTED_UNIT'], e['NOBBY_REJECTED_KEY'], e['NOBBY_REJECTED_COUNT'], e['NOBBY_TELEMETRY']) for e in out],
+                         [('agent-mail.service', 'nobby.agent.kind', '1', 'rejected'), ('agent-mail.service', 'nobby.unit', '3', 'rejected')])
+        self.assertIn('3 from agent-mail.service with another value of nobby.unit than the harness has for that unit', out[1]['MESSAGE'])
+        self.assertEqual(self.proxy.tell_rejected(), [])
+
+    def test_a_key_whose_value_could_not_be_determined_is_not_checked(self):
+        self.shown = {}                                                         # systemctl show failed
+        self.assertEqual(self.post(body(span(nobby__agent__kind='anything', nobby__memory__max=5)))[0], 200)
+        self.assertEqual(self.post(body(span(nobby__unit='x')))[0], 400)        # known without systemctl
+        self.who = peer.Peer('agent-mail.service', 'mail', 980, '/system.slice/agent-mail.service', None)     # the kernel gave no invocation ID
+        self.assertEqual(self.post(body(span(nobby__run_id='f' * 32)))[0], 200)
+
+    def test_the_properties_are_read_once_for_an_invocation_id_and_again_for_the_next(self):
+        for n in range(3): self.assertEqual(self.post(body(span(sid=f'{n:016x}')))[0], 200)
+        self.assertEqual(self.reads, 1)
+        self.who = peer.Peer('agent-mail.service', 'mail', 980, '/system.slice/agent-mail.service', 'a' * 32)
+        self.post(body(span())); self.assertEqual(self.reads, 2)
+
+    def test_in_protobuf_a_string_equal_to_the_harnesss_is_accepted_and_any_other_value_is_rejected_for_every_signal(self):
+        ok = pb.traces(span=[pb.kv('nobby.run_id', pb.text(self.RUN)), pb.kv('nobby.unit', pb.text('agent-mail.service'))])
+        self.assertEqual(self.post(ok, kind=self.PROTOBUF)[0], 200)
+        for data, path in ((pb.traces(span=[pb.kv('nobby.run_id', pb.text('f' * 32))]), '/v1/traces'), (pb.traces(resource=[pb.kv('nobby.agent.kind', pb.text('x'))]), '/v1/traces'),
+                           (pb.logs(record=[pb.kv('nobby.unit', pb.text('x'))]), '/v1/logs'), (pb.metrics(resource=[pb.kv('NOBBY.Agent.Mode', pb.text('daemon'))]), '/v1/metrics')):
+            status, _, said = self.post(data, path=path, kind=self.PROTOBUF)
+            self.assertEqual(status, 400, path); self.assertIn('is an attribute the harness sets', json.loads(said)['message'])
+        self.assertEqual(self.post(pb.traces(span=[pb.kv('nobby.agent', pb.text('x'))]), kind=self.PROTOBUF)[0], 200)
+
+    def test_a_sender_in_no_agents_unit_is_not_checked_for_these_keys(self):
+        self.who = SHELL
+        self.assertEqual(self.post(body(span(nobby__unit='x', nobby__run_id='y')))[0], 200)
+        self.assertEqual(self.reads, 0)
 
 class Settings(unittest.TestCase):
     def setUp(self):

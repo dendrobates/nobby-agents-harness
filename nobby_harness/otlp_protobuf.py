@@ -6,7 +6,8 @@
 attributes(body, signal) reads the body of a traces, logs or metrics export request and returns
 the distinct attributes whose key is in KEYS, each as (key, value): the value when it is a
 string, None when it is of any other type. The telemetry proxy compares gen_ai.agent.name with the unit of
-the sender and refuses nobby.source. Nothing else is read, no message is built, and there is no
+the sender and refuses nobby.source. attributes() takes other keys in place of KEYS: the telemetry
+proxy adds those of span_context.KEYS (docs/design/span-context.md). Nothing else is read, no message is built, and there is no
 encoder: the request is forwarded as received.
 
 What is read. TREES holds, for each signal, the field numbers from the export request to every
@@ -90,29 +91,29 @@ def _string(data, at, end):
     try: return None if value is None else value.decode('utf-8')
     except UnicodeDecodeError: return None
 
-def _pair(data, at, end, found):
-    """The KeyValue in data[at:end]: added to found when its key is in KEYS."""
+def _pair(data, at, end, found, wanted=KEYS):
+    """The KeyValue in data[at:end]: added to found when its key is in wanted."""
     hit, keys, values, a, b = None, 0, 0, 0, 0
     for tag, start, stop in _fields(data, at, end):
         if tag == 10:                                           # key
             keys += 1
             key = data[start:stop].strip().lower()
-            if key in KEYS: hit = key
+            if key in wanted: hit = key
         elif tag == 18: values += 1; a, b = start, stop         # value
     if hit is None: return
     if keys != 1 or values > 1: raise Malformed('an attribute with more than one key or value')
     found.add((hit, _string(data, a, b) if values else None))
 
-def attributes(data, signal):
-    """The attributes of an export request whose key is in KEYS -> {(key, string or None)}.
-    signal: 'traces', 'logs' or 'metrics'. Malformed when the body cannot be read."""
+def attributes(data, signal, keys=KEYS):
+    """The attributes of an export request whose key is in keys -> {(key, string or None)}.
+    signal: 'traces', 'logs' or 'metrics'. keys: lower-case bytes. Malformed when the body cannot be read."""
     found, stack = set(), [(_fields(data, 0, len(data)), TREES[signal])]
     try:
         while stack:
             fields, node = stack[-1]
             for tag, a, b in fields:
                 child = node.get(tag >> 3)
-                if child is A: _pair(data, a, b, found)
+                if child is A: _pair(data, a, b, found, keys)
                 elif child is not None and a != b: stack.append((_fields(data, a, b), child)); break
             else: stack.pop()
     except IndexError: raise Malformed('truncated') from None

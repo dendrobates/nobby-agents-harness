@@ -257,6 +257,10 @@ class Child(Base):
         self.assertEqual(otel.child_env('mail', 'a' * 16)['OTEL_RESOURCE_ATTRIBUTES'], f'nobby.run_id={RUN},nobby.agent=mail,gen_ai.agent.name=mail')
         os.environ['OTEL_RESOURCE_ATTRIBUTES'] = 'team=ops'; self.addCleanup(os.environ.pop, 'OTEL_RESOURCE_ATTRIBUTES', None)
         self.assertEqual(otel.child_env('mail', 'a' * 16)['OTEL_RESOURCE_ATTRIBUTES'], f'team=ops,nobby.run_id={RUN},nobby.agent=mail,gen_ai.agent.name=mail')
+        os.environ.pop('OTEL_RESOURCE_ATTRIBUTES')
+        self.load(INVOCATION_ID=RUN, AGENT_TRACE_ID='c' * 32)                  # another trace: nobby.run_id stays the invocation ID, which the telemetry proxy checks
+        env = otel.child_env('mail', 'a' * 16)
+        self.assertEqual(env['OTEL_RESOURCE_ATTRIBUTES'], f'nobby.run_id={RUN},nobby.agent=mail,gen_ai.agent.name=mail'); self.assertTrue(env['TRACEPARENT'].startswith('00-' + 'c' * 32))
 
     def test_an_otlp_exporter_setting_already_in_the_environment_leaves_the_protocol_and_the_address_to_the_owner(self):
         self.load(INVOCATION_ID=RUN, OTEL_EXPORTER_OTLP_PROTOCOL='http/protobuf')

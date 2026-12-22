@@ -207,7 +207,7 @@ class List(Base):
                                                    {'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_COUNT': '3'}, {'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_COUNT': 'many'},
                                                    {'NOBBY_TELEMETRY': 'unidentified', 'NOBBY_UNIDENTIFIED_COUNT': '2'}, {'NOBBY_TELEMETRY': 'unidentified'}]
         self.nobby('list', '--since', 'yesterday')
-        self.assertEqual(self.lines()[-2:], ['Requests rejected for the agent name they state: 1,203. The unit that sent each may not state that name. The units and names: journalctl NOBBY_TELEMETRY=rejected --since "yesterday"',
+        self.assertEqual(self.lines()[-2:], ['Requests rejected for the agent name or an attribute of the harness they state: 1,203. The unit that sent each may not state it. The units and names: journalctl NOBBY_TELEMETRY=rejected --since "yesterday"',
                                              'Requests refused because the unit of their sender could not be determined: 2: journalctl NOBBY_TELEMETRY=unidentified --since "yesterday"'])
         self.out = io.StringIO(); self.nobby('show', 'mail'); self.assertNotIn('rejected', self.out.getvalue())
         self.out = io.StringIO(); self.entries = run_of('mail', 'c' * 32); self.nobby('list'); self.assertNotIn('Requests', self.out.getvalue())
@@ -313,7 +313,7 @@ class Check(Base):
         self.assertEqual(tr.check(self.out), 0)
         first, second, third = self.lines()
         self.assertEqual(first, 'the telemetry proxy is running, 4 spans stored today; nothing is exported')
-        self.assertIn('rejected today for the agent name they state: 5. ', second); self.assertIn('journalctl NOBBY_TELEMETRY=rejected --since today', second)
+        self.assertIn('rejected today for the agent name or an attribute of the harness they state: 5. ', second); self.assertIn('journalctl NOBBY_TELEMETRY=rejected --since today', second)
         self.assertIn('refused today because the unit of their sender could not be determined: 1. ', third)
 
     def test_running_it_says_how_many_connections_were_closed_on_the_socket_for_the_harnesss_spans_and_its_status_is_unchanged(self):

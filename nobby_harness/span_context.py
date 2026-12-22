@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+"""What the harness knows about an agent unit, as the resource attributes the telemetry proxy
+adds to a request from that unit, and the rule for a request that states one of them
+(docs/design/span-context.md).
+
+Context.of(sender) -> (values, unknown) for a sender in an agent unit.
+    values    {attribute key: value} in the order of ORDER. A value is a str, a bool or an int.
+    unknown   the keys of KEYS whose value could not be determined: the kernel gave no
+              invocation ID, or `systemctl show` failed. A key that is in neither is one the
+              rules leave out for this unit (no kind set, no memory limit, an open network).
+
+    gen_ai.agent.name               NAME of agent-NAME.service
+    nobby.unit                      agent-NAME.service
+    nobby.run_id                    the invocation ID of the sender's unit (peer.invocation())
+    nobby.version                   the harness's version
+    nobby.agent.kind                NOBBY_AGENT_KIND of the unit's Environment= property
+    nobby.agent.mode                `daemon` or `scheduled`, as on the run span
+    nobby.model.service             the --model names given to libexec/sandbox, joined with commas
+    nobby.network.limited           whether the unit's IPAddressDeny property is not empty
+    nobby.memory.max                the unit's MemoryMax in bytes
+    nobby.network.allowed_hosts     the number of entries in the agent's egress allowlist
+
+The rules for each value are those of the run span (run_span.about()), so a span and its run
+span agree. The properties are read with one `systemctl show` for each (unit, invocation ID)
+and kept for the last RUNS pairs; a failed read is not kept and is retried at the next
+request. With no invocation ID nothing is kept. The allowlist is read again when the file's
+modification time or size changes, and its `watch` time is compared at each request.
+
+differs(values, unknown, stated) -> the first key in stated that the sender may not state, or
+None. stated: (key, value) for each attribute in a request whose key is in KEYS. A value equal
+to the telemetry proxy's, of the same type, is accepted. A key in unknown is not checked. In
+OTLP/protobuf the reader gives a string or None, so a stated value that is not a string is
+never equal.
+
+Python standard library only. Never raises from of() or differs().
+"""
+import collections
+import os
+import shlex
+import threading
+import time
+
+from . import __version__
+
+AGENT = 'gen_ai.agent.name'
+KEYS = ('nobby.unit', 'nobby.run_id', 'nobby.version', 'nobby.agent.kind', 'nobby.agent.mode', 'nobby.model.service',
+        'nobby.network.limited', 'nobby.memory.max', 'nobby.network.allowed_hosts')     # the keys only the harness states
+ORDER = (AGENT,) + KEYS
+READ = ('nobby.agent.kind', 'nobby.agent.mode', 'nobby.model.service', 'nobby.network.limited', 'nobby.memory.max',
+        'nobby.network.allowed_hosts')                                                   # those that need `systemctl show`
+PROPERTIES = ('ExecStart', 'Environment', 'MemoryMax', 'IPAddressDeny')
+RUNS = 256                     # the (unit, invocation ID) pairs whose properties are kept
+
+
+def described(got):
+    """The values `systemctl show` gives for PROPERTIES -> {key: value}, without the allowlist count.
+    None when the read failed: ExecStart is absent."""
+    from . import run_span                                       # not at import: run_span imports telemetry_proxy, which imports this module
+    if 'ExecStart' not in got: return None
+    out = {}
+    try: words = shlex.split(got.get('Environment') or '')
+    except ValueError: words = []
+    kind = None
+    for w in words:
+        k, _, v = w.partition('=')
+        if k == 'NOBBY_AGENT_KIND': kind = v
+    if run_span.KIND.match(kind or ''): out['nobby.agent.kind'] = kind
+    options = run_span.sandbox_options(got.get('ExecStart'))
+    if options is not None:
+        out['nobby.agent.mode'] = 'daemon' if any(o in options for o in run_span.DAEMON) else 'scheduled'
+        models = [options[i + 1] for i, word in enumerate(options[:-1]) if word == '--model' and run_span.MODEL.match(options[i + 1])]
+        if models: out['nobby.model.service'] = ','.join(models)[:run_span.TEXT]
+    if 'IPAddressDeny' in got: out['nobby.network.limited'] = bool(got['IPAddressDeny'].strip())
+    most = got.get('MemoryMax', '')
+    if most.isdigit() and int(most) != run_span.UNSET: out['nobby.memory.max'] = int(most)
+    return out
+
+
+class Context:
+    """The attributes for a sender, with what is kept between requests."""
+    def __init__(self, show=None, hosts=None, read=None, most=RUNS, clock=time.time):
+        from . import run_span
+        self.show = show or run_span._show                       # (unit, *properties) -> {property: value}, {} on failure
+        self.hosts = run_span.HOSTS if hosts is None else hosts  # the directory of the egress allowlists
+        self.read, self.most, self.clock = read or self._read, most, clock
+        self.known, self.lists, self.lock = collections.OrderedDict(), {}, threading.Lock()
+
+    @staticmethod
+    def _read(agent, path):
+        """-> (the time until which `watch` allows every host, the number of entries)."""
+        from . import host_proxy
+        got = host_proxy.read(agent, path)
+        return got['watch'], len(got['rules'].lines)
+
+    def allowed(self, agent):
+        """The number of entries in the agent's egress allowlist. None when it has no file, the file
+        cannot be parsed, or its `watch` allows every host now (run_span.allowed_hosts())."""
+        path = os.path.join(self.hosts, f'{agent}.conf')
+        try: st = os.stat(path); stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError: self.lists.pop(agent, None); return None
+        kept = self.lists.get(agent)
+        if not kept or kept[0] != stamp:
+            try: kept = (stamp,) + tuple(self.read(agent, path))
+            except Exception: kept = (stamp, None, None)
+            self.lists[agent] = kept
+        _, watch, n = kept
+        if n is None or watch > self.clock(): return None
+        return n
+
+    def of(self, sender):
+        """-> (values, unknown) for a sender whose unit is an agent's. ({}, frozenset()) for any other."""
+        agent = getattr(sender, 'agent', None)
+        if agent is None: return {}, frozenset()
+        unit, run = f'agent-{agent}.service', getattr(sender, 'invocation_id', None)
+        found, unknown = {AGENT: agent, 'nobby.unit': unit}, set()
+        if run: found['nobby.run_id'] = run
+        else: unknown.add('nobby.run_id')
+        found['nobby.version'] = __version__
+        with self.lock:                                           # one child process at a time
+            got = self.known.get((unit, run)) if run else None
+            if got is None:
+                try: got = described(self.show(unit, *PROPERTIES))
+                except Exception: got = None
+                if got is not None and run:
+                    self.known[(unit, run)] = got
+                    while len(self.known) > self.most: self.known.popitem(last=False)
+            elif run: self.known.move_to_end((unit, run))
+            if got is None: unknown.update(READ)
+            else:
+                found.update(got)
+                if got.get('nobby.network.limited'):
+                    try: n = self.allowed(agent)
+                    except Exception: n = None
+                    if n is not None: found['nobby.network.allowed_hosts'] = n
+        return {k: found[k] for k in ORDER if k in found}, frozenset(unknown)
+
+
+def differs(values, unknown, stated):
+    """The first key of stated that the sender may not state, or None (the module's text)."""
+    for key, value in stated:
+        if key in unknown or key not in KEYS: continue
+        if key not in values: return key
+        want = values[key]
+        if type(want) is not type(value) or want != value: return key
+    return None

@@ -66,6 +66,42 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 - The forwarded request is unchanged. `NOBBY_UNIT`, and `NOBBY_AGENT` for a span that states
   no name, are in the journald entry only.
 
+### Attributes only the harness states
+
+From release 0.8.6 a request from an agent unit that states one of nine attribute keys with
+another value than the telemetry proxy has for that unit is answered 400, and is neither
+stored nor forwarded (`design/span-context.md`, [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)).
+The telemetry proxy does not add these attributes to a request yet: that is implementation
+steps 2 and 3 of the design note.
+
+| Key | The telemetry proxy's value |
+|---|---|
+| `nobby.unit` | `agent-NAME.service` of the sender |
+| `nobby.run_id` | The invocation ID of the sender's unit |
+| `nobby.version` | The harness's version |
+| `nobby.agent.kind` | `NOBBY_AGENT_KIND` of the unit. No value when unset |
+| `nobby.agent.mode` | `scheduled` or `daemon`. No value when `ExecStart=` runs no `libexec/sandbox` |
+| `nobby.model.service` | The unit's model service names, joined with commas. No value when none |
+| `nobby.network.limited` | `true` or `false` |
+| `nobby.memory.max` | The unit's `MemoryMax` in bytes. No value when not set |
+| `nobby.network.allowed_hosts` | The number of entries in the agent's egress allowlist. No value for an open network, and while `watch` allows every host |
+
+- The key is compared without case and surrounding whitespace, on a resource, a scope, a
+  span, a span event, a span link, a log record and a metric, as for `gen_ai.agent.name`.
+- The same value of the same type is accepted. `nobby_harness.otel` and the Hermes Agent
+  plugin state `nobby.run_id` with the invocation ID.
+- A key for which the telemetry proxy has no value may not be stated.
+- In OTLP/protobuf a string is compared. A stated `nobby.network.limited`,
+  `nobby.memory.max` or `nobby.network.allowed_hosts`, which are not strings, is rejected
+  whatever its value.
+- The values come from one `systemctl show` for each invocation ID of the unit, kept for the
+  last 256. When that fails, or the kernel gives no invocation ID, the keys it would have
+  given are not checked.
+- A sender that is not in an agent unit is not checked for these keys.
+- Rejections are reported as those for `gen_ai.agent.name` are, with `NOBBY_REJECTED_KEY` in
+  place of `NOBBY_REJECTED_NAME`, and are in the same sum.
+- One such attribute rejects every span of the request.
+
 ## Read stored spans
 
     nobby telemetry list [--since WHEN]

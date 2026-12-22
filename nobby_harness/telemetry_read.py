@@ -300,7 +300,7 @@ def _since(since): return 'Today.' if since == 'today' else f'Since {plain(since
 def _rest(out, since, counts=None):
     counts = counts or {}
     if counts.get('rejected'):
-        print(f'Requests rejected for the agent name they state: {counts["rejected"]:,}. The unit that sent each may not state that name. The units and names: '
+        print(f'Requests rejected for the agent name or an attribute of the harness they state: {counts["rejected"]:,}. The unit that sent each may not state it. The units and names: '
               f'journalctl NOBBY_TELEMETRY=rejected --since "{plain(since, 40)}"', file=out)
     if counts.get('unidentified'):
         print(f'Requests refused because the unit of their sender could not be determined: {counts["unidentified"]:,}: '
@@ -588,8 +588,8 @@ def check(out):
 def _rest_today(out, counts):
     """The lines of nobby check for today's requests that the telemetry proxy rejected or refused. They do not change the status."""
     if counts.get('rejected'):
-        print(f'requests the telemetry proxy rejected today for the agent name they state: {counts["rejected"]:,}. The unit that sent each may not '
-              f'state that name. The units and names: journalctl NOBBY_TELEMETRY=rejected --since today', file=out)
+        print(f'requests the telemetry proxy rejected today for the agent name or an attribute of the harness they state: {counts["rejected"]:,}. The unit that sent each may not '
+              f'state it. The units and names: journalctl NOBBY_TELEMETRY=rejected --since today', file=out)
     if counts.get('unidentified'):
         print(f'requests the telemetry proxy refused today because the unit of their sender could not be determined: {counts["unidentified"]:,}. '
               f'The reason: journalctl NOBBY_TELEMETRY=unidentified --since today', file=out)

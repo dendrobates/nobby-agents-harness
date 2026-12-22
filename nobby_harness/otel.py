@@ -243,7 +243,8 @@ def child_env(agent, span_id):
     sessions are unchanged. Empty when NOBBY_OTEL=off or NOBBY_OTEL=harness."""
     if _off:
         return {}
-    res = f'nobby.run_id={_trace_id},nobby.agent={agent},gen_ai.agent.name={agent}'   # Claude Code sets no agent name on its spans
+    res = f'nobby.run_id={_run_id or _trace_id},nobby.agent={agent},gen_ai.agent.name={agent}'   # the invocation ID when systemd started this run: the telemetry proxy rejects another value (span_context.py)
+      # Claude Code sets no agent name on its spans
     prior = os.environ.get('OTEL_RESOURCE_ATTRIBUTES')
     env = {
         'TRACEPARENT': f'00-{_trace_id}-{span_id}-01',

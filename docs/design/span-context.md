@@ -2,7 +2,8 @@
 
 Status: draft for [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) and
 the rest of [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
-2026-12-21, for release 0.8.6. Nothing is built. No decision is unresolved.
+2026-12-21, for release 0.8.6. Implementation step 1 is built: the values and the rule for
+a stated key. Nothing is added to a request yet. No decision is unresolved.
 
 "Port 4318" is TCP 127.0.0.1:4318 of `nobby-telemetry-proxy.service`, where an agent's own
 process sends OTLP/HTTP. "The sender's unit" is the systemd unit of the process at the other
@@ -130,6 +131,9 @@ each resource of the forwarded copy that does not state it. `nobby telemetry exp
   read again.
 - A process outside an agent unit that sends to port 4318 gets nothing added and is not
   refused for stating these keys, except `gen_ai.agent.name` of an installed agent, as today.
+- A key whose value the telemetry proxy could not determine is not checked: `nobby.run_id`
+  when the kernel gives no invocation ID, and the six that need `systemctl show` when it
+  fails. The stated value is then stored and forwarded.
 
 ## Not implemented
 
@@ -152,9 +156,6 @@ each resource of the forwarded copy that does not state it. `nobby telemetry exp
 
 ## Not verified
 
-- That the sandbox of `nobby-telemetry-proxy.service` allows `systemctl show`. The key proxy
-  and the egress proxy call it today; the telemetry proxy does not. Implementation step 1
-  checks it and states what the unit needs.
 - That backends accept the changed protobuf. The change produces a message every protobuf
   parser reads; it is compared with `python3-opentelemetry-proto` in the tests.
 
@@ -200,7 +201,12 @@ Each stops for review.
 
 ## Test coverage
 
-Not written. Planned offline: each attribute for each state of a unit; a failed read; each
+Step 1, offline: `tests/test_span_context.py` (each value for each state of a unit, a failed
+read, what is kept, the allowlist count, the rule), `tests/test_telemetry_proxy.py`
+(`HarnessKeys`: the rule on port 4318 in both encodings, the entries for rejections) and
+`tests/test_otlp_protobuf.py`. `systemctl show` is a function of the test.
+
+Steps 2 to 5: not written. Planned offline: each attribute for each state of a unit; a failed read; each
 stated key with the same and with another value, in both encodings; the allowlist count before and after the file changes; `host.name` with and
 without the option, and with one the sender states; a request with no
 resource, with several, and with unknown members and fields; gzip; the protobuf result

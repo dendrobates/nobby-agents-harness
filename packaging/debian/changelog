@@ -22,6 +22,14 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     state of nobby-telemetry-proxy.service and, when it does not run, the
     program that listens on its port. The Activity view of nobby-desktop
     states it, where it showed "Traces: None" (#84).
+  * The telemetry proxy rejects, with HTTP 400, a request from an agent
+    unit that states nobby.unit, nobby.run_id, nobby.version,
+    nobby.agent.kind, nobby.agent.mode, nobby.model.service,
+    nobby.network.limited, nobby.memory.max or nobby.network.allowed_hosts
+    with another value than it has for that unit: step 1 of
+    docs/design/span-context.md (#43). The nobby.run_id that
+    nobby_harness.otel gives a claude -p child is the invocation ID also
+    when AGENT_TRACE_ID names another trace.
   * New value NOBBY_OTEL=harness for an agent unit: nobby_harness.otel and
     nobby-agent in the agent's own process send no span, and the harness
     still sends the run span and the spans of the key proxy and the egress

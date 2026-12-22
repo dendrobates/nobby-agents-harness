@@ -118,7 +118,7 @@ When it cannot determine the unit of a connection's sender it exits with status 
 has failed and is not restarted.
 """
 import collections, errno, http.server, json, os, re, signal, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
-from . import config, otlp_protobuf, paths, peer as peers
+from . import config, otlp_protobuf, paths, peer as peers, span_context
 
 HOST, PORT = '127.0.0.1', 4318
 SIGNALS = {'/v1/traces': 'traces', '/v1/logs': 'logs', '/v1/metrics': 'metrics'}
@@ -160,6 +160,7 @@ SOURCE, HARNESS = 'nobby.source', 'harness'
 TRUSTED = (0,)                 # the UIDs accepted on SOCKET
 ADMITTED = ('nobby-key-proxy.service', 'nobby-host-proxy.service')   # the units accepted on SOCKET, whatever their UID
 SOCKET_MODE = 0o666            # the mode of SOCKET: the unit's UMask= would leave it 0700
+PROTOBUF_KEYS = tuple(k.encode('ascii') for k in span_context.KEYS)   # as otlp_protobuf compares them
 REMEMBERED = 4096              # the (trace id, span id) pairs remembered, to drop a span sent on SOCKET a second time
 
 def marked(doc):
@@ -185,6 +186,20 @@ def names(doc):
         if isinstance(x, dict):
             k = x.get('key')
             if isinstance(k, str) and field('', k) == AGENT_NAME: out.append(_text(_plain(x.get('value'))))
+            todo += x.values()
+        elif isinstance(x, list): todo += x
+    return out
+
+def states(doc, keys):
+    """(key, value) for every attribute in an OTLP/JSON document whose key, without surrounding
+    whitespace and without case, is in keys: any object with a "key" member, on a resource, a scope,
+    a span, a span event or a span link. The value is a Python value (_plain()). Iterative, not recursive."""
+    out, todo = [], [doc]
+    while todo:
+        x = todo.pop()
+        if isinstance(x, dict):
+            k = x.get('key')
+            if isinstance(k, str) and k.strip().lower() in keys: out.append((k.strip().lower(), _plain(x.get('value'))))
             todo += x.values()
         elif isinstance(x, list): todo += x
     return out
@@ -580,7 +595,7 @@ def _handler(proxy, harness=False):
                     if not isinstance(doc, dict): raise ValueError
                     source, stated = marked(doc), None if harness else names(doc)
                 else:
-                    found = otlp_protobuf.attributes(body, signal)
+                    found = otlp_protobuf.attributes(body, signal, otlp_protobuf.KEYS + PROTOBUF_KEYS)
                     source = any(k == otlp_protobuf.SOURCE for k, v in found)
                     stated = sorted(v or '' for k, v in found if k == otlp_protobuf.AGENT)
             except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes after decompression')
@@ -600,7 +615,18 @@ def _handler(proxy, harness=False):
                     proxy.reject(self.sender, other)
                     return self.refuse(400, f'gen_ai.agent.name must be "{self.sender.agent}" or absent: the request came from the unit {self.sender.unit}' if self.sender.agent is not None
                                        else 'gen_ai.agent.name is the name of an installed agent, and the request did not come from that agent\'s unit')
-                if self.sender.agent is not None: unit, named = self.sender.unit, self.sender.agent
+                if self.sender.agent is not None:
+                    unit, named = self.sender.unit, self.sender.agent
+                    # A key only the harness states (docs/design/span-context.md): with another value than
+                    # the one this process has for the sender's unit, the request is rejected.
+                    try:
+                        values, unknown = proxy.context.of(self.sender)
+                        theirs = states(doc, span_context.KEYS) if json_ else [(k.decode('ascii'), v) for k, v in found if k in PROTOBUF_KEYS]
+                        key = span_context.differs(values, unknown, theirs)
+                    except Exception: key = None
+                    if key is not None:
+                        proxy.reject_key(self.sender, key)
+                        return self.refuse(400, f'{key} is an attribute the harness sets for the unit {self.sender.unit}, and the request states another value')
             path = self.path.split('?', 1)[0]
             if not (json_ and traces):                          # checked, and not stored
                 proxy.count(signal, 'json' if json_ else 'protobuf')
@@ -623,11 +649,13 @@ def _handler(proxy, harness=False):
 
 class Proxy:
     """The listener. `write` takes one entry's fields and returns whether it was stored."""
-    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED, peer=None, units=None, admitted=ADMITTED):
+    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED, peer=None, units=None, admitted=ADMITTED, context=None):
         self.write, self.most, self.connections, self.wait, self.sender, self.trusted = write, most, connections, wait, sender, tuple(trusted)
         self.admitted, self.unadmitted = tuple(admitted), 0     # the units accepted on SOCKET; connections closed there since the last entry
         self.peer, self.units = peer or peers.of, tuple(UNIT_DIRS if units is None else units)   # a connection -> peer.Peer, or peer.Unknown; where an installed agent's unit file is
         self.rejected, self.more = {}, 0                        # (unit, name) -> [requests rejected for the name, the sender's agent]; and those of further pairs
+        self.context = context or span_context.Context()        # the attributes the harness has for a sender's unit
+        self.keyed, self.more_keyed = {}, 0                     # (unit, key) -> requests rejected for stating that key with another value; and those of further pairs
         self.unknown, self.why = 0, ''                          # requests refused because the sender's unit was not determined, and the first reason
         self.lock, self.held = threading.Lock(), 0
         self.kept, self.lost, self.unread = 0, 0, {}            # stored since it started; the other two since the last line
@@ -683,6 +711,14 @@ class Proxy:
             elif len(self.rejected) < PAIRS: self.rejected[key] = [1, sender.agent]
             else: self.more += 1
 
+    def reject_key(self, sender, key):
+        """Counts one request rejected for stating a key of span_context.KEYS with another value."""
+        pair = (sender.unit or '', key)
+        with self.lock:
+            if pair in self.keyed: self.keyed[pair] += 1
+            elif len(self.keyed) < PAIRS: self.keyed[pair] = 1
+            else: self.more_keyed += 1
+
     def unidentified(self, why):
         with self.lock:
             self.unknown += 1
@@ -695,7 +731,15 @@ class Proxy:
         with self.lock:
             rejected, more, unknown, why = self.rejected, self.more, self.unknown, self.why
             self.rejected, self.more, self.unknown, self.why = {}, 0, 0, ''
+            keyed, more_keyed, self.keyed, self.more_keyed = self.keyed, self.more_keyed, {}, 0
         out = []
+        for (unit, key), n in sorted(keyed.items()):
+            out.append({'MESSAGE': f'requests rejected for an attribute only the harness states: {n} from {unit} with another value of {key} than the harness has for that unit',
+                        'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected',
+                        'NOBBY_REJECTED_UNIT': unit, 'NOBBY_REJECTED_KEY': key, 'NOBBY_REJECTED_COUNT': str(n)})
+        if more_keyed:
+            out.append({'MESSAGE': f'requests rejected for an attribute only the harness states: {more_keyed} more, from other units or for other keys than the {PAIRS} pairs reported',
+                        'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected', 'NOBBY_REJECTED_COUNT': str(more_keyed)})
         for (unit, name), (n, agent) in sorted(rejected.items()):
             said = f'the agent of that unit is "{agent}"' if agent is not None else 'that is an installed agent, and the sender is not in its unit'
             out.append({'MESSAGE': f'requests rejected for the agent name they state: {n} from {unit or "a sender in no unit"} with gen_ai.agent.name "{name}"; {said}',

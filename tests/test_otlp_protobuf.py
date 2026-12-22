@@ -48,6 +48,12 @@ class Read(unittest.TestCase):
                          {(op.AGENT, 'a'), (op.AGENT, 'b'), (op.SOURCE, 'harness')})
         self.assertEqual(op.attributes(traces(span=[kv('a', text('b'))]), 'traces'), set()); self.assertEqual(op.attributes(b'', 'traces'), set())
 
+    def test_other_keys_can_be_given_and_a_value_that_is_not_a_string_is_none(self):
+        keys = op.KEYS + (b'nobby.unit', b'nobby.memory.max')
+        data = traces(resource=[kv(' Nobby.Unit ', text('agent-mail.service'))], span=[kv('nobby.memory.max', b'\x18\x05'), name()], link=[kv('nobby.other', text('x'))])   # int_value 5
+        self.assertEqual(op.attributes(data, 'traces', keys), {(b'nobby.unit', 'agent-mail.service'), (b'nobby.memory.max', None), (op.AGENT, 'mail')})
+        self.assertEqual(op.attributes(data, 'traces'), MAIL)                  # by default only KEYS
+
     def test_the_name_is_read_from_every_attribute_list_of_a_logs_request(self):
         for where in ('resource', 'scope', 'record'):
             self.assertEqual(op.attributes(logs(**{where: [name()]}), 'logs'), MAIL, where)
