@@ -141,6 +141,14 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     user, and the changed behavior of nobby remove. The package build,
     installation and upgrade from 0.8.5 on Ubuntu 26.04 and 26.10 are in
     docs/trials/desktop-operations.md.
+  * The telemetry proxy counts the bytes of requests it holds, and its
+    connections, apart for port 4318 and for harness.sock. In the first
+    form of the fix for #97 one gzip request on the port, sent a byte at a
+    time, held all the bytes, and a run span sent meanwhile was lost. The
+    body of a request now has 10 seconds to arrive in total. A request on
+    harness.sock is at most 1 MiB. Found by an outside review.
+  * tests/test_telemetry_proxy.py had two classes named Limits, and the
+    two tests of the first, on the connection limit, were not run.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 

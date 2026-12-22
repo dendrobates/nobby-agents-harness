@@ -151,6 +151,14 @@ A request body is at most 4 MiB, compressed and decompressed. From release 0.8.6
 - The telemetry proxy reads and handles at most 4 MiB of request bodies at one time, of all
   senders together. A request that waits 10 seconds for its turn is answered 503; an OTLP
   sender sends it again. Those are counted in the `not-stored` entry.
+- The body of a request has 10 seconds to arrive, however it is sent. A request whose body is
+  not whole by then is ended and its connection is closed.
+- Those limits are for port 4318, where agents send. The Unix domain socket where the harness
+  sends its own spans (the run span, and the spans of the key proxy and the egress proxy) has
+  limits of its own: a request of at most 1 MiB, 1 MiB of request bodies at one time, and 64
+  connections. A sender on port 4318 takes none of them. Not enforced: one agent's requests
+  can keep the 4 MiB of port 4318 in use, and other agents' requests then wait and are
+  answered 503.
 - Through release 0.8.5 one request of 4 MiB could take the telemetry proxy past its memory
   limit of 256 MB, and systemd then ended it for every agent.
 

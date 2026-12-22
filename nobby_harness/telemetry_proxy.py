@@ -52,6 +52,8 @@ is not copied in full. NOBBY_TRUNCATED is set when any of that happened.
 
 What one client can take from the others is bounded: a request is at most MOST bytes, also
 after decompression, has WAIT seconds to arrive, and no more than CONNECTIONS are held at once.
+SOCKET, where the harness sends its own spans, has its own limits (HARNESS_MOST, HARNESS_HELD,
+HARNESS_CONNECTIONS): a sender on the port takes none of what a request there needs.
 
 Whose name a request may state (docs/design/agent-identity.md). The sender's unit is read from
 the kernel for each connection to the port (peer.py), before a request is read. Every
@@ -130,7 +132,12 @@ MOST = 4 * 1024 * 1024         # the bytes of one request, compressed and decomp
 WAIT = 10                      # seconds a request may take to arrive, and a connection may be silent
 SPANS = 10000                  # the spans of one traces request. Each is one journal entry. An OpenTelemetry SDK sends 512 at most by default
 HELD = MOST                    # the bytes of request bodies read, parsed and handled at one time, of all connections together
-CONNECTIONS = 256              # the connections held at once
+CONNECTIONS = 256              # the connections held at once on the port agents send to
+# The harness's own spans arrive on SOCKET. Its requests have their own limits, bytes and connections,
+# so that no sender on the port can take what a request of the harness needs.
+HARNESS_MOST = 1024 * 1024     # the bytes of one request on SOCKET. harness_spans.py sends at most 64 spans in one
+HARNESS_HELD = HARNESS_MOST    # the bytes of request bodies of SOCKET handled at one time
+HARNESS_CONNECTIONS = 64       # the connections held at once on SOCKET
 NAME = 64                      # the characters of a journal field's name
 VALUE = 16384                  # the bytes stored of one field's value
 FIELDS = 256                   # the attributes stored as fields in one entry
@@ -583,19 +590,20 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128
+    held, most = 0, CONNECTIONS
 
     def process_request(self, request, client_address):
-        p = self.proxy
-        with p.lock:
-            full = p.held >= p.connections
-            if not full: p.held += 1
+        # Each listener counts its own connections: self.held of at most self.most.
+        with self.proxy.lock:
+            full = self.held >= self.most
+            if not full: self.held += 1
         if full: self.shutdown_request(request); return          # one more than it holds is dropped at once
         super().process_request(request, client_address)
 
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request, client_address)
         finally:
-            with self.proxy.lock: self.proxy.held -= 1
+            with self.proxy.lock: self.held -= 1
 
     def handle_error(self, request, client_address): pass       # a client that disconnects is not this service's error
 
@@ -648,7 +656,9 @@ def _handler(proxy, harness=False):
                 return self.refuse(503, 'the telemetry proxy could not determine the unit of the sender of this request')
             length = self.headers.get('Content-Length') or ''
             if self.headers.get('Transfer-Encoding') or not length.isdigit(): return self.refuse(411, 'a request needs one Content-Length and no Transfer-Encoding')
-            if int(length) > proxy.most: return self.refuse(413, f'a request is at most {proxy.most} bytes')
+            # SOCKET has its own limit of one request and its own bytes held at one time (HARNESS_MOST, HARNESS_HELD).
+            most, budget = (proxy.harness_most, proxy.harness_budget) if harness else (proxy.most, proxy.budget)
+            if int(length) > most: return self.refuse(413, f'a request is at most {most} bytes')
             kind = (self.headers.get('Content-Type') or '').split(';')[0].strip().lower()
             packed = (self.headers.get('Content-Encoding') or '').strip().lower()
             if kind not in ('application/json', 'application/x-protobuf') or packed not in ('', 'identity', 'gzip'):
@@ -656,17 +666,38 @@ def _handler(proxy, harness=False):
             # The bytes are taken before the body is read. A gzip body is counted as the most it can be after
             # decompression. A request that cannot have them within proxy.wait seconds is answered 503, which
             # an OTLP sender sends again.
-            held = proxy.most if packed == 'gzip' else int(length)
-            if not proxy.budget.take(held, proxy.wait):
+            held = most if packed == 'gzip' else int(length)
+            until = time.monotonic() + proxy.wait               # the body has arrived by then, however it is sent
+            if not budget.take(held, proxy.wait):
                 proxy.was_busy()
-                return self.refuse(503, f'the telemetry proxy holds {proxy.budget.most} bytes of requests at one time and has them now; send the request again')
-            try: return self.received(signal, int(length), kind, packed)
-            finally: proxy.budget.give(held)
+                return self.refuse(503, f'the telemetry proxy holds {budget.most} bytes of requests at one time and has them now; send the request again')
+            try:
+                body = self.body(int(length), until)
+                if body is None: self.close_connection = True; return     # not whole by then: the bytes are given back and the connection is closed
+                return self.received(signal, body, kind, packed)
+            finally: budget.give(held)
 
-        def received(self, signal, length, kind, packed):
-            """The request, once its bytes are within proxy.budget."""
-            body = self.rfile.read(length)
-            if len(body) != length: self.close_connection = True; return
+        def body(self, length, until):
+            """The `length` bytes of the body, or None when they have not all arrived by `until` or the
+            sender closes first. The timeout of the connection is a limit for one read, so a sender of
+            one byte at a time could otherwise hold its bytes of the budget for as long as it liked."""
+            got = bytearray()
+            try:
+                while len(got) < length:
+                    left = until - time.monotonic()
+                    if left <= 0: return None
+                    self.connection.settimeout(left)
+                    more = self.rfile.read1(min(65536, length - len(got)))
+                    if not more: return None
+                    got += more
+            except OSError: return None
+            finally:
+                try: self.connection.settimeout(proxy.wait)
+                except OSError: pass
+            return bytes(got)
+
+        def received(self, signal, body, kind, packed):
+            """The request, once its body is read."""
             sent = body                                         # what is forwarded: the body as received, unless attributes are added below
             json_, traces = kind == 'application/json', signal == 'traces'
             if harness and not (json_ and traces): return self.refuse(415, 'this socket accepts traces as JSON')
@@ -793,13 +824,14 @@ class Proxy:
         self.unchanged = 0                                      # requests with too many resources for the attributes to be added
         self.keyed, self.more_keyed = {}, 0                     # (unit, key) -> requests rejected for stating that key with another value; and those of further pairs
         self.unknown, self.why = 0, ''                          # requests refused because the sender's unit was not determined, and the first reason
-        self.lock, self.held = threading.Lock(), 0
-        self.spans, self.budget, self.busy = SPANS, Budget(max(HELD, self.most)), 0     # the spans of one request; the bytes held at once; requests answered 503 for them
+        self.lock = threading.Lock()
+        self.spans, self.budget, self.busy = SPANS, Budget(max(HELD, self.most)), 0     # the spans of one request; the bytes held at once on the port; requests answered 503 for them
+        self.harness_most, self.harness_budget = HARNESS_MOST, Budget(HARNESS_HELD)      # the bytes of one request on SOCKET, and those held at once there
         self.kept, self.lost, self.unread = 0, 0, {}            # stored since it started; the other two since the last line
         self.refused, self.local = 0, None                      # requests refused for carrying SOURCE; the listener on SOCKET
         self.seen = collections.OrderedDict()                   # the last REMEMBERED (trace id, span id) pairs received on SOCKET
         self.server = _Server(address, _handler(self), bind_and_activate=False)
-        self.server.proxy = self
+        self.server.proxy, self.server.most = self, self.connections
         try: self.server.server_bind(); self.server.server_activate()
         except BaseException: self.server.server_close(); raise
         self.address = self.server.server_address
@@ -821,7 +853,7 @@ class Proxy:
         try: os.unlink(path)                                    # a stale socket file from a process that was killed
         except FileNotFoundError: pass
         local = _Local(path, _handler(self, harness=True), bind_and_activate=False)
-        local.proxy = self
+        local.proxy, local.most = self, HARNESS_CONNECTIONS
         try: local.server_bind(); os.chmod(path, SOCKET_MODE); local.server_activate()
         except BaseException: local.server_close(); raise
         self.local, self.path = local, path
@@ -912,7 +944,7 @@ class Proxy:
         if not unread and not lost and not refused and not busy: return None
         parts = [f'{n} of {signal} as {form}' for (signal, form), n in sorted(unread.items())]
         parts += ([f'{lost} spans journald rejected'] if lost else []) + ([f'{refused} requests refused on the port for carrying {SOURCE}'] if refused else [])
-        parts += [f'{busy} requests answered 503 because {self.budget.most} bytes of requests were being handled'] if busy else []
+        parts += [f'{busy} requests answered 503 because the bytes of requests held at one time were in use'] if busy else []
         e = {'MESSAGE': 'not stored: ' + ', '.join(parts),
              'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-stored', 'NOBBY_NOT_STORED_SPANS': str(lost) if lost else '',
              'NOBBY_NOT_STORED_REFUSED': str(refused) if refused else '', 'NOBBY_NOT_STORED_BUSY': str(busy) if busy else ''}

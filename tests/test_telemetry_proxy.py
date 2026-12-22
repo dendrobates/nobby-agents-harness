@@ -180,7 +180,7 @@ class NotKept(Base):
         self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_SPAN_NAME'], e['NOBBY_STATUS'], e['MESSAGE']), ('span', '{"a":1}', 'unset', '-: {"a":1}'))
         self.nothing_written()
 
-class Limits(Base):
+class Connections(Base):
     def test_one_more_connection_than_it_holds_is_dropped_and_the_rest_are_served(self):
         held = [socket.create_connection(self.proxy.address, timeout=3) for _ in range(8)]
         time.sleep(0.3)
@@ -1045,12 +1045,20 @@ class Limits(Base):
         self.assertEqual(self.proxy.budget.used, 900)
         self.proxy.budget.give(900)
         self.assertEqual(self.post(data)[0], 200); self.entry()
-        self.assertEqual(self.proxy.budget.used, 0)                                     # given back when the request is handled
-        self.assertEqual(self.post(b'{', )[0], 400); self.assertEqual(self.proxy.budget.used, 0)       # and when it is refused
-        self.assertEqual(self.post(gzip.compress(data), **{'Content-Encoding': 'gzip'})[0], 200); self.entry(); self.assertEqual(self.proxy.budget.used, 0)
+        self.assertEqual(self.unused(), 0)                                              # given back when the request is handled
+        self.assertEqual(self.post(b'{', )[0], 400); self.assertEqual(self.unused(), 0) # and when it is refused
+        self.assertEqual(self.post(gzip.compress(data), **{'Content-Encoding': 'gzip'})[0], 200); self.entry(); self.assertEqual(self.unused(), 0)
         line = self.proxy.tell()
-        self.assertEqual(line['NOBBY_NOT_STORED_BUSY'], '1'); self.assertIn('1 requests answered 503 because 1000 bytes of requests were being handled', line['MESSAGE'])
+        self.assertEqual(line['NOBBY_NOT_STORED_BUSY'], '1'); self.assertIn('1 requests answered 503 because the bytes of requests held at one time were in use', line['MESSAGE'])
         self.assertIsNone(self.proxy.tell())
+
+    def unused(self, budget=None):
+        """budget.used, once the handler of the last request has given its bytes back: it does so after it answers."""
+        budget = budget or self.proxy.budget
+        for _ in range(100):
+            if not budget.used: break
+            time.sleep(0.02)
+        return budget.used
 
     def test_a_gzip_body_is_counted_as_the_most_it_can_become(self):
         self.proxy.budget = tp.Budget(self.proxy.most); self.proxy.wait = 0.3

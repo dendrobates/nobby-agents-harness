@@ -95,7 +95,7 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 | No `Content-Length`, or any `Transfer-Encoding` | 411 |
 | Body over 4 MiB, compressed or decompressed | 413 |
 | A traces body with more than 10,000 spans, in either encoding | 413 |
-| The bytes of the request do not fit in the 4 MiB held at one time, for 10 s | 503 |
+| The bytes of the request do not fit in the bytes held at one time, for 10 s | 503 |
 | Other `Content-Type` or `Content-Encoding` | 415 |
 | A JSON body that does not parse, or is not an object; a protobuf body that `otlp_protobuf.py` cannot read | 400 |
 | A body with attribute key `nobby.source` on any attribute list | 400 |
@@ -107,9 +107,11 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 |---|---|
 | Request body | 4 MiB |
 | Spans in one traces request | 10,000: every element of every `spans` array. An OpenTelemetry SDK sends at most 512 by default |
-| Request bodies read, parsed and handled at one time, all connections together | 4 MiB. A gzip body counts as 4 MiB |
-| Time to receive a request; idle connection | 10 s |
-| Concurrent connections | 256. Further connections are closed without a response |
+| Request bodies read, parsed and handled at one time, all connections of port 4318 together | 4 MiB. A gzip body counts as 4 MiB |
+| Time to receive the headers of a request, between two reads; idle connection | 10 s |
+| Time to receive the body of a request, in total | 10 s. Then the request is ended and the connection closed |
+| Concurrent connections on port 4318 | 256. Further connections are closed without a response |
+| On `harness.sock`: request body; bodies at one time; concurrent connections | 1 MiB; 1 MiB; 64. Counted apart from port 4318 |
 | `listen()` backlog | 128 |
 
 - The 200 is written before the journald write and before the request is queued for export.
@@ -130,8 +132,21 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
   - The entries are made one at a time as they are written (`each_entry()`).
   - Measured on the functions of the commit that made this change: two requests of 4 MiB of
     empty spans at once, 413 for both, peak allocation 112 MB, 7.4 s.
-- Not enforced: one sender can hold the 4 MiB for up to 10 s by sending a body slowly, and
-  the others then wait. A request of 10,000 spans writes 10,000 journal entries, which
+  - `harness.sock` has its own bytes and its own connections. The first form of this
+    change, commit `7986805`, had one count of bytes and one of connections for the port and
+    the socket. A request on the port with `Content-Encoding: gzip` took all 4 MiB when its
+    headers arrived, and the 10 s were a limit for one read of its body, not for the body: a
+    sender of one byte at a time held them for as long as it sent. The program that sends
+    the run span waits 2 s and does not send again, so one agent could keep the harness's
+    record of a run from being stored. Found by an outside review of commit `082294b`. The
+    bodies at one time are now at most 4 MiB for the port and 1 MiB for the socket, 5 MiB
+    in all. The harness sends at most 64 spans in a request (`harness_spans.py`).
+- Not enforced: one sender on port 4318 can hold its 4 MiB for up to 10 s with each request
+  by sending a body slowly, and can send such requests one after another; the other senders
+  on the port then wait and are answered 503. A slow sender of headers holds one of the 256
+  connections for as long as it sends. Neither takes anything from `harness.sock`. Delivery
+  of the harness's spans is not guaranteed: a request there that waits 10 s for the 1 MiB is
+  answered 503 as well. A request of 10,000 spans writes 10,000 journal entries, which
   journald's own rate limit may drop. The queue of requests for export has its own limit
   ("Export to an OTLP/HTTP backend").
 - Stored: OTLP/JSON traces. Not stored: protobuf traces, and logs and metrics in either

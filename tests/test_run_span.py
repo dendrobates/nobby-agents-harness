@@ -626,5 +626,78 @@ class ThePackage(unittest.TestCase):
         self.assertIn('\nRuntimeDirectory=nobby-telemetry\nRuntimeDirectoryMode=0755\n', text)
         self.assertEqual(tp.SOCKET, '/run/nobby-telemetry/harness.sock')
 
+class WhileThePortIsInUse(Base):
+    """A sender on the port, where agents send, takes nothing a request of the harness needs: the harness's
+    socket has its own bytes held at one time and its own connections (the review of 0.8.6 at 082294b)."""
+    def raw(self, head, body=b''):
+        s = socket.create_connection(self.proxy.address, timeout=5); self.addCleanup(s.close)
+        s.sendall(head + body)
+        return s
+
+    def waits(self, what, seconds=3):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until and not what(): time.sleep(0.02)
+        return what()
+
+    GZIP = b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 100\r\n\r\n'
+
+    def test_a_run_span_is_stored_while_one_request_on_the_port_holds_all_its_bytes(self):
+        self.proxy.wait = 4; self.proxy.budget = tp.Budget(self.proxy.most)        # as installed: the bytes held at one time are those of one request
+        s = self.raw(self.GZIP)                                 # headers of a gzip request: it is counted as proxy.most
+        def slowly():                                           # and its body a byte at a time, so that no read of it times out
+            try:
+                for _ in range(40): s.sendall(b'x'); time.sleep(0.25)
+            except OSError: pass
+        threading.Thread(target=slowly, daemon=True).start()
+        self.assertTrue(self.waits(lambda: self.proxy.budget.used == self.proxy.budget.most))
+        began = time.monotonic()
+        self.assertEqual(rs.send(doc(), self.path), 200)        # with the sender's own timeout, rs.SEND
+        self.assertLess(time.monotonic() - began, rs.SEND)
+        self.assertEqual(self.entry()['NOBBY_SOURCE'], 'harness')
+        self.assertEqual(self.proxy.harness_budget.most, tp.HARNESS_HELD)
+        self.assertTrue(self.waits(lambda: self.proxy.harness_budget.used == 0))
+
+    def test_a_run_span_is_stored_while_the_port_holds_every_connection_it_may(self):
+        held = [socket.create_connection(self.proxy.address, timeout=3) for _ in range(8)]
+        for s in held: self.addCleanup(s.close)
+        time.sleep(0.3)
+        with self.assertRaises((http.client.HTTPException, OSError)): self.post(doc())      # the port is full
+        self.assertEqual(rs.send(doc(), self.path), 200)
+        self.assertEqual(self.entry()['NOBBY_SOURCE'], 'harness')
+
+    def test_a_body_that_has_not_arrived_within_the_wait_ends_the_request_however_slowly_it_is_sent(self):
+        self.proxy.budget = tp.Budget(self.proxy.most)
+        s = self.raw(self.GZIP); began = time.monotonic()       # proxy.wait is 2 s; a byte each 0.4 s never lets one read time out
+        self.assertTrue(self.waits(lambda: self.proxy.budget.used == self.proxy.budget.most))
+        closed = False
+        while time.monotonic() - began < 6 and not closed:
+            try: s.sendall(b'x'); time.sleep(0.4)
+            except OSError: closed = True
+        self.assertTrue(self.waits(lambda: self.proxy.budget.used == 0, 1))
+        self.assertLess(time.monotonic() - began, 4.5)
+        self.nothing_written()
+
+    def test_the_socket_has_its_own_limit_of_one_request_and_its_own_bytes_held_at_one_time(self):
+        self.proxy.harness_most = 50
+        self.assertEqual(rs.send(doc(), self.path), 413); self.nothing_written(); self.there.settimeout(3)
+        self.proxy.harness_most = tp.HARNESS_MOST
+        self.proxy.harness_budget = tp.Budget(10); self.proxy.wait = 0.3
+        self.assertTrue(self.proxy.harness_budget.take(10, 0))                              # the socket's bytes are in use
+        self.assertEqual(rs.send(doc(), self.path), 503); self.nothing_written(); self.there.settimeout(3)
+        self.assertEqual(self.post(body_of_an_agent())[0], 200); self.entry()               # and the port is not affected by that
+
+    def test_the_socket_counts_its_own_connections(self):
+        self.assertEqual((self.proxy.local.most, self.proxy.server.most), (tp.HARNESS_CONNECTIONS, 8))
+        self.proxy.local.most = 2
+        held = []
+        for _ in range(2):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.connect(self.path); held.append(s); self.addCleanup(s.close)
+        time.sleep(0.3)
+        self.assertEqual(rs.send(doc(), self.path), 0)                                      # one more than it holds is dropped
+        self.assertEqual(self.post(body_of_an_agent())[0], 200); self.entry()               # the port still has its own
+
+def body_of_an_agent():
+    return {'resourceSpans': [{'scopeSpans': [{'spans': [{'traceId': '1' * 32, 'spanId': '2' * 16, 'name': 'step', 'startTimeUnixNano': str(NOW), 'endTimeUnixNano': str(NOW + 5)}]}]}]}
+
 if __name__ == '__main__':
     unittest.main()
