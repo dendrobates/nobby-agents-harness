@@ -102,7 +102,7 @@ if [ ${#models[@]} -gt 0 ]; then
   # The library reads the services' files and the keys, so that there is one reader of settings.
   # Its output comes back on a pipe as NUL-terminated records, and the last record is
   # its exit status. A key is exported here and is never on a command line.
-  mapfile -d '' -t got < <(/usr/bin/python3 -P -c 'import sys
+  mapfile -d '' -t got < <(/usr/bin/python3 -P -s -c 'import sys
 from nobby_harness import model
 sys.exit(model.for_sandbox(sys.argv[1:]))' "${models[@]}" && s=0 || s=$?; printf 'S%s\0' "$s")
   if [ "${got[-1]}" != S0 ]; then

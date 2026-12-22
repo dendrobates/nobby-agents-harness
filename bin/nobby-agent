@@ -7,6 +7,6 @@
 # The owner's command is nobby. This file is only the entry point; the command line is
 # nobby_harness/agent_command.py.
 # -P: do not look for modules in the current directory.
-exec /usr/bin/python3 -P -c 'import sys
+exec /usr/bin/python3 -P -s -c 'import sys
 from nobby_harness import agent_command
 sys.exit(agent_command.main(sys.argv[1:]))' "$@"

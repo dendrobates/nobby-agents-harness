@@ -2,6 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # host-proxy: the ExecStart= program of nobby-host-proxy.service (nobby_harness/host_proxy.py).
-exec /usr/bin/python3 -P -c 'import sys
+exec /usr/bin/python3 -P -s -c 'import sys
 from nobby_harness import host_proxy
 sys.exit(host_proxy.run())'

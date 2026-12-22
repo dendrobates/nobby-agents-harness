@@ -5,6 +5,6 @@
 # so that an agent written before then keeps running, and it goes in 0.9. New code calls
 # nobby-agent (docs/design/commands.md).
 # -P: do not look for modules in the current directory.
-exec /usr/bin/python3 -P -c 'import sys
+exec /usr/bin/python3 -P -s -c 'import sys
 from nobby_harness import agent_command
 sys.exit(agent_command.record(sys.argv[1:]))' "$@"

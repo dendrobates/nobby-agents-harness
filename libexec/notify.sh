@@ -29,6 +29,6 @@
 # A failed send is one line on standard error: the channel, the title, the reason. Never a secret.
 # -P: do not look for modules in the agent's working directory, where a file such as email.py
 # would be picked up in place of Python's own.
-exec /usr/bin/python3 -P -c 'import sys
+exec /usr/bin/python3 -P -s -c 'import sys
 from nobby_harness import notify_cli
 sys.exit(notify_cli.main(sys.argv[1:]))' "$@"

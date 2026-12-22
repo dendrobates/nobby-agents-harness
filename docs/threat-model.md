@@ -57,6 +57,16 @@ A property marked enforced holds only if these can be trusted:
 - The kernel and systemd.
 - Root, and every package installed on the machine, this one included.
 - bubblewrap, wherever the sandbox is what holds a property.
+- What `libexec/sandbox` runs before it starts bubblewrap, as the agent's user and outside the
+  sandbox: bash, and for a unit with `--model`, `/usr/bin/python3` with the library. That Python
+  is started with `-P -s`, so it reads no module from the current directory or from the user
+  site directory under the agent's home, which is the agent's state directory and which the
+  agent writes. Through commit `f2be888` it was started with `-P` alone, and a `.pth` file an
+  agent left in `HOME/.local/lib/pythonX.Y/site-packages` in one run was run outside the
+  sandbox at its next start, with the unit's credentials directory and the unsandboxed view
+  of `/run`, `/home` and `/etc/nobby-agents`. Released 0.8.5 has that defect. Not enforced:
+  the `PYTHON*` variables of the unit's own environment are honored; the unit file is root's,
+  and an agent cannot change it.
 - The owner's unit files and settings. A grant written there is given.
 - Each shared service's code, with that service's secret and with everything agents send it.
 - The key proxy, with the keys it holds, and the egress proxy, with each agent's egress allowlist.

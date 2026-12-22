@@ -82,7 +82,7 @@ echo "${signins:-signin none}"
 
 # Code: writable when the directory, or anything in it, can be written by this user. -P keeps a
 # file in the current directory from shadowing the library.
-lib=$(python3 -P -c 'import os, nobby_harness; print(os.path.dirname(os.path.abspath(nobby_harness.__file__)))' 2>/dev/null)
+lib=$(python3 -P -s -c 'import os, nobby_harness; print(os.path.dirname(os.path.abspath(nobby_harness.__file__)))' 2>/dev/null)
 for d in "${NOBBY_AGENTS_CODE:-/usr/share/nobby-agents}" "${lib:-nobby_harness}"; do
   if [ ! -d "$d" ]; then echo "code absent $d"
   elif [ -n "$(find "$d" -writable -print -quit 2>/dev/null)" ]; then echo "CODE WRITABLE $d"
@@ -95,7 +95,7 @@ done
 if [ -n "${NOBBY_PROBE_NET:-}" ]; then
   echo "NETWORK DATA SUBSTITUTED: the listen and abstract lines are read from $NOBBY_PROBE_NET, not from the kernel"
 fi
-NET="${NOBBY_PROBE_NET:-/proc/net}" python3 -P - <<'PY' 2>/dev/null || { echo "listen not-measured"; echo "abstract not-measured"; }
+NET="${NOBBY_PROBE_NET:-/proc/net}" python3 -P -s - <<'PY' 2>/dev/null || { echo "listen not-measured"; echo "abstract not-measured"; }
 import errno, os, selectors, socket, time
 net = os.environ['NET']
 def lines(name):

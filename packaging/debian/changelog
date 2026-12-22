@@ -149,6 +149,12 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     harness.sock is at most 1 MiB. Found by an outside review.
   * tests/test_telemetry_proxy.py had two classes named Limits, and the
     two tests of the first, on the connection limit, were not run.
+  * Security: every program of the harness starts Python with -s beside
+    -P. libexec/sandbox starts Python outside the sandbox for a unit with
+    --model, as the agent's user, whose home is the state directory the
+    agent writes: a .pth file an agent left in the user site directory
+    there was run outside the sandbox at the agent's next start. Releases
+    through 0.8.5 have the defect. Found by an outside security review.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 

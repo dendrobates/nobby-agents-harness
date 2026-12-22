@@ -6,6 +6,6 @@
 #   sudo nobby new my-agent   make an agent that runs
 # This file is only the entry point; the command line is nobby_harness/cli.py.
 # -P: do not look for modules in the current directory.
-exec /usr/bin/python3 -P -c 'import sys
+exec /usr/bin/python3 -P -s -c 'import sys
 from nobby_harness import cli
 sys.exit(cli.main(sys.argv[1:]))' "$@"

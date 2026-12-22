@@ -45,7 +45,7 @@ A settings file named after the service. `mail-send.conf` declares the service `
 
 In Python, with `nobby_harness.service`:
 
-    #!/usr/bin/python3 -P
+    #!/usr/bin/python3 -Ps
     from nobby_harness import service
 
     SETTINGS = {'smtp_host': 'required', 'password': 'required secret'}

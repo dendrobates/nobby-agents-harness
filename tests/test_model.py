@@ -550,6 +550,37 @@ class WhatTheSandboxGives(Base):
         self.assertEqual(model.for_sandbox(['nowhere'], out, err), 3)
         self.assertEqual(out.getvalue(), b''); self.assertIn('sandbox: --model: No model service named "nowhere"', err.getvalue())
 
+class BeforeTheSandbox(Base):
+    """What libexec/sandbox runs outside the sandbox. It needs no bwrap."""
+    def test_python_started_before_the_sandbox_does_not_read_the_user_site_directory_of_the_agents_home(self):
+        # An agent's HOME is its state directory, which it may write. Python reads every .pth file of
+        # HOME/.local/lib/pythonX.Y/site-packages when it starts, and runs a line of one that begins with
+        # "import". --model starts Python outside the sandbox, so a file the agent left there in one run
+        # was run outside the sandbox in the next (the security review of 0.8.6).
+        home = tempfile.mkdtemp(prefix='nobby-model-home-'); self.addCleanup(shutil.rmtree, home, True)
+        site = os.path.join(home, '.local', 'lib', f'python{sys.version_info[0]}.{sys.version_info[1]}', 'site-packages'); os.makedirs(site)
+        mark = os.path.join(home, 'ran')
+        with open(os.path.join(site, 'left.pth'), 'w') as f: f.write(f'import os; open({mark!r}, "a").close()\n')
+        was = os.environ.get('HOME'); os.environ['HOME'] = home
+        self.addCleanup(lambda: os.environ.pop('HOME', None) if was is None else os.environ.__setitem__('HOME', was))
+        probe = subprocess.run(['/usr/bin/python3', '-P', '-c', 'pass'], env=dict(os.environ)); self.assertEqual(probe.returncode, 0)
+        self.assertTrue(os.path.exists(mark), 'this Python does not read the user site directory: the test proves nothing here'); os.unlink(mark)
+        env = dict(os.environ, PYTHONPATH=REPO, NOBBY_AGENTS_ETC=ETC, NOBBY_OTEL='off')
+        r = subprocess.run([SANDBOX, '--model', 'nowhere', '--', '/bin/true'], env=env, capture_output=True, text=True, timeout=60)   # Python is started, and the command is refused before bwrap
+        self.assertIn('No model service named "nowhere"', r.stderr); self.assertFalse(os.path.exists(mark))
+
+    def test_every_program_of_the_harness_starts_python_without_the_user_site_directory(self):
+        found = 0
+        for d in ('libexec', 'bin'):
+            for name in sorted(os.listdir(os.path.join(REPO, d))):
+                with open(os.path.join(REPO, d, name)) as f: lines = f.read().splitlines()
+                for n, line in enumerate(lines, 1):
+                    if line.lstrip().startswith('#') or 'python3 -' not in line: continue
+                    found += 1
+                    self.assertRegex(line, r'python3 (-P -s|-I) ', f'{d}/{name}:{n}')
+        self.assertGreaterEqual(found, 12)
+
+
 @unittest.skipUnless(bwrap_runs() and os.path.exists('/usr/bin/python3'), 'bwrap cannot run here: nothing about sandbox --model is proven')
 class InTheSandbox(Base):
     """The real sandbox, as a unit would run it: the configuration root named and so hidden, the

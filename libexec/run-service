@@ -12,6 +12,6 @@
 #
 # This file is only the entry point; the implementation is nobby_harness/service.py.
 # -P: do not look for modules in the current directory.
-exec /usr/bin/python3 -P -c 'import sys
+exec /usr/bin/python3 -P -s -c 'import sys
 from nobby_harness import service
 sys.exit(service.launch(sys.argv[1:]))' "$@"
