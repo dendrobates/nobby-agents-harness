@@ -172,12 +172,16 @@ def _systemd(agent, text):
 
 
 def _identity(agent, text, units):
-    user, group = _value(text, 'User') or 'root', _value(text, 'Group')
+    # The user the agent runs as: systemd's answer for the loaded unit, which has every drop-in systemd applies;
+    # the files when systemd was not asked or gave none (users.identities()). The same source decides shared_with.
+    who = users.identity(agent, _units(units))
+    user = who.user or 'root'
     try: uid = pwd.getpwnam(user).pw_uid
     except KeyError: uid = None
-    try: beside = users.agents_of(user, _units(units), but=agent)
+    try: beside = users.agents_of(who.user, _units(units), but=agent)
     except Exception: beside = []
-    return jd.ok(user=user, group=group, uid=uid, shared_with=beside)
+    return jd.ok(user=user, group=who.group, uid=uid, shared_with=beside, source=who.source,
+                 unit_file_user=(who.file_user or 'root') if (who.file_user or 'root') != user else None, set_in=who.set_in, needs_reload=who.reload)
 
 
 def _grants(agent, text, units):

@@ -79,6 +79,15 @@ def listing(out):
     missing = [u for u in found if u is not None and not users.exists(u)]
     for user in sorted(missing):
         print(f'There is no user {user}: the unit{"s" if len(found[user]) > 1 else ""} of {", ".join(found[user])} cannot start.', file=out)
+    every = sorted(a for agents in found.values() for a in agents)
+    who = users.identities(every)
+    other = [users.differs(a, who[a]) for a in every if users.differs(a, who[a])]
+    if other:
+        print(file=out)
+        for line in other: print(line[0].upper() + line[1:] + '.', file=out)
+    if every and users._asks_systemd(None) and all(w.source == 'unit_files' for w in who.values()):
+        print(file=out)
+        print('systemd gave no answer, so each user is the one the unit files name. A drop-in outside agent-NAME.service.d is not read then.', file=out)
     return 0
 
 
@@ -97,6 +106,9 @@ def check(out):
     def bad(text): wrong.append(text); print(f'WRONG  {text}', file=out)
     found = users.every()
     if not found: ok('no agent is installed')
+    every = sorted(a for agents in found.values() for a in agents)
+    for a, who in users.identities(every).items():
+        if users.differs(a, who): note(users.differs(a, who) + ('. nobby user set refuses this agent while a drop-in sets its user' if who.set_in else ''))
     for user, agents in sorted(found.items(), key=lambda item: (item[0] is None, item[0] or '')):
         if user is None: bad(f'the unit of {", ".join(agents)} names no user, so systemd runs it as root'); continue
         if not users.exists(user): bad(f'there is no user {user}: the unit{"s" if len(agents) > 1 else ""} of {", ".join(agents)} cannot start'); continue

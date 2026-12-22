@@ -140,7 +140,16 @@ def permissions(show, network):
         rows = [Cell('User', _word(identity.get('user')), None), Cell('Group', _word(identity.get('group')), None),
                 Cell('UID', str(identity['uid']) if _whole(identity.get('uid')) is not None else UNKNOWN, None)]
         shared = _texts(identity.get('shared_with'), 80)
-        groups.append(Group('Unix user', rows, None, f'Other agents with this user: {", ".join(shared)}.' if shared else None))
+        # The user is the one systemd runs the agent as. Where the unit file names another, both are shown, with the
+        # drop-ins that set it; where systemd gave no answer, that the files were read is shown (issue 95).
+        notes = [f'Other agents with this user: {", ".join(shared)}.'] if shared else []
+        named = identity.get('unit_file_user')
+        if isinstance(named, str) and named:
+            where = _texts(identity.get('set_in'), 200)
+            notes.append(f'The unit file names {clean(named, 80)}. ' + (f'Set in: {", ".join(where)}.' if where else
+                         'systemd has not read the unit file since it changed.' if identity.get('needs_reload') is True else 'A setting outside the unit file decides.'))
+        if identity.get('source') == 'unit_files': notes.append('systemd gave no answer: this is the user the unit files name.')
+        groups.append(Group('Unix user', rows, None, ' '.join(notes) or None))
     grants, problem = _section(show, 'grants', 'the grants')
     paths = [(clean(g.get('option'), 40), clean(g.get('path'), 200) if isinstance(g.get('path'), str) else None)
              for g in _list(grants.get('paths') if grants else None) if isinstance(g, dict) and isinstance(g.get('option'), str)]

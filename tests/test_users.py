@@ -198,6 +198,86 @@ class TheUserOfAUnit(Base):
         self.assertEqual(users.every(os.path.join(self.top, 'absent')), {})
 
 
+class WhatSystemdReports(Base):
+    """Issue 95: the user an agent runs as is systemd's answer; the files are read when it gives none."""
+    def setUp(self):
+        super().setUp()
+        self.shown, self.asked_for = {}, []
+        for name, value in (('_asks_systemd', lambda units: True), ('_shown', lambda names: self.asked_for.append(list(names)) or self.shown)):
+            self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, value)
+
+    def loaded(self, agent, user='', group='', dropins='', reload='no', state='loaded'):
+        self.shown[agent] = {'Id': f'agent-{agent}.service', 'LoadState': state, 'User': user, 'Group': group, 'DropInPaths': dropins, 'NeedDaemonReload': reload}
+
+    def test_the_user_and_group_are_those_systemd_reports_whatever_the_files_state(self):
+        self.unit('mail', 'User=_nobby-agent-mail', 'Group=_nobby-agent-mail')
+        self.loaded('mail', 'someone', 'staff')                      # set by a drop-in outside agent-NAME.service.d, such as service.d
+        who = users.identity('mail')
+        self.assertEqual((who.user, who.group, who.source, who.file_user, who.set_in, who.reload), ('someone', 'staff', 'systemd', '_nobby-agent-mail', [], False))
+        self.assertEqual((users.of('mail'), users.stated('mail'), users.stated('mail', key='Group')), ('someone', '_nobby-agent-mail', '_nobby-agent-mail'))
+        self.assertEqual(users.differs('mail', who), 'the agent "mail" runs as someone, and its unit file names _nobby-agent-mail: a drop-in or a setting of systemd outside the unit file sets it')
+
+    def test_a_unit_with_no_user_runs_as_root_and_one_that_agrees_with_its_file_differs_in_nothing(self):
+        self.unit('rootly'); self.loaded('rootly'); self.unit('mail', 'User=u'); self.loaded('mail', 'u', 'u')
+        self.assertEqual((users.of('rootly'), users.identity('rootly').source, users.differs('rootly', users.identity('rootly'))), (None, 'systemd', None))
+        self.assertIsNone(users.differs('mail', users.identity('mail')))
+
+    def test_the_drop_ins_systemd_applied_that_assign_the_user_or_group_are_named(self):
+        self.unit('mail', 'User=_nobby-agent-mail', dropins=('[Service]\nMemoryMax=1G\n', '[Service]\nUser=someone\n'))
+        d = os.path.join(self.units, 'agent-mail.service.d')
+        other = os.path.join(self.top, 'service.d'); os.makedirs(other)
+        with open(os.path.join(other, '50-all.conf'), 'w') as f: f.write('[Service]\nGroup=staff\n')
+        self.loaded('mail', 'someone', 'staff', dropins=' '.join([os.path.join(d, '10-x.conf'), os.path.join(d, '11-x.conf'), os.path.join(other, '50-all.conf')]))
+        who = users.identity('mail')
+        self.assertEqual(who.set_in, [os.path.join(d, '11-x.conf'), os.path.join(other, '50-all.conf')])
+        self.assertIn(f'{os.path.join(d, "11-x.conf")}, {os.path.join(other, "50-all.conf")} sets it', users.differs('mail', who))
+
+    def test_a_unit_file_changed_since_systemd_loaded_it_is_stated(self):
+        self.unit('mail', 'User=new'); self.loaded('mail', 'old', 'old', reload='yes')
+        who = users.identity('mail')
+        self.assertEqual((who.user, who.file_user, who.reload), ('old', 'new', True))
+        self.assertIn('systemd has not read the unit file since it changed: sudo systemctl daemon-reload', users.differs('mail', who))
+
+    def test_without_an_answer_from_systemd_or_for_a_unit_it_has_not_loaded_the_files_are_read_and_that_is_stated(self):
+        self.unit('mail', 'User=nobby-agents', 'Group=g', dropins=('[Service]\nUser=second\n',))
+        for answer in (None, {}, 'not-found', 'masked', 'bad-setting'):
+            self.shown = answer if not isinstance(answer, str) else {}
+            if isinstance(answer, str): self.loaded('mail', 'ignored', state=answer)
+            who = users.identity('mail')
+            self.assertEqual((who.user, who.group, who.source, who.file_user), ('second', 'g', 'unit_files', 'nobby-agents'), answer)
+            self.assertEqual(who.set_in, [os.path.join(self.units, 'agent-mail.service.d', '10-x.conf')])
+            self.assertIsNone(users.differs('mail', who))             # nothing to compare the files with
+
+    def test_every_asks_systemd_once_for_all_agents_and_groups_them_by_the_user_each_runs_as(self):
+        self.unit('a', 'User=shared'); self.unit('b', 'User=_nobby-agent-b'); self.unit('c', 'User=shared')
+        self.loaded('a', 'shared'); self.loaded('b', 'shared'); self.loaded('c', 'other')        # b and c run as another user than their files name
+        self.assertEqual(users.every(), {'shared': ['a', 'b'], 'other': ['c']})
+        self.assertEqual(self.asked_for, [['a', 'b', 'c']])
+        self.assertEqual(users.agents_of('shared', but='a'), ['b'])
+
+    def test_with_the_directories_of_a_test_systemd_is_not_asked(self):
+        self.unit('mail', 'User=u'); self.loaded('mail', 'other')
+        users._asks_systemd = lambda units: False
+        self.assertEqual((users.of('mail'), users.identity('mail').source, self.asked_for), ('u', 'unit_files', []))
+
+    def test_what_systemctl_show_prints_for_several_units_is_read_by_unit(self):
+        real = users.subprocess.run; self.addCleanup(setattr, users.subprocess, 'run', real)
+        out = ('Id=agent-a.service\nLoadState=loaded\nUser=u\nGroup=\nDropInPaths=/x/1.conf /x/2.conf\nNeedDaemonReload=no\n\n'
+               'Id=agent-b.service\nLoadState=not-found\nUser=\nGroup=\nDropInPaths=\nNeedDaemonReload=no\n')
+        ran = []
+        users.subprocess.run = lambda argv, **k: ran.append(argv) or type('R', (), {'returncode': 0, 'stdout': out})()
+        self.addCleanup(setattr, users, '_shown', users._shown); users._shown = type(self).real_shown
+        got = users._shown(['a', 'b'])
+        self.assertEqual((got['a']['User'], got['a']['DropInPaths'], got['b']['LoadState']), ('u', '/x/1.conf /x/2.conf', 'not-found'))
+        self.assertEqual(ran[0][:4], ['systemctl', 'show', 'agent-a.service', 'agent-b.service'])
+        users.subprocess.run = lambda argv, **k: type('R', (), {'returncode': 1, 'stdout': ''})()
+        self.assertIsNone(users._shown(['a']))
+        def missing(argv, **k): raise FileNotFoundError(argv[0])
+        users.subprocess.run = missing
+        self.assertIsNone(users._shown(['a'])); self.assertEqual(users._shown([]), {})
+    real_shown = staticmethod(users._shown)
+
+
 class StateRoot(Base):
     def root(self, mode=0o750):
         root = os.path.join(self.top, 'state'); os.makedirs(os.path.join(root, 'old')); os.makedirs(os.path.join(root, 'harness')); os.makedirs(os.path.join(root, 'closed'))
@@ -269,6 +349,25 @@ class List(Base):
 
     def test_no_agent(self):
         self.assertEqual(self.listed('list'), (0, 'no agent is installed\n', ''))
+
+    def test_list_and_check_use_the_user_systemd_reports_and_state_where_the_unit_file_names_another(self):
+        self.unit('mail', 'User=_nobby-agent-mail', dropins=('[Service]\nUser=shared\n',)); self.unit('other', 'User=shared')
+        dropin = os.path.join(self.units, 'agent-mail.service.d', '10-x.conf')
+        shown = {n: {'Id': f'agent-{n}.service', 'LoadState': 'loaded', 'User': 'shared', 'Group': 'shared', 'DropInPaths': dropin if n == 'mail' else '', 'NeedDaemonReload': 'no'} for n in ('mail', 'other')}
+        for name, value in (('_asks_systemd', lambda units: True), ('_shown', lambda names: shown)):
+            self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, value)
+        self.there.add('shared')
+        real = users.resolve; self.addCleanup(setattr, users, 'resolve', real); users.resolve = lambda user: (1700, 1700, user)
+        status, out, _ = self.listed('list')
+        self.assertIn('mail other', out.splitlines()[1])                                  # one row: both run as shared
+        self.assertIn('shared runs 2 agents.', out)
+        self.assertIn(f'The agent "mail" runs as shared, and its unit file names _nobby-agent-mail: {dropin} sets it.', out)
+        self.assertNotIn('systemd gave no answer', out)
+        status, out, _ = self.listed('check')
+        self.assertIn(f'note   the agent "mail" runs as shared, and its unit file names _nobby-agent-mail: {dropin} sets it. nobby user set refuses this agent while a drop-in sets its user', out)
+        users._shown = lambda names: None                                                 # systemd does not answer: the files, and that is said
+        status, out, _ = self.listed('list')
+        self.assertIn('systemd gave no answer, so each user is the one the unit files name.', out); self.assertNotIn('its unit file names', out)
 
     def test_a_user_the_harness_created_whose_agent_was_removed_is_listed_with_no_agent(self):
         self.unit('mail', f'User={ME}')

@@ -1103,6 +1103,9 @@ def about(name):
             ('log', '', f'journalctl -u {service}'),
             ('systemd', '', f'systemctl status {service}')]
     if unit_file.packaged(name, _dirs()): rows.append(('unit', '', f'{unit}, which a package installed'))
+    who = users.identity(name, _dirs())
+    other = users.differs(name, who)
+    if other: rows.append(('user', who.user or 'root', other.split(', and ', 1)[1]))
     also = unit_file.others(name, _dirs())
     if also: rows.append(('unit', '', f'{unit} is in effect. Of the same name: {", ".join(also)}'))
     from . import telemetry_read

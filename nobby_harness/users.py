@@ -10,8 +10,10 @@ signals. A user identifies no agent to a harness service; the systemd unit does 
     create(name, home)       create that user: a file in /etc/sysusers.d and systemd-sysusers
     resolve(user)            (uid, gid, the name of its primary group), through NSS
     created(user)            whether the harness created the user
-    of(agent)                the User= of an agent's unit, drop-ins included
-    agents_of(user)          the agents whose units run as a user
+    of(agent)                the user an agent runs as: systemd's answer, else stated()
+    identity(agent)          that user, its group, which of the two sources gave them, and where they differ
+    stated(agent)            the User= of an agent's unit file, with the drop-ins of agent-NAME.service.d
+    agents_of(user)          the agents that run as a user
     every()                  {user: [agents]} for every agent unit
     check(name)              refuse, before anything is asked or written, a user that create() would refuse
     unused()                 the users the harness created that no agent's unit names
@@ -25,7 +27,7 @@ systemd-sysusers accepts a user name of 31 characters and rejects 32 (systemd 25
 harness creates a user only for an agent name of at most 18. The name starts with an underscore,
 as Debian Policy 9.2.1 recommends for a system user, so that it cannot be a local account's name.
 """
-import glob, grp, os, pwd, re, stat, subprocess
+import collections, glob, grp, os, pwd, re, stat, subprocess
 
 from . import paths, unit_file
 
@@ -151,29 +153,98 @@ def _service_lines(path):
     return found
 
 
-def of(agent, units=None):
-    """The User= of an agent's unit, as systemd reads it: the unit file, then its drop-ins in the
-    order of their names, the last assignment deciding. None when there is no such unit or it
-    names no user (systemd then runs it as root)."""
+def stated(agent, units=None, key='User'):
+    """The User= (or Group=) that the files of an agent's unit state: the unit file, then the drop-ins of
+    agent-NAME.service.d in the order of their names, the last assignment deciding. None when there is
+    no such unit or it names none. This is nobby's own reading of the files. systemd also applies
+    drop-ins of agent-.service.d and service.d, and runs the unit as it last loaded it: of() asks it."""
     units = units or UNITS
     unit = unit_file.find(agent, units)
     if unit is None or not os.path.isfile(unit): return None
-    user = None
+    value = None
     for path in [unit] + unit_file.dropins(agent, units):
-        for key, value in _service_lines(path):
-            if key == 'User': user = value or None
-    return user
+        for k, v in _service_lines(path):
+            if k == key: value = v or None
+    return value
+
+
+# Who an agent runs as. source: 'systemd', its answer for the loaded unit, or 'unit_files', nobby's reading of
+# the files when systemd was not asked or gave no answer. file_user: the User= of the unit file alone. set_in:
+# the drop-ins that assign User= or Group=. reload: systemd reports that the files changed since it loaded them.
+Identity = collections.namedtuple('Identity', 'user group source file_user set_in reload')
+
+
+def _shown(names):
+    """systemctl show for agent units -> {agent: {property: value}}, or None when systemd gave no answer.
+    One process for every agent. A unit that is not loaded has LoadState not-found or masked."""
+    if not names: return {}
+    try:
+        r = subprocess.run(['systemctl', 'show', *(f'agent-{n}.service' for n in names), '-p', 'Id', '-p', 'LoadState', '-p', 'User', '-p', 'Group',
+                            '-p', 'DropInPaths', '-p', 'NeedDaemonReload'], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError): return None
+    if r.returncode != 0: return None
+    found = {}
+    for block in r.stdout.split('\n\n'):
+        got = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+        m = AGENT.match(got.get('Id', ''))
+        if m: found[m.group(1)] = got
+    return found
+
+
+def _asks_systemd(units):
+    """Whether systemd is asked: on an installed machine. With the directories of a test, the files are read."""
+    return unit_file.dirs(units or UNITS) == unit_file.UNIT_DIRS
+
+
+def identities(names, units=None):
+    """{agent: Identity} for agents, with one question to systemd for all of them."""
+    units = units or UNITS
+    shown = (_shown(list(names)) if _asks_systemd(units) else None) or {}
+    found = {}
+    for n in names:
+        unit = unit_file.find(n, units)
+        file_user = None
+        if unit and os.path.isfile(unit):
+            for k, v in _service_lines(unit):
+                if k == 'User': file_user = v or None
+        got = shown.get(n)
+        if got is not None and got.get('LoadState') == 'loaded':
+            paths_ = got.get('DropInPaths', '').split()
+            found[n] = Identity(got.get('User') or None, got.get('Group') or None, 'systemd', file_user,
+                                [p for p in paths_ if any(k in ('User', 'Group') for k, _ in _service_lines(p))], got.get('NeedDaemonReload') == 'yes')
+        else:
+            found[n] = Identity(stated(n, units), stated(n, units, 'Group'), 'unit_files', file_user,
+                                [p for p in unit_file.dropins(n, units) if any(k in ('User', 'Group') for k, _ in _service_lines(p))], False)
+    return found
+
+
+def identity(agent, units=None): return identities([agent], units)[agent]
+
+
+def of(agent, units=None):
+    """The user an agent runs as: what systemd reports for its unit, which is the unit file, every drop-in
+    systemd applies and the state it last loaded. When systemd is not asked or does not answer: stated().
+    None when there is no such unit or it names no user (systemd then runs it as root)."""
+    return identity(agent, units).user
+
+
+def differs(agent, who):
+    """What to print when the unit file of an agent names another user than it runs as, else None."""
+    if who.source != 'systemd' or who.file_user == who.user: return None
+    why = (f'{", ".join(who.set_in)} sets it' if who.set_in else
+           'systemd has not read the unit file since it changed: sudo systemctl daemon-reload' if who.reload else 'a drop-in or a setting of systemd outside the unit file sets it')
+    return (f'the agent "{agent}" runs as {who.user or "root"}, and its unit file names {who.file_user or "no user"}: {why}')
 
 
 def every(units=None):
-    """{user: [agents]} for every agent unit, the agents in order. An agent whose unit names no
-    user is under None."""
+    """{user: [agents]} for every agent unit, the agents in order, by the user each runs as (of()). An
+    agent that runs as root, its unit naming no user, is under None."""
     found = {}
     units = units or UNITS
     try: names = unit_file.names(units)
     except OSError: return found
-    for n in names:
-        if AGENT.match(f'agent-{n}.service'): found.setdefault(of(n, units), []).append(n)
+    names = [n for n in names if AGENT.match(f'agent-{n}.service')]
+    for n, who in identities(names, units).items(): found.setdefault(who.user, []).append(n)
     return found
 
 

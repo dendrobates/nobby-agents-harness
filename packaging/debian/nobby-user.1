@@ -22,7 +22,7 @@ A user identifies no agent to a service of the harness; the agent's systemd
 unit does.
 .TP
 .B list
-One line for each user that an agent's unit names, and for each user the harness
+One line for each user that an agent runs as, and for each user the harness
 created whose agent was removed: the user, its UID, who created it, and its
 agents. The harness never deletes a user. The harness created a user that has its file in
 .IR /etc/sysusers.d ;
@@ -32,9 +32,15 @@ the user of every agent made by release 0.8.3 or earlier; any other user is the
 owner's, and the harness never alters or removes it. The kernel does not
 separate agents of one user from each other, so a user with more than one agent
 is named again below the table, and so is a user that a unit names and the
-machine does not have. It changes nothing and needs no root.
+machine does not have. The user of an agent is the one systemd reports for its
+unit, which includes every drop-in systemd applies. An agent whose unit file
+names another user is named below the table with both users and the drop-in
+that sets it. When systemd gives no answer the unit files are read, and that is
+printed. It changes nothing and needs no root.
 .TP
 .BI set " AGENT"
+It is refused for an agent whose user or group a drop-in sets, because it
+writes the unit file, which a drop-in overrides.
 Gives an installed agent the user
 .BI _nobby-agent- AGENT\fR,\fP
 which it creates, or with

@@ -180,6 +180,18 @@ class PermissionsView(unittest.TestCase):
         self.assertEqual((g['Readable paths'].rows, g['Readable paths'].problem), ([], None))
         self.assertEqual(g['Unix user'].note, 'Other agents with this user: digest, news.')
 
+    def test_a_user_the_unit_file_does_not_name_is_shown_with_what_sets_it_and_so_is_an_answer_read_from_the_files(self):
+        # Issue 95: the user is the one systemd runs the agent as.
+        def note(**more): return self.groups(shown(identity=jd.ok(user='shared', group='shared', uid=990, shared_with=['news'], **more)), reached())['Unix user'].note
+        self.assertEqual(note(source='systemd', unit_file_user=None, set_in=[], needs_reload=False), 'Other agents with this user: news.')
+        self.assertEqual(note(source='systemd', unit_file_user='_nobby-agent-mail', set_in=['/etc/systemd/system/service.d/50-all.conf'], needs_reload=False),
+                         'Other agents with this user: news. The unit file names _nobby-agent-mail. Set in: /etc/systemd/system/service.d/50-all.conf.')
+        self.assertIn('The unit file names x. systemd has not read the unit file since it changed.', note(source='systemd', unit_file_user='x', set_in=[], needs_reload=True))
+        self.assertIn('A setting outside the unit file decides.', note(source='systemd', unit_file_user='x', set_in=[], needs_reload=False))
+        self.assertTrue(note(source='unit_files', unit_file_user=None, set_in=[], needs_reload=False).endswith('systemd gave no answer: this is the user the unit files name.'))
+        self.assertEqual(note(), 'Other agents with this user: news.')               # a document of release 0.8.5: none of the keys
+        self.assertEqual(note(source=7, unit_file_user=['x'], set_in='x', needs_reload='yes'), 'Other agents with this user: news.')     # wrong types are not shown
+
     def test_a_unit_that_is_not_in_the_form_nobby_writes_states_that_and_still_has_its_credential_names(self):
         g = self.groups(shown(grants=jd.ok(evidence='configured', recognized=False, paths=None, models=None, credentials=['imap'])), reached())
         for title in ('Readable paths', 'Writable paths', 'Model services'): self.assertIn('does not have the form nobby writes', g[title].problem)

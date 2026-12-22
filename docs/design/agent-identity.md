@@ -50,6 +50,27 @@ source.
 | `--user USER` | Any user `getpwnam()` resolves | Nothing. The harness never alters or removes it |
 | Agent of release 0.8.3 or earlier | `nobby-agents`, shared | `postinst`, as before |
 
+- The user an agent runs as is the one systemd reports for its loaded unit
+  (`systemctl show -p User -p Group`, `users.identities()`): the unit file, every drop-in
+  systemd applies, and the state it last loaded ([#95](https://github.com/dendrobates/nobby-agents-harness/issues/95), decision 35).
+  - `nobby show AGENT`, `nobby show AGENT --json`, `nobby user list`, `nobby check`,
+    `nobby paths`, `nobby remove` and `nobby user set` use that answer. One `systemctl show`
+    is run for all agents. The other agents of a user (`shared_with`) are decided by it too.
+  - When systemd is not asked or gives no answer, or has not loaded the unit, the user is the
+    one the files state (`users.stated()`): the unit file, then the drop-ins of
+    `agent-NAME.service.d`. The JSON document has `identity.source`, `systemd` or
+    `unit_files`, and `nobby user list` prints that systemd gave no answer.
+  - Where the unit file names another user than the agent runs as, `nobby show`,
+    `nobby user list` and `nobby check` print both, with the drop-ins that assign `User=` or
+    `Group=` (from `DropInPaths`), or that systemd has not read the changed file
+    (`NeedDaemonReload`). The JSON document has `unit_file_user`, `set_in` and
+    `needs_reload`.
+  - `nobby user set` refuses an agent for which a drop-in assigns `User=` or `Group=`: it
+    writes the unit file, which the drop-in overrides.
+  - Through release 0.8.5, `nobby show --json` read the unit file alone, and the other
+    commands read the unit file and the drop-ins of `agent-NAME.service.d`. A drop-in of
+    `agent-.service.d` or `service.d` was read by none, and `nobby user set` changed the
+    unit file under a drop-in that still decided.
 - NAME is at most 18 characters when the default user is created: `systemd-sysusers` accepts a
   31-character name and rejects 32 (systemd 259). A longer NAME requires `--user`.
 - The `sysusers.d` file:
@@ -368,6 +389,13 @@ and the run's trace id from the same lookup that authorizes the request.
 - The restore does not put back a mount of a source that no longer exists: its start fails
   and is reported.
 
+- The user is read when a command runs. A drop-in written after that is not seen until the
+  next command. Between a change of a file and `systemctl daemon-reload`, the answer is the
+  user of the loaded unit, and the difference from the file is printed.
+- `nobby adopt` and `nobby new` write `User=` in the unit file and do not look for a drop-in
+  of `service.d` or `agent-.service.d` that would override it. `nobby check` reports the
+  difference afterwards.
+
 ## Not implemented
 
 - An external identifier for an agent, such as a directory's object ID: an optional
@@ -577,6 +605,13 @@ and the run's trace id from the same lookup that authorizes the request.
     stop, completes the removal, keeps that mount's unit and exits with status 1. The
     alternative was to refuse the removal at that point, when the agent is already stopped
     and its tokens revoked, so that "nothing was changed" would be false.
+
+35. The user and group of an agent are the ones systemd reports for the loaded unit; the
+    files are read only when systemd gives no answer, and the output states which
+    ([#95](https://github.com/dendrobates/nobby-agents-harness/issues/95)). The alternative was to make `nobby show --json` use the file reader the
+    other commands had: every command would agree, and a drop-in outside
+    `agent-NAME.service.d` or a unit not reloaded would still be missed. The Unix user is
+    what separates one agent from another, and systemd is what assigns it.
 
 ## Unresolved design decisions
 

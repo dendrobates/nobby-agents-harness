@@ -41,6 +41,13 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     everything was as it was. An exception while the unit
     is written no longer skips that restore. nobby remove with a mount
     that does not stop keeps that mount unit, names it and exits with 1.
+  * The user and group of an agent are the ones systemd reports for its
+    unit, which has every drop-in systemd applies; the unit files are
+    read only when systemd gives no answer (#95). nobby show --json read
+    the unit file alone, and so did nobby-desktop. nobby show, nobby user
+    list and nobby check name an agent whose unit file states another
+    user, with the drop-in that sets it. nobby user set refuses such an
+    agent: it changed the unit file under a drop-in that still decided.
   * A command run through pkexec records the login of PKEXEC_UID as the
     person who ran it.
   * nobby-desktop adopts an agent: the dialog "Adopt an agent" (the +

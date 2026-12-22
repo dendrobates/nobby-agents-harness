@@ -110,6 +110,20 @@ class Refusals(Base):
     def nothing(self, before):
         self.assertEqual((self.unit(), self.lines(self.asked), self.lines(self.made_users), self.given), (before, [], [], []))
 
+    def test_a_drop_in_that_sets_the_user_or_group_is_refused_because_the_unit_file_would_not_decide(self):
+        # Through release 0.8.5 the unit file was changed and the agent's files given to the new user, while systemd went on running it as the drop-in's (issue 95).
+        self.agent('mail'); before = self.unit()
+        d = os.path.join(self.units, 'agent-mail.service.d'); os.makedirs(d)
+        for n, (name, text) in enumerate((('10-user.conf', '[Service]\nUser=someone\n'), ('20-group.conf', '[Service]\nGroup=staff\n'))):
+            with open(os.path.join(d, name), 'w') as f: f.write(text)
+            status, out, err = self.set('mail', '--yes')
+            self.assertEqual(status, 1)
+            self.assertIn(f'{os.path.join(d, name)} sets User= or Group= for the agent "mail"', err); self.assertIn('Nothing was changed.', err)
+            self.nothing(before)
+            os.remove(os.path.join(d, name))
+        with open(os.path.join(d, '30-other.conf'), 'w') as f: f.write('[Service]\nMemoryMax=1G\n')
+        self.assertEqual(self.set('mail', '--yes')[0], 0)                                 # a drop-in that sets neither is no reason to refuse
+
     def test_no_such_agent(self):
         status, out, err = self.set('gone', '--yes')
         self.assertEqual(status, 1); self.assertIn('there is no agent "gone"', err)

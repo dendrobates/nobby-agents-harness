@@ -162,6 +162,24 @@ class Show(Base):
         self.assertEqual(d['grants'], {'status': 'ok', 'evidence': 'configured', 'recognized': False, 'paths': None, 'models': None, 'credentials': ['a', 'b']})
         self.assertEqual(d['identity']['user'], 'root')
 
+    def test_the_identity_is_the_user_systemd_reports_with_its_source_and_the_unit_files_user_where_it_differs(self):
+        # Through release 0.8.5 the section had the User= of the unit file, whatever a drop-in set (issue 95).
+        from nobby_harness import users
+        self.unit('mail', '[Service]\nUser=_nobby-agent-mail\nGroup=_nobby-agent-mail\nExecStart=/usr/bin/true\n')
+        self.unit('other', '[Service]\nUser=shared\nGroup=shared\nExecStart=/usr/bin/true\n')
+        d = self.nobby('show', 'mail', '--json')[1]['identity']
+        self.assertEqual((d['user'], d['source'], d['unit_file_user'], d['set_in'], d['needs_reload'], d['shared_with']), ('_nobby-agent-mail', 'unit_files', None, [], False, []))
+        shown = {n: {'Id': f'agent-{n}.service', 'LoadState': 'loaded', 'User': 'shared', 'Group': 'shared', 'DropInPaths': '/etc/systemd/system/service.d/50-all.conf' if n == 'mail' else '',
+                     'NeedDaemonReload': 'no'} for n in ('mail', 'other')}
+        for name, value in (('_asks_systemd', lambda units: True), ('_shown', lambda names: {n: shown[n] for n in names if n in shown})):
+            self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, value)
+        d = self.nobby('show', 'mail', '--json')[1]['identity']
+        self.assertEqual((d['user'], d['group'], d['source'], d['unit_file_user'], d['shared_with']), ('shared', 'shared', 'systemd', '_nobby-agent-mail', ['other']))
+        d = self.nobby('show', 'other', '--json')[1]['identity']
+        self.assertEqual((d['user'], d['unit_file_user'], d['shared_with']), ('shared', None, ['mail']))
+        self.assertIn('its unit file names _nobby-agent-mail', '\n'.join(agent_cli.about('mail')))
+        self.assertNotIn('its unit file names', '\n'.join(agent_cli.about('other')))
+
     def test_an_agent_with_no_unit_is_an_error_document_agent_not_found_and_status_1(self):
         status, d = self.nobby('show', 'gone', '--json')
         self.assertEqual((status, d['status'], d['error']['code']), (1, 'error', 'agent_not_found'))
