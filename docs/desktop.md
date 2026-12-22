@@ -116,8 +116,9 @@ and the button at the end of a path's row opens "Remove a path", which runs
 
 ### Permissions
 
-The heading is "Configured in the unit". Every entry is what `agent-AGENT.service` and
-`/etc/nobby-agents/hosts/AGENT.conf` state. `nobby-desktop` does not inspect the mount
+The heading is "Configured in the unit". The Unix user is the one systemd reports for the
+unit, which includes a drop-in that sets it. Every other entry is what `agent-AGENT.service`
+and `/etc/nobby-agents/hosts/AGENT.conf` state. `nobby-desktop` does not inspect the mount
 namespace of a running agent; `sudo nobby show AGENT` runs the probe that does.
 
 A unit that is not in the form `nobby` writes shows that sentence in place of its paths and

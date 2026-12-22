@@ -257,7 +257,7 @@ class Window(Adw.ApplicationWindow):
 
     def permissions(self, shown):
         out = [_label('Configured in the unit', 'title-3'),
-               _label('What the unit file and the allowlist file state. Not measured in a running sandbox.', 'dim-label')]
+               _label('The user is the one systemd runs the agent as. The rest is what the unit file and the allowlist file state. Not measured in a running sandbox.', 'dim-label')]
         agent = self.agent
         for g in documents.permissions(shown['show'], shown['network show']):
             if g.title in ('Readable paths', 'Writable paths') and not g.problem:

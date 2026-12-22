@@ -182,6 +182,9 @@ are and runs the agent as a user of its own.
     is ID-mapped, it is of the source (same device and inode), and the owner and group the
     unit maps appear through it as the agent's UID and GID. A difference is a failed start.
     This detects a mount point that still had an earlier mount.
+  - A mount unit that is deleted gets `systemctl reset-failed`: one whose start failed stays
+    loaded in the failed state after its file is gone, and `systemctl --failed` lists it
+    until a reboot.
   - `nobby paths` and `nobby user set` replace an agent's mounts. When an earlier mount does
     not stop, they write and start no new mount, start the others again and change nothing.
   - When a later step fails, the earlier mount units are written again, systemd reloads, and

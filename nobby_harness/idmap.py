@@ -375,7 +375,10 @@ def remove(agent):
         _systemctl('stop', os.path.basename(file))
         if stopped(file) is not True: continue
         try: os.unlink(file); gone.append(file)
-        except OSError: pass
+        except OSError: continue
+        # A mount unit whose start failed stays loaded in the failed state after its file is removed, and
+        # systemctl --failed lists it until a reboot. For a unit that is not failed this changes nothing.
+        _systemctl('reset-failed', os.path.basename(file))
     # The mount points systemd created: a directory each, or a file for the mount of a file.
     folder = os.path.join(ROOT, agent)
     if gone and os.path.isdir(folder) and not os.path.islink(folder):

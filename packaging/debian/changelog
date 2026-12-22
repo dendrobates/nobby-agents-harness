@@ -60,7 +60,10 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     4 MiB of request bodies are read and handled at one time, a request
     that waits 10 seconds for its turn being answered 503.
   * The row "Advanced" of the dialog "Adopt an agent" has no line of
-    text under its title until a value is changed.
+    text under its title until a value is changed. The line under
+    "Configured in the unit" says that the user is systemd's answer.
+  * A mount unit that nobby removes is no longer listed by systemctl
+    --failed when its start had failed.
   * A command run through pkexec records the login of PKEXEC_UID as the
     person who ran it.
   * nobby-desktop adopts an agent: the dialog "Adopt an agent" (the +

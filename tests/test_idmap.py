@@ -187,7 +187,7 @@ class Units(Base):
     def test_remove_stops_each_and_deletes_its_file(self):
         d = self.make('a', mode=0o700); names = idmap.write('mail', [(d, P, PG)], A, AG); idmap.write('other', [(d, P, PG)], A, AG)
         gone = idmap.remove('mail')
-        self.assertEqual((gone, self.asked), ([os.path.join(self.units, names[0])], [['stop', names[0]]]))
+        self.assertEqual((gone, self.asked), ([os.path.join(self.units, names[0])], [['stop', names[0]], ['reset-failed', names[0]]]))     # a unit whose start failed is not left in systemctl --failed
         self.assertEqual((idmap.of('mail'), len(idmap.of('other'))), ([], 1))
         self.assertEqual(idmap.remove('mail'), [])
 
@@ -257,6 +257,7 @@ class Recovery(Base):
         self.mount(idmap.where('mail', 2))                                               # a process keeps it: systemctl stop did not unmount it
         self.assertEqual((idmap.remove('mail'), idmap.of('mail')), ([first], [second]))
         self.assertEqual([c for c in self.asked if c[0] == 'stop'], [['stop', os.path.basename(first)], ['stop', os.path.basename(second)]])
+        self.assertEqual([c for c in self.asked if c[0] == 'reset-failed'], [['reset-failed', os.path.basename(first)]])      # only for the unit that was deleted
         with self.assertRaises(idmap.Refused): idmap.write('mail', [(a, 1700, 27)], A, AG)        # its mount point is not used again
         open(self.info, 'w').close()
         self.assertEqual((idmap.remove('mail'), idmap.of('mail')), ([second], []))
