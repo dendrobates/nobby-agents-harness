@@ -2,9 +2,9 @@
 
 Status: draft for [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) and
 the rest of [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
-2026-12-21, for release 0.8.6. Implementation steps 1 to 3 are built: the values, the rule
-for a stated key, and the attributes on an OTLP/JSON and an OTLP/protobuf request. Steps 4
-and 5 are not built: `host.name`, and the run on a machine with a backend. No decision is
+2026-12-21, for release 0.8.6. Implementation steps 1 to 4 are built: the values, the rule
+for a stated key, the attributes on an OTLP/JSON and an OTLP/protobuf request, and
+`host.name`. Step 5 is not done: the run on a machine with a backend. No decision is
 unresolved.
 
 "Port 4318" is TCP 127.0.0.1:4318 of `nobby-telemetry-proxy.service`, where an agent's own
@@ -219,8 +219,8 @@ repository's own encoder; `AddDecoded` parses the result with `python3-opentelem
 where it is installed, for traces, logs and metrics and for 200 requests made at random, and
 is skipped where it is not. `HarnessKeys` has what a mock backend receives.
 
-Steps 4 and 5: not written. Planned offline: each attribute for each state of a unit; a failed read; each
-stated key with the same and with another value, in both encodings; the allowlist count before and after the file changes; `host.name` with and
-without the option, and with one the sender states; a request with no
-resource, with several, and with unknown members and fields; gzip; the protobuf result
-decoded with `python3-opentelemetry-proto` when it is installed.
+Step 4, offline: the setting in `Settings` and the forwarded request in `HarnessKeys` and
+`WhoseName` of `tests/test_telemetry_proxy.py`, the option in
+`tests/test_telemetry_export.py`, the line of `nobby check` in `tests/test_telemetry_read.py`.
+
+Step 5 is a run on a machine and has no offline test.

@@ -4,19 +4,24 @@
 (docs/design/telemetry-delivery.md). telemetry_cli.py dispatches the subcommand here.
 
     nobby telemetry export                    where telemetry is exported, and the available backends
-    nobby telemetry export BACKEND            export it to that backend; asks for its key (root)
-    nobby telemetry export BACKEND --address URL [--header HEADER]
+    nobby telemetry export BACKEND [--no-host-name]
+                                              export it to that backend; asks for its key (root)
+    nobby telemetry export BACKEND --address URL [--header HEADER] [--no-host-name]
                                               define a backend of your own, and export to it (root)
     nobby telemetry export off                stop the export (root)
 
 With nothing set, the telemetry proxy stores each span in the journal and exports nothing.
+With a backend set, the telemetry proxy adds host.name, this machine's host name, to each
+resource of an exported request that states none; --no-host-name sets it not to
+(docs/design/span-context.md). Setting a backend again without the option sets it to add it.
 A backend is a name: one small file, [backend] with `address` and, when it takes a key,
 `header`. The package ships a file for each backend the harness has been run against. The
 owner's own are in /etc/nobby-agents/telemetry-backends and take precedence.
 
 What setting a backend writes, and `off` removes:
 
-  settings  /etc/nobby-agents/telemetry.conf                 [export]: the backend, and the egress proxy address
+  settings  /etc/nobby-agents/telemetry.conf                 [export]: the backend, the egress proxy address,
+                                                             and `host_name = no` when host.name is not added
   key       /etc/nobby-agents/private/telemetry-key          asked for, never shown, readable by root
   unit      a drop-in of nobby-telemetry-proxy.service       loads the key into the unit as a systemd credential
   egress    /etc/nobby-agents/hosts/nobby-telemetry.conf     the egress proxy lets the telemetry proxy
@@ -80,6 +85,13 @@ def named():
     except FileNotFoundError: return None, None
     return got.get('backend') or None, got.get('through') or None
 
+def host_named():
+    """Whether host.name is added to what is exported: [export] has no `host_name = no`."""
+    try:
+        with open(settings()) as f: got = config.parse(f.read(), settings()).get('export', {})
+    except FileNotFoundError: return True
+    return (got.get('host_name') or 'yes') != 'no'
+
 def known():
     """Every backend that has a file -> {name: backend, or the ConfigError its file gives}."""
     names = set()
@@ -102,6 +114,8 @@ def show(out):
         try: to = tp.backend(name); where = f'at {to["host"]}'
         except config.ConfigError as e: where = f'whose file cannot be parsed ({e})'
         print(f'Telemetry is exported to "{name}", {where}' + (f', through the egress proxy at {through}' if through else '') + '.', file=out)
+        print('  host.name, this machine\'s host name, is added to each exported request that states none.  Not to:  sudo nobby telemetry export ' + name + ' --no-host-name'
+              if host_named() else '  host.name is not added to what is exported.  To add it:  sudo nobby telemetry export ' + name, file=out)
         print('  Stop the export:  sudo nobby telemetry export off', file=out)
     else: print('Nothing is exported.', file=out)
     print('Backends:', file=out)
@@ -145,7 +159,7 @@ def _checked(wait=REPORT, gap=0.5):
         time.sleep(gap)
     return 'unreported', None
 
-def set_(name, address, header, out, stdin):
+def set_(name, address, header, out, stdin, host_name=True):
     if not hosts_cli._root(): raise Refused('setting a backend writes the telemetry proxy\'s settings, its key and its unit: run it with sudo')
     if not tp.BACKEND.match(name) or name == 'off': raise Refused(f'"{name}" is not a backend\'s name: lower-case letters, digits and "-"')
     if address:
@@ -175,7 +189,7 @@ def set_(name, address, header, out, stdin):
         hosts_cli.save(NAME, s)
         through = f'{s["address"]}:{host_proxy.settings()}'
         hosts_cli._systemctl('enable', '--now', hosts_cli.UNIT)
-    _write(settings(), '# Written by nobby telemetry export. Where the telemetry proxy exports telemetry.\n[export]\n' + f'backend = {name}\n' + (f'through = {through}\n' if through else ''))
+    _write(settings(), '# Written by nobby telemetry export. Where the telemetry proxy exports telemetry.\n[export]\n' + f'backend = {name}\n' + (f'through = {through}\n' if through else '') + ('' if host_name else 'host_name = no\n'))
     if key: _write(dropin(), '# Written by nobby telemetry export: the backend\'s key, as a secret of the unit.\n[Service]\n' + f'LoadCredential={tp.CREDENTIAL}:{key_file()}\n')
     else: _remove(dropin())
     way = through is None or hosts_cli._active(hosts_cli.UNIT)
@@ -187,6 +201,7 @@ def set_(name, address, header, out, stdin):
     if key: print(f'  key       {key_file()}    a secret of the telemetry proxy\'s unit', file=out)
     if through: print(f'  egress    {host_proxy.file_of(NAME)}    through the egress proxy at {through}, to {to["host"]} and no other host', file=out)
     print(f'  settings  {settings()}', file=out)
+    print('  host.name this machine\'s host name is added to each exported request that states none' if host_name else '  host.name is not added to what is exported', file=out)
     ok = True
     if not way: ok = False; print(f'The egress proxy is not running, so nothing reaches the backend. See: systemctl status {hosts_cli.UNIT}', file=out)
     elif not runs: pass
@@ -226,11 +241,14 @@ def main(argv, out=None, err=None, stdin=None):
             i = rest.index(option)
             if i + 1 >= len(rest) or rest[i + 1].startswith('-'): return usage()
             given[option] = rest[i + 1]; del rest[i:i + 2]
+    unnamed = '--no-host-name' in rest
+    if unnamed: rest.remove('--no-host-name')
     if len(rest) > 1 or any(w.startswith('-') for w in rest) or (given and not rest) or ('--header' in given and '--address' not in given): return usage()
+    if unnamed and (not rest or rest[0] == 'off'): return usage()
     try:
         if not rest: return show(out)
         if rest[0] == 'off': return usage() if given else off(out)
-        return set_(rest[0], given.get('--address'), given.get('--header'), out, stdin)
+        return set_(rest[0], given.get('--address'), given.get('--header'), out, stdin, not unnamed)
     except (Refused, hosts_cli.Refused) as e:
         print(f'nobby telemetry export: {e}', file=err); return 1
     except config.ConfigError as e:

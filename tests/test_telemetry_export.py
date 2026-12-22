@@ -171,8 +171,24 @@ class Export(Base):
         self.run_it('mine', '--address', 'https://telemetry.example.com'); before = self.read(te.own_file('mine'))
         self.assertEqual(self.run_it('mine', '--address', 'ftp://telemetry.example.com')[0], 1); self.assertEqual(self.read(te.own_file('mine')), before)
 
+    def test_host_name_is_added_unless_no_host_name_is_given_and_show_says_which(self):
+        status, out, _ = self.run_it('mock')
+        self.assertNotIn('host_name', self.read(te.settings())); self.assertIn("host.name this machine's host name is added to each exported request that states none", out)
+        self.assertIs(tp.export(os.path.dirname(te.key_file()))['host_name'], True); self.assertIs(te.host_named(), True)
+        self.assertIn("host.name, this machine's host name, is added to each exported request that states none.  Not to:  sudo nobby telemetry export mock --no-host-name", self.run_it()[1])
+        for argv in (('mock', '--no-host-name'), ('--no-host-name', 'mock')):
+            status, out, err = self.run_it(*argv)
+            self.assertEqual((status, err), (0, ''), out); self.assertIn('[export]\nbackend = mock\nhost_name = no\n', self.read(te.settings()))
+            self.assertIn('host.name is not added to what is exported', out)
+            self.assertIs(tp.export(os.path.dirname(te.key_file()))['host_name'], False); self.assertIs(te.host_named(), False)
+        self.assertIn('host.name is not added to what is exported.  To add it:  sudo nobby telemetry export mock', self.run_it()[1])
+        self.run_it('mock'); self.assertIs(te.host_named(), True)               # set again without the option: added
+        status, out, err = self.run_it('own', '--address', f'http://127.0.0.1:{self.b.port}', '--no-host-name')
+        self.assertEqual(status, 0, out + err); self.assertIn('host_name = no\n', self.read(te.settings()))
+        self.run_it('off'); self.assertIs(te.host_named(), True)                # no settings file: nothing is exported at all
+
     def test_a_command_line_it_does_not_accept_is_refused_with_the_usage(self):
-        for argv in (('a', 'b'), ('--address', 'https://example.com'), ('x', '--header', 'h'), ('off', '--address', 'https://example.com'), ('x', '--address'), ('x', '--other')):
+        for argv in (('a', 'b'), ('--address', 'https://example.com'), ('x', '--header', 'h'), ('off', '--address', 'https://example.com'), ('x', '--address'), ('x', '--other'), ('--no-host-name',), ('off', '--no-host-name'), ('x', '--no-host-name', 'y')):
             status, out, err = self.run_it(*argv); self.assertEqual((status, out), (2, ''), argv); self.assertIn('nobby telemetry export BACKEND', err)
 
     def test_nobby_telemetry_dispatches_the_subcommand_here_and_the_package_ships_a_backend_that_parses(self):

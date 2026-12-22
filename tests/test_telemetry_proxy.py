@@ -557,6 +557,20 @@ class WhoseName(Base):
         s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-protobuf\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data) + data)
         self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 415'))
 
+    def test_a_span_the_harness_sends_on_its_socket_is_forwarded_with_host_name_and_none_of_the_units_attributes(self):
+        b = Backend(); self.addCleanup(b.close)
+        sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)
+        self.proxy.sender, self.proxy.hostname = sender, 'machine-1'
+        path = os.path.join(TOP, f'n-{time.monotonic_ns()}.sock')
+        self.proxy.trusted = (os.getuid(),); self.proxy.listen(path)
+        threading.Thread(target=self.proxy.local.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
+        doc = body(span(gen_ai__agent__name='mail', nobby__source='harness'))
+        self.assertTrue(self.unix(path, doc).startswith(b'HTTP/1.1 200'))
+        e = self.entry(); self.assertNotIn('RESOURCE_HOST_NAME', e); self.assertNotIn('RESOURCE_NOBBY_UNIT', e)
+        self.assertTrue(until(lambda: len(b.got) == 1))
+        want = body(span(gen_ai__agent__name='mail', nobby__source='harness')); want['resourceSpans'][0]['resource']['attributes'].append(named('machine-1', 'host.name'))
+        self.assertEqual(json.loads(b.got[0][-1]), want)
+
     def unix(self, path, doc):
         """POST one request on the Unix domain socket -> the first bytes of the answer, b'' when the connection was closed."""
         s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(path); self.addCleanup(s.close)
@@ -731,6 +745,25 @@ class HarnessKeys(Base):
         self.nothing_written()                                                  # a protobuf span is not stored (issue 66)
         self.who = SHELL; self.assertEqual(self.post(data, kind=self.PROTOBUF)[0], 200); until(lambda: len(b.got) == 5); self.assertEqual(b.got[4][-1], data)
 
+    def test_host_name_is_added_to_each_resource_of_the_forwarded_request_that_states_none_and_not_to_the_journal_entry(self):
+        b = self.backend(); self.proxy.hostname = 'machine-1'
+        doc = body(span()); doc['resourceSpans'].append({'resource': {'attributes': [named('theirs', 'host.name')]}, 'scopeSpans': [{'spans': [span(sid='c' * 16)]}]})
+        self.assertEqual(self.post(doc)[0], 200)
+        for e in (self.entry(), self.entry()): self.assertNotEqual(e.get('RESOURCE_HOST_NAME'), 'machine-1'); self.assertNotIn('machine-1', e['NOBBY_SPAN_JSON'])
+        until(lambda: len(b.got) == 1); got = json.loads(b.got[0][-1])['resourceSpans']
+        self.assertEqual([(a['key'], a['value']) for a in got[0]['resource']['attributes']], [('service.name', {'stringValue': 'agents'})] + self.ADDED + [('host.name', {'stringValue': 'machine-1'})])
+        self.assertEqual([a['value'] for a in got[1]['resource']['attributes'] if a['key'] == 'host.name'], [{'stringValue': 'theirs'}])
+        data = pb.traces(span=[pb.kv('a', pb.text('b'))])                       # protobuf: the unit's attributes, then host.name
+        self.assertEqual(self.post(data, kind=self.PROTOBUF)[0], 200); until(lambda: len(b.got) == 2)
+        self.assertEqual(b.got[1][-1], pb.op.add(pb.op.add(data, [(k, self.PLAIN[k]) for k, _ in self.ADDED]), [('host.name', 'machine-1')]))
+        self.who = SHELL                                                        # a sender in no agent's unit: host.name alone, in both encodings
+        self.assertEqual(self.post(body(span()))[0], 200); self.entry(); until(lambda: len(b.got) == 3)
+        self.assertEqual([a['key'] for a in json.loads(b.got[2][-1])['resourceSpans'][0]['resource']['attributes']], ['service.name', 'host.name'])
+        self.assertEqual(self.post(gzip.compress(data), kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})[0], 200); until(lambda: len(b.got) == 4)
+        self.assertEqual(gzip.decompress(b.got[3][-1]), pb.op.add(data, [('host.name', 'machine-1')]))
+        self.proxy.hostname = None                                              # --no-host-name: as received
+        sent = json.dumps(body(span())).encode(); self.assertEqual(self.post(sent)[0], 200); self.entry(); until(lambda: len(b.got) == 5); self.assertEqual(b.got[4][-1], sent)
+
     def test_a_request_with_more_resources_than_the_limit_is_stored_and_forwarded_as_received_and_counted(self):
         b = self.backend()
         sent = json.dumps({'resourceSpans': [{'scopeSpans': []}] * (span_context.RESOURCES + 1) + body(span())['resourceSpans']}).encode()
@@ -765,6 +798,14 @@ class Settings(unittest.TestCase):
         to = tp.export(self.held)
         self.assertEqual({k: to[k] for k in ('name', 'address', 'header', 'host', 'port', 'through', 'key')},
                          {'name': 'example', 'address': 'https://api.example.com', 'header': 'x-example-key', 'host': 'api.example.com', 'port': 443, 'through': '127.0.1.2:9401', 'key': 'abc123'})
+
+    def test_host_name_is_yes_unless_the_settings_say_no_and_any_other_value_is_an_error(self):
+        self.packaged('example', '[backend]\naddress = http://127.0.0.1:4320\n')
+        for text, want in (('', True), ('host_name = yes\n', True), ('host_name = no\n', False)):
+            self.settings('[export]\nbackend = example\n' + text); self.assertIs(tp.export(self.held)['host_name'], want, text)
+        self.settings('[export]\nbackend = example\nhost_name = maybe\n')
+        with self.assertRaises(tp.config.ConfigError) as e: tp.export(self.held)
+        self.assertIn('"host_name" is yes or no', str(e.exception))
 
     def test_the_owners_file_takes_precedence_over_the_packages_and_a_backend_with_no_header_has_no_key(self):
         self.packaged('example', '[backend]\naddress = https://api.example.com\nheader = x-example-key\n')

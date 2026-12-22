@@ -138,9 +138,7 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
 - A request from a sender in no agent unit, and a request on
   `/run/nobby-telemetry/harness.sock`, are stored and forwarded as received.
 
-Not implemented
-
-- `host.name` (`design/span-context.md`, implementation step 4).
+`host.name` is added to the forwarded request only: see "Export to an OTLP/HTTP backend".
 
 ## Read stored spans
 
@@ -215,8 +213,8 @@ it.
 
 ## Export to an OTLP/HTTP backend
 
-    sudo nobby telemetry export honeycomb
-    sudo nobby telemetry export NAME --address URL [--header HEADER]
+    sudo nobby telemetry export honeycomb [--no-host-name]
+    sudo nobby telemetry export NAME --address URL [--header HEADER] [--no-host-name]
     nobby telemetry export
     sudo nobby telemetry export off
 
@@ -228,7 +226,23 @@ it.
 | `export off` | Stops the export and removes the key. Spans are still stored |
 
 After a backend is selected, `nobby-telemetry-proxy.service` also forwards every request it
-answers with 200 to the backend, with the body unchanged and the API key header added.
+answers with 200 to the backend, with the API key header added. The body is as received,
+with the resource attributes of "Attributes the telemetry proxy adds" for a request from an
+agent unit, and with `host.name`:
+
+- `host.name`, the machine's host name when the service started, is added to each resource
+  of a forwarded request that does not state it: a request from any sender, as OTLP/JSON or
+  OTLP/protobuf, and the run span and the spans of the key proxy and the egress proxy
+  (`design/span-context.md`, decision 5, [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)).
+- `--no-host-name` writes `host_name = no` to `[export]` in
+  `/etc/nobby-agents/telemetry.conf`, and it is then not added. Selecting a backend again
+  without the option removes that line.
+- It is not in the journald entry, which has `_HOSTNAME`. With no backend selected nothing
+  is forwarded, so the host name does not leave the machine.
+- `nobby telemetry export`, with no argument, and `sudo nobby check` state whether it is
+  added.
+- Not added: to a request with more than 1,024 resources, and to a resource that states
+  `host.name` itself, whatever the value.
 
 - The API key is stored in `/etc/nobby-agents/private/telemetry-key` (root, 0600) and loaded
   into the unit as the systemd credential `telemetry-key`. It is in no agent's environment.

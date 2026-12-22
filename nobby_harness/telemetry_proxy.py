@@ -381,8 +381,9 @@ def backend(name):
     raise config.ConfigError(f'there is no backend named "{name}": no file {backend_files(name)[0]}')
 
 def export(credentials=None):
-    """What telemetry is exported to, from [export] in telemetry.conf: a backend with `through`
-    and `key` added, or None when none is set. config.ConfigError when it cannot be parsed, or
+    """What telemetry is exported to, from [export] in telemetry.conf: a backend with `through`,
+    `key` and `host_name` (whether host.name is added to each exported request; yes unless the
+    file says `host_name = no`) added, or None when none is set. config.ConfigError when it cannot be parsed, or
     when the backend takes a key and this service was given none."""
     source = paths.etc(SETTINGS + '.conf')
     try:
@@ -391,8 +392,10 @@ def export(credentials=None):
     except OSError as e: raise config.ConfigError(f'{source}: cannot be read ({e.strerror})')
     for s in sections:
         if s != 'export': raise config.ConfigError(f'{source}: [{s}] is not a section here; it has [export]')
-    got = config.check(sections.get('export', {}), {'backend': 'optional', 'through': 'optional'}, source, 'export')
+    got = config.check(sections.get('export', {}), {'backend': 'optional', 'through': 'optional', 'host_name': 'optional'}, source, 'export')
     if not got.get('backend'): return None
+    named = got.get('host_name') or 'yes'
+    if named not in ('yes', 'no'): raise config.ConfigError(f'{source} [export]: "host_name" is yes or no: whether host.name is added to what is exported')
     to = backend(got['backend'])
     through = got.get('through') or None
     if through and not THROUGH.match(through): raise config.ConfigError(f'{source} [export]: "through" is the egress proxy\'s address for this service, such as 127.0.1.2:9401')
@@ -404,7 +407,7 @@ def export(credentials=None):
         except OSError: key = ''
         if not key or not key.isascii() or not key.isprintable():
             raise config.ConfigError(f'the backend "{to["name"]}" takes a key, and this service holds none it can send. Set it again:  sudo nobby telemetry export {to["name"]}')
-    return {**to, 'through': through, 'key': key}
+    return {**to, 'through': through, 'key': key, 'host_name': named == 'yes'}
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k): return None          # the key goes to the backend's address and no other
@@ -606,6 +609,22 @@ def _handler(proxy, harness=False):
             # answered 200, and is neither written to the journal nor forwarded.
             if harness and proxy.repeated(span_ids(doc)): return self.answer(200)
             unit = named = ''
+            rewritten, changed = False, None                    # an OTLP/JSON document that was added to; an OTLP/protobuf body that was
+            def forwarded():
+                """The body to forward: as received, or with what was added. host.name is added here,
+                after the journal entries are made, since it is in the forwarded request only."""
+                out, again = changed, rewritten
+                try:
+                    if json_:
+                        if proxy.hostname and span_context.add_json(doc, {'host.name': proxy.hostname}): again = True
+                        if again: out = json.dumps(doc, separators=(',', ':')).encode('ascii')
+                    elif proxy.hostname:
+                        base = body if out is None else out
+                        more = otlp_protobuf.add(base, [('host.name', proxy.hostname)])
+                        if more is not None: out = more
+                except Exception: pass
+                if out is None or out == body: return sent
+                return gzip.compress(out, 6) if packed == 'gzip' else out
             if not harness:
                 if source:
                     proxy.refuse_source()
@@ -634,23 +653,18 @@ def _handler(proxy, harness=False):
                         try: added = span_context.add_json(doc, values)
                         except Exception: added = 0
                         if added is None: proxy.not_added()
-                        elif added:
-                            try:
-                                changed = json.dumps(doc, separators=(',', ':')).encode('ascii')
-                                sent = gzip.compress(changed, 6) if packed == 'gzip' else changed
-                            except Exception: pass
+                        elif added: rewritten = True              # written again as JSON by forwarded(), below
                     else:                                       # OTLP/protobuf: the same values, appended to the bytes of each Resource
                         try:
                             changed = otlp_protobuf.add(body, list(values.items()))
                             if changed is None: proxy.not_added()
-                            elif changed != body: sent = gzip.compress(changed, 6) if packed == 'gzip' else changed
-                        except Exception: pass
+                        except Exception: changed = None
             path = self.path.split('?', 1)[0]
             if not (json_ and traces):                          # checked, and not stored
                 proxy.count(signal, 'json' if json_ else 'protobuf')
                 try: self.answer(200, kind, b'{}' if json_ else b'')
                 except OSError: self.close_connection = True
-                return proxy.send(path, kind, packed, sent)
+                return proxy.send(path, kind, packed, forwarded())
             try: found = entries(doc, HARNESS if harness else '', unit, named)
             except Exception: found = []
             # The response is written before the journal entries. A client that has already closed the
@@ -659,7 +673,7 @@ def _handler(proxy, harness=False):
             try: self.answer(200)
             except OSError: self.close_connection = True
             proxy.keep(found)
-            proxy.send(path, kind, packed, sent)
+            proxy.send(path, kind, packed, forwarded())
 
         def do_GET(self): self.refuse(405, 'this endpoint accepts POST')
         do_PUT = do_DELETE = do_HEAD = do_PATCH = do_GET
@@ -667,12 +681,13 @@ def _handler(proxy, harness=False):
 
 class Proxy:
     """The listener. `write` takes one entry's fields and returns whether it was stored."""
-    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED, peer=None, units=None, admitted=ADMITTED, context=None):
+    def __init__(self, write, address=(HOST, PORT), most=MOST, connections=CONNECTIONS, wait=WAIT, sender=None, trusted=TRUSTED, peer=None, units=None, admitted=ADMITTED, context=None, hostname=None):
         self.write, self.most, self.connections, self.wait, self.sender, self.trusted = write, most, connections, wait, sender, tuple(trusted)
         self.admitted, self.unadmitted = tuple(admitted), 0     # the units accepted on SOCKET; connections closed there since the last entry
         self.peer, self.units = peer or peers.of, tuple(UNIT_DIRS if units is None else units)   # a connection -> peer.Peer, or peer.Unknown; where an installed agent's unit file is
         self.rejected, self.more = {}, 0                        # (unit, name) -> [requests rejected for the name, the sender's agent]; and those of further pairs
         self.context = context or span_context.Context()        # the attributes the harness has for a sender's unit
+        self.hostname = hostname or None                        # host.name for each resource of a forwarded request that states none; None: not added
         self.unchanged = 0                                      # requests with too many resources for the attributes to be added
         self.keyed, self.more_keyed = {}, 0                     # (unit, key) -> requests rejected for stating that key with another value; and those of further pairs
         self.unknown, self.why = 0, ''                          # requests refused because the sender's unit was not determined, and the first reason
@@ -839,7 +854,11 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
     to = problem = None
     try: to = export()
     except config.ConfigError as e: problem = str(e)
-    try: proxy = Proxy(journal.write, address, sender=Sender(to) if to else None)
+    host = None
+    if to and to.get('host_name'):
+        try: host = socket.gethostname()[:255] or None
+        except OSError: host = None
+    try: proxy = Proxy(journal.write, address, sender=Sender(to) if to else None, hostname=host)
     except OSError as e:
         if e.errno == errno.EADDRINUSE:
             print(f'telemetry-proxy: {address[0]}:{address[1]} is in use by another program. That program keeps receiving what agents send, and this service does not start.', file=sys.stderr)
@@ -857,7 +876,8 @@ def run(address=(HOST, PORT), journal=None, path=SOCKET):
     except OSError as e:
         own = f'the harness\'s own spans are not accepted: no socket at {path} ({e.strerror})'
         print(f'telemetry-proxy: {own}', file=sys.stderr)
-    on = (f'every request is exported to {to["name"]}, at {to["host"]}' + (f', through the egress proxy at {to["through"]}' if to['through'] else '')) if to else 'nothing is exported'
+    on = (f'every request is exported to {to["name"]}, at {to["host"]}' + (f', through the egress proxy at {to["through"]}' if to['through'] else '')
+          + (', with host.name added' if host else ', without host.name')) if to else 'nothing is exported'
     line = f'the telemetry proxy, on {proxy.address[0]}:{proxy.address[1]}: each span is stored in the journal, {own}, and {on}'
     if not journal.write({'MESSAGE': line, 'PRIORITY': '6', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'started', 'NOBBY_BACKEND': to['name'] if to else ''}):
         print(f'telemetry-proxy: journald does not accept entries at {journal.path}; spans are acknowledged and not stored', file=sys.stderr)

@@ -304,7 +304,11 @@ class Check(Base):
         self.assertEqual(tr.check(self.out), 0)
         self.assertEqual(self.out.getvalue(), 'the telemetry proxy is running, 4 spans stored today; nothing is exported\n')
         telemetry_export.named = lambda: ('honeycomb', '127.0.0.1:1')
-        self.assertEqual(tr.check(self.out), 0); self.assertIn('telemetry is exported to "honeycomb"', self.out.getvalue())
+        self.addCleanup(setattr, telemetry_export, 'host_named', telemetry_export.host_named)
+        telemetry_export.host_named = lambda: True
+        self.assertEqual(tr.check(self.out), 0); self.assertIn('telemetry is exported to "honeycomb", with this machine\'s host name as host.name', self.out.getvalue())
+        telemetry_export.host_named = lambda: False
+        self.out = io.StringIO(); self.assertEqual(tr.check(self.out), 0); self.assertIn('telemetry is exported to "honeycomb", without host.name', self.out.getvalue())
 
     def test_running_it_says_how_many_requests_it_rejected_or_refused_today_and_its_status_is_unchanged(self):
         from nobby_harness import telemetry_export

@@ -25,7 +25,8 @@ nobby-telemetry \- nobby telemetry: what agents sent, telemetry from inside an a
 .RB [ \-\-address
 .I URL
 .RB [ \-\-header
-.IR HEADER ]]]
+.IR HEADER ]]
+.RB [ \-\-no\-host\-name ]]
 .br
 .B nobby telemetry export off
 .SH DESCRIPTION
@@ -231,7 +232,15 @@ in the journal. With nothing set, nothing leaves the machine.
 .PP
 .B nobby telemetry export
 .I BACKEND
-has the proxy also forward every request it accepts, unchanged, to that backend. A backend is a
+has the proxy also forward every request it accepts to that backend. To a request from an
+agent's unit it adds what the harness knows about the unit, as resource attributes. To every
+forwarded request it adds
+.BR host.name ,
+this machine's host name, on each resource that states none;
+.B \-\-no\-host\-name
+sets it not to, and setting a backend again without the option sets it to add it. The guide,
+.IR /usr/share/doc/nobby\-agents\-harness/docs/telemetry.md ,
+lists the attributes. A backend is a
 name the package ships a file for, such as
 .BR honeycomb ,
 or one the owner defines with

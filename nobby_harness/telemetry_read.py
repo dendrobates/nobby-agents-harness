@@ -608,7 +608,9 @@ def _check_proxy(out):
         except Exception as e:
             print(f'the telemetry proxy is running, {kept}; its settings cannot be parsed, so nothing is exported: {e}', file=out); return 1
         lost = dropped('today')
-        print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is exported to "{name}"' if name else 'nothing is exported')
+        try: host = bool(name) and telemetry_export.host_named()
+        except Exception: host = False
+        print(f'the telemetry proxy is running, {kept}; ' + (f'telemetry is exported to "{name}"' + (', with this machine\'s host name as host.name' if host else ', without host.name') if name else 'nothing is exported')
               + (f'; journald\'s rate limit suppressed {lost:,} of its journal entries today, and the spans in them are not stored' if lost else ''), file=out)
         _rest_today(out, counts)
         return 0
