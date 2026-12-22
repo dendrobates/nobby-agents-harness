@@ -305,6 +305,22 @@ def set_paths(agent, entries, units=None, mapped=None, root=None):
     return got[0]
 
 
+def replace(agent, was, text, units=None):
+    """Write `text` as the unit of an agent, when the unit has the text `was` at this moment -> True.
+    False, and nothing is written, when it has another text or cannot be read: `text` was computed from
+    `was`, and written over another text it would discard whatever changed. A command that compared a
+    hash of `text` writes it with this, so that the unit written is the one compared, and not one
+    computed again from the file (nobby_harness/change.py). Nothing holds the file between the
+    comparison here and the replacement."""
+    file = path(agent, units)
+    try:
+        with open(file) as f: now = f.read()
+    except OSError: return False
+    if now != was: return False
+    _write(agent, units, text.split('\n'))
+    return True
+
+
 def put_back(agent, text, units=None):
     """Write the unit's earlier text again, as set_user() returned it."""
     _write(agent, units, text.split('\n'))

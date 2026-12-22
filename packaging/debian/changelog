@@ -15,9 +15,13 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     written, the paths deleted, the mounts, the network policy with its
     hosts and each effect in order. It was of the unit text, so an apply
     could stop a running agent or replace mounts the preview had not
-    stated (#90). The second refusal of nobby adopt --expect names the
-    user and directories that remain (#94). nobby-desktop discards a
-    preview that arrives after a value in its form changed (#93).
+    stated (#90). nobby paths writes the text that was compared, and
+    refuses a unit that changed since: it computed the text again from
+    the file. For nobby remove the plan has the text of the unit and the
+    timer, so an agent that changed since the preview is not removed.
+    The second refusal of nobby adopt --expect names the user and
+    directories that remain (#94). nobby-desktop discards a preview that
+    arrives after a value in its form changed (#93).
   * --preview without root is refused when the owner of a granted path
     cannot be read by the user who runs it, in place of a plan without
     the path's ID-mapped mount, which no apply accepted (#90).

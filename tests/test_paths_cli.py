@@ -328,12 +328,12 @@ class InPlace(Base):
         before, earlier = self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}
         self.state['agent-bot.service'] = 'active'
         def breaks(*a, **k): raise OSError(28, 'No space left on device', unit)
-        self.addCleanup(setattr, unit_file, 'set_paths', unit_file.set_paths); unit_file.set_paths = breaks
+        self.addCleanup(setattr, unit_file, 'replace', unit_file.replace); unit_file.replace = breaks
         status, out, _ = self.run_it('add', 'bot', '--rw', private)
         self.assertEqual((status, self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}), (1, before, earlier))
         self.assertIn(f'It was not changed: {unit}: No space left on device.', out)
         self.assertIn('The unit and its mount units are as they were. What was running was restarted.', out)
-        unit_file.set_paths = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('not expected'))
+        unit_file.replace = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('not expected'))
         status, out, _ = self.run_it('add', 'bot', '--rw', private)
         self.assertEqual((status, self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}), (1, before, earlier))
         self.assertIn('RuntimeError: not expected', out)
@@ -379,6 +379,45 @@ class Preview(Base):
         self.assertNotEqual(again['unit']['sha256'], doc['unit']['sha256']); self.assertEqual(again['unit']['text'], doc['unit']['text'])
         self.assertEqual(self.doc('add', 'bot', '--rw', private, '--yes', '--expect', again['unit']['sha256'], '--json')[0], 0)
         self.assertIn('stop agent-bot.service', self.asked)
+
+    def edited_after_the_comparison(self, text):
+        """The unit gets `text` appended once the hash has been compared: from inside the first call that follows it."""
+        real, done = unit_file.replace, []
+        def late(agent, was, new, units=None):
+            if not done:
+                done.append(1)
+                with open(unit_file.path(agent, units), 'a') as f: f.write(text)
+            return real(agent, was, new, units)
+        self.addCleanup(setattr, unit_file, 'replace', real); unit_file.replace = late
+
+    def test_the_unit_written_is_the_text_that_was_previewed_and_not_one_computed_again(self):
+        unit, docs = self.copied(), self.place('docs')
+        doc = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')[1]
+        self.assertEqual(self.doc('add', 'mail', '--ro', docs, '--yes', '--expect', doc['unit']['sha256'], '--json')[0], 0)
+        with open(unit) as f: self.assertEqual(f.read(), doc['unit']['text'])
+
+    def test_a_unit_edited_after_the_hash_was_compared_is_not_written_over_and_not_merged(self):
+        # Through commit e8f9006 the unit was read and computed again after the comparison: the edit and the new paths were written together.
+        unit, docs = self.copied(), self.place('docs')
+        doc = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')[1]
+        self.edited_after_the_comparison('# edited by its owner\n')
+        with open(unit) as f: before = f.read()
+        status, got, _ = self.doc('add', 'mail', '--ro', docs, '--yes', '--expect', doc['unit']['sha256'], '--json')
+        self.assertEqual((status, got['error']['code']), (1, 'preview_changed')); self.assertIn('changed after this change was computed from it', got['error']['message'])
+        with open(unit) as f: self.assertEqual(f.read(), before + '# edited by its owner\n')
+        self.assertFalse([a for a in self.asked if 'daemon-reload' in a])
+
+    def test_the_same_with_a_change_of_mounts_puts_the_earlier_mounts_back_and_leaves_the_edited_unit(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        earlier = {f: self.lines(f) for f in idmap.of('bot')}; self.state['agent-bot.service'] = 'active'
+        doc = self.doc('add', 'bot', '--rw', private, '--preview', '--json')[1]
+        self.edited_after_the_comparison('# edited by its owner\n')
+        with open(unit) as f: before = f.read()
+        status, out, _ = self.run_it('add', 'bot', '--rw', private, '--yes', '--expect', doc['unit']['sha256'], answer='')
+        self.assertEqual(status, 1); self.assertIn('it changed after this change was computed from it, and was not written', out)
+        with open(unit) as f: self.assertEqual(f.read(), before + '# edited by its owner\n')
+        self.assertEqual({f: self.lines(f) for f in idmap.of('bot')}, earlier)
+        self.assertIn('What was running was restarted.', out)
 
     def test_a_timer_that_became_active_since_the_preview_changes_the_hash_too(self):
         unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)

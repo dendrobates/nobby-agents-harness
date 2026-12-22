@@ -362,11 +362,26 @@ class Remove(Base):
         doc = json.loads(out)
         deleted = [d['path'] for d in doc['deletes']['paths']]
         self.assertEqual((status, doc['status'], doc['command'], self.there()), (0, 'ok', 'remove', [True] * 5))
-        self.assertEqual(set(deleted), set(self.all[:3])); self.assertEqual(doc['deletes']['sha256'], change.plan('remove', deletes=deleted, effects=doc['effects']['effects'], purge=False))
+        self.assertEqual(set(deleted), set(self.all[:3])); u = doc['unit']
+        self.assertEqual(doc['deletes']['sha256'], change.plan('remove', files=[(u[k], u[t]) for k, t in (('path', 'text'), ('timer_path', 'timer_text')) if u[k]], deletes=deleted, effects=doc['effects']['effects'], purge=False))
+        self.assertEqual(u['text'], self.read(u['path']))
         self.assertEqual({k['path'] for k in doc['keeps']['paths']}, set(self.all[3:]))
         self.assertEqual(doc['tokens'], {'status': 'ok', 'count': 0})
         purged = json.loads(self.agent('remove', 'digest', '--purge', '--preview', '--json')[1])
         self.assertNotEqual(purged['deletes']['sha256'], doc['deletes']['sha256']); self.assertEqual(len(purged['deletes']['paths']), 5)
+
+    def test_a_unit_or_timer_that_changed_since_the_preview_is_another_agent_and_is_not_removed(self):
+        # Through commit e8f9006 the hash covered the paths and effects, which a changed unit leaves the same.
+        doc = json.loads(self.agent('remove', 'digest', '--preview', '--json')[1]); sha = doc['deletes']['sha256']
+        for file in (doc['unit']['path'], doc['unit']['timer_path']):
+            if not file: continue
+            was = self.read(file)
+            with open(file, 'a') as f: f.write('# changed by its owner after the preview\n')
+            asked = len(self.lines(self.asked))
+            status, out, _ = self.agent('remove', 'digest', '--yes', '--expect', sha, '--json')
+            self.assertEqual((status, json.loads(out)['error']['code'], self.there(), len(self.lines(self.asked))), (1, 'preview_changed', [True] * 5, asked), file)
+            with open(file, 'w') as f: f.write(was)
+        self.assertEqual(self.agent('remove', 'digest', '--yes', '--expect', sha, '--json')[0], 0)
 
     def test_expect_removes_what_was_previewed_and_another_sha256_removes_nothing(self):
         sha = json.loads(self.agent('remove', 'digest', '--preview', '--json')[1])['deletes']['sha256']

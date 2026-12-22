@@ -1204,10 +1204,19 @@ def _remove(name, purge, sure, todo, stdin):
     effects = ([{'effect': 'telemetry_off', 'detail': plugin}] if plugin else []) + [{'effect': 'stop', 'detail': f'agent-{name}.service'}]
     if os.path.lexists(timer): effects.append({'effect': 'stop', 'detail': f'agent-{name}.timer'})
     effects += [{'effect': 'revoke_tokens', 'detail': None}, {'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
-    sha = change.plan('remove', deletes=[p for p, _ in going], effects=effects, purge=bool(purge))
+    # The text of the unit and the timer is part of the plan: an agent whose unit changed since the preview is another
+    # agent than the one whose removal was previewed, though the same paths are deleted.
+    def read(file):
+        try:
+            with open(file) as f: return f.read()
+        except OSError: return None
+    defined = [(file, read(file)) for file in (unit, timer) if os.path.lexists(file)]
+    sha = change.plan('remove', files=defined, deletes=[p for p, _ in going], effects=effects, purge=bool(purge))
     todo.check(sha)
     if todo.preview:
+        texts = dict(defined)
         return todo.document({'deletes': jd.ok(paths=[{'path': p, 'what': what} for p, what in going], sha256=sha, purge=bool(purge)),
+                              'unit': jd.ok(path=unit if unit in texts else None, text=texts.get(unit), timer_path=timer if timer in texts else None, timer_text=texts.get(timer)),
                               'keeps': jd.ok(paths=[{'path': p, 'what': what} for p, what in left], user=stays_user),
                               'tokens': jd.ok(count=has) if has is not None else jd.unavailable('permission_denied', 'count'),
                               'effects': jd.ok(effects=effects)})

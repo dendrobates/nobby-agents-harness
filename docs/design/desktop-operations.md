@@ -131,7 +131,7 @@ space between tokens (`change.plan()` in `nobby_harness/change.py`). The documen
 | Key | Value | Commands |
 |---|---|---|
 | `command` | `adopt`, `paths add`, `paths remove` or `remove` | All |
-| `files` | Array of `{path, text}`: the agent unit, then the timer when the command writes one | `adopt`, `paths add`, `paths remove` |
+| `files` | Array of `{path, text}`: the agent unit, then the timer. For `adopt`, `paths add` and `paths remove` the text the command would write; for `remove` the text the files have, since an agent whose unit changed is another agent than the one previewed | All |
 | `deletes` | The paths the command would delete, sorted | `remove` |
 | `mounts` | Array of `{path, owner, group}`, and `new` for `paths add` and `paths remove`: the section `mounts` of the preview without the two `foreign_` keys | `adopt`, `paths add`, `paths remove` |
 | `network` | `{policy, hosts, private_address}`: the section `network` of the preview | `adopt` |
@@ -141,6 +141,13 @@ space between tokens (`change.plan()` in `nobby_harness/change.py`). The documen
 
 A key a command does not use is `[]` or `null`. Each value is in the preview document, so a
 program that has the preview can compute the hash and compare it with `sha256`.
+
+The unit that is written is the text that was hashed. `nobby paths` writes it with
+`unit_file.replace()`, which first compares the unit on disk with the text the plan was
+computed from: a unit that changed since then is not written over, and its change is not
+merged into what is written. The result is `preview_changed`; with a change of mounts the
+earlier mounts are put back first. Through commit `e8f9006`, `nobby paths` read the unit and
+computed its text again after the comparison, and wrote that.
 
 The apply computes the plan again as `root` and compares the hash before it changes
 anything. A plan that differs in any of these gets `preview_changed`. Examples: an agent that
@@ -175,6 +182,7 @@ the network to other hosts than the preview stated, when the unit text was the s
 | `paths add`, `paths remove` | `effects` | As for `adopt`: `stop`, `replace_mounts`, `write_unit`, `daemon_reload`, `start` |
 | `paths add`, `paths remove` | `service` | `unit`, `active_state`, `restarted` |
 | `remove` | `deletes` | `paths`: array of `{path, what}`. `sha256`, the plan hash. `purge` |
+| `remove` | `unit` | `path`, `text`, `timer_path`, `timer_text`: the unit and the timer as they are, `null` for one that is absent |
 | `remove` | `keeps` | `paths`: array of `{path, what}`. `user` |
 | `remove` | `tokens` | `count`. `unavailable`, `permission_denied`, when the tokens file is not readable: that is every user except `root` (decision 12) |
 | `remove` | `effects` | `telemetry_off`, `stop`, `revoke_tokens`, `delete`, `daemon_reload` |
@@ -329,8 +337,11 @@ the window in a GNOME session.
   between the two changes the plan hash, and nothing is written. The plan hash covers what is
   listed in "The plan hash" and nothing else. Not covered: the content of a directory that
   is granted or copied, the result of the test in the section `access`, the number of key
-  proxy tokens, and anything that changes between the comparison and the end of the apply.
-  The commands hold no lock for that interval.
+  proxy tokens, the content of a drop-in, a list of hosts or a mount unit that `remove`
+  deletes, and anything that changes between the comparison and the end of the apply. The
+  commands hold no lock for that interval. `nobby paths` compares the unit once more
+  immediately before it replaces it; a change in the instant between that comparison and
+  the replacement is written over.
 - A preview by a user who cannot read the owner of a path the agent is granted, or of the
   agent's code, is refused: "PATH cannot be read by the user who runs this command". The
   mounts depend on that owner. The window shows the sentence and offers no button; the

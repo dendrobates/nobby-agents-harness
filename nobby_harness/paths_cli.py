@@ -280,9 +280,13 @@ def _run(agent, add, remove, sure, todo, stdin):
             say(); say('Nothing was changed.')
             return 1
 
+    # The unit that is written is texts[1], the text whose hash was compared and that the preview shows. It is not
+    # computed again from the file: a unit that changed since texts[0] was read is refused and stays as it is.
+    moved = (f'{unit} changed after this change was computed from it, so the change is not the one that was previewed or printed above. '
+             'The unit was not written. Preview it again.')
     if not remount:
-        before = unit_file.set_paths(agent, entries, UNITS)
-        if before is None: raise Refused(f'{unit} could not be changed. Nothing was changed.')
+        if not unit_file.replace(agent, texts[0], texts[1], UNITS): raise change.Changed(moved + ' Nothing was changed.')
+        before = texts[0]
         todo.step('write_unit')
         if not user_set._systemctl('daemon-reload', wait=60):
             unit_file.put_back(agent, before, UNITS); user_set._systemctl('daemon-reload', wait=60)
@@ -347,9 +351,10 @@ def _run(agent, add, remove, sure, todo, stdin):
             failed = idmap.start(idmap.write(agent, mounts, uid, gid), [idmap.where(agent, n) for n in range(1, len(mounts) + 1)], mounts, uid, gid)
         if not failed:
             todo.step('replace_mounts'); step = 'write_unit'
-            before = unit_file.set_paths(agent, entries, UNITS, mapped=mapped, root=os.path.join(idmap.ROOT, agent))
-            if before is None: failed = (unit, 'the unit could not be changed')
-            elif not user_set._systemctl('daemon-reload', wait=60): failed = ('systemctl daemon-reload', 'it failed')
+            if not unit_file.replace(agent, texts[0], texts[1], UNITS): failed = (unit, 'it changed after this change was computed from it, and was not written')
+            else:
+                before = texts[0]
+                if not user_set._systemctl('daemon-reload', wait=60): failed = ('systemctl daemon-reload', 'it failed')
     except idmap.Refused as e: failed = ('the mount units', str(e))
     except Exception as e:                                  # whatever stopped it, the agent is not left between two sets of mounts
         failed = ('the mount units' if step == 'replace_mounts' else unit, getattr(e, 'strerror', None) or f'{type(e).__name__}: {e}')
