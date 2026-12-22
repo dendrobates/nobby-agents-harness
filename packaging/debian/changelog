@@ -53,6 +53,12 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     the run span, and spans_left_out states how many are not returned.
     It returned such a trace whole, and nobby-desktop could then show no
     trace for the agent (#96).
+  * One OTLP/JSON request of 4 MiB could take nobby-telemetry-proxy
+    past its MemoryMax of 256M: 888 MB for 1.4 million empty spans (#97).
+    A traces request now has at most 10,000 spans and is answered 413
+    above that; the journal entries are made one at a time; and at most
+    4 MiB of request bodies are read and handled at one time, a request
+    that waits 10 seconds for its turn being answered 503.
   * The row "Advanced" of the dialog "Adopt an agent" has no line of
     text under its title until a value is changed.
   * A command run through pkexec records the login of PKEXEC_UID as the

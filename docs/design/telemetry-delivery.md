@@ -94,6 +94,8 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 | Other method | 405 |
 | No `Content-Length`, or any `Transfer-Encoding` | 411 |
 | Body over 4 MiB, compressed or decompressed | 413 |
+| A traces body with more than 10,000 spans, in either encoding | 413 |
+| The bytes of the request do not fit in the 4 MiB held at one time, for 10 s | 503 |
 | Other `Content-Type` or `Content-Encoding` | 415 |
 | A JSON body that does not parse, or is not an object; a protobuf body that `otlp_protobuf.py` cannot read | 400 |
 | A body with attribute key `nobby.source` on any attribute list | 400 |
@@ -104,12 +106,34 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 | Limit | Value |
 |---|---|
 | Request body | 4 MiB |
+| Spans in one traces request | 10,000: every element of every `spans` array. An OpenTelemetry SDK sends at most 512 by default |
+| Request bodies read, parsed and handled at one time, all connections together | 4 MiB. A gzip body counts as 4 MiB |
 | Time to receive a request; idle connection | 10 s |
 | Concurrent connections | 256. Further connections are closed without a response |
 | `listen()` backlog | 128 |
 
 - The 200 is written before the journald write and before the request is queued for export.
   It acknowledges receipt, not storage and not export.
+- Memory ([#97](https://github.com/dendrobates/nobby-agents-harness/issues/97)). The unit has `MemoryMax=256M`. A body parsed as JSON takes up to 25
+  times its size, about 100 MB for 4 MiB of small tokens. Through release 0.8.5 each
+  connection could read and parse a body at the same moment, and a journal entry was built
+  for every span of a request, about 600 bytes each, in a list, before one was written: one
+  request of 4 MiB of empty spans, which holds 1.4 million, took 888 MB.
+  - A handler takes the bytes of its request before it reads the body and gives them back
+    when the request is handled (`telemetry_proxy.Budget`). A request that waits 10 s for
+    them is answered 503, which an OTLP sender sends again, and is counted in the
+    `not-stored` entry as `NOBBY_NOT_STORED_BUSY`.
+  - A traces request with more than 10,000 spans is answered 413 after it is parsed and
+    before an entry is made. Nothing of it is stored or forwarded. It is counted with the
+    rejected requests, `NOBBY_REJECTED_KEY=spans`. The whole request is rejected, as for
+    every other rejection: no part of a request is stored.
+  - The entries are made one at a time as they are written (`each_entry()`).
+  - Measured on the functions of the commit that made this change: two requests of 4 MiB of
+    empty spans at once, 413 for both, peak allocation 112 MB, 7.4 s.
+- Not enforced: one sender can hold the 4 MiB for up to 10 s by sending a body slowly, and
+  the others then wait. A request of 10,000 spans writes 10,000 journal entries, which
+  journald's own rate limit may drop. The queue of requests for export has its own limit
+  ("Export to an OTLP/HTTP backend").
 - Stored: OTLP/JSON traces. Not stored: protobuf traces, and logs and metrics in either
   encoding. Those are counted per signal and encoding, reported in one entry at most every
   60 s (`NOBBY_TELEMETRY=not-stored`), and forwarded when a backend is set.
@@ -333,6 +357,15 @@ that must be replaced before first use. Supported as a backend.
 
 9. No example collector configuration in 0.8.3
    ([#30](https://github.com/dendrobates/nobby-agents-harness/issues/30)).
+
+2026-12-22, by the maintainer:
+
+10. A traces request has at most 10,000 spans. One with more is answered 413 and nothing of
+    it is stored ([#97](https://github.com/dendrobates/nobby-agents-harness/issues/97)). The
+    alternatives were to store the first 10,000 and answer 200 with the `partial_success` of
+    OTLP, which stores part of a request, as nothing else here does; and no limit on spans
+    with the memory corrected only, which leaves one request able to write 1.4 million
+    journal entries.
 
 ## Unresolved design decisions
 

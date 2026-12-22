@@ -236,6 +236,21 @@ def add(data, pairs, most=RESOURCES):
     except IndexError: raise Malformed('truncated') from None
 
 
+def count_spans(data):
+    """The spans of a traces export request: every Span (2) in every ScopeSpans (2) of every ResourceSpans (1).
+    One pass, no list. Malformed when the body cannot be read."""
+    n = 0
+    try:
+        for tag, _, a, b in _whole(data, 0, len(data)):
+            if tag != 10: continue
+            for tag, _, c, d in _whole(data, a, b):
+                if tag != 18: continue
+                for tag, _, e, f in _whole(data, c, d):
+                    if tag == 18: n += 1
+        return n
+    except IndexError: raise Malformed('truncated') from None
+
+
 def has_run_span(data):
     """Whether a traces export request has a span with the IDs a run span has: an 8-byte span ID that is
     the first 8 bytes of its own 16-byte trace ID (run_span.py).

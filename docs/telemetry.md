@@ -139,6 +139,21 @@ compared without case and surrounding whitespace.
 - Through release 0.8.5 such a span was stored before the run span, and `nobby telemetry
   show` printed it in place of the run span.
 
+### The size of a request
+
+A request body is at most 4 MiB, compressed and decompressed. From release 0.8.6
+([#97](https://github.com/dendrobates/nobby-agents-harness/issues/97)):
+
+- A traces request has at most 10,000 spans, in OTLP/JSON and in OTLP/protobuf. One with
+  more is answered 413 and nothing of it is stored or forwarded. An OpenTelemetry SDK sends
+  at most 512 spans in a request by default. Such requests are reported with the other
+  rejections, with `NOBBY_REJECTED_KEY=spans`.
+- The telemetry proxy reads and handles at most 4 MiB of request bodies at one time, of all
+  senders together. A request that waits 10 seconds for its turn is answered 503; an OTLP
+  sender sends it again. Those are counted in the `not-stored` entry.
+- Through release 0.8.5 one request of 4 MiB could take the telemetry proxy past its memory
+  limit of 256 MB, and systemd then ended it for every agent.
+
 ### Attributes the telemetry proxy adds
 
 From release 0.8.6, for a request from an agent unit, traces, logs or metrics, as OTLP/JSON

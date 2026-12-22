@@ -128,6 +128,8 @@ SIGNALS = {'/v1/traces': 'traces', '/v1/logs': 'logs', '/v1/metrics': 'metrics'}
 JOURNAL = '/run/systemd/journal/socket'
 MOST = 4 * 1024 * 1024         # the bytes of one request, compressed and decompressed
 WAIT = 10                      # seconds a request may take to arrive, and a connection may be silent
+SPANS = 10000                  # the spans of one traces request. Each is one journal entry. An OpenTelemetry SDK sends 512 at most by default
+HELD = MOST                    # the bytes of request bodies read, parsed and handled at one time, of all connections together
 CONNECTIONS = 256              # the connections held at once
 NAME = 64                      # the characters of a journal field's name
 VALUE = 16384                  # the bytes stored of one field's value
@@ -163,6 +165,7 @@ SOURCE, HARNESS = 'nobby.source', 'harness'
 TRUSTED = (0,)                 # the UIDs accepted on SOCKET
 ADMITTED = ('nobby-key-proxy.service', 'nobby-host-proxy.service')   # the units accepted on SOCKET, whatever their UID
 SOCKET_MODE = 0o666            # the mode of SOCKET: the unit's UMask= would leave it 0700
+TOO_MANY = 'spans'             # reject_key()'s key for a request rejected for more than SPANS spans
 RUN_SPAN = 'span_id'            # reject_key()'s key for a request rejected for a span with the run span's IDs
 PROTOBUF_KEYS = tuple(k.encode('ascii') for k in span_context.KEYS)   # as otlp_protobuf compares them
 REMEMBERED = 4096              # the (trace id, span id) pairs remembered, to drop a span sent on SOCKET a second time
@@ -335,15 +338,50 @@ def _entry(resource, shared, service, scope, span, source='', unit='', named='',
     if cut: e['NOBBY_TRUNCATED'] = ' '.join(sorted(cut))
     return e
 
+def count_spans(doc):
+    """The spans of a traces request read as JSON: every element of every `spans` array, a span or not."""
+    return sum(len(_list(_dict(ss).get('spans'))) for rs in _list(_dict(doc).get('resourceSpans')) for ss in _list(_dict(rs).get('scopeSpans')))
+
+
+class Budget:
+    """The bytes of request bodies this process holds at one time. A handler takes the bytes of its request
+    before it reads the body and gives them back when the request is handled. Without it every connection
+    could hold a body of MOST bytes, and parse it, at the same moment: the memory a body takes when parsed
+    as JSON is up to 25 times its size (issue 97)."""
+    def __init__(self, most):
+        self.most, self.used, self.changed = most, 0, threading.Condition()
+
+    def take(self, n, wait):
+        """Wait until n more bytes fit, at most `wait` seconds -> whether they were taken."""
+        n = min(n, self.most)
+        until = time.monotonic() + wait
+        with self.changed:
+            while self.used + n > self.most:
+                left = until - time.monotonic()
+                if left <= 0: return False
+                self.changed.wait(left)
+            self.used += n
+            return True
+
+    def give(self, n):
+        with self.changed: self.used -= min(n, self.most); self.changed.notify_all()
+
+
 def entries(doc, source='', unit='', named='', values=None):
-    """The journal entries for a traces request read as JSON: one for each span it holds.
+    """The journal entries for a traces request read as JSON, in a list: each_entry() for all of them."""
+    return list(each_entry(doc, source, unit, named, values))
+
+
+def each_entry(doc, source='', unit='', named='', values=None):
+    """The journal entries for a traces request read as JSON: one for each span it holds, made
+    one at a time as they are asked for. No list of them is made: a request has up to SPANS spans,
+    and before that limit a request of MOST bytes could hold 1.4 million.
     values: what this process has for the sender's unit (span_context.Context.of()). Each is
     written to the field RESOURCE_<KEY> of its key in place of whatever the request's resource
     gave that field. Several keys are one field (field()): `nobby.unit`, `nobby-unit` and
     `nobby_unit` are RESOURCE_NOBBY_UNIT, and of those in the request the first is kept. Without
     this an attribute of the sender's under such a key, which precedes the ones this process
     appends, would be the value of the field."""
-    out = []
     ours = {field('RESOURCE_', k): _text(v) for k, v in (values or {}).items()}
     run = _text((values or {}).get('nobby.run_id') or '')
     for rs in _list(_dict(doc).get('resourceSpans')):
@@ -355,8 +393,7 @@ def entries(doc, source='', unit='', named='', values=None):
         for ss in _list(rs.get('scopeSpans')):
             ss = _dict(ss)
             for span in _list(ss.get('spans')):
-                if isinstance(span, dict): out.append(_entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span, source, unit, named, run))
-    return out
+                if isinstance(span, dict): yield _entry(resource, shared, shared.get('RESOURCE_SERVICE_NAME', ''), _dict(ss.get('scope')), span, source, unit, named, run)
 
 def _framed(key, value):
     """One field in journald's native protocol. A value with a newline is sent length-prefixed."""
@@ -616,8 +653,20 @@ def _handler(proxy, harness=False):
             packed = (self.headers.get('Content-Encoding') or '').strip().lower()
             if kind not in ('application/json', 'application/x-protobuf') or packed not in ('', 'identity', 'gzip'):
                 return self.refuse(415, 'OTLP as JSON or protobuf, uncompressed or gzip')
-            body = self.rfile.read(int(length))
-            if len(body) != int(length): self.close_connection = True; return
+            # The bytes are taken before the body is read. A gzip body is counted as the most it can be after
+            # decompression. A request that cannot have them within proxy.wait seconds is answered 503, which
+            # an OTLP sender sends again.
+            held = proxy.most if packed == 'gzip' else int(length)
+            if not proxy.budget.take(held, proxy.wait):
+                proxy.was_busy()
+                return self.refuse(503, f'the telemetry proxy holds {proxy.budget.most} bytes of requests at one time and has them now; send the request again')
+            try: return self.received(signal, int(length), kind, packed)
+            finally: proxy.budget.give(held)
+
+        def received(self, signal, length, kind, packed):
+            """The request, once its bytes are within proxy.budget."""
+            body = self.rfile.read(length)
+            if len(body) != length: self.close_connection = True; return
             sent = body                                         # what is forwarded: the body as received, unless attributes are added below
             json_, traces = kind == 'application/json', signal == 'traces'
             if harness and not (json_ and traces): return self.refuse(415, 'this socket accepts traces as JSON')
@@ -637,6 +686,14 @@ def _handler(proxy, harness=False):
             except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes after decompression')
             except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body cannot be parsed as OTLP in ' + ('JSON' if json_ else 'protobuf'))
             if harness and not from_harness(doc): return self.refuse(400, f'a span sent here must have {SOURCE} = {HARNESS}')
+            # Each span of an OTLP/JSON request is one journal entry. A request with more than proxy.spans spans is
+            # rejected whole, in either encoding, before any entry is made.
+            if traces:
+                try: many = count_spans(doc) if json_ else otlp_protobuf.count_spans(body)
+                except Exception: many = 0
+                if many > proxy.spans:
+                    proxy.reject_key(self.sender, TOO_MANY)
+                    return self.refuse(413, f'a traces request has at most {proxy.spans} spans, and this one has {many}; send them in several requests')
             # systemd starts the OnFailure= unit a second time for one invocation when a unit is stopped
             # while it waits in auto-restart. A request whose spans were all received here before is
             # answered 200, and is neither written to the journal nor forwarded.
@@ -710,14 +767,14 @@ def _handler(proxy, harness=False):
                 try: self.answer(200, kind, b'{}' if json_ else b'')
                 except OSError: self.close_connection = True
                 return proxy.send(path, kind, packed, forwarded())
-            try: found = entries(doc, HARNESS if harness else '', unit, named, added_values)
-            except Exception: found = []
+            found = each_entry(doc, HARNESS if harness else '', unit, named, added_values)        # made as they are written, below
             # The response is written before the journal entries. A client that has already closed the
             # connection makes that write raise EPIPE; its request was received whole, so the entries
             # are written regardless.
             try: self.answer(200)
             except OSError: self.close_connection = True
-            proxy.keep(found)
+            try: proxy.keep(found)
+            except Exception: pass                              # an entry that cannot be made ends the entries of this request; what was written stays
             proxy.send(path, kind, packed, forwarded())
 
         def do_GET(self): self.refuse(405, 'this endpoint accepts POST')
@@ -737,6 +794,7 @@ class Proxy:
         self.keyed, self.more_keyed = {}, 0                     # (unit, key) -> requests rejected for stating that key with another value; and those of further pairs
         self.unknown, self.why = 0, ''                          # requests refused because the sender's unit was not determined, and the first reason
         self.lock, self.held = threading.Lock(), 0
+        self.spans, self.budget, self.busy = SPANS, Budget(max(HELD, self.most)), 0     # the spans of one request; the bytes held at once; requests answered 503 for them
         self.kept, self.lost, self.unread = 0, 0, {}            # stored since it started; the other two since the last line
         self.refused, self.local = 0, None                      # requests refused for carrying SOURCE; the listener on SOCKET
         self.seen = collections.OrderedDict()                   # the last REMEMBERED (trace id, span id) pairs received on SOCKET
@@ -822,6 +880,7 @@ class Proxy:
                         'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-added', 'NOBBY_NOT_ADDED_COUNT': str(unchanged)})
         for (unit, key), n in sorted(keyed.items()):
             said = (f'requests rejected for a span with the IDs of a run span, which only the harness sends: {n} from {unit or "a sender in no unit"}' if key == RUN_SPAN else
+                    f'requests rejected for more than {self.spans} spans: {n} from {unit or "a sender in no unit"}' if key == TOO_MANY else
                     f'requests rejected for an attribute only the harness states: {n} from {unit} with another value of {key} than the harness has for that unit')
             out.append({'MESSAGE': said,
                         'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected',
@@ -843,15 +902,20 @@ class Proxy:
         for e in out: self.write(e)
         return out
 
+    def was_busy(self):
+        """Counts one request answered 503 because its bytes did not fit in self.budget within self.wait seconds."""
+        with self.lock: self.busy += 1
+
     def tell(self):
         """One entry for what was not stored since the last one. None when everything was."""
-        with self.lock: unread, lost, refused = self.unread, self.lost, self.refused; self.unread, self.lost, self.refused = {}, 0, 0
-        if not unread and not lost and not refused: return None
+        with self.lock: unread, lost, refused, busy = self.unread, self.lost, self.refused, self.busy; self.unread, self.lost, self.refused, self.busy = {}, 0, 0, 0
+        if not unread and not lost and not refused and not busy: return None
         parts = [f'{n} of {signal} as {form}' for (signal, form), n in sorted(unread.items())]
         parts += ([f'{lost} spans journald rejected'] if lost else []) + ([f'{refused} requests refused on the port for carrying {SOURCE}'] if refused else [])
+        parts += [f'{busy} requests answered 503 because {self.budget.most} bytes of requests were being handled'] if busy else []
         e = {'MESSAGE': 'not stored: ' + ', '.join(parts),
              'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-stored', 'NOBBY_NOT_STORED_SPANS': str(lost) if lost else '',
-             'NOBBY_NOT_STORED_REFUSED': str(refused) if refused else ''}
+             'NOBBY_NOT_STORED_REFUSED': str(refused) if refused else '', 'NOBBY_NOT_STORED_BUSY': str(busy) if busy else ''}
         for (signal, form), n in unread.items(): e[f'NOBBY_NOT_STORED_{signal}_{form}'.upper()] = str(n)
         self.write(e)
         return e

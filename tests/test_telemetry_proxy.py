@@ -987,6 +987,101 @@ class Service(unittest.TestCase):
         journal = tp.Journal(os.path.join(TOP, 'nowhere')); self.addCleanup(journal.close)
         self.assertFalse(journal.write({'MESSAGE': 'x'}))
 
+class Limits(Base):
+    """Issue 97: the spans of one request, the bytes of requests held at one time, and entries made one at a time."""
+    def test_a_request_with_more_spans_than_the_limit_is_answered_413_and_nothing_of_it_is_stored(self):
+        self.proxy.spans = 5
+        def many(n): return body(*[span(sid=f'{i + 1:016x}') for i in range(n)])
+        status, _, said = self.post(many(6))
+        self.assertEqual((status, json.loads(said)['message']), (413, 'a traces request has at most 5 spans, and this one has 6; send them in several requests'))
+        self.nothing_written(); self.there.settimeout(3)
+        self.assertEqual(self.post(many(5))[0], 200)
+        self.assertEqual(sorted(self.entry()['NOBBY_SPAN_ID'] for _ in range(5)), [f'{i + 1:016x}' for i in range(5)])
+        doc = many(3); doc['resourceSpans'].append({'scopeSpans': [{'spans': [span(sid='a' * 16)]}, {'spans': ['not a span', {}]}]})      # the sum over every array, whatever is in it
+        self.assertEqual(self.post(doc)[0], 413)
+        one = pb.ld(2, pb.ld(1, b'\x01' * 16) + pb.ld(2, b'\x02' * 8) + pb.ld(5, b'a'))
+        self.assertEqual(self.post(pb.ld(1, pb.ld(2, one * 6)), kind=self.PROTOBUF)[0], 413)          # OTLP/protobuf: the same limit
+        self.assertEqual(self.post(pb.ld(1, pb.ld(2, one * 5)), kind=self.PROTOBUF)[0], 200)
+        self.assertEqual(self.post(pb.ld(1, pb.ld(2, one * 6)), path='/v1/logs', kind=self.PROTOBUF)[0], 200)    # logs have no span
+        e, = [x for x in self.proxy.tell_rejected() if x.get('NOBBY_REJECTED_KEY') == 'spans']
+        self.assertEqual((e['NOBBY_REJECTED_COUNT'], e['NOBBY_TELEMETRY']), ('3', 'rejected')); self.assertIn('requests rejected for more than 5 spans: 3 from', e['MESSAGE'])
+        self.assertEqual((tp.SPANS, tp.HELD), (10000, tp.MOST))
+    PROTOBUF = 'application/x-protobuf'
+
+    def test_the_spans_are_counted_in_both_encodings(self):
+        self.assertEqual([tp.count_spans(d) for d in ({}, [], {'resourceSpans': 'x'}, body(), body(span(), span()), {'resourceSpans': [{'scopeSpans': [{'spans': [1, 2]}, {'spans': [3]}]}, {'scopeSpans': [{}]}]})], [0, 0, 0, 0, 2, 3])
+        one = pb.ld(2, pb.ld(1, b'\x01' * 16))
+        self.assertEqual([tp.otlp_protobuf.count_spans(d) for d in (b'', pb.ld(1, b''), pb.ld(1, pb.ld(2, one * 3)) + pb.ld(1, pb.ld(2, one) + pb.ld(1, one)))], [0, 0, 4])
+        with self.assertRaises(tp.otlp_protobuf.Malformed): tp.otlp_protobuf.count_spans(b'\x0a\x05ab')
+
+    def test_the_entries_are_made_one_at_a_time_and_no_list_of_them_is_held(self):
+        import tracemalloc, types
+        doc = {'resourceSpans': [{'scopeSpans': [{'spans': [{}] * 200000}]}]}          # one empty span, 200,000 times in the array
+        self.assertIsInstance(tp.each_entry(doc), types.GeneratorType)
+        tracemalloc.start()
+        try: n = sum(1 for _ in tp.each_entry(doc)); peak = tracemalloc.get_traced_memory()[1]
+        finally: tracemalloc.stop()
+        self.assertEqual(n, 200000); self.assertLess(peak, 256 * 1024)                 # as a list these were 120 MB
+        self.assertEqual(tp.entries(body(span(), span())), list(tp.each_entry(body(span(), span()))))
+
+    def test_bytes_are_taken_until_the_budget_is_full_and_a_request_that_cannot_have_them_in_time_is_told_so(self):
+        b = tp.Budget(100)
+        self.assertEqual((b.take(60, 0), b.take(40, 0), b.take(1, 0.05), b.used), (True, True, False, 100))
+        b.give(40); self.assertEqual((b.take(40, 0), b.take(0, 0)), (True, True))
+        b.give(60); b.give(40); self.assertEqual(b.used, 0)
+        self.assertTrue(b.take(1000, 0)); self.assertEqual(b.used, 100); b.give(1000); self.assertEqual(b.used, 0)     # more than it holds is all of it: such a request runs alone
+        self.assertTrue(b.take(100, 0)); got = []
+        waiting = threading.Thread(target=lambda: got.append(b.take(10, 5))); waiting.start(); time.sleep(0.1); b.give(100); waiting.join(5)
+        self.assertEqual((got, b.used), ([True], 10))
+
+    def test_a_request_whose_bytes_do_not_fit_within_the_wait_is_answered_503_before_its_body_is_read_and_is_counted(self):
+        self.assertEqual(self.proxy.budget.most, tp.HELD)
+        self.proxy.budget = tp.Budget(1000); self.proxy.wait = 0.3
+        self.assertTrue(self.proxy.budget.take(900, 0))                                 # another request is being handled
+        data = json.dumps(body(span())).encode(); self.assertGreater(len(data), 100)
+        status, _, said = self.post(data)
+        self.assertEqual(status, 503); self.assertIn('holds 1000 bytes of requests at one time and has them now; send the request again', json.loads(said)['message'])
+        self.nothing_written(); self.there.settimeout(3)
+        self.assertEqual(self.proxy.budget.used, 900)
+        self.proxy.budget.give(900)
+        self.assertEqual(self.post(data)[0], 200); self.entry()
+        self.assertEqual(self.proxy.budget.used, 0)                                     # given back when the request is handled
+        self.assertEqual(self.post(b'{', )[0], 400); self.assertEqual(self.proxy.budget.used, 0)       # and when it is refused
+        self.assertEqual(self.post(gzip.compress(data), **{'Content-Encoding': 'gzip'})[0], 200); self.entry(); self.assertEqual(self.proxy.budget.used, 0)
+        line = self.proxy.tell()
+        self.assertEqual(line['NOBBY_NOT_STORED_BUSY'], '1'); self.assertIn('1 requests answered 503 because 1000 bytes of requests were being handled', line['MESSAGE'])
+        self.assertIsNone(self.proxy.tell())
+
+    def test_a_gzip_body_is_counted_as_the_most_it_can_become(self):
+        self.proxy.budget = tp.Budget(self.proxy.most); self.proxy.wait = 0.3
+        self.assertTrue(self.proxy.budget.take(1, 0))                                   # one byte is held: a gzip body, counted as proxy.most, does not fit
+        data = json.dumps(body(span())).encode()
+        self.assertEqual(self.post(gzip.compress(data), **{'Content-Encoding': 'gzip'})[0], 503)
+        self.assertEqual(self.post(data)[0], 200); self.entry()                         # the same body uncompressed is counted as its length
+
+    def test_two_requests_of_4_mib_of_empty_spans_at_once_stay_under_the_memory_one_takes(self):
+        # 4 MiB of `{},` is 1.4 million spans. Through commit 6fa2bd4 one such request took 888 MB and 137 s; the unit has MemoryMax=256M.
+        import tracemalloc
+        written = []
+        proxy = tp.Proxy(lambda e: written.append(1) or True, ('127.0.0.1', 0), wait=30)
+        threading.Thread(target=proxy.serve, daemon=True).start(); self.addCleanup(proxy.close)
+        data = b'{"resourceSpans":[{"scopeSpans":[{"spans":[' + b'{},' * ((tp.MOST - 60) // 3) + b'{}]}]}]}'
+        self.assertGreater(len(data), tp.MOST - 64); self.assertLessEqual(len(data), tp.MOST)
+        got = []
+        def send():
+            c = http.client.HTTPConnection(*proxy.address, timeout=120)
+            c.request('POST', '/v1/traces', body=data, headers={'Content-Type': 'application/json'}); got.append(c.getresponse().status); c.close()
+        tracemalloc.start(); began = time.monotonic()
+        try:
+            both = [threading.Thread(target=send) for _ in range(2)]
+            for t in both: t.start()
+            for t in both: t.join(120)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally: tracemalloc.stop()
+        self.assertEqual((got, written), ([413, 413], []))
+        self.assertLess(peak, 160 * 1024 * 1024)                                        # one body parsed at a time, and no entry made: about 110 MB, with the two bodies this test holds
+        self.assertLess(time.monotonic() - began, 100)
+
 if __name__ == '__main__':
     try: unittest.main()
     finally: shutil.rmtree(TOP, ignore_errors=True)
