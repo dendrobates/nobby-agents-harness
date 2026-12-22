@@ -41,7 +41,7 @@ class TheSpan(unittest.TestCase):
         self.assertEqual((s['startTimeUnixNano'], s['endTimeUnixNano']), (str(NOW), str(NOW + 10**9)))
         self.assertNotIn('parentSpanId', s)
         self.assertEqual(attrs(d), {'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'mail', 'gen_ai.conversation.id': RUN,
-                                    'nobby.source': 'harness', 'process.exit.code': '0'})
+                                    'nobby.run_id': RUN, 'nobby.source': 'harness', 'process.exit.code': '0'})
         self.assertEqual(d['resourceSpans'][0]['resource']['attributes'][0]['value'], {'stringValue': 'agents'})
 
     def test_the_invocation_id_is_accepted_with_or_without_dashes(self):
@@ -498,7 +498,7 @@ class Decision5(Programs):
         self.assertEqual(self.run_it(), (0, ''))
         e = self.entry()
         self.assertEqual({k: e[k] for k in e if k.startswith('SPAN_NOBBY_') and k != 'SPAN_NOBBY_SOURCE' or k == 'SPAN_PROCESS_OWNER'},
-                         {'SPAN_NOBBY_VERSION': rs.__version__, 'SPAN_NOBBY_UNIT': 'agent-mail.service', 'SPAN_NOBBY_AGENT_KIND': 'hermes', 'SPAN_NOBBY_AGENT_MODE': 'daemon',
+                         {'SPAN_NOBBY_RUN_ID': e['NOBBY_TRACE_ID'], 'SPAN_NOBBY_VERSION': rs.__version__, 'SPAN_NOBBY_UNIT': 'agent-mail.service', 'SPAN_NOBBY_AGENT_KIND': 'hermes', 'SPAN_NOBBY_AGENT_MODE': 'daemon',
                           'SPAN_NOBBY_MODEL_SERVICE': 'local', 'SPAN_NOBBY_NETWORK_LIMITED': 'true', 'SPAN_NOBBY_NETWORK_ALLOWED_HOSTS': '1', 'SPAN_NOBBY_MEMORY_MAX': '2147483648',
                           'SPAN_PROCESS_OWNER': 'nobby-agents'})
         self.assertEqual(e['NOBBY_SOURCE'], 'harness')

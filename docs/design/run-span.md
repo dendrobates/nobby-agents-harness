@@ -187,6 +187,7 @@ answered 200, and is neither written to the journal nor forwarded.
 | `gen_ai.operation.name` | `invoke_agent` |
 | `gen_ai.agent.name` | The agent's name |
 | `gen_ai.conversation.id` | The trace id |
+| `nobby.run_id` | The invocation ID, which is the trace id. Added in release 0.8.6 (`span-context.md`) |
 | `nobby.source` | `harness` |
 | `process.exit.code` | `$MONITOR_EXIT_STATUS`, when `$MONITOR_EXIT_CODE` is `exited` |
 | `error.type` | `$MONITOR_SERVICE_RESULT`, when it is not `success` |

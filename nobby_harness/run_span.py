@@ -63,6 +63,8 @@ Output: one OTLP/JSON request with one span, `invoke_agent NAME`.
     status message          $MONITOR_SERVICE_RESULT and the exit status or the signal name
     process.exit.code       $MONITOR_EXIT_STATUS when $MONITOR_EXIT_CODE is `exited`
     nobby.source            `harness`
+    nobby.run_id            $MONITOR_INVOCATION_ID, which is also the trace ID: the attribute the telemetry proxy adds to
+                            the spans of the agent's own process (span_context.py), so one filter returns the whole run
 
 And what the harness and systemd know about the run (decision 5 of the design note):
 
@@ -235,7 +237,7 @@ def span(unit, monitor, given, start, end, more=()):
     result = (monitor.get('MONITOR_SERVICE_RESULT') or 'unknown')[:TEXT]
     code, status = (monitor.get('MONITOR_EXIT_CODE') or '')[:TEXT], (monitor.get('MONITOR_EXIT_STATUS') or '')[:TEXT]
     ok = result == 'success'
-    attrs = [('gen_ai.operation.name', 'invoke_agent'), ('gen_ai.agent.name', agent), ('gen_ai.conversation.id', trace), (tp.SOURCE, tp.HARNESS)]
+    attrs = [('gen_ai.operation.name', 'invoke_agent'), ('gen_ai.agent.name', agent), ('gen_ai.conversation.id', trace), ('nobby.run_id', trace), (tp.SOURCE, tp.HARNESS)]
     if code == 'exited' and status.isdigit(): attrs.append(('process.exit.code', int(status)))
     if not ok: attrs.append(('error.type', result))
     said = '' if ok else result + (f': exit status {status}' if code == 'exited' and status else f': signal {status}' if code in ('killed', 'dumped') and status else '')

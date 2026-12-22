@@ -66,6 +66,10 @@ OTLP/protobuf. The journald entry and the forwarded copy both have them.
   nothing added.
 - A request on `/run/nobby-telemetry/harness.sock`, which the harness itself sends, gets
   none of these: those spans state their attributes themselves. It gets `host.name` (below).
+- The run span states `nobby.run_id` itself, from release 0.8.6, as the spans of the key
+  proxy and the egress proxy do. In the run against Honeycomb of `trials/span-context.md` it
+  did not, and a filter on `nobby.run_id` returned the spans of the agent's own process
+  without the run span.
 
 Not added, with the reason:
 
@@ -146,9 +150,6 @@ each resource of the forwarded copy that does not state it. `nobby telemetry exp
 - The attributes on a span the harness itself sends, where they are absent today: the
   egress proxy's and the key proxy's spans have no `nobby.agent.kind`.
 - Whether the agent was adopted in place: on no span.
-- `nobby.run_id` on the run span. Its trace ID is the invocation ID, and it has no attribute
-  with it, so one filter on `nobby.run_id` in a backend does not return the run span with
-  the spans of the agent's own process (`trials/span-context.md`).
 - Removing an attribute a sender states under one of the `nobby.` keys, in place of
   refusing the request.
 

@@ -338,6 +338,7 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
 | `gen_ai.operation.name` | `invoke_agent` |
 | `gen_ai.agent.name` | `NOBBY_AGENT` from the unit's `Environment=`, else the unit name without `agent-` and `.service` |
 | `gen_ai.conversation.id` | The trace ID |
+| `nobby.run_id` | The invocation ID of the run, which is also the trace ID. The telemetry proxy adds the same attribute to every span the agent's own process sends in that run, and the key proxy and the egress proxy state it on theirs: one filter on it in a backend returns every span of the run |
 | `error.type` | systemd's service result when it is not `success`: `exit-code`, `signal`, `oom-kill`, `timeout` and the other values of `$SERVICE_RESULT` in `systemd.exec(5)` |
 | `process.exit.code` | The exit status, when the main process exited |
 | `nobby.source` | `harness` |
