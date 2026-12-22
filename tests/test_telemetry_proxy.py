@@ -454,7 +454,7 @@ class WhoseName(Base):
         self.assertEqual(got[-1]['NOBBY_REJECTED_COUNT'], '6'); self.assertNotIn('NOBBY_REJECTED_NAME', got[-1])
         self.proxy.reject(MAIL, 'y' * 5000); e, = self.proxy.tell_rejected(); self.assertEqual(e['NOBBY_REJECTED_NAME'], 'y' * tp.SHOWN)
 
-    def test_a_request_that_is_rejected_is_not_forwarded_and_one_that_is_accepted_is_forwarded_as_received(self):
+    def test_a_request_that_is_rejected_is_not_forwarded_and_one_that_is_accepted_is_forwarded_with_the_units_attributes(self):
         b = Backend(); self.addCleanup(b.close)
         sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)
         self.proxy.sender = sender
@@ -462,7 +462,11 @@ class WhoseName(Base):
         sent = json.dumps(body(span())).encode()
         self.assertEqual(self.post(sent)[0], 200); self.entry()
         until(lambda: len(b.got) == 1); time.sleep(0.3)
-        self.assertEqual(len(b.got), 1); self.assertEqual(b.got[0][-1], sent)   # byte for byte: the unit's name is in the journal entry, not in what is forwarded
+        self.assertEqual(len(b.got), 1)
+        want = body(span()); want['resourceSpans'][0]['resource']['attributes'] += [named('mail'), named('agent-mail.service', 'nobby.unit'), named(tp.span_context.__version__, 'nobby.version')]
+        self.assertEqual(json.loads(b.got[0][-1]), want)                        # what the harness has for the sender's unit, on the resource (docs/design/span-context.md)
+        self.who = SHELL; self.assertEqual(self.post(sent)[0], 200); self.entry()
+        until(lambda: len(b.got) == 2); self.assertEqual(b.got[1][-1], sent)    # a sender in no agent's unit: byte for byte
 
     PROTOBUF = 'application/x-protobuf'
     def requests(self, value):
@@ -647,6 +651,67 @@ class HarnessKeys(Base):
             status, _, said = self.post(data, path=path, kind=self.PROTOBUF)
             self.assertEqual(status, 400, path); self.assertIn('is an attribute the harness sets', json.loads(said)['message'])
         self.assertEqual(self.post(pb.traces(span=[pb.kv('nobby.agent', pb.text('x'))]), kind=self.PROTOBUF)[0], 200)
+
+    def backend(self):
+        b = Backend(); self.addCleanup(b.close)
+        s = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(s.close)
+        self.proxy.sender = s
+        return b
+    ADDED = [('gen_ai.agent.name', {'stringValue': 'mail'}), ('nobby.unit', {'stringValue': 'agent-mail.service'}), ('nobby.run_id', {'stringValue': RUN}),
+             ('nobby.version', {'stringValue': tp.span_context.__version__}), ('nobby.agent.kind', {'stringValue': 'hermes'}), ('nobby.agent.mode', {'stringValue': 'scheduled'}),
+             ('nobby.model.service', {'stringValue': 'claude'}), ('nobby.network.limited', {'boolValue': False}), ('nobby.memory.max', {'intValue': '1073741824'})]
+
+    def test_the_attributes_are_on_each_resource_of_the_forwarded_request_and_in_the_journal_entry(self):
+        b = self.backend()
+        doc = body(span()); doc['resourceSpans'].append({'scopeSpans': [{'spans': [span(sid='c' * 16)]}]})      # a second, with no resource
+        doc['later'] = {'member': [1, 2.5, None, 'é']}                         # a member this process does not know is kept
+        self.assertEqual(self.post(doc)[0], 200)
+        first, second = self.entry(), self.entry()
+        for e in (first, second):
+            self.assertEqual({k: e[k] for k in e if k.startswith('RESOURCE_NOBBY_') or k == 'RESOURCE_GEN_AI_AGENT_NAME'},
+                             {'RESOURCE_GEN_AI_AGENT_NAME': 'mail', 'RESOURCE_NOBBY_UNIT': 'agent-mail.service', 'RESOURCE_NOBBY_RUN_ID': self.RUN, 'RESOURCE_NOBBY_VERSION': tp.span_context.__version__,
+                              'RESOURCE_NOBBY_AGENT_KIND': 'hermes', 'RESOURCE_NOBBY_AGENT_MODE': 'scheduled', 'RESOURCE_NOBBY_MODEL_SERVICE': 'claude',
+                              'RESOURCE_NOBBY_NETWORK_LIMITED': 'false', 'RESOURCE_NOBBY_MEMORY_MAX': '1073741824'})
+        self.assertEqual(first['RESOURCE_SERVICE_NAME'], 'agents'); self.assertEqual((first['NOBBY_AGENT'], first['NOBBY_UNIT']), ('mail', 'agent-mail.service'))
+        self.assertEqual([(a['key'], a['value']) for a in json.loads(first['NOBBY_SPAN_JSON'])['resource']['attributes'][1:]], self.ADDED)
+        until(lambda: len(b.got) == 1)
+        got = json.loads(b.got[0][-1])
+        self.assertEqual([(a['key'], a['value']) for a in got['resourceSpans'][0]['resource']['attributes']], [('service.name', {'stringValue': 'agents'})] + self.ADDED)
+        self.assertEqual([(a['key'], a['value']) for a in got['resourceSpans'][1]['resource']['attributes']], self.ADDED)
+        self.assertEqual(got['later'], doc['later']); self.assertEqual(got['resourceSpans'][0]['scopeSpans'], doc['resourceSpans'][0]['scopeSpans'])
+
+    def test_a_key_the_resource_states_is_not_added_a_second_time(self):
+        b = self.backend()
+        doc = body(span()); doc['resourceSpans'][0]['resource']['attributes'] += [named('mail'), named(self.RUN, ' Nobby.Run_ID ')]
+        self.assertEqual(self.post(doc)[0], 200); self.entry(); until(lambda: len(b.got) == 1)
+        keys = [a['key'] for a in json.loads(b.got[0][-1])['resourceSpans'][0]['resource']['attributes']]
+        self.assertEqual(keys, ['service.name', 'gen_ai.agent.name', ' Nobby.Run_ID '] + [k for k, _ in self.ADDED if k not in ('gen_ai.agent.name', 'nobby.run_id')])
+
+    def test_logs_and_metrics_as_json_are_forwarded_with_the_attributes_and_a_gzip_request_is_forwarded_as_gzip(self):
+        b = self.backend()
+        self.assertEqual(self.post({'resourceLogs': [{'scopeLogs': []}]}, path='/v1/logs')[0], 200)
+        self.assertEqual(self.post({'resourceMetrics': [{'resource': {}, 'scopeMetrics': []}]}, path='/v1/metrics')[0], 200)
+        self.assertEqual(self.post(gzip.compress(json.dumps(body(span())).encode()), **{'Content-Encoding': 'gzip'})[0], 200); self.entry()
+        until(lambda: len(b.got) == 3)
+        by = {path: (headers, data) for path, headers, data in b.got}
+        self.assertEqual([(a['key'], a['value']) for a in json.loads(by['/v1/logs'][1])['resourceLogs'][0]['resource']['attributes']], self.ADDED)
+        self.assertEqual([(a['key'], a['value']) for a in json.loads(by['/v1/metrics'][1])['resourceMetrics'][0]['resource']['attributes']], self.ADDED)
+        self.assertEqual(by['/v1/traces'][0].get('content-encoding'), 'gzip')
+        self.assertEqual([a['key'] for a in json.loads(gzip.decompress(by['/v1/traces'][1]))['resourceSpans'][0]['resource']['attributes']], ['service.name'] + [k for k, _ in self.ADDED])
+
+    def test_with_a_failed_read_the_first_four_are_added_and_a_protobuf_request_is_forwarded_as_received(self):
+        b = self.backend(); self.shown = {}
+        self.assertEqual(self.post(body(span()))[0], 200); self.entry(); until(lambda: len(b.got) == 1)
+        self.assertEqual([a['key'] for a in json.loads(b.got[0][-1])['resourceSpans'][0]['resource']['attributes']], ['service.name', 'gen_ai.agent.name', 'nobby.unit', 'nobby.run_id', 'nobby.version'])
+        data = pb.traces(span=[pb.kv('a', pb.text('b'))])
+        self.assertEqual(self.post(data, kind=self.PROTOBUF)[0], 200); until(lambda: len(b.got) == 2); self.assertEqual(b.got[1][-1], data)     # step 3 is not built
+
+    def test_a_request_with_more_resources_than_the_limit_is_stored_and_forwarded_as_received_and_counted(self):
+        b = self.backend()
+        sent = json.dumps({'resourceSpans': [{'scopeSpans': []}] * (span_context.RESOURCES + 1) + body(span())['resourceSpans']}).encode()
+        self.assertEqual(self.post(sent)[0], 200)
+        self.assertNotIn('RESOURCE_NOBBY_UNIT', self.entry()); until(lambda: len(b.got) == 1); self.assertEqual(b.got[0][-1], sent)
+        e, = self.proxy.tell_rejected(); self.assertEqual((e['NOBBY_TELEMETRY'], e['NOBBY_NOT_ADDED_COUNT']), ('not-added', '1'))
 
     def test_a_sender_in_no_agents_unit_is_not_checked_for_these_keys(self):
         self.who = SHELL

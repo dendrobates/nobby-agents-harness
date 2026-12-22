@@ -225,7 +225,8 @@ and the run's trace id from the same lookup that authorizes the request.
 
 - A journald entry for a span from an agent unit has `NOBBY_UNIT=agent-NAME.service`. For a
   manual run it has the transient unit's name.
-- The forwarded request body is unchanged (decision 32).
+- The forwarded request body is unchanged (decision 32, reversed in release 0.8.6 by
+  `span-context.md`).
 - The check reads every attribute whose key is written to the journald field of
   `gen_ai.agent.name`: the proxy converts a key to upper case and each character other than
   an ASCII letter or digit to `_`, so `GEN_AI_AGENT_NAME` and `gen_ai-agent.name` are read

@@ -33,6 +33,9 @@ to the telemetry proxy's, of the same type, is accepted. A key in unknown is not
 OTLP/protobuf the reader gives a string or None, so a stated value that is not a string is
 never equal.
 
+add_json(doc, values) appends the values to each resource of an OTLP/JSON export request
+(implementation step 2). The telemetry proxy stores and forwards the request so changed.
+
 Python standard library only. Never raises from of() or differs().
 """
 import collections
@@ -134,6 +137,41 @@ class Context:
                     except Exception: n = None
                     if n is not None: found['nobby.network.allowed_hosts'] = n
         return {k: found[k] for k in ORDER if k in found}, frozenset(unknown)
+
+
+LISTS = ('resourceSpans', 'resourceLogs', 'resourceMetrics')    # the member of an OTLP/JSON export request that holds its resources
+RESOURCES = 1024               # a request with more resources than this gets nothing added
+
+
+def value(v):
+    """A value of of() as an OTLP/JSON AnyValue. An integer is a string of decimal digits, as OTLP/JSON writes a 64-bit integer."""
+    if isinstance(v, bool): return {'boolValue': v}
+    if isinstance(v, int): return {'intValue': str(v)}
+    return {'stringValue': str(v)}
+
+
+def add_json(doc, values, most=RESOURCES):
+    """Appends each of values to resource.attributes of every resource of an OTLP/JSON export
+    request, in place -> the number of attributes added, or None when the request has more than
+    `most` resources and nothing was added. A key the resource states already, compared without
+    case and surrounding whitespace, is not added a second time. A resource that is absent is
+    created. An element, a resource or an attribute list that is not of the type OTLP/JSON gives it
+    is left as it is, and nothing is added to that resource."""
+    if not values or not isinstance(doc, dict): return 0
+    found = [rs for name in LISTS if isinstance(doc.get(name), list) for rs in doc[name] if isinstance(rs, dict)]
+    if len(found) > most: return None
+    added = 0
+    for rs in found:
+        if rs.get('resource') is None: rs['resource'] = {}
+        resource = rs['resource']
+        if not isinstance(resource, dict): continue
+        if resource.get('attributes') is None: resource['attributes'] = []
+        attributes = resource['attributes']
+        if not isinstance(attributes, list): continue
+        there = {a['key'].strip().lower() for a in attributes if isinstance(a, dict) and isinstance(a.get('key'), str)}
+        for k, v in values.items():
+            if k not in there: attributes.append({'key': k, 'value': value(v)}); added += 1
+    return added
 
 
 def differs(values, unknown, stated):

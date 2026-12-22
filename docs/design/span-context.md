@@ -2,8 +2,10 @@
 
 Status: draft for [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43) and
 the rest of [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28),
-2026-12-21, for release 0.8.6. Implementation step 1 is built: the values and the rule for
-a stated key. Nothing is added to a request yet. No decision is unresolved.
+2026-12-21, for release 0.8.6. Implementation steps 1 and 2 are built: the values, the rule
+for a stated key, and the attributes on an OTLP/JSON request. Steps 3 to 5 are not built:
+OTLP/protobuf, `host.name`, and the run on a machine with a backend. No decision is
+unresolved.
 
 "Port 4318" is TCP 127.0.0.1:4318 of `nobby-telemetry-proxy.service`, where an agent's own
 process sends OTLP/HTTP. "The sender's unit" is the systemd unit of the process at the other
@@ -106,8 +108,9 @@ value does not get it a second time.
   `KeyValue` records to the bytes of each `Resource` and writes the two enclosing lengths
   again. Every other byte is copied. A `Resource*` with no `Resource` gets one.
 - A gzip request is forwarded as gzip.
-- A request that grows past the size limit after the change is forwarded as received and
-  counted. The limit is on what is received.
+- A request with more than 1,024 resources is stored and forwarded as received, and
+  counted in a journald entry. Without that limit a request of 4 MiB with one small resource
+  for each 20 bytes would grow to over 100 MiB in a process limited to 256 MiB.
 
 ### `host.name`
 
@@ -206,7 +209,11 @@ read, what is kept, the allowlist count, the rule), `tests/test_telemetry_proxy.
 (`HarnessKeys`: the rule on port 4318 in both encodings, the entries for rejections) and
 `tests/test_otlp_protobuf.py`. `systemctl show` is a function of the test.
 
-Steps 2 to 5: not written. Planned offline: each attribute for each state of a unit; a failed read; each
+Step 2, offline: `Json` in `tests/test_span_context.py`, and in `HarnessKeys` of
+`tests/test_telemetry_proxy.py` the journald entry and the request a mock backend receives,
+for traces, logs, metrics and gzip.
+
+Steps 3 to 5: not written. Planned offline: each attribute for each state of a unit; a failed read; each
 stated key with the same and with another value, in both encodings; the allowlist count before and after the file changes; `host.name` with and
 without the option, and with one the sender states; a request with no
 resource, with several, and with unknown members and fields; gzip; the protobuf result

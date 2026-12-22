@@ -22,6 +22,12 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     state of nobby-telemetry-proxy.service and, when it does not run, the
     program that listens on its port. The Activity view of nobby-desktop
     states it, where it showed "Traces: None" (#84).
+  * The telemetry proxy adds what the harness knows about the sender's
+    unit to each resource of an OTLP/JSON request from an agent unit, in
+    the journald entry and in the request forwarded to a backend:
+    gen_ai.agent.name and the nine nobby. attributes below (#43, #28,
+    step 2 of docs/design/span-context.md). A span of a hand-written unit
+    that sets no NOBBY_AGENT has the agent's name in a backend.
   * The telemetry proxy rejects, with HTTP 400, a request from an agent
     unit that states nobby.unit, nobby.run_id, nobby.version,
     nobby.agent.kind, nobby.agent.mode, nobby.model.service,

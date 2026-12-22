@@ -19,7 +19,8 @@ The package enables and starts `nobby-telemetry-proxy.service` at install. It li
 
 Each entry has the span's IDs, name, times and status as `NOBBY_*` fields, each span
 attribute as a `SPAN_<KEY>` field, each resource attribute as a `RESOURCE_<KEY>` field, and
-the span as received in `NOBBY_SPAN_JSON`. Field list and limits:
+the span in `NOBBY_SPAN_JSON`: as received, with the attributes the telemetry proxy adds to
+its resource. Field list and limits:
 `design/telemetry-delivery.md`, "journald entry format".
 
 Disable: `sudo systemctl disable --now nobby-telemetry-proxy.service`.
@@ -59,20 +60,20 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 - OTLP/protobuf is read by `nobby_harness/otlp_protobuf.py`, which reads attribute keys and
   builds no message. The key is compared without case. A body that cannot be read is
   answered 400, in either encoding and for every signal.
-- Only OTLP/JSON traces are stored. Every other accepted request is forwarded as received
+- Only OTLP/JSON traces are stored. Every other accepted request is forwarded
   when a backend is selected.
 - Not read: a key inside a map value of an attribute, and an attribute in a protobuf field
   that a version of OTLP later than 1.44.0 adds.
-- The forwarded request is unchanged. `NOBBY_UNIT`, and `NOBBY_AGENT` for a span that states
-  no name, are in the journald entry only.
+- Through release 0.8.5 the forwarded request was the body as received. From 0.8.6 an
+  OTLP/JSON request from an agent unit is stored and forwarded with resource attributes
+  added: see "Attributes the telemetry proxy adds".
 
 ### Attributes only the harness states
 
 From release 0.8.6 a request from an agent unit that states one of nine attribute keys with
 another value than the telemetry proxy has for that unit is answered 400, and is neither
 stored nor forwarded (`design/span-context.md`, [#43](https://github.com/dendrobates/nobby-agents-harness/issues/43)).
-The telemetry proxy does not add these attributes to a request yet: that is implementation
-steps 2 and 3 of the design note.
+They are the attributes the telemetry proxy adds itself.
 
 | Key | The telemetry proxy's value |
 |---|---|
@@ -101,6 +102,41 @@ steps 2 and 3 of the design note.
 - Rejections are reported as those for `gen_ai.agent.name` are, with `NOBBY_REJECTED_KEY` in
   place of `NOBBY_REJECTED_NAME`, and are in the same sum.
 - One such attribute rejects every span of the request.
+
+### Attributes the telemetry proxy adds
+
+From release 0.8.6, for an OTLP/JSON request from an agent unit, traces, logs or metrics,
+the telemetry proxy appends to `resource.attributes` of each resource `gen_ai.agent.name`,
+the NAME of the sender's unit, and the nine attributes of the table above, each with the
+telemetry proxy's value. The journald entry is made from the request so changed, and it is
+what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43),
+[#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)).
+
+- In the journald entry they are the fields `RESOURCE_GEN_AI_AGENT_NAME`,
+  `RESOURCE_NOBBY_UNIT`, `RESOURCE_NOBBY_RUN_ID` and so on, and they are in the resource of
+  `NOBBY_SPAN_JSON`.
+- An attribute with no value for the unit is not added. When `systemctl show` fails, the
+  name, `nobby.unit`, `nobby.run_id` and `nobby.version` are added and the rest are not.
+- A key the resource already states is not added a second time. A resource that is absent
+  is created.
+- For a run made with `nobby run NAME`, `nobby.unit` is `agent-NAME.service` and
+  `nobby.run_id` is the invocation ID of the transient unit. The field `NOBBY_UNIT` of the
+  entry is the transient unit's name, as before.
+- A string is `stringValue`, `nobby.network.limited` is `boolValue`, and `nobby.memory.max`
+  and `nobby.network.allowed_hosts` are `intValue`.
+- The forwarded body is the document written again as JSON: member order is kept, white
+  space is not, and of two members with one name in an object the last is kept. A gzip
+  request is forwarded as gzip.
+- A request with more than 1,024 resources is stored and forwarded as received. They are
+  counted in a journald entry with `NOBBY_TELEMETRY=not-added` and `NOBBY_NOT_ADDED_COUNT`.
+- A request from a sender in no agent unit, and a request on
+  `/run/nobby-telemetry/harness.sock`, are stored and forwarded as received.
+
+Not implemented
+
+- The attributes in an OTLP/protobuf request, which is forwarded as received
+  (`design/span-context.md`, implementation step 3).
+- `host.name` (implementation step 4).
 
 ## Read stored spans
 

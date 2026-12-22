@@ -116,7 +116,8 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 - Every body is read for `nobby.source` and `gen_ai.agent.name`: JSON with the standard
   library's `json`, protobuf with `nobby_harness/otlp_protobuf.py`
   (`design/agent-identity.md`, decision 10). A gzip body is decompressed for that, to at most
-  4 MiB. The body as received is what is forwarded.
+  4 MiB. The body as received is what is forwarded;
+  from release 0.8.6 see `span-context.md`.
 
 ## OTLP/HTTP receiver on the Unix domain socket `/run/nobby-telemetry/harness.sock`
 

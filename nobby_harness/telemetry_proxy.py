@@ -117,7 +117,7 @@ run() is the service, nobby-telemetry-proxy.service. When the port is in use it 
 When it cannot determine the unit of a connection's sender it exits with status 4, and the unit
 has failed and is not restarted.
 """
-import collections, errno, http.server, json, os, re, signal, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
+import collections, errno, gzip, http.server, json, os, re, signal, socket, socketserver, struct, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 from . import config, otlp_protobuf, paths, peer as peers, span_context
 
 HOST, PORT = '127.0.0.1', 4318
@@ -582,7 +582,7 @@ def _handler(proxy, harness=False):
                 return self.refuse(415, 'OTLP as JSON or protobuf, uncompressed or gzip')
             body = self.rfile.read(int(length))
             if len(body) != int(length): self.close_connection = True; return
-            sent = body                                         # what is forwarded is the body as received
+            sent = body                                         # what is forwarded: the body as received, unless attributes are added below
             json_, traces = kind == 'application/json', signal == 'traces'
             if harness and not (json_ and traces): return self.refuse(415, 'this socket accepts traces as JSON')
             # Every request is read for the two attributes that are checked: as JSON, or by
@@ -627,6 +627,18 @@ def _handler(proxy, harness=False):
                     if key is not None:
                         proxy.reject_key(self.sender, key)
                         return self.refuse(400, f'{key} is an attribute the harness sets for the unit {self.sender.unit}, and the request states another value')
+                    # The values are added to each resource of an OTLP/JSON request. The journal entries
+                    # are made from the document so changed, and it is what is forwarded. A failure
+                    # here leaves the request as received.
+                    if json_:
+                        try: added = span_context.add_json(doc, values)
+                        except Exception: added = 0
+                        if added is None: proxy.not_added()
+                        elif added:
+                            try:
+                                changed = json.dumps(doc, separators=(',', ':')).encode('ascii')
+                                sent = gzip.compress(changed, 6) if packed == 'gzip' else changed
+                            except Exception: pass
             path = self.path.split('?', 1)[0]
             if not (json_ and traces):                          # checked, and not stored
                 proxy.count(signal, 'json' if json_ else 'protobuf')
@@ -655,6 +667,7 @@ class Proxy:
         self.peer, self.units = peer or peers.of, tuple(UNIT_DIRS if units is None else units)   # a connection -> peer.Peer, or peer.Unknown; where an installed agent's unit file is
         self.rejected, self.more = {}, 0                        # (unit, name) -> [requests rejected for the name, the sender's agent]; and those of further pairs
         self.context = context or span_context.Context()        # the attributes the harness has for a sender's unit
+        self.unchanged = 0                                      # requests with too many resources for the attributes to be added
         self.keyed, self.more_keyed = {}, 0                     # (unit, key) -> requests rejected for stating that key with another value; and those of further pairs
         self.unknown, self.why = 0, ''                          # requests refused because the sender's unit was not determined, and the first reason
         self.lock, self.held = threading.Lock(), 0
@@ -719,6 +732,10 @@ class Proxy:
             elif len(self.keyed) < PAIRS: self.keyed[pair] = 1
             else: self.more_keyed += 1
 
+    def not_added(self):
+        """Counts one request with more resources than span_context.RESOURCES: stored and forwarded as received."""
+        with self.lock: self.unchanged += 1
+
     def unidentified(self, why):
         with self.lock:
             self.unknown += 1
@@ -732,7 +749,11 @@ class Proxy:
             rejected, more, unknown, why = self.rejected, self.more, self.unknown, self.why
             self.rejected, self.more, self.unknown, self.why = {}, 0, 0, ''
             keyed, more_keyed, self.keyed, self.more_keyed = self.keyed, self.more_keyed, {}, 0
+            unchanged, self.unchanged = self.unchanged, 0
         out = []
+        if unchanged:
+            out.append({'MESSAGE': f'requests stored and forwarded with no attribute of the harness added: {unchanged}. Each had more than {span_context.RESOURCES} resources',
+                        'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-added', 'NOBBY_NOT_ADDED_COUNT': str(unchanged)})
         for (unit, key), n in sorted(keyed.items()):
             out.append({'MESSAGE': f'requests rejected for an attribute only the harness states: {n} from {unit} with another value of {key} than the harness has for that unit',
                         'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected',

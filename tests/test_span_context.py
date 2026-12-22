@@ -103,6 +103,33 @@ class Values(unittest.TestCase):
         real = sc.Context(show=lambda unit, *p: dict(self.shown), hosts=self.hosts)
         self.assertEqual(real.of(sender())[0].get('nobby.network.allowed_hosts'), want); self.assertEqual(want, 2)
 
+class Json(unittest.TestCase):
+    VALUES = {'gen_ai.agent.name': 'mail', 'nobby.unit': 'agent-mail.service', 'nobby.network.limited': True, 'nobby.memory.max': 5}
+    WANT = [{'key': 'gen_ai.agent.name', 'value': {'stringValue': 'mail'}}, {'key': 'nobby.unit', 'value': {'stringValue': 'agent-mail.service'}},
+            {'key': 'nobby.network.limited', 'value': {'boolValue': True}}, {'key': 'nobby.memory.max', 'value': {'intValue': '5'}}]
+
+    def test_each_value_is_appended_to_every_resource_of_each_signal_and_a_resource_that_is_absent_is_created(self):
+        for name in sc.LISTS:
+            doc = {name: [{'resource': {'attributes': [{'key': 'service.name', 'value': {'stringValue': 'x'}}], 'droppedAttributesCount': 1}}, {}, {'resource': None}, {'resource': {}}]}
+            self.assertEqual(sc.add_json(doc, self.VALUES), 16, name)
+            self.assertEqual(doc[name][0]['resource'], {'attributes': [{'key': 'service.name', 'value': {'stringValue': 'x'}}] + self.WANT, 'droppedAttributesCount': 1})
+            for rs in doc[name][1:]: self.assertEqual(rs['resource'], {'attributes': self.WANT})
+
+    def test_a_key_the_resource_states_is_not_added_whatever_its_case_and_the_rest_are(self):
+        doc = {'resourceSpans': [{'resource': {'attributes': [{'key': ' NOBBY.Unit', 'value': {'stringValue': 'agent-mail.service'}}, {'key': 5}, 'x', {'value': 1}]}}]}
+        self.assertEqual(sc.add_json(doc, self.VALUES), 3)
+        self.assertEqual([a['key'] for a in doc['resourceSpans'][0]['resource']['attributes'][4:]], ['gen_ai.agent.name', 'nobby.network.limited', 'nobby.memory.max'])
+
+    def test_what_is_not_of_the_type_otlp_gives_it_is_left_as_it_is(self):
+        for doc in ([], 'x', None, {}, {'resourceSpans': 'x'}, {'resourceSpans': ['x', 5, None]}, {'resourceSpans': [{'resource': 'x'}]}, {'resourceSpans': [{'resource': {'attributes': 'x'}}]}):
+            was = repr(doc); self.assertEqual(sc.add_json(doc, self.VALUES), 0, was); self.assertEqual(repr(doc), was)
+        doc = {'resourceSpans': [{}]}; self.assertEqual(sc.add_json(doc, {}), 0); self.assertEqual(doc, {'resourceSpans': [{}]})
+
+    def test_a_request_with_more_resources_than_the_limit_gets_nothing(self):
+        doc = {'resourceSpans': [{} for _ in range(3)], 'resourceLogs': [{}]}
+        self.assertIsNone(sc.add_json(doc, self.VALUES, most=3)); self.assertEqual(doc, {'resourceSpans': [{}, {}, {}], 'resourceLogs': [{}]})
+        self.assertEqual(sc.add_json(doc, self.VALUES, most=4), 16)
+
 class Rule(unittest.TestCase):
     VALUES = {'gen_ai.agent.name': 'mail', 'nobby.unit': 'agent-mail.service', 'nobby.run_id': RUN, 'nobby.version': '1', 'nobby.network.limited': True, 'nobby.memory.max': 5}
     def differs(self, *stated, unknown=()): return sc.differs(self.VALUES, frozenset(unknown), stated)
