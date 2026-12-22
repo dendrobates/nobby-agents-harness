@@ -53,6 +53,8 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     the run span, and spans_left_out states how many are not returned.
     It returned such a trace whole, and nobby-desktop could then show no
     trace for the agent (#96).
+  * The row "Advanced" of the dialog "Adopt an agent" has no line of
+    text under its title until a value is changed.
   * A command run through pkexec records the login of PKEXEC_UID as the
     person who ran it.
   * nobby-desktop adopts an agent: the dialog "Adopt an agent" (the +

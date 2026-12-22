@@ -432,7 +432,7 @@ class AdoptDialog(Adw.Dialog):
         first.add(self.name); first.add(self.command)
         for row in (self.name, self.command): row.connect('changed', lambda *a: self.schedule())
 
-        self.advanced = Adw.ExpanderRow(title='Advanced', subtitle='Each value nobby will use. Change any of them')
+        self.advanced = Adw.ExpanderRow(title='Advanced')         # its subtitle names the values that were changed, and is empty until one is
         self.reset = Adw.ButtonRow(title="Use nobby's values again", sensitive=False)
         self.reset.connect('activated', lambda *a: self.forget())
         second = Adw.PreferencesGroup()
@@ -540,7 +540,7 @@ class AdoptDialog(Adw.Dialog):
                 if row.get_text() != text: row.set_text(text)
         changed = [f.title for f in fields if f.key in self.edited]
         self.reset.set_sensitive(bool(self.edited))
-        self.advanced.set_subtitle(f'Changed: {", ".join(changed)}' if changed else 'Each value nobby will use. Change any of them')
+        self.advanced.set_subtitle(f'Changed: {", ".join(changed)}' if changed else '')
         self.filling = False
 
     def row(self, f):
