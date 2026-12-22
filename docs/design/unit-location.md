@@ -2,7 +2,8 @@
 
 Status: design for [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85),
 2026-12-20. Implementation step 1 (reading) is built. Step 2 (a command that changes a
-packaged unit copies it first) is not built. Decision 1 is final.
+packaged unit copies it first) is not built. Decision 1 is final. "A unit of the same name
+elsewhere" is built ([#92](https://github.com/dendrobates/nobby-agents-harness/issues/92), decision 2).
 
 "Agent unit" is `agent-NAME.service`. "Packaged unit" is an agent unit whose file is in no
 directory `nobby` writes in: on an installed machine, a file in `/usr/lib/systemd/system`
@@ -68,6 +69,46 @@ sentence with the path of the unit and the command that copies it, and exits wit
 
 In implementation step 2 (decision 1) the command makes that copy itself.
 
+## A unit of the same name elsewhere
+
+Three facts about an agent are separate, and none follows from another:
+
+| Fact | How `nobby` reads it |
+|---|---|
+| Which unit file systemd uses | `unit_file.find()`: the first of the three directories that has `agent-NAME.service` |
+| Whether that file is in the directory `nobby` writes in | `unit_file.packaged()` is `None` |
+| Whether another directory has `agent-NAME.service` or `agent-NAME.timer` | `unit_file.others()` |
+
+Through commit `bee1349`, `nobby remove NAME` asked the second question only. For an agent
+with its unit in `/etc/systemd/system` and a unit of the same name in
+`/usr/lib/systemd/system`, it deleted the first with its drop-ins, its list of hosts and its
+mount units, and printed that the agent was removed. systemd then used the second, without
+the limits the first and its drop-ins set.
+
+- `nobby remove NAME` refuses when `unit_file.others()` finds a file. It changes nothing: the
+  refusal precedes the stop, the revocation of tokens and every deletion. `--preview` and
+  `--expect` get the same refusal, `error.code` `refused`. Exit status 1.
+- For this one question every directory of systemd's search path is read, and not the three
+  above: the lines of `systemd-analyze unit-paths`, or, when that command fails, the list
+  `unit_file.SEARCH`, which is the "System Unit Search Path" of `systemd.unit(5)`. Two names
+  of one directory are read once.
+- The sentence states the paths. It states nothing about who wrote either file: the unit in
+  `/etc/systemd/system` may be a copy of a package's unit, or an agent made before a package
+  with a unit of that name was installed.
+
+      the agent "NAME" has its unit in /etc/systemd/system, and a unit of the same name is at
+      /usr/lib/systemd/system/agent-NAME.service. Removing the agent would leave that unit in
+      effect, without the limits its own unit and drop-ins set. Nothing was removed. Remove
+      that unit with what installed it, then run this command again. To find the package
+      that owns it: dpkg-query -S /usr/lib/systemd/system/agent-NAME.service
+
+  The last sentence is printed only for a file under `/usr/lib`. No command that deletes a
+  file is printed.
+- `nobby show NAME` prints a line `unit` with the file in effect and the others of its name.
+  `nobby show NAME --json`: the section `agent` has `other_unit_files`, an array of paths,
+  empty for most agents. `nobby check` has the part "agents' units", with a note for each
+  such agent. A note does not change the exit status.
+
 ## Not enforced, and not implemented
 
 - A copy in `/etc/systemd/system` replaces the package's unit for systemd. A later version
@@ -79,6 +120,17 @@ In implementation step 2 (decision 1) the command makes that copy itself.
   `ExecStart=` line, so a drop-in would restate the whole line.
 - Detection of which package owns a file (`dpkg -S`). "Packaged" is decided by the
   directory.
+- `nobby remove` is refused in three cases where the other unit would not run the agent
+  unconfined, because `nobby` does not tell them apart: an agent made with `nobby` before a
+  package with a unit of its name was installed; a unit another tool left under `/run`; and
+  another unit that is masked. The owner removes the other unit and runs the command again.
+- No command deletes only the unit in `/etc/systemd/system` and returns the agent to the
+  other unit. `systemctl revert` does not know the agent's list of hosts or its mount units.
+- No command masks a unit.
+- The other commands that change a unit (`nobby paths`, `nobby user set`, `nobby approvals`,
+  `nobby telemetry`) change the unit in `/etc/systemd/system` whether or not another of its
+  name exists: the changed unit stays the one in effect.
+- A unit of the same name in a directory `systemd-analyze unit-paths` does not print.
 
 ## Design decisions
 
@@ -90,6 +142,16 @@ In implementation step 2 (decision 1) the command makes that copy itself.
    the copy overrides the package's unit. The alternatives were to refuse, which leaves a
    packaged agent unchangeable with `nobby`, and to write drop-ins only, which is a change
    to how every grant is written. The copy does not prevent drop-ins later.
+
+2026-12-22, by the maintainer:
+
+2. `nobby remove` refuses an agent that has a unit of its name in another directory of
+   systemd's search path, because removing it would leave that unit in effect without the
+   agent's limits ([#92](https://github.com/dendrobates/nobby-agents-harness/issues/92)). The rule is about what removal leaves, and not about who
+   wrote either file. The alternatives were a command that returns the agent to the other
+   unit, which loosens an agent and is not a removal; masking the other unit, which outlasts
+   a reinstall of its package and which the owner did not ask for; and removing as before
+   with a truthful message.
 
 ## Implementation steps
 
@@ -110,6 +172,12 @@ names of a machine; `nobby list --json` and `nobby show AGENT --json` for a pack
 the Unix user of a packaged agent and the agents that share it; each command that changes
 a unit file, which writes nothing in any directory and exits with status 1; `nobby new` and
 `nobby adopt` with the name of a packaged agent.
+
+Also covered offline: `unit_file.others()` for a service, a timer alone, a masked unit and
+one directory under two names; the directories from `systemd-analyze` and the list used
+without it; the refusal of `nobby remove` with and without `--preview`, `--expect` and
+`--json`, with no file changed and no process started; the lines of `nobby show`,
+`nobby show --json` and `nobby check`.
 
 Not tested: any command on a machine with a packaged agent. Implementation step 1 has offline
 tests only, and there is no test record.

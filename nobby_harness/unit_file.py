@@ -21,7 +21,7 @@ sandbox, then lines that are each one option, then the line of the command. Anyt
 left alone, and the caller gets None: it then prints the line for the owner to add.
 Nothing here calls systemd; the caller runs daemon-reload.
 """
-import glob, os
+import glob, os, subprocess
 
 UNITS = '/etc/systemd/system'      # where nobby writes an agent's unit, and the first directory systemd reads one from
 # Where systemd reads a unit file, the first directory that has it deciding (systemd.unit(5)). nobby reads an
@@ -70,6 +70,46 @@ def packaged(agent, units=None):
     package's, or under /run a generator's: nobby changes and deletes none."""
     file = find(agent, units)
     return file if file is not None and os.path.dirname(file) != dirs(units)[0] else None
+
+
+# systemd's search path for system units, in its order (systemd.unit(5), "System Unit Search Path"), for a machine
+# where systemd-analyze does not give it. nobby reads an agent's unit from UNIT_DIRS only; this longer list is for
+# the one question others() answers.
+SEARCH = ('/etc/systemd/system.control', '/run/systemd/system.control', '/run/systemd/transient', '/run/systemd/generator.early',
+          '/etc/systemd/system', '/etc/systemd/system.attached', '/run/systemd/system', '/run/systemd/system.attached',
+          '/run/systemd/generator', '/usr/local/lib/systemd/system', '/usr/lib/systemd/system', '/run/systemd/generator.late')
+_searched = None
+
+def _unit_paths():
+    """What systemd-analyze unit-paths prints -> the directories, or None when it cannot be run or prints none."""
+    try: r = subprocess.run(['systemd-analyze', 'unit-paths'], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError): return None
+    found = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith('/')]
+    return found if r.returncode == 0 and found else None
+
+def search_path():
+    """Every directory systemd reads a system unit from on this machine: its own answer, else SEARCH. Read once."""
+    global _searched
+    if _searched is None: _searched = tuple(_unit_paths() or SEARCH)
+    return _searched
+
+
+def others(agent, units=None):
+    """The unit files agent-AGENT.service and agent-AGENT.timer outside the directory nobby writes in, for an agent
+    whose unit is in that directory; else []. Deleting the agent's unit would leave these for systemd to use
+    (docs/design/unit-location.md, "A unit of the same name elsewhere"). Nothing is concluded about who wrote
+    them. On an installed machine every directory of search_path() is read; in a test, the directories given."""
+    where = dirs(units)
+    own = find(agent, units)
+    if own is None or os.path.dirname(own) != where[0]: return []
+    if where == UNIT_DIRS: where = search_path()
+    seen, found = {os.path.realpath(dirs(units)[0])}, []
+    for d in where:
+        real = os.path.realpath(d)
+        if real in seen: continue                     # /lib/systemd/system is /usr/lib/systemd/system on Ubuntu: one directory
+        seen.add(real)
+        found += [f for f in (os.path.join(d, f'agent-{agent}.{kind}') for kind in ('service', 'timer')) if os.path.lexists(f)]
+    return found
 
 
 def absent(agent, units=None):

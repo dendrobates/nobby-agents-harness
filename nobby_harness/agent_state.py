@@ -213,7 +213,7 @@ def sections(agent, units=None):
     telemetry = telemetry_cli.status(agent, _units(units))
     sent, set_in = telemetry_read.spans_of(agent, _units(units))          # which spans NOBBY_OTEL in the unit leaves: all, harness or none
     return {
-        'agent': jd.ok(name=agent, unit=f'agent-{agent}.service', unit_file=unit_file.find(agent, units),
+        'agent': jd.ok(name=agent, unit=f'agent-{agent}.service', unit_file=unit_file.find(agent, units), other_unit_files=unit_file.others(agent, units),
                        kind=agents.kind_of(agent, _units(units)) or None, mode=mode(text)),
         'systemd': systemd,
         'identity': _identity(agent, text, units),

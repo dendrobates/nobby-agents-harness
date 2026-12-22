@@ -146,7 +146,7 @@ Starts no process as the agent and does not require root.
 
 | Section | Source | Keys |
 |---|---|---|
-| `agent` | Unit file | `name`, `unit`, `kind`, `mode` |
+| `agent` | Unit file | `name`, `unit`, `kind`, `mode`. `unit_file`: the file systemd uses. `other_unit_files`: array of the paths of `agent-NAME.service` and `agent-NAME.timer` in other directories of systemd's search path, for an agent whose unit is in `/etc/systemd/system`; `nobby remove` refuses an agent for which it is not empty (`design/unit-location.md`) |
 | `systemd` | `systemctl show --timestamp=unix` | `active_state`, `sub_state`, `result`, `exit_status`, `invocation_id`, `started`, `exited`, `restarts`, `memory_max`, `timer` (`unit`, `active_state`, `last`, `next`; `null` for a daemon agent) |
 | `identity` | Unit file, NSS | `user`, `group`, `uid`, `shared_with` (other agents whose unit names the same `User=`) |
 | `grants` | `unit_file.grants()`, `LoadCredential=` lines | `evidence`: `configured`. `paths`: array in the unit's order of `{option, path}`. `models`: array of model service names. `credentials`: array of credential names; never a path or a value. `recognized`: `false` when the unit does not have the form the harness writes, and then `paths` and `models` are `null` |

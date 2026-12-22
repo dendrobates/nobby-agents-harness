@@ -144,6 +144,85 @@ class Location(unittest.TestCase):
         with self.assertRaises(agent_cli.Refused): agent_cli.remove('mail', True, True, io.StringIO(), io.StringIO())
         self.assertEqual(self.everything(), before)
 
+    # Issue 92: a unit of the same name outside the directory nobby writes in.
+    def test_the_units_of_the_same_name_elsewhere_are_found_for_an_agent_whose_unit_nobby_writes(self):
+        own, lower = self.put(self.etc, 'mail'), self.put(self.lib, 'mail')
+        self.assertEqual(unit_file.others('mail', self.dirs), [lower])
+        timer = os.path.join(self.lib, 'agent-mail.timer'); open(timer, 'w').close()
+        os.mkdir(self.run); generated = self.put(self.run, 'mail')
+        self.assertEqual(unit_file.others('mail', self.dirs), [generated, lower, timer])
+        self.put(self.etc, 'own'); self.put(self.lib, 'packaged')
+        self.assertEqual((unit_file.others('own', self.dirs), unit_file.others('packaged', self.dirs), unit_file.others('none', self.dirs)), ([], [], []))
+        self.assertEqual(unit_file.others('mail', self.etc), [])                          # one directory given: it alone is read
+        self.assertIsNone(unit_file.packaged('mail', self.dirs))                          # which is why remove did not refuse it before
+
+    def test_a_timer_alone_elsewhere_and_a_masked_unit_elsewhere_are_found_and_one_directory_under_two_names_is_read_once(self):
+        self.put(self.etc, 'mail'); timer = os.path.join(self.lib, 'agent-mail.timer'); open(timer, 'w').close()
+        self.assertEqual(unit_file.others('mail', self.dirs), [timer])
+        self.put(self.etc, 'gone'); masked = os.path.join(self.lib, 'agent-gone.service'); os.symlink('/dev/null', masked)
+        self.assertEqual(unit_file.others('gone', self.dirs), [masked])
+        link = os.path.join(self.tmp.name, 'lib-link'); os.symlink(self.lib, link)
+        self.assertEqual(unit_file.others('mail', (self.etc, link, self.lib)), [os.path.join(link, 'agent-mail.timer')])
+        etc_link = os.path.join(self.tmp.name, 'etc-link'); os.symlink(self.etc, etc_link)
+        self.assertEqual(unit_file.others('mail', (self.etc, etc_link)), [])              # the directory nobby writes in, under another name
+
+    def test_on_an_installed_machine_the_directories_are_systemds_own_answer_or_the_documented_list(self):
+        for name, value in (('_searched', None), ('_unit_paths', lambda: ['/a', '/b'])):
+            self.addCleanup(setattr, unit_file, name, getattr(unit_file, name)); setattr(unit_file, name, value)
+        self.assertEqual(unit_file.search_path(), ('/a', '/b'))
+        unit_file._searched = None; unit_file._unit_paths = lambda: None
+        self.assertEqual(unit_file.search_path(), unit_file.SEARCH)
+        for d in ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system', '/usr/local/lib/systemd/system', '/run/systemd/transient',
+                  '/run/systemd/generator', '/etc/systemd/system.control'): self.assertIn(d, unit_file.SEARCH)
+        calls = []
+        unit_file._searched = None; unit_file._unit_paths = lambda: calls.append(1) or ['/a']
+        unit_file.search_path(); unit_file.search_path(); self.assertEqual(len(calls), 1)
+
+    def test_remove_refuses_an_agent_with_a_unit_of_its_name_elsewhere_before_it_stops_or_deletes_anything(self):
+        own, lower = self.put(self.etc, 'mail'), self.put(self.lib, 'mail')
+        self.dropin(self.etc, 'mail', '20-hosts.conf', '[Service]\nIPAddressDeny=any\n')
+        self.as_installed()
+        started = []
+        real = agent_cli.subprocess.run
+        self.addCleanup(setattr, agent_cli.subprocess, 'run', real); agent_cli.subprocess.run = lambda *a, **k: started.append(a) or real(['true'])
+        before = self.everything()
+        said = (f'the agent "mail" has its unit in {self.etc}, and a unit of the same name is at {lower}. Removing the agent would leave that unit in effect, '
+                f'without the limits its own unit and drop-ins set. Nothing was removed. Remove that unit with what installed it, then run this command again.')
+        for words in (['remove', 'mail'], ['remove', 'mail', '--purge', '--yes'], ['remove', 'mail', '--preview']):
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual(cli.main(words, out, err, io.StringIO('yes\n')), 1, words)
+            self.assertEqual((out.getvalue(), err.getvalue()), ('', f'nobby: {said}\n'), words)
+        out = io.StringIO()
+        self.assertEqual(cli.main(['remove', 'mail', '--preview', '--json'], out, io.StringIO(), io.StringIO()), 1)
+        doc = json.loads(out.getvalue()); self.assertEqual((doc['status'], doc['error']['code']), ('error', 'refused')); self.assertIn(said, doc['error']['message'])
+        out = io.StringIO()
+        self.assertEqual(cli.main(['remove', 'mail', '--yes', '--expect', 'a' * 64, '--json'], out, io.StringIO(), io.StringIO()), 1)
+        self.assertEqual(json.loads(out.getvalue())['error']['code'], 'refused')          # the refusal, and not preview_changed
+        self.assertEqual((self.everything(), started), (before, []))
+        os.remove(lower)                                                                 # the other unit removed with what installed it: then it is an agent as any other
+        self.assertEqual(unit_file.others('mail', self.dirs), [])
+
+    def test_the_refusal_names_each_unit_and_the_package_query_only_for_one_under_usr_lib(self):
+        self.assertEqual(agent_cli.elsewhere('a', ['/run/systemd/system/agent-a.service'], 'removed').count('dpkg-query'), 0)
+        two = agent_cli.elsewhere('a', ['/run/systemd/system/agent-a.service', '/usr/lib/systemd/system/agent-a.service', '/usr/lib/systemd/system/agent-a.timer'], 'removed')
+        self.assertIn('units of the same name are at /run/systemd/system/agent-a.service, /usr/lib/systemd/system/agent-a.service, /usr/lib/systemd/system/agent-a.timer.', two)
+        self.assertIn('would leave those units in effect', two); self.assertIn('Remove those units with what installed them', two)
+        self.assertTrue(two.endswith('To find the package that owns one: dpkg-query -S /usr/lib/systemd/system/agent-a.service'))
+        for word in ('copy', 'package installed', 'generator', 'transient', 'rm ', 'mask'): self.assertNotIn(word, two)
+
+    def test_show_show_json_and_check_state_the_unit_in_effect_and_the_others_of_its_name(self):
+        own, lower = self.put(self.etc, 'mail'), self.put(self.lib, 'mail'); self.put(self.etc, 'own')
+        self.assertEqual(agent_state.sections('mail', self.dirs)['agent']['other_unit_files'], [lower])
+        self.assertEqual(agent_state.sections('own', self.dirs)['agent']['other_unit_files'], [])
+        self.as_installed()
+        self.assertIn(f'{own} is in effect. Of the same name: {lower}', '\n'.join(agent_cli.about('mail')))
+        self.assertNotIn('is in effect', '\n'.join(agent_cli.about('own')))
+        out = io.StringIO(); self.assertEqual(agent_cli.check_units(out), 0)
+        self.assertEqual(out.getvalue(), f'note   the agent "mail" has its unit in {self.etc}, which is the one in effect, and {lower} has the same name. '
+                                         f'nobby remove mail is refused while it is there\n')
+        os.remove(lower); out = io.StringIO(); agent_cli.check_units(out)
+        self.assertEqual(out.getvalue(), 'ok     no agent has a unit of its name in another directory\n')
+
     def test_new_and_adopt_refuse_the_name_of_a_packaged_agent(self):
         packaged = self.put(self.lib, 'mail')
         self.as_installed()

@@ -266,9 +266,20 @@ is removed from the agent's own directory and settings first. The rest of the
 agent's own directory is not touched.
 .B \-\-yes
 skips the confirmation.
+.IP
+It is refused, and nothing is changed, when a unit or a timer of the agent's
+name is in another directory systemd reads units from, such as
+.IR /usr/lib/systemd/system :
+that unit would be in effect once the agent's own is deleted, without the
+agent's limits. The message names each such file. Remove it with what installed
+it, then run the command again.
+.B nobby show
+and
+.B nobby check
+name such files.
 .TP
 .B check
-Checks the setup of every part in sequence: approvals,
+Checks the setup of every part in sequence: the agents' users and units, approvals,
 shared services and notifications. A part the owner never set up is reported as
 not set up and is not counted as an error.
 .TP

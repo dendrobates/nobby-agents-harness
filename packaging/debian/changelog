@@ -21,6 +21,13 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
   * --preview without root is refused when the owner of a granted path
     cannot be read by the user who runs it, in place of a plan without
     the path's ID-mapped mount, which no apply accepted (#90).
+  * nobby remove refuses an agent that has a unit or timer of its name in
+    another directory of systemd's search path, such as a package's unit
+    in /usr/lib/systemd/system under the owner's in /etc/systemd/system.
+    It deleted the owner's unit and drop-ins and reported the agent
+    removed, and systemd then used the other unit without the agent's
+    limits (#92). nobby show and nobby check name such files; nobby show
+    --json has them in agent.other_unit_files.
   * A command run through pkexec records the login of PKEXEC_UID as the
     person who ran it.
   * nobby-desktop adopts an agent: the dialog "Adopt an agent" (the +

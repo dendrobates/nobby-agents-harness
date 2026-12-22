@@ -195,6 +195,12 @@ options. `nobby-desktop` is their intended caller (`design/desktop-operations.md
 not deleted. `--purge` also deletes the settings and the state. The agent's Unix user is
 never deleted (`new-agent.md`, "Remove").
 
+`remove` is refused, and changes nothing, when a unit of the agent's name is in another
+directory systemd reads, such as `/usr/lib/systemd/system`: that unit would be in effect
+once the agent's own is deleted, without the agent's limits. The sentence names the file.
+Remove it with what installed it, then run `nobby remove` again
+(`design/unit-location.md`, "A unit of the same name elsewhere").
+
 ## Not implemented
 
 - Removal of the cron entry or unit that started the agent before. Remove it after the new

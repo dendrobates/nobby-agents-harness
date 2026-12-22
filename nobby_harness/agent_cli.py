@@ -146,6 +146,30 @@ def _dirs():
 PACKAGED = ('the unit of the agent "{name}" is {unit}, which a package installed, and nobby changes no file there. '
             'Nothing was changed. To change this agent with nobby, copy its unit first: '
             'sudo cp {unit} /etc/systemd/system/ && sudo systemctl daemon-reload')
+def elsewhere(name, found, did='changed'):
+    """What nobby remove says of an agent that has units of its name outside the directory nobby writes in
+    (unit_file.others()). The paths are stated, and nothing about who wrote them."""
+    one = len(found) == 1
+    owned = [f for f in found if f.startswith('/usr/lib/')]
+    return (f'the agent "{name}" has its unit in {UNITS}, and {"a unit" if one else "units"} of the same name {"is" if one else "are"} at {", ".join(found)}. '
+            f'Removing the agent would leave {"that unit" if one else "those units"} in effect, without the limits its own unit and drop-ins set. '
+            f'Nothing was {did}. Remove {"that unit" if one else "those units"} with what installed {"it" if one else "them"}, then run this command again.'
+            + (f' To find the package that owns {"it" if one else "one"}: dpkg-query -S {owned[0]}' if owned else ''))
+
+def check_units(out):
+    """What nobby check reports of where the agents' units are -> 0. A unit of the same name elsewhere is a note."""
+    noted = False
+    try: names = unit_file.names(_dirs())
+    except OSError: names = []
+    for name in names:
+        found = unit_file.others(name, _dirs())
+        if found:
+            noted = True
+            print(f'note   the agent "{name}" has its unit in {UNITS}, which is the one in effect, and {", ".join(found)} {"has" if len(found) == 1 else "have"} '
+                  f'the same name. nobby remove {name} is refused while {"it is" if len(found) == 1 else "they are"} there', file=out)
+    if not noted: print('ok     no agent has a unit of its name in another directory', file=out)
+    return 0
+
 CODE = '/usr/local/share/nobby-agents'          # where an owner's own agents go
 STARTERS = os.environ.get('NOBBY_HARNESS_STARTERS') or '/usr/share/nobby-agents-harness/starters'
 LIBEXEC = '/usr/libexec/nobby-agents-harness'
@@ -1074,6 +1098,8 @@ def about(name):
             ('log', '', f'journalctl -u {service}'),
             ('systemd', '', f'systemctl status {service}')]
     if unit_file.packaged(name, _dirs()): rows.append(('unit', '', f'{unit}, which a package installed'))
+    also = unit_file.others(name, _dirs())
+    if also: rows.append(('unit', '', f'{unit} is in effect. Of the same name: {", ".join(also)}'))
     from . import telemetry_read
     sent, where = telemetry_read.spans_of(name, _dirs())
     if sent != 'all':                                              # NOBBY_OTEL=off or =harness in the unit: stated, since no other line explains an absent trace
@@ -1119,6 +1145,10 @@ def _remove(name, purge, sure, todo, stdin):
     out = todo.out
     def say(text=''): print(text, file=out, flush=True)
     if unit_file.packaged(name, _dirs()): raise Refused(PACKAGED.format(name=name, unit=unit_file.packaged(name, _dirs())))
+    # A unit of the same name in another directory would be the one systemd uses once this agent's is deleted, without
+    # this agent's limits. Refused before anything is stopped, revoked or deleted, and in a preview too (issue 92).
+    found = unit_file.others(name, _dirs())
+    if found: raise Refused(elsewhere(name, found, 'removed'))
     unit, timer = os.path.join(UNITS, f'agent-{name}.service'), os.path.join(UNITS, f'agent-{name}.timer')
     dropins, code = unit + '.d', os.path.join(CODE, name)
     kept = [(paths.etc(name), 'its settings'), (paths.state(name), 'its state')]
