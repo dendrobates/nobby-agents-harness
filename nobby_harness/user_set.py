@@ -263,27 +263,39 @@ def run(agent, asked, sure, out, stdin):
     # removed, since each names the earlier user's UID, and the new ones are written, started and
     # read back. When one cannot be made the earlier ones are put back and nothing else has changed.
     kept = {file: _text(file) for file in earlier_mounts}
-    def earlier_again():
-        idmap.remove(agent)
-        for file, text in kept.items():
-            with open(file, 'w') as f: f.write(text)
-            os.chmod(file, 0o644)
-        _systemctl('daemon-reload', wait=60)
-        for file in kept: _systemctl('start', os.path.basename(file))
+    def restored(missing, as_they_were):
+        """Say what the earlier mount units are after idmap.restore(), and start the agent again only over
+        mounts that are as they were -> the exit status."""
+        if not missing:
+            again = start()
+            say(f'{as_they_were} {"What was running was restarted." if again else f"It could not be restarted: systemctl status {service}"}')
+            return 1
+        say('Not restored:')
+        for m in missing: say(f'  {m}')
+        say('The agent is left stopped, and its timer with it: it is not started over mounts that are not as they were.')
+        say(f'What systemd has: systemctl status {service} {" ".join(os.path.basename(f) for f in sorted(set(kept) | set(idmap.of(agent))))}'.rstrip())
+        return 1
     mapped = None
     if in_place:
         idmap.remove(agent)
+        left = idmap.of(agent)
+        if left:
+            # A mount that is still there keeps its mount point: a new mount started at it would be reported
+            # as started while the earlier one is what the agent gets.
+            missing = idmap.restore(agent, kept)
+            say(); say(f'It was not changed: {", ".join(os.path.basename(f) for f in left)} could not be stopped, and {"its mount is" if len(left) == 1 else "their mounts are"} still there. '
+                       f'A process that has a file open there keeps it: systemctl status {os.path.basename(left[0])}')
+            return restored(missing, 'The unit and its mount units are as they were.')
         try:
             mounts, closed = idmap.plan(used, uid, gid)
-            failed = idmap.start(idmap.write(agent, mounts, uid, gid), [idmap.where(agent, n) for n in range(1, len(mounts) + 1)]) if mounts else None
+            failed = idmap.start(idmap.write(agent, mounts, uid, gid), [idmap.where(agent, n) for n in range(1, len(mounts) + 1)], mounts, uid, gid) if mounts else None
             if not mounts: _systemctl('daemon-reload', wait=60)
         except (idmap.Refused, OSError) as e: failed = ('the mount units', getattr(e, 'strerror', None) or str(e))
         if failed:
-            earlier_again(); again = start()
+            missing = idmap.restore(agent, kept)
             why = failed[1] or 'systemd gave no reason'
             say(); say(f'It was not changed: the ID-mapped mount {failed[0]} could not be made: {why}.' + ('' if 'does not support' in why else ' The filesystem of the path may not support such a mount.'))
-            say(f'The mount units written for it were removed. The unit is as it was. {"What was running was restarted." if again else f"It could not be restarted: systemctl status {service}"}')
-            return 1
+            return restored(missing, 'The mount units written for it were removed. The unit is as it was.')
         ul, sl = idmap.lines(agent, mounts, closed)
         mapped = (ul, sl, home if home and code_owner and code_owner[0] != uid else None)
 
@@ -312,17 +324,21 @@ def run(agent, asked, sure, out, stdin):
         if not _systemctl('daemon-reload', wait=60):
             raise Refused('systemctl daemon-reload failed')
     except (OSError, Refused, service_cli.Refused) as e:
-        if before: unit_file.put_back(agent, before, UNITS)
-        if in_place: earlier_again()
-        _systemctl('daemon-reload', wait=60)
+        missing, noted = [], None
+        if before:
+            try: unit_file.put_back(agent, before, UNITS)
+            except OSError as x: missing.append(f'{unit} could not be written back: {x.strerror or type(x).__name__}')
+        if in_place: missing += idmap.restore(agent, kept)
+        elif not _systemctl('daemon-reload', wait=60):
+            # No mount is involved and the unit file is as it was, so the agent is started. What systemd has loaded is stated.
+            noted = 'systemctl daemon-reload failed once more. The unit file is as it was; run sudo systemctl daemon-reload so that systemd reads it.'
         for undo in reversed(done):
             try: undo()
-            except OSError: pass
-        again = start()
+            except OSError as x: missing.append(f'{x.filename}: its owner or mode could not be put back: {x.strerror}')
         why = f'{e.filename}: {e.strerror}' if isinstance(e, OSError) else str(e).rstrip('.')
         say(); say(f'It was not changed: {why}.')
-        say(f'The unit, its settings, its copy and its approval requests are as they were. {"What was running was restarted." if again else f"It could not be restarted: systemctl status {service}"}')
-        return 1
+        if noted: say(noted)
+        return restored(missing, 'The unit, its settings, its copy and its approval requests are as they were.')
 
     # 9. Started as the new user.
     started = start()

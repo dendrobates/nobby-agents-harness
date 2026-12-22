@@ -347,7 +347,7 @@ _STEP = {'create_user': 'Create the Unix user', 'copy_code': 'Copy the code', 's
          'daemon_reload': 'Reload systemd', 'limit_network': 'Limit the network', 'run_once': 'Run the agent once', 'start': 'Start the agent',
          'grant_key': 'Give it a key proxy token', 'telemetry_on': 'Turn on telemetry from inside it',
          'stop': 'Stop the agent', 'replace_mounts': 'Replace the mount units', 'revoke_tokens': 'Revoke its key proxy tokens', 'delete': 'Delete its files',
-         'telemetry_off': 'Turn off telemetry from inside it'}
+         'telemetry_off': 'Turn off telemetry from inside it', 'stop_mounts': 'Stop its mounts'}
 _EFFECT.update({'stop': 'Stops {}', 'replace_mounts': 'Replaces its mount units: {}', 'daemon_reload': 'Reloads systemd', 'revoke_tokens': 'Revokes its key proxy tokens',
                 'delete': 'Deletes the files listed', 'telemetry_off': 'Turns off telemetry from inside it'})
 

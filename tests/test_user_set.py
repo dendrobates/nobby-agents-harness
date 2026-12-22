@@ -65,12 +65,13 @@ exit 0
         # is not asked to start them. A path is owned by the user 'someone' (1500, group 1501) unless
         # a test says otherwise.
         self.owners, self.mounted, self.root = {}, [], idmap.ROOT
+        self.differs, self.busy = None, set()        # what idmap.check() finds of a started mount; the mount points whose mount does not stop
         def fake(real):
             def stat_(path, *a, **k):
                 st = real(path, *a, **k); uid, gid = self.owners.get(str(path), (1500, 1501))
                 return type('Stat', (), {'st_uid': uid, 'st_gid': gid, 'st_mode': st.st_mode})()
             return stat_
-        for module, name, stand_in in ((idmap, 'UNITS', self.units), (idmap, 'start', lambda names, points=(): self.mounted.append(list(names))),
+        for module, name, stand_in in ((idmap, 'UNITS', self.units), (idmap, 'start', lambda names, points=(), *more: self.mounted.append(list(names))), (idmap, 'check', lambda *a: self.differs), (idmap, 'mounted', lambda point: point in self.busy),
                                        (idmap, '_systemctl', lambda *argv, **more: (True, '')), (idmap, '_stat', fake(idmap._stat)), (idmap, '_lstat', fake(idmap._lstat)),
                                        (user_set, '_home_of', lambda uid: '/home/someone' if uid == 1500 else None),
                                        (user_set, '_name', lambda uid: {1500: 'someone'}.get(uid, str(uid))), (user_set, '_group', lambda gid: {1501: 'somegroup'}.get(gid, str(gid)))):
@@ -319,12 +320,12 @@ class InPlace(Base):
 
     def test_when_a_mount_cannot_be_made_the_unit_is_as_it_was_and_what_ran_is_restarted(self):
         self.place(stays=True); self.state('agent-mail.service', 'active'); before = self.unit()
-        idmap.start = lambda names, points=(): (names[0], 'the mount was made without the ID mapping: the filesystem of its source does not support one')
+        idmap.start = lambda names, points=(), *more: (names[0], 'the mount was made without the ID mapping: the filesystem of its source does not support one')
         status, out, _ = self.set('mail', '--yes')
         self.assertEqual((status, self.unit(), self.given), (1, before, []))
         self.assertEqual([n for n in os.listdir(self.units) if n.endswith('.mount')], [])
         self.assertIn('It was not changed: the ID-mapped mount', out); self.assertIn('What was running was restarted.', out)
-        self.assertEqual(self.lines(self.asked), ['stop agent-mail.service', 'daemon-reload', 'start agent-mail.service'])   # systemd reads the units again once the mount units are gone
+        self.assertEqual(self.lines(self.asked), ['stop agent-mail.service', 'start agent-mail.service'])   # the reload once the mount units are gone is idmap.restore()'s
 
     def test_a_later_failure_puts_back_the_unit_and_the_mount_units_it_had(self):
         self.set('mail', '--yes'); before = self.unit(); had = {n: self.lines(os.path.join(self.units, n)) for n in os.listdir(self.units) if n.endswith('.mount')}
@@ -332,6 +333,29 @@ class InPlace(Base):
         status, out, _ = self.set('mail', '--user', 'svc-bot', '--yes')
         self.assertEqual((status, self.unit()), (1, before))
         self.assertEqual({n: self.lines(os.path.join(self.units, n)) for n in os.listdir(self.units) if n.endswith('.mount')}, had)
+
+    def test_a_later_failure_restarts_what_ran_only_when_the_mount_units_are_as_they_were(self):
+        self.set('mail', '--yes'); self.state('agent-mail.service', 'active')
+        self.people['svc-bot'] = (1601, 1888, 'bots'); self.state('reload-fails', 'x')
+        status, out, _ = self.set('mail', '--user', 'svc-bot', '--yes')
+        self.assertEqual(status, 1); self.assertIn('are as they were. What was running was restarted.', out)
+        self.assertEqual(self.lines(self.asked)[-1], 'start agent-mail.service')
+        self.differs = 'what is mounted there is not it'; open(self.asked, 'w').close()
+        status, out, _ = self.set('mail', '--user', 'svc-bot', '--yes')
+        name = idmap.unit('mail', 1)
+        self.assertEqual(status, 1); self.assertNotIn('are as they were', out); self.assertNotIn('was restarted', out)
+        self.assertIn(f'Not restored:\n  {name}: what is mounted there is not it\n', out); self.assertIn('The agent is left stopped, and its timer with it', out)
+        self.assertNotIn('start agent-mail.service', self.lines(self.asked))
+
+    def test_a_mount_that_does_not_stop_changes_nothing(self):
+        self.set('mail', '--yes'); before = self.unit(); self.state('agent-mail.service', 'active')
+        had = {n: self.lines(os.path.join(self.units, n)) for n in os.listdir(self.units) if n.endswith('.mount')}
+        self.people['svc-bot'] = (1601, 1888, 'bots'); self.busy = {idmap.where('mail', 1)}; self.mounted.clear()
+        status, out, _ = self.set('mail', '--user', 'svc-bot', '--yes')
+        self.assertEqual((status, self.unit(), self.mounted), (1, before, []))
+        self.assertEqual({n: self.lines(os.path.join(self.units, n)) for n in os.listdir(self.units) if n.endswith('.mount')}, had)
+        self.assertIn(f'It was not changed: {idmap.unit("mail", 1)} could not be stopped, and its mount is still there.', out)
+        self.assertIn('The unit and its mount units are as they were. What was running was restarted.', out)
 
     def test_another_user_gets_mount_units_that_map_to_it(self):
         self.set('mail', '--yes'); self.people['svc-bot'] = (1601, 1888, 'bots')

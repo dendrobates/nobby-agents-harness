@@ -148,6 +148,31 @@ are and runs the agent as a user of its own.
   bind mount without the mapping and reports success (decision 31). In both cases `adopt`
   removes the mount units, writes no unit for the agent, and names two options: `--copy`,
   and `--user P`. The user it created stays.
+- Stopping and restoring mounts ([#91](https://github.com/dendrobates/nobby-agents-harness/issues/91), decision 34). Through commit `324f09f` the
+  result of stopping a mount, and of each step that put earlier mounts back, was not read.
+  - A mount unit is deleted only when, after `systemctl stop`, `/proc/self/mountinfo` has no
+    mount at its mount point. A unit whose mount is still there is kept, so that systemd has a
+    unit of every mount it has. A process with a file open under the mount point keeps the
+    mount.
+  - A mount that systemd reports as started is compared with its unit (`idmap.check()`): it
+    is ID-mapped, it is of the source (same device and inode), and the owner and group the
+    unit maps appear through it as the agent's UID and GID. A difference is a failed start.
+    This detects a mount point that still had an earlier mount.
+  - `nobby paths` and `nobby user set` replace an agent's mounts. When an earlier mount does
+    not stop, they write and start no new mount, start the others again and change nothing.
+  - When a later step fails, the earlier mount units are written again, systemd reloads, and
+    each is started and compared (`idmap.restore()`). Every step is tried and each failure is
+    printed under "Not restored:". "The unit and its mount units are as they were" is printed
+    only when none failed, and only then is the agent restarted. Otherwise the agent and
+    its timer are left stopped. The result document has `not_restored`, an array of
+    sentences.
+  - The write of the agent's unit is inside the part that is put back: any exception after
+    the earlier mounts are removed runs the restore.
+  - `nobby remove` with a mount that does not stop removes the agent's unit, timer, drop-ins,
+    tokens and the other mount units, keeps that mount unit, names it, and exits with status
+    1. The result document has `mounts_left` and the failed step `stop_mounts`.
+    `sudo nobby remove NAME` again removes the unit once its mount stops.
+  - `nobby adopt` names a mount unit it could not stop after a mount failed.
 - `UID_P` and `GID_P` are the owner and the group of `Dn` itself, not of whoever ran the
   command (decision 29). A `Dn` may be a file; its mount unit has `AssertPathExists=`.
 - A mount maps one UID and one GID. The kernel refuses, through the mount, a write to an
@@ -330,6 +355,12 @@ and the run's trace id from the same lookup that authorizes the request.
   that use them stay in that user and can each read and overwrite them.
 - **Pending approval requests between agents of one user.** `libexec/sandbox` does not hide
   the approvals root.
+
+- The comparison of a started mount reads the mount point and the source once, after the
+  start. A mount replaced later is not detected. When `/proc/self/mountinfo` cannot be
+  read, a mount is taken as stopped and its unit is deleted, as before.
+- The restore does not put back a mount of a source that no longer exists: its start fails
+  and is reported.
 
 ## Not implemented
 
@@ -532,6 +563,14 @@ and the run's trace id from the same lookup that authorizes the request.
     the refusals. An agent has at most 32 connections, counted from accept, under the total
     of 256 ([#4](https://github.com/dendrobates/nobby-agents-harness/issues/4),
     [#70](https://github.com/dendrobates/nobby-agents-harness/issues/70)).
+
+2026-12-22, by the maintainer:
+
+34. Each step of stopping, starting and restoring an agent's ID-mapped mounts is checked, and
+    what was not restored is stated ([#91](https://github.com/dendrobates/nobby-agents-harness/issues/91)). `nobby remove`, when a mount does not
+    stop, completes the removal, keeps that mount's unit and exits with status 1. The
+    alternative was to refuse the removal at that point, when the agent is already stopped
+    and its tokens revoked, so that "nothing was changed" would be false.
 
 ## Unresolved design decisions
 

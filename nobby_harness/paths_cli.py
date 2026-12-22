@@ -313,32 +313,49 @@ def _run(agent, add, remove, sure, todo, stdin):
             return todo.result(1, changed=False)
     todo.step('stop')
     earlier = {file: _text(file) for file in idmap.of(agent)}
-    def earlier_again():
-        idmap.remove(agent)
-        for file, text in earlier.items():
-            with open(file, 'w') as f: f.write(text)
-            os.chmod(file, 0o644)
-        user_set._systemctl('daemon-reload', wait=60)
-        for file in earlier: user_set._systemctl('start', os.path.basename(file))
-    idmap.remove(agent)
-    try:
-        failed = idmap.start(idmap.write(agent, mounts, uid, gid), [idmap.where(agent, n) for n in range(1, len(mounts) + 1)]) if mounts else None
-    except (idmap.Refused, OSError) as e: failed = ('the mount units', getattr(e, 'strerror', None) or str(e))
     before = None
-    if not failed:
-        todo.step('replace_mounts')
-        before = unit_file.set_paths(agent, entries, UNITS, mapped=mapped, root=os.path.join(idmap.ROOT, agent))
-        if before is None: failed = (unit, 'the unit could not be changed')
-        elif not user_set._systemctl('daemon-reload', wait=60): failed = ('systemctl daemon-reload', 'it failed')
-    if failed:
-        if before: unit_file.put_back(agent, before, UNITS)
-        earlier_again(); again = start()
-        why = failed[1] or 'systemd gave no reason'
-        said = f'It was not changed: {failed[0]}: {why}.' + (' The filesystem of the path may not support an ID-mapped mount.' if failed[0].endswith('.mount') and 'does not support' not in why else '')
+    def undo(said, step):
+        """Put back the unit and the earlier mount units, and say what was restored and what was not
+        (idmap.restore()). The agent is restarted only over mounts that are as they were."""
+        missing = []
+        if before is not None:
+            try: unit_file.put_back(agent, before, UNITS)
+            except OSError as e: missing.append(f'{unit} could not be written back: {e.strerror or type(e).__name__}')
+        missing += idmap.restore(agent, earlier)
         say(); say(said)
-        say(f'The unit and its mount units are as they were. {"What was running was restarted." if again else f"It could not be restarted: systemctl status {service}"}')
-        todo.step('replace_mounts' if before is None and failed[0] != unit else 'write_unit', 'failed', said)
-        return todo.result(1, changed=False)
+        if not missing:
+            again = start()
+            say(f'The unit and its mount units are as they were. {"What was running was restarted." if again else f"It could not be restarted: systemctl status {service}"}')
+        else:
+            say('Not restored:')
+            for m in missing: say(f'  {m}')
+            say(f'The agent is left stopped, and its timer with it: it is not started over mounts that are not as they were.')
+            say(f'What systemd has: systemctl status {service} {" ".join(os.path.basename(f) for f in sorted(set(earlier) | set(idmap.of(agent))))}'.rstrip())
+            say(f'The command can be run again once that is fixed.')
+        todo.step(step, 'failed', said + (' Not restored: ' + '; '.join(missing) + '. The agent is left stopped.' if missing else ' The unit and its mount units are as they were.'))
+        return todo.result(1, changed=bool(missing), not_restored=missing)
+    idmap.remove(agent)
+    left = [file for file in idmap.of(agent)]
+    if left:
+        # A mount that is still there keeps its mount point: a new mount started at it would be reported
+        # as started while the earlier one is what the agent gets.
+        return undo(f'It was not changed: {", ".join(os.path.basename(f) for f in left)} could not be stopped, and {"its mount is" if len(left) == 1 else "their mounts are"} still there. '
+                    f'A process that has a file open there keeps it: systemctl status {os.path.basename(left[0])}', 'replace_mounts')
+    failed, step = None, 'replace_mounts'
+    try:
+        if mounts:
+            failed = idmap.start(idmap.write(agent, mounts, uid, gid), [idmap.where(agent, n) for n in range(1, len(mounts) + 1)], mounts, uid, gid)
+        if not failed:
+            todo.step('replace_mounts'); step = 'write_unit'
+            before = unit_file.set_paths(agent, entries, UNITS, mapped=mapped, root=os.path.join(idmap.ROOT, agent))
+            if before is None: failed = (unit, 'the unit could not be changed')
+            elif not user_set._systemctl('daemon-reload', wait=60): failed = ('systemctl daemon-reload', 'it failed')
+    except idmap.Refused as e: failed = ('the mount units', str(e))
+    except Exception as e:                                  # whatever stopped it, the agent is not left between two sets of mounts
+        failed = ('the mount units' if step == 'replace_mounts' else unit, getattr(e, 'strerror', None) or f'{type(e).__name__}: {e}')
+    if failed:
+        why = failed[1] or 'systemd gave no reason'
+        return undo(f'It was not changed: {failed[0]}: {why}.' + (' The filesystem of the path may not support an ID-mapped mount.' if failed[0].endswith('.mount') and 'does not support' not in why else ''), step)
     todo.step('write_unit'); todo.step('daemon_reload')
     started = start()
     say(); say(f'The paths of the agent "{agent}" are changed.')

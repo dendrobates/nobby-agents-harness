@@ -22,7 +22,7 @@ A path owned by root is never mapped.
 
 Nothing here decides what an agent is granted; the caller gives the grants of the unit.
 """
-import os, pwd, stat, subprocess
+import os, pwd, re, stat, subprocess
 
 _stat, _lstat = os.stat, os.lstat          # tests replace both: the files they make are owned by whoever runs them
 
@@ -243,28 +243,99 @@ def mapped(point):
     return found
 
 
-def start(names, points=()):
+def mounted(point):
+    """Whether a mount is at a mount point, by /proc/self/mountinfo. None when that cannot be read."""
+    try:
+        with open(MOUNTINFO) as f: return any(len(words) > 4 and words[4] == point for words in (line.split() for line in f))
+    except OSError: return None
+
+
+def parse(text):
+    """What a mount unit written by text() states -> (source, mount point, owner, group, uid, gid), or
+    None for a text that does not have each of them in that form."""
+    found = {}
+    for line in text.splitlines():
+        key, _, value = line.partition('=')
+        if key in ('What', 'Where', 'Options') and not line.startswith('#'): found[key] = value.strip()
+    m = re.search(r'X-mount\.idmap=u:(\d+):(\d+):1 g:(\d+):(\d+):1(?:,|$)', found.get('Options', ''))
+    if not m or not found.get('What') or not found.get('Where'): return None
+    owner, uid, group, gid = (int(n) for n in m.groups())
+    return found['What'], found['Where'], owner, group, uid, gid
+
+
+def check(point, source, owner, group, uid, gid):
+    """Compare a mount that systemd reports as started with what its unit states -> None, or what differs.
+    systemd reports a start as done for a mount point that already had another mount, and mount(8) can
+    make a bind mount without the mapping, so the mount is read back: it is ID-mapped, it is of the
+    source (the same device and inode), and what the mapped owner and group own in the source is the
+    agent's through it."""
+    if not mapped(point): return 'the mount was made without the ID mapping: the filesystem of its source does not support one'
+    try: at, of_ = _stat(point), _stat(source)
+    except OSError as e: return f'{e.filename or point} could not be read after the mount was started: {e.strerror or type(e).__name__}'
+    if (at.st_dev, at.st_ino) != (of_.st_dev, of_.st_ino): return f'what is mounted at {point} is not {source}'
+    if (of_.st_uid == owner and at.st_uid != uid) or (of_.st_gid == group and at.st_gid != gid):
+        return (f'{source} is mounted at {point} with another mapping than its unit states: its owner there is UID {at.st_uid}, GID {at.st_gid}, '
+                f'and the agent is UID {uid}, GID {gid}')
+    return None
+
+
+def start(names, points=(), mounts=(), uid=None, gid=None):
     """systemd reads the units and starts each -> None, or (the unit that failed, why). The
     mount itself is the test of whether the filesystem supports an ID-mapped mount. On one that
     does not, mount(8) can make the bind mount without the mapping and report success, so
-    each mount point in `points`, in the order of `names`, is then read back."""
+    each mount point in `points`, in the order of `names`, is then read back. With `mounts`,
+    the (path, owner, group) of each in that order, and the agent's uid and gid, each mount is
+    compared with them (check())."""
     ok, why = _systemctl('daemon-reload')
     if not ok: return 'systemctl daemon-reload', why
     for i, name in enumerate(names):
         ok, why = _systemctl('start', name)
         if not ok: return name, reason(name) or why
-        if i < len(points) and not mapped(points[i]):
+        if i < len(points) and i < len(mounts) and uid is not None:
+            differs = check(points[i], mounts[i][0], mounts[i][1], mounts[i][2], uid, gid)
+            if differs: return name, differs
+        elif i < len(points) and not mapped(points[i]):
             return name, 'the mount was made without the ID mapping: the filesystem of its source does not support one'
     return None
+
+
+def restore(agent, earlier):
+    """Put back the mount units an agent had: earlier is {file: text}, read before they were removed
+    -> what was not restored, a sentence each; [] when each unit is written, systemd has read them, and
+    each mount is started and is what its unit states. Every step is tried, whatever failed before it."""
+    missing = []
+    remove(agent)
+    for file in of(agent):
+        if file not in earlier: missing.append(f'{file} is still there: its mount could not be stopped')
+    for file, text_ in earlier.items():
+        try:
+            with open(file + '.new', 'w') as f: f.write(text_)
+            os.chmod(file + '.new', 0o644); os.replace(file + '.new', file)
+        except OSError as e: missing.append(f'{file} could not be written: {e.strerror or type(e).__name__}')
+    ok, why = _systemctl('daemon-reload')
+    if not ok: missing.append(f'systemctl daemon-reload failed{": " + why if why else ""}, so systemd may not have read the units')
+    for file, text_ in sorted(earlier.items()):
+        name = os.path.basename(file)
+        ok, why = _systemctl('start', name)
+        if not ok: missing.append(f'{name} could not be started{": " + (reason(name) or why) if (reason(name) or why) else ""}'); continue
+        stated = parse(text_)
+        differs = check(stated[1], stated[0], *stated[2:]) if stated else None
+        if differs: missing.append(f'{name}: {differs}')
+    return missing
 
 
 def remove(agent):
     """Stop and delete the mount units of an agent -> the files removed. The agent's unit is
     stopped first by the caller: stopping a mount stops a unit that requires it. systemd is
-    not asked to reload here."""
+    not asked to reload here. A unit whose mount is still at its mount point after the stop is
+    not deleted: systemd would then have a mount and no unit of it. of(agent) then still has it."""
     gone = []
     for file in of(agent):
         _systemctl('stop', os.path.basename(file))
+        try:
+            with open(file) as f: stated = parse(f.read())
+        except OSError: stated = None
+        if stated and mounted(stated[1]): continue
         try: os.unlink(file); gone.append(file)
         except OSError: pass
     # The mount points systemd created: a directory each, or a file for the mount of a file.

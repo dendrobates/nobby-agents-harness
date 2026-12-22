@@ -68,8 +68,13 @@ unit's
 .B BindPaths=
 and
 .B TemporaryFileSystem=
-lines and starts what was running. When a mount cannot be made, the earlier
-mount units and the unit are put back.
+lines and starts what was running. Each new mount is read back and compared
+with its unit: its source and its mapping. When an earlier mount does not stop,
+no new mount is made and nothing is changed. When a mount cannot be made or a
+later step fails, the earlier mount units and the unit are put back, each
+earlier mount is started and compared, and what ran is restarted. A step of
+that which fails is printed under "Not restored:", and the agent and its timer
+are then left stopped.
 .PP
 For an agent that runs from a copy of its code no mount is made. The command
 tests each added path as the agent's user. A path the user cannot reach, under

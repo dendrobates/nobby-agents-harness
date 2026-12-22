@@ -87,6 +87,10 @@ the agent's unit (`design/agent-identity.md`, "An agent adopted in place").
 - `--user OWNER`, with the owner of the directories, runs the agent as that user with no
   mount, as release 0.8.3 did. The kernel then does not separate the agent from that user.
 - `sudo nobby run NAME -- COMMAND` starts the mounts for its transient unit.
+- A mount unit is removed only when its mount has stopped. `nobby remove` with a mount that
+  does not stop, because a process has a file open there, removes the rest of the agent,
+  keeps that mount unit, names it and exits with status 1; `sudo nobby remove NAME` again
+  removes it once the mount stops.
 - `nobby remove` stops the agent, stops and removes its mount units, and leaves the
   directories as they are.
 

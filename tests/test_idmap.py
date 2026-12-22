@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
         def fake(real):
             def stat_(path, *a, **k):
                 st = real(path, *a, **k); uid, gid = self.owners.get(str(path), (P, PG))
-                return type('Stat', (), {'st_uid': uid, 'st_gid': gid, 'st_mode': st.st_mode})()
+                return type('Stat', (), {'st_uid': uid, 'st_gid': gid, 'st_mode': st.st_mode, 'st_dev': st.st_dev, 'st_ino': st.st_ino})()
             return stat_
         for name, stand_in in (('_stat', fake(idmap._stat)), ('_lstat', fake(idmap._lstat)), ('UNITS', self.units),
                                ('_systemctl', lambda *argv, **more: (self.asked.append(list(argv)), (True, ''))[1])):
@@ -191,6 +191,109 @@ class Units(Base):
         self.assertEqual((idmap.of('mail'), len(idmap.of('other'))), ([], 1))
         self.assertEqual(idmap.remove('mail'), [])
 
+
+
+class Recovery(Base):
+    """Issue 91: a mount that does not stop, a mount that is not what its unit states, and what restore() reports."""
+    def setUp(self):
+        super().setUp()
+        self.info = os.path.join(self.top, 'mountinfo'); open(self.info, 'w').close()
+        self.addCleanup(setattr, idmap, 'MOUNTINFO', idmap.MOUNTINFO); idmap.MOUNTINFO = self.info
+        self.addCleanup(setattr, idmap, 'ROOT', idmap.ROOT); idmap.ROOT = os.path.join(self.top, 'run')
+        self.fails = set()
+        idmap._systemctl = lambda *argv, **more: (self.asked.append(list(argv)), (' '.join(argv) not in self.fails, 'no' if ' '.join(argv) in self.fails else ''))[1]
+        self.addCleanup(setattr, idmap, 'reason', idmap.reason); idmap.reason = lambda name: ''
+
+    def mount(self, *points, options='rw,idmapped'):
+        with open(self.info, 'a') as f:
+            for p in points: f.write(f'36 25 0:32 / {p} {options} shared:1 - ext4 /dev/x rw\n')
+
+    def test_what_a_mount_unit_states_is_read_back_from_its_text(self):
+        d = self.make('code')
+        self.assertEqual(idmap.parse(idmap.text('mail', 2, d, 1700, 27, A, AG)), (d, idmap.where('mail', 2), 1700, 27, A, AG))
+        for other in ('', '[Mount]\nWhat=/a\n', '[Mount]\nWhat=/a\nWhere=/b\nOptions=bind\n', '# What=/a\n# Where=/b\n# Options=X-mount.idmap=u:1:2:1 g:3:4:1\n'):
+            self.assertIsNone(idmap.parse(other))
+
+    def test_a_mount_is_at_a_point_when_mountinfo_has_it_and_that_is_not_known_when_it_cannot_be_read(self):
+        self.mount('/run/m/1')
+        self.assertEqual((idmap.mounted('/run/m/1'), idmap.mounted('/run/m/2'), idmap.mounted('/run/m')), (True, False, False))
+        idmap.MOUNTINFO = os.path.join(self.top, 'none'); self.assertIsNone(idmap.mounted('/run/m/1'))
+
+    def test_a_started_mount_is_compared_with_its_source_and_its_mapping(self):
+        source, other, point = self.make('code'), self.make('other'), self.make('point')
+        self.owners[source] = (1700, 27)
+        real = idmap._stat
+        seen = {'of': source, 'as': (A, AG)}             # what is mounted at the point, and its owner there
+        def through(path, *a, **k):
+            if str(path) != point: return real(path, *a, **k)
+            st = real(seen['of'], *a, **k)
+            return type('Stat', (), {'st_uid': seen['as'][0], 'st_gid': seen['as'][1], 'st_mode': st.st_mode, 'st_dev': st.st_dev, 'st_ino': st.st_ino})()
+        idmap._stat = through
+        args = (point, source, 1700, 27, A, AG)
+        self.assertIn('without the ID mapping', idmap.check(*args))                       # not mounted at all, or not mapped
+        self.mount(point, options='rw'); self.assertIn('without the ID mapping', idmap.check(*args))
+        self.mount(point); self.assertIsNone(idmap.check(*args))
+        seen['of'] = other; self.assertEqual(idmap.check(*args), f'what is mounted at {point} is not {source}')     # an earlier mount still at the point
+        seen['of'] = source; seen['as'] = (4999, AG)
+        self.assertIn(f'with another mapping than its unit states: its owner there is UID 4999, GID {AG}, and the agent is UID {A}, GID {AG}', idmap.check(*args))
+        seen['as'] = (A, 65534); self.assertIn('another mapping', idmap.check(*args))
+        self.owners[source] = (1700, 0); self.assertIsNone(idmap.check(*args))            # the group of the source is not the mapped one: not compared
+        seen['as'] = (A, AG); os.rmdir(source); self.assertIn('could not be read after the mount was started', idmap.check(*args))
+
+    def test_start_compares_each_mount_when_it_is_given_what_was_written(self):
+        d = self.make('code', mode=0o700); self.owners[d] = (1700, 27)
+        names = idmap.write('mail', [(d, 1700, 27)], A, AG)
+        said = []
+        self.addCleanup(setattr, idmap, 'check', idmap.check); idmap.check = lambda *a: said.append(a) or 'what is mounted there is not it'
+        self.assertEqual(idmap.start(names, [idmap.where('mail', 1)], [(d, 1700, 27)], A, AG), (names[0], 'what is mounted there is not it'))
+        self.assertEqual(said, [(idmap.where('mail', 1), d, 1700, 27, A, AG)])
+        idmap.check = lambda *a: None
+        self.assertIsNone(idmap.start(names, [idmap.where('mail', 1)], [(d, 1700, 27)], A, AG))
+
+    def test_a_mount_that_is_still_there_after_the_stop_keeps_its_unit_and_the_others_are_removed(self):
+        a, b = self.make('a', mode=0o700), self.make('b', mode=0o700); self.owners[a] = self.owners[b] = (1700, 27)
+        idmap.write('mail', [(a, 1700, 27), (b, 1700, 27)], A, AG)
+        first, second = idmap.of('mail')
+        self.mount(idmap.where('mail', 2))                                               # a process keeps it: systemctl stop did not unmount it
+        self.assertEqual((idmap.remove('mail'), idmap.of('mail')), ([first], [second]))
+        self.assertEqual([c for c in self.asked if c[0] == 'stop'], [['stop', os.path.basename(first)], ['stop', os.path.basename(second)]])
+        with self.assertRaises(idmap.Refused): idmap.write('mail', [(a, 1700, 27)], A, AG)        # its mount point is not used again
+        open(self.info, 'w').close()
+        self.assertEqual((idmap.remove('mail'), idmap.of('mail')), ([second], []))
+
+    def test_restore_writes_reloads_starts_and_compares_and_reports_nothing_when_all_is_as_it_was(self):
+        a = self.make('a', mode=0o700); self.owners[a] = (1700, 27)
+        idmap.write('mail', [(a, 1700, 27)], A, AG); file = idmap.of('mail')[0]
+        with open(file) as f: earlier = {file: f.read()}
+        idmap.remove('mail'); self.asked.clear()
+        checked = []
+        self.addCleanup(setattr, idmap, 'check', idmap.check); idmap.check = lambda *args: checked.append(args) and None
+        self.assertEqual(idmap.restore('mail', earlier), [])
+        with open(file) as f: self.assertEqual(f.read(), earlier[file])
+        self.assertEqual(self.asked, [['daemon-reload'], ['start', os.path.basename(file)]])
+        self.assertEqual(checked, [(idmap.where('mail', 1), a, 1700, 27, A, AG)])
+
+    def test_restore_tries_every_step_and_reports_each_that_failed(self):
+        a, b = self.make('a', mode=0o700), self.make('b', mode=0o700); self.owners[a] = self.owners[b] = (1700, 27)
+        idmap.write('mail', [(a, 1700, 27), (b, 1700, 27)], A, AG); first, second = idmap.of('mail')
+        earlier = {}
+        for file in (first, second):
+            with open(file) as f: earlier[file] = f.read()
+        idmap.remove('mail')
+        self.addCleanup(setattr, idmap, 'check', idmap.check); idmap.check = lambda point, *rest: 'what is mounted there is not it' if point == idmap.where('mail', 2) else None
+        self.fails = {'daemon-reload'}
+        self.assertEqual(idmap.restore('mail', earlier), ['systemctl daemon-reload failed: no, so systemd may not have read the units', f'{os.path.basename(second)}: what is mounted there is not it'])
+        idmap.remove('mail'); self.fails = {f'start {os.path.basename(first)}'}; idmap.check = lambda *a: None
+        self.assertEqual(idmap.restore('mail', earlier), [f'{os.path.basename(first)} could not be started: no'])
+        self.assertTrue(os.path.exists(second))                                           # the second was still written and started
+
+    def test_restore_reports_a_new_mount_unit_that_could_not_be_stopped(self):
+        a, b = self.make('a', mode=0o700), self.make('b', mode=0o700); self.owners[a] = self.owners[b] = (1700, 27)
+        idmap.write('mail', [(a, 1700, 27), (b, 1700, 27)], A, AG); first, second = idmap.of('mail')
+        with open(first) as f: earlier = {first: f.read()}                                # the agent had one mount; the second is the new one
+        self.mount(idmap.where('mail', 2))
+        self.addCleanup(setattr, idmap, 'check', idmap.check); idmap.check = lambda *a: None
+        self.assertEqual(idmap.restore('mail', earlier), [f'{second} is still there: its mount could not be stopped'])
 
 if __name__ == '__main__':
     unittest.main()

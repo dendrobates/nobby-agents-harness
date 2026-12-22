@@ -27,6 +27,7 @@ class Base(unittest.TestCase):
         self.units, self.data = os.path.join(TOP, 'units'), os.path.join(TOP, 'data')
         for d in (self.units, self.data, paths.ETC, paths.STATE): os.makedirs(d)
         self.asked, self.state, self.mapped, self.mount_fails, self.transient, self.cannot = [], {}, [], None, [], {}
+        self.differs, self.busy = None, set()        # what idmap.check() finds of a started mount; the mount points whose mount does not stop
         def systemctl(*argv, wait=None):
             self.asked.append(' '.join(argv))
             if argv[0] == 'stop': self.state[argv[1]] = 'inactive'
@@ -35,14 +36,14 @@ class Base(unittest.TestCase):
         def plan(grants, uid, gid):
             found = sorted({p for o, p in grants if p in self.mapped})
             return [(p, 1000, 1000) for p in found if not any(p != q and p.startswith(q + '/') for q in found)], []
-        def start(names, points=()):
+        def start(names, points=(), *more):
             self.asked.append('start-mounts ' + ' '.join(names))
             return (names[0], self.mount_fails) if self.mount_fails else None
         for module, name, value in ((paths_cli, 'UNITS', self.units), (user_set, 'UNITS', self.units), (users, 'UNITS', self.units), (idmap, 'UNITS', self.units),
                                     (agent_cli, 'UNITS', self.units), (paths_cli, '_root', lambda: True), (user_set, '_systemctl', systemctl),
                                     (idmap, '_systemctl', lambda *a, wait=None: (self.asked.append('idmap ' + ' '.join(a)) or True, '')),
                                     (user_set, '_state', lambda what: self.state.get(what, 'inactive')), (user_set, '_transient', lambda agent: self.transient),
-                                    (idmap, 'plan', plan), (idmap, 'start', start), (idmap, 'foreign', lambda path, o, g, most=3: (0, [])),
+                                    (idmap, 'plan', plan), (idmap, 'start', start), (idmap, 'check', lambda *a: self.differs), (idmap, 'mounted', lambda point: point in self.busy), (idmap, 'foreign', lambda path, o, g, most=3: (0, [])),
                                     (users, 'resolve', lambda user: (4000, 4001, user)), (telemetry_cli, 'directory', lambda agent, units=None: None),
                                     (paths_cli, '_can', lambda uid, gid, how, path: how not in self.cannot.get(path, ''))):
             self.addCleanup(setattr, module, name, getattr(module, name)); setattr(module, name, value)
@@ -282,6 +283,60 @@ class InPlace(Base):
         self.assertEqual({f: self.lines(f) for f in idmap.of('bot')}, earlier)
         self.assertEqual(self.state['agent-bot.service'], 'active')
         self.assertIn('It was not changed', out); self.assertIn('What was running was restarted.', out)
+
+    # Issue 91: the recovery is checked, and what was not restored is stated.
+    def test_an_earlier_mount_that_does_not_stop_changes_nothing_and_its_mount_point_is_not_used_again(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        before, earlier = self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}
+        self.state['agent-bot.service'] = 'active'; self.busy = {idmap.where('bot', 1)}
+        status, out, _ = self.run_it('add', 'bot', '--rw', private)
+        name = os.path.basename(idmap.of('bot')[0])
+        self.assertEqual((status, self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}), (1, before, earlier))
+        self.assertIn(f'It was not changed: {name} could not be stopped, and its mount is still there.', out)
+        self.assertFalse([a for a in self.asked if a.startswith('start-mounts')])            # no new mount was written or started
+        self.assertIn('The unit and its mount units are as they were. What was running was restarted.', out)
+        self.assertEqual(self.state['agent-bot.service'], 'active')
+
+    def test_when_the_earlier_mounts_are_not_restored_that_is_said_and_the_agent_is_left_stopped(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private); before = self.lines(unit)
+        self.state['agent-bot.service'] = 'active'; self.state['agent-bot.timer'] = 'active'
+        self.mount_fails = 'the filesystem does not support it'; self.differs = 'what is mounted there is not it'
+        status, text, _ = self.run_it('add', 'bot', '--rw', private, '--yes', '--json', answer=''); doc = json.loads(text)
+        name = os.path.basename(idmap.of('bot')[0])
+        out = '\n'.join(doc['result']['output'])
+        self.assertEqual((status, self.lines(unit)), (1, before))
+        self.assertNotIn('are as they were', out); self.assertNotIn('was restarted', out)
+        self.assertIn(f'Not restored:\n  {name}: what is mounted there is not it\nThe agent is left stopped, and its timer with it', out)
+        self.assertIn(f'systemctl status agent-bot.service {name}', out)
+        self.assertEqual((self.state['agent-bot.service'], self.state['agent-bot.timer']), ('inactive', 'inactive'))
+        self.assertEqual(doc['result']['not_restored'], [f'{name}: what is mounted there is not it'])
+        failed = [s for s in doc['result']['steps'] if s['status'] == 'failed']
+        self.assertEqual(len(failed), 1); self.assertIn('Not restored: ', failed[0]['message']); self.assertIn('The agent is left stopped.', failed[0]['message'])
+
+    def test_a_failed_reload_in_the_recovery_is_reported_and_not_ignored(self):
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        self.state['agent-bot.service'] = 'active'; self.mount_fails = 'the filesystem does not support it'
+        real = idmap._systemctl
+        idmap._systemctl = lambda *a, wait=None: (False, 'timed out') if a == ('daemon-reload',) else real(*a)
+        status, out, _ = self.run_it('add', 'bot', '--rw', private)
+        self.assertEqual(status, 1); self.assertIn('Not restored:\n  systemctl daemon-reload failed: timed out, so systemd may not have read the units', out)
+        self.assertEqual(self.state['agent-bot.service'], 'inactive')
+
+    def test_an_exception_while_the_unit_is_written_runs_the_recovery(self):
+        # Through commit 324f09f this left the agent stopped with the new mounts and the old unit, and nothing was put back.
+        unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private)
+        before, earlier = self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}
+        self.state['agent-bot.service'] = 'active'
+        def breaks(*a, **k): raise OSError(28, 'No space left on device', unit)
+        self.addCleanup(setattr, unit_file, 'set_paths', unit_file.set_paths); unit_file.set_paths = breaks
+        status, out, _ = self.run_it('add', 'bot', '--rw', private)
+        self.assertEqual((status, self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}), (1, before, earlier))
+        self.assertIn(f'It was not changed: {unit}: No space left on device.', out)
+        self.assertIn('The unit and its mount units are as they were. What was running was restarted.', out)
+        unit_file.set_paths = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('not expected'))
+        status, out, _ = self.run_it('add', 'bot', '--rw', private)
+        self.assertEqual((status, self.lines(unit), {f: self.lines(f) for f in idmap.of('bot')}), (1, before, earlier))
+        self.assertIn('RuntimeError: not expected', out)
 
     def test_a_command_of_nobby_run_in_progress_refuses_a_change_of_mounts(self):
         unit, code = self.in_place(); private = self.place('private'); self.mapped.append(private); before = self.lines(unit)

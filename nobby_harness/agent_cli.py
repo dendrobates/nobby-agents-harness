@@ -761,13 +761,15 @@ def _adopt(name, command, given, todo, stdin):
         try: mounts, closed = idmap.plan(used, uid, gid)
         except idmap.Refused as e: raise Refused(f'{e}. Nothing was written.') from None
         if mounts:
-            try: failed = idmap.start(idmap.write(name, mounts, uid, gid), [idmap.where(name, n) for n in range(1, len(mounts) + 1)])
+            try: failed = idmap.start(idmap.write(name, mounts, uid, gid), [idmap.where(name, n) for n in range(1, len(mounts) + 1)], mounts, uid, gid)
             except (idmap.Refused, OSError) as e: failed = ('the mount units', getattr(e, 'strerror', None) or str(e))
             if failed:
                 idmap.remove(name); _systemctl('daemon-reload')
+                kept = [os.path.basename(f) for f in idmap.of(name)]          # a mount that did not stop keeps its unit
                 why = failed[1] or 'systemd gave no reason'
                 raise Refused(f'the ID-mapped mount {failed[0]} could not be made: {why}. ' + ('' if 'does not support' in why else 'The filesystem of the path may not support such a mount. ') +
-                              f'The mount units were removed, and no unit was written for the agent. The alternatives: --copy, which runs it from a copy of its code; '
+                              (f'These mount units could not be stopped and remain: {", ".join(kept)}. No unit was written for the agent. ' if kept else
+                               'The mount units were removed, and no unit was written for the agent. ') + f'The alternatives: --copy, which runs it from a copy of its code; '
                               f'--user {_user_name(mounts[0][1])}, which runs it as the owner of its directories, with no separation from that user')
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]),
                          user=user, group=group, state=False, workdir=code, stays=stays, memory=memory, groups=groups, kind=kind,
@@ -785,9 +787,11 @@ def _adopt(name, command, given, todo, stdin):
         # The user did not exist at the preview and the unit computed with it is another. What was made before
         # this comparison is stated: a user is never deleted (docs/design/agent-identity.md, decision 17).
         remains = ([f'the user {user}, which was created'] if fresh else []) + ([f'the directory {etc}'] if os.path.isdir(etc) else []) + ([f'the copy of its code, {dest}'] if copy and os.path.isdir(dest) else [])
-        if not copy: idmap.remove(name); _systemctl('daemon-reload')
+        if not copy:
+            idmap.remove(name); _systemctl('daemon-reload')
+            remains += [f'the mount unit {f}, whose mount could not be stopped' for f in idmap.of(name)]
         raise change.Changed(f'the change is not the one that was previewed: its SHA-256 is {final}, and --expect gave {todo.expect}. The unit computed after its user '
-                             f'existed is another than the one previewed. No unit was written' + ('' if copy else ', and the mount units that were made are removed') + '. '
+                             f'existed is another than the one previewed. No unit was written' + ('' if copy or idmap.of(name) else ', and the mount units that were made are removed') + '. '
                              + (f'These remain: {"; ".join(remains)}. ' if remains else 'Nothing else was made. ') + 'Preview it again.')
     _write(unit, text, 0o644)
     if not stays: _write(timer, timer_text(name, every), 0o644)
@@ -1242,10 +1246,14 @@ def _remove(name, purge, sure, todo, stdin):
         todo.step('revoke_tokens', 'failed', said)
         return todo.result(1)
     todo.step('revoke_tokens')
-    # Its mounts, now that it is stopped: stopping a mount stops a unit that requires it.
+    # Its mounts, now that it is stopped: stopping a mount stops a unit that requires it. A mount that is
+    # still there keeps its unit, so that systemd has a unit of every mount it has; the rest of the agent
+    # is removed, and the exit status is 1 (docs/design/agent-identity.md, decision 34).
     idmap.remove(name)
+    kept = idmap.of(name)
+    if kept: todo.step('stop_mounts', 'failed', f'{", ".join(os.path.basename(f) for f in kept)} could not be stopped, and {"its unit is" if len(kept) == 1 else "their units are"} left.')
     for p, _ in going:
-        if not os.path.lexists(p): continue             # a mount unit, removed above
+        if not os.path.lexists(p) or p in kept: continue             # a mount unit: removed above, or kept
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a symbolic link: the link is removed and its target stays
     todo.step('delete')
@@ -1257,9 +1265,12 @@ def _remove(name, purge, sure, todo, stdin):
         from . import host_proxy, hosts_cli
         if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby network open does
     say(f'Removed the agent "{name}".')
+    if kept:
+        say(f'{len(kept)} of its mounts could not be stopped, so {"its unit is" if len(kept) == 1 else "their units are"} left: {", ".join(kept)}.')
+        say(f'A process that has a file open there keeps it: systemctl status {os.path.basename(kept[0])}. Once it has ended:  sudo nobby remove {name}')
     if taken: say(f'Its {taken} token{"" if taken == 1 else "s"} of the key proxy {"was" if taken == 1 else "were"} revoked. The proxy refuses {"it" if taken == 1 else "them"} from the next request.')
     if held: say(f'Its unit was granted these secrets, which are left in {paths.etc("private")}: {", ".join(held)}.')
-    return todo.result(0, tokens_revoked=taken)
+    return todo.result(1 if kept else 0, tokens_revoked=taken, mounts_left=kept)
 
 def main(argv, out=None, err=None, stdin=None):
     out, err, stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin

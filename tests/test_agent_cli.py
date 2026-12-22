@@ -66,7 +66,7 @@ class Base(unittest.TestCase):
         # systemd is not asked to start them: what it was asked is written down.
         from nobby_harness import idmap
         self.idmap, self.mounted = idmap, []
-        for name, stand_in in (('UNITS', self.units), ('start', lambda names, points=(): self.mounted.extend(names)), ('_systemctl', lambda *argv, **more: (True, ''))):
+        for name, stand_in in (('UNITS', self.units), ('start', lambda names, points=(), *more: self.mounted.extend(names)), ('_systemctl', lambda *argv, **more: (True, ''))):
             self.addCleanup(setattr, idmap, name, getattr(idmap, name)); setattr(idmap, name, stand_in)
 
     def tearDown(self):
@@ -659,7 +659,7 @@ class Adopt(Base):
         self.assertEqual((self.made(), self.mounted, self.lines(self.made_users)), (([], []), [], []))
 
     def test_when_a_mount_cannot_be_started_the_mount_units_are_removed_and_no_unit_is_written(self):
-        os.chmod(self.proj, 0o700); self.idmap.start = lambda names, points=(): (names[0], 'wrong fs type, bad option')
+        os.chmod(self.proj, 0o700); self.idmap.start = lambda names, points=(), *more: (names[0], 'wrong fs type, bad option')
         status, out, err = self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
         self.assertEqual((status, self.made()), (1, ([], [])))
         self.assertIn('could not be made: wrong fs type, bad option. The filesystem of the path may not support such a mount. The mount units were removed', err)
@@ -683,6 +683,31 @@ class Adopt(Base):
         self.assertEqual((status, err), (0, '')); self.assertFalse(os.path.exists(file))
         self.assertIn(f'  {file}    a mount unit of a directory that is mapped to its user\n', out)
         self.assertTrue(os.path.isfile(self.run_py))                          # its code is where it was
+
+    def test_remove_keeps_the_unit_of_a_mount_that_does_not_stop_removes_the_rest_and_exits_with_1(self):
+        # Through release 0.8.5 the unit of such a mount was deleted, and systemd then had a mount and no unit of it (issue 91).
+        os.chmod(self.proj, 0o700)
+        self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
+        file = os.path.join(self.units, self.idmap.unit('bot', 1))
+        self.addCleanup(setattr, self.idmap, 'mounted', self.idmap.mounted); self.idmap.mounted = lambda point: point == self.idmap.where('bot', 1)
+        status, out, _ = self.agent('remove', 'bot', '--yes', '--json')
+        doc = json.loads(out); said = '\n'.join(doc['result']['output'])
+        self.assertEqual((status, doc['result']['exit_status'], doc['result']['mounts_left']), (1, 1, [file]))
+        self.assertTrue(os.path.isfile(file)); self.assertFalse(os.path.exists(os.path.join(self.units, 'agent-bot.service')))
+        self.assertIn('Removed the agent "bot".', said)
+        self.assertIn(f'1 of its mounts could not be stopped, so its unit is left: {file}.', said); self.assertIn('Once it has ended:  sudo nobby remove bot', said)
+        self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps'] if s['status'] != 'done'], [('stop_mounts', 'failed')])
+        self.idmap.mounted = lambda point: False                                # the process that kept it has ended: the same command removes the unit
+        status, out, err = self.agent('remove', 'bot', '--yes')
+        self.assertEqual((status, err, os.path.exists(file)), (0, '', False))
+
+    def test_adopt_names_a_mount_unit_that_could_not_be_stopped_after_a_mount_failed(self):
+        os.chmod(self.proj, 0o700); self.idmap.start = lambda names, points=(), *more: (names[0], 'wrong fs type, bad option')
+        self.addCleanup(setattr, self.idmap, 'mounted', self.idmap.mounted); self.idmap.mounted = lambda point: True
+        status, out, err = self.agent('adopt', 'bot', '--no-model', '--yes', '--no-run', *self.command)
+        name = self.idmap.unit('bot', 1)
+        self.assertEqual(status, 1); self.assertIn(f'These mount units could not be stopped and remain: {name}. No unit was written for the agent.', err)
+        self.assertNotIn('The mount units were removed', err); self.assertFalse(os.path.exists(os.path.join(self.units, 'agent-bot.service')))
 
     def test_copied_it_runs_as_a_user_of_its_own_from_the_copy_and_the_first_one_is_not_touched(self):
         status, out, err = self.agent('adopt', 'bot', '--copy', '--rw', os.path.join(self.proj, 'data'), '--no-model', '--yes', '--no-run', *self.command)
