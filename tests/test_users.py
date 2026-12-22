@@ -238,6 +238,23 @@ class WhatSystemdReports(Base):
         self.assertEqual((who.user, who.file_user, who.reload), ('old', 'new', True))
         self.assertIn('systemd has not read the unit file since it changed: sudo systemctl daemon-reload', users.differs('mail', who))
 
+    def test_a_pending_reload_gives_the_sentence_that_refuses_a_command_and_only_when_systemd_answered(self):
+        self.unit('mail', 'User=new'); self.loaded('mail', 'old', 'old', reload='yes')
+        said = users.stale('mail', users.identity('mail'))
+        self.assertEqual(said, 'systemd has not read the files of agent-mail.service since they changed, so the user and group it reports for the agent '
+                               '"mail" are those of the earlier files. Nothing was changed. Run sudo systemctl daemon-reload, then run this command again.')
+        self.loaded('mail', 'new', 'new'); self.assertIsNone(users.stale('mail', users.identity('mail')))
+        self.shown = None; self.assertIsNone(users.stale('mail', users.identity('mail')))     # no answer: the files are what is read, and nothing is pending
+
+    def test_the_group_is_the_one_the_unit_assigns_by_name_or_number_and_otherwise_the_users_own(self):
+        real = users.resolve; self.addCleanup(setattr, users, 'resolve', real); users.resolve = lambda user: (1700, 1701, 'own')
+        mine = grp.getgrgid(os.getgid())
+        def as_(group): return users.resolve_as(users.Identity('u', group, 'systemd', 'u', [], False))
+        self.assertEqual((as_(None), as_(''), as_('own')), ((1700, 1701, 'own'),) * 3)
+        self.assertEqual((as_(mine.gr_name), as_(str(mine.gr_gid))), ((1700, mine.gr_gid, mine.gr_name),) * 2)
+        with self.assertRaises(users.Refused) as e: as_('no-such-group-here')
+        self.assertIn('there is no group "no-such-group-here" on this machine', str(e.exception))
+
     def test_without_an_answer_from_systemd_or_for_a_unit_it_has_not_loaded_the_files_are_read_and_that_is_stated(self):
         self.unit('mail', 'User=nobby-agents', 'Group=g', dropins=('[Service]\nUser=second\n',))
         for answer in (None, {}, 'not-found', 'masked', 'bad-setting'):

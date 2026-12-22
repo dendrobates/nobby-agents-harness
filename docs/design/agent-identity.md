@@ -615,6 +615,19 @@ and the run's trace id from the same lookup that authorizes the request.
     other commands had: every command would agree, and a drop-in outside
     `agent-NAME.service.d` or a unit not reloaded would still be missed. The Unix user is
     what separates one agent from another, and systemd is what assigns it.
+36. `nobby paths add`, `nobby paths remove`, `nobby user set` and `nobby approvals on` refuse
+    an agent while systemd reports `NeedDaemonReload=yes` for its unit, with the command to
+    run: `sudo systemctl daemon-reload`. Each of them acts for the user and group systemd
+    reports, and each reloads systemd. With a file changed and not yet read, systemd reports
+    the user of the earlier file; the command made mounts for it, or gave it directories, and
+    after its own reload the agent ran as the user of the changed file. The first form of
+    decision 35, commit `4a8f8c6`, reported the pending reload and went on. Found by an
+    outside review of commit `082294b`. Where the unit assigns a group with `Group=`, that
+    group and not the user's primary group is the one a mount maps and `nobby paths` tests
+    access with (`users.resolve_as()`). The alternative was for the command to reload first
+    and read again: a reload applies every changed unit file of the machine, which the
+    owner has not asked this command for. Not covered: a file that changes between the
+    question to systemd and the command's own reload.
 
 ## Unresolved design decisions
 

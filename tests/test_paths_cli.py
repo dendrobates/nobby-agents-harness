@@ -11,7 +11,7 @@ which mount units are written and what is asked of systemd. They do not prove th
 made or that an agent reaches a path: no systemd runs here.
 Run: python3 tests/test_paths_cli.py
 """
-import io, json, os, shutil, sys, tempfile, unittest
+import grp, io, json, os, shutil, sys, tempfile, unittest
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 TOP = tempfile.mkdtemp(prefix='nobby-paths-test-')
@@ -355,6 +355,47 @@ class InPlace(Base):
         status, _, err = self.run_it('add', 'bot', '--rw', private)
         self.assertEqual((status, self.lines(unit)), (1, before)); self.assertIn('agent-bot.run-1.service is running', err)
 
+
+class WhatSystemdReports(Base):
+    """The review of 0.8.6 at 082294b: the user and group a change is made for are those systemd reports, and
+    a change is refused while systemd has not read the unit's files since they changed."""
+    def setUp(self):
+        super().setUp()
+        self.shown, self.planned = {}, []
+        plan = idmap.plan
+        def planned(grants, uid, gid): self.planned.append((uid, gid)); return plan(grants, uid, gid)
+        for module, name, value in ((users, '_asks_systemd', lambda units: True), (users, '_shown', lambda names: self.shown), (idmap, 'plan', planned),
+                                    (users, 'resolve', lambda user: {'old-user': (4000, 4001, 'old-user'), 'new-user': (5000, 5001, 'new-user')}.get(user, (4000, 4001, user)))):
+            self.addCleanup(setattr, module, name, getattr(module, name)); setattr(module, name, value)
+
+    def loaded(self, agent, user, group, reload='no'):
+        self.shown[agent] = {'Id': f'agent-{agent}.service', 'LoadState': 'loaded', 'User': user, 'Group': group, 'DropInPaths': '', 'NeedDaemonReload': reload}
+
+    def everything(self, unit):
+        with open(unit) as f: text = f.read()
+        return text, sorted(os.listdir(self.units)), dict(self.state)
+
+    def test_a_change_is_refused_while_systemd_has_not_read_the_units_files_and_nothing_is_changed(self):
+        more, had = self.place('more'), self.place('had'); self.mapped += [more, had]
+        unit, code = self.in_place(extra=[('--rw', had)])
+        self.state['agent-bot.service'] = 'active'
+        self.loaded('bot', 'old-user', 'old-user', reload='yes')       # the file names _nobby-agent-bot; systemd still has old-user
+        before = self.everything(unit)
+        for argv in (('add', 'bot', '--rw', more, '--yes'), ('add', 'bot', '--rw', more, '--preview'), ('remove', 'bot', had, '--yes')):
+            status, out, err = self.run_it(*argv)
+            self.assertEqual(status, 1, argv)
+            self.assertIn('systemd has not read the files of agent-bot.service since they changed', err)
+            self.assertIn('Run sudo systemctl daemon-reload, then run this command again.', err)
+        self.assertEqual((self.everything(unit), self.asked, self.planned), (before, [], []))     # the unit, the mount units, the running agent: as they were
+        self.loaded('bot', '_nobby-agent-bot', '_nobby-agent-bot')     # after the reload systemd reports what the file names
+        self.assertEqual(self.run_it('add', 'bot', '--rw', more, '--yes')[0], 0)
+
+    def test_the_mounts_are_made_for_the_group_the_unit_assigns_and_not_for_the_users_own_group(self):
+        unit, code = self.in_place(); more = self.place('more'); self.mapped.append(more)
+        mine = grp.getgrgid(os.getgid())
+        self.loaded('bot', 'new-user', mine.gr_name)                   # Group= names another group than the primary group of new-user
+        self.assertEqual(self.run_it('add', 'bot', '--rw', more, '--yes')[0], 0)
+        self.assertEqual(set(self.planned), {(5000, mine.gr_gid)})
 
 class Preview(Base):
     """--preview, --expect and --json (nobby_harness/change.py)."""

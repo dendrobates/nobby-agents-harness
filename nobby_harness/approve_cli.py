@@ -133,6 +133,10 @@ def on(agent, out):
     Create the rules file too when there is none."""
     approval._names(agent, 'x', 'x')
     if os.geteuid() != 0: raise approval.NotAllowed('on creates directories owned by root: run it with sudo')
+    # The requests directory is given to the user the agent runs as, and the reload below makes systemd read
+    # the unit's files: when it has not read them since they changed, that user is not the one reported.
+    late = users.stale(agent, users.identity(agent))
+    if late: raise approval.Refused(late)
     (user, uid), group = _user_of(agent), _group()
     if uid is None: raise approval.Refused(f'this machine has no user {user}, which the unit of {agent} names')
     if group is None: raise approval.Refused(f'this machine has no group {GROUP}; is nobby-agents-harness installed?')

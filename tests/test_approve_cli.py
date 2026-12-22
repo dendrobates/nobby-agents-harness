@@ -247,6 +247,17 @@ class Checking(Cli):
         self.assertEqual(approval.policy(), {'effects': {}, 'standing': {}, 'longest': None}, 'the rules file it makes holds no rules')
         self.assertEqual(stat.S_IMODE(os.stat(paths.etc('approvals.conf')).st_mode), 0o644)
 
+    def test_on_is_refused_while_systemd_has_not_read_the_units_files_since_they_changed(self):
+        u = approve_cli.users
+        shown = {'newcomer': {'Id': 'agent-newcomer.service', 'LoadState': 'loaded', 'User': 'old-user', 'Group': 'old-user', 'DropInPaths': '', 'NeedDaemonReload': 'yes'}}
+        old = (os.geteuid, os.chown, u._asks_systemd, u._shown)
+        os.geteuid = lambda: 0; os.chown = lambda *a: None; u._asks_systemd = lambda units: True; u._shown = lambda names: shown
+        try: code = self.run_cli('on', 'newcomer')
+        finally: os.geteuid, os.chown, u._asks_systemd, u._shown = old
+        self.assertEqual(code, 1)
+        self.assertIn('systemd has not read the files of agent-newcomer.service since they changed', self.err.getvalue())
+        self.assertFalse(os.path.exists(paths.approvals('newcomer')))
+
     def test_setup_never_overwrites_the_rules(self):
         self.rules('[effects]\nspends = deny\n')
         old = (os.geteuid, os.chown); os.geteuid = lambda: 0; os.chown = lambda *a: None

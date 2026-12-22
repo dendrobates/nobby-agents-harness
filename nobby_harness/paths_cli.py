@@ -190,8 +190,13 @@ def _run(agent, add, remove, sure, todo, stdin):
         return todo.result(0, changed=False)
     if not todo.preview and not _root(): raise Refused('paths changes a unit. Run it as root.')
 
-    user = users.of(agent, UNITS)
-    try: uid, gid, group = users.resolve(user) if user else (None, None, None)
+    # The user and the group systemd runs the agent with decide the mounts and what the agent can reach. When
+    # systemd has not read the unit's files since they changed, what it reports is not what the agent runs
+    # as after the reload this command makes: refused, before anything is written (users.stale).
+    who = users.identity(agent, UNITS)
+    if users.stale(agent, who): raise Refused(users.stale(agent, who))
+    user = who.user
+    try: uid, gid, group = users.resolve_as(who) if user else (None, None, None)
     except users.Refused: uid = gid = group = None
     in_place = not unit_file.state_directory(agent, UNITS)
     if in_place and uid is None: raise Refused(f'the unit of the agent "{agent}" names ' + (f'the user {user}, which this machine does not have' if user else 'no user') + '. Nothing was changed.')

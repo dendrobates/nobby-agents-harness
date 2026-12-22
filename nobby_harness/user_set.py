@@ -163,6 +163,7 @@ def run(agent, asked, sure, out, stdin):
         raise Refused(f'{", ".join(who.set_in)} sets User= or Group= for the agent "{agent}", and systemd applies a drop-in after the unit file. '
                       f'nobby user set writes the unit file, so the agent would still run as {now or "root"}. Nothing was changed. '
                       f'Remove those lines from the drop-in, run sudo systemctl daemon-reload, then run this command again.')
+    if users.stale(agent, who): raise Refused(users.stale(agent, who))
     if unit_file.grants(agent, UNITS) is None or now is None:
         raise Refused(f'{unit} does not have the form the harness writes, so it is not changed. To change its user, set these lines in it:\n'
                       f'    User={asked or users.default(agent)}\n    Group=GROUP\nthen: sudo systemctl daemon-reload')
@@ -182,8 +183,10 @@ def run(agent, asked, sure, out, stdin):
         else: users.resolve(asked)
     except users.Refused as e: raise Refused(f'{str(e).rstrip(".")}. Nothing was changed.') from None
     user = asked or users.default(agent)
-    try: old_uid, old_gid, _ = users.resolve(now)
-    except users.Refused: old_uid = old_gid = None                         # the unit names a user this machine does not have
+    try: old_uid, old_gid, _ = users.resolve_as(who)                       # the group the unit assigns with Group=, where it assigns one
+    except users.Refused:
+        try: old_uid, old_gid, _ = users.resolve(now)                      # a Group= this machine does not have: the user's own group
+        except users.Refused: old_uid = old_gid = None                     # the unit names a user this machine does not have
 
     mounts, closed, used, home, code_owner = [], [], [], None, None
     if in_place:

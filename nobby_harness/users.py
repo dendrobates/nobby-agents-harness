@@ -221,6 +221,28 @@ def identities(names, units=None):
 def identity(agent, units=None): return identities([agent], units)[agent]
 
 
+def stale(agent, who):
+    """The sentence that refuses a command when systemd has not read the files of an agent's unit since they
+    changed (NeedDaemonReload=yes), else None. The user and group it reports are then those of the earlier
+    files. A command that changes the unit reloads systemd, and the agent then runs as the files state:
+    what the command did for the reported user, mounts and owners of directories, would be for another."""
+    if who.source != 'systemd' or not who.reload: return None
+    return (f'systemd has not read the files of agent-{agent}.service since they changed, so the user and group it reports for the agent '
+            f'"{agent}" are those of the earlier files. Nothing was changed. Run sudo systemctl daemon-reload, then run this command again.')
+
+
+def resolve_as(who):
+    """(uid, gid, the name of the group) an agent runs with: the user of its Identity, and the group its unit
+    assigns with Group=, a name or a number, where it assigns one; otherwise the user's primary group.
+    Refused as resolve() is, and when the machine has no such group."""
+    uid, gid, group = resolve(who.user)
+    stated = (who.group or '').strip()
+    if not stated or stated == group: return uid, gid, group
+    try: g = grp.getgrgid(int(stated)) if stated.isdigit() else grp.getgrnam(stated)
+    except KeyError: raise Refused(f'there is no group "{stated}" on this machine, and the unit of the agent assigns it with Group=') from None
+    return uid, g.gr_gid, g.gr_name
+
+
 def of(agent, units=None):
     """The user an agent runs as: what systemd reports for its unit, which is the unit file, every drop-in
     systemd applies and the state it last loaded. When systemd is not asked or does not answer: stated().
