@@ -112,17 +112,30 @@ They are the attributes the telemetry proxy adds itself.
 ### The run span's IDs
 
 The run span of one start of an agent unit has the invocation ID as its trace ID and the
-first 16 hexadecimal digits of it as its span ID, both of which the agent can read. From
-release 0.8.6 a traces request from the unit, as OTLP/JSON or OTLP/protobuf, that has a span
-with both IDs is answered 400 and neither stored nor forwarded
+first 16 hexadecimal digits of it as its span ID. An agent can read its own, and
+`systemctl show` prints the invocation ID of any unit to any user. Only the harness sends a
+run span, on its own socket.
+
+From release 0.8.6 a traces request on TCP port 4318, as OTLP/JSON or OTLP/protobuf, that has
+a span whose span ID is the first 16 hexadecimal digits of its own trace ID is answered 400
+and neither stored nor forwarded
 ([#89](https://github.com/dendrobates/nobby-agents-harness/issues/89)). In OTLP/JSON the IDs are
 compared without case and surrounding whitespace.
 
-- A span with the run's trace ID and another span ID is accepted: the spans of a scheduled
-  agent's own process are in the run's trace.
-- Not checked: a sender in another unit or in none, and a unit whose invocation ID the
-  kernel did not report. The reader's rule above then decides which span is the run's.
-- Rejections are reported as the others are, with `NOBBY_REJECTED_KEY=span_id`.
+- The rule is the form of the IDs, and holds for every sender on that port and for the run
+  of every unit: the sender's own unit, another agent's, a unit with no invocation ID from
+  the kernel, a hand-written unit, and a process in no unit. No list of runs is kept.
+- A span with a run's trace ID and another span ID is accepted: the spans of a scheduled
+  agent's own process are in the run's trace, and an agent may continue another's trace.
+- Two IDs chosen at random have this form once in 2^64 spans. Such a request is rejected
+  with the others, and is counted.
+- Rejections are reported as the others are, with `NOBBY_REJECTED_KEY=span_id`, and
+  `NOBBY_REJECTED_UNIT` empty for a sender in no unit.
+- Not enforced: a backend that also receives from another program. The rule is applied by
+  `nobby-telemetry-proxy.service` to what it receives.
+- When the harness's socket is absent while the telemetry proxy listens on the port,
+  `run-span` sends the run span to the port (`nobby_harness/run_span.py`, "Transport"), and
+  it is rejected by this rule and counted. The run then has no run span.
 - Through release 0.8.5 such a span was stored before the run span, and `nobby telemetry
   show` printed it in place of the run span.
 
@@ -141,7 +154,10 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
   request's resource states under a key that is written to the same field.
 - The entry also has `NOBBY_RUN_ID`, the invocation ID of the sender's unit. Like
   `NOBBY_UNIT` it is written from what the kernel reports and from no attribute. `nobby
-  telemetry show AGENT --json` gives it as `run_id` of the span.
+  telemetry show AGENT --json` gives it as `run_id` of the span. For a span from an agent's
+  process with no such field, `run_id` is `null`, whatever `nobby.run_id` the span states:
+  that attribute is the agent's own statement. For a span the harness sent on its socket,
+  `run_id` is the span's `nobby.run_id`.
 - A value the telemetry proxy could not determine has no such guarantee: its field has what
   the request states, and with no invocation ID from the kernel `NOBBY_RUN_ID` is absent.
 - An attribute with no value for the unit is not added. When `systemctl show` fails, the

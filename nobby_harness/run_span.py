@@ -98,7 +98,9 @@ request without the attribute nobby.source is sent over TCP to 127.0.0.1:4318, w
 send by default: the owner runs another program there, such as an OpenTelemetry Collector, and
 nobby-telemetry-proxy.service does not start. No program checks who sent that request, so it
 does not carry an attribute that says the harness did. When nothing listens there either,
-nothing is sent and nothing is logged. The unit's NOBBY_OTEL_ENDPOINT is not used.
+nothing is sent and nothing is logged. The unit's NOBBY_OTEL_ENDPOINT is not used. When it is
+nobby-telemetry-proxy.service that listens there, its socket being absent, it rejects the
+request: a run span's IDs are accepted on the socket only (telemetry_proxy.has_run_span()).
 
 A unit with Environment=NOBBY_OTEL=off gets no run span. NOBBY_OTEL=harness does not disable it.
 

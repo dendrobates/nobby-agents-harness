@@ -64,6 +64,10 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     rejects it with HTTP 400, and nobby telemetry list and show keep the
     span the harness sent when two stored spans have one span ID, state
     the other, and do not count the spans of another agent in a run (#89).
+    The rule is the form of a run span's IDs, a span ID that is the first
+    16 digits of its trace ID, so it holds for every sender on the port
+    and for the run span of every unit. The run_id of nobby telemetry
+    show --json is no longer taken from what an agent's span states.
   * The journald entry of a span from an agent unit has the field
     NOBBY_RUN_ID, the invocation ID of the unit, written from no
     attribute; nobby telemetry show AGENT --json gives it as run_id (#88).

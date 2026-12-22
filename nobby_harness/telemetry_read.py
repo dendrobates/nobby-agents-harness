@@ -204,7 +204,10 @@ def entries(since='today', agent=None):
                       'cpu_time': _text(e.get('SPAN_NOBBY_CPU_TIME')), 'restarts': _whole(_text(e.get('SPAN_NOBBY_RESTARTS'))),
                       'trigger': _text(e.get('SPAN_NOBBY_RUN_TRIGGER')), 'response_id': _text(e.get('SPAN_GEN_AI_RESPONSE_ID')),
                       'server_address': _text(e.get('SPAN_SERVER_ADDRESS')), 'server_port': _whole(_text(e.get('SPAN_SERVER_PORT'))),
-                      'run_id': _text(e.get('NOBBY_RUN_ID')) or _text(e.get('SPAN_NOBBY_RUN_ID')),    # the telemetry proxy's, from the kernel; else the one the span states
+                      # The run ID the telemetry proxy read from the kernel for the sender. A span the harness itself sent states its
+                      # own in an attribute, and that one is used for it. What a span from an agent's process states about its run
+                      # is not a run ID here: an entry of an agent with no NOBBY_RUN_ID has none.
+                      'run_id': _text(e.get('NOBBY_RUN_ID')) or (_text(e.get('SPAN_NOBBY_RUN_ID')) if _text(e.get('NOBBY_SOURCE')) == tp.HARNESS else None),
                       'egress': bool(_text(e.get('SPAN_NOBBY_NETWORK_VERDICT'))), 'request': bool(_text(e.get('SPAN_URL_PATH'))),
                       'operation': _text(e.get('SPAN_GEN_AI_OPERATION_NAME')), 'harness': _text(e.get('NOBBY_SOURCE')) == tp.HARNESS,
                       'in': _whole(_text(e.get('SPAN_GEN_AI_USAGE_INPUT_TOKENS'))), 'out': _whole(_text(e.get('SPAN_GEN_AI_USAGE_OUTPUT_TOKENS')))})

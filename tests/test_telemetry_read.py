@@ -546,15 +546,17 @@ class WhoseSpan(Base):
         self.assertEqual(sorted((r['agent'], len(r['spans'])) for r in tr.runs(tr.entries('today')[0])), [('', 1), ('mail', 1), ('news', 1)])
 
 class RunId(Base):
-    """The run ID of a span in show --json: the field the telemetry proxy writes from the kernel, else the attribute the span states (issue 88)."""
-    def test_the_field_of_the_telemetry_proxy_is_used_before_the_spans_own_attribute(self):
-        a, b, c = own('mail', 'a' * 32, 'c1', ''), own('mail', 'b' * 32, 'c2', ''), own('mail', 'c' * 32, 'c3', '')
+    """The run ID of a span in show --json: the field the telemetry proxy writes from the kernel (issue 88). The attribute a span
+    states is used for a span the harness sent, and is not a run ID for a span from an agent's process."""
+    def test_the_field_of_the_telemetry_proxy_is_used_and_what_an_agents_span_states_is_not_a_run_id(self):
+        a, b, c, d = own('mail', 'a' * 32, 'c1', ''), own('mail', 'b' * 32, 'c2', ''), own('mail', 'c' * 32, 'c3', ''), own('mail', 'd' * 32, 'c4', '')
         a['NOBBY_RUN_ID'] = RUN1                                                # from the kernel
         b.update({'NOBBY_RUN_ID': RUN1, 'SPAN_NOBBY_RUN_ID': RUN2})            # both: the field of the telemetry proxy
-        c['SPAN_NOBBY_RUN_ID'] = RUN2                                           # an entry of a release that had no such field
-        self.entries = [a, b, c]
+        c['SPAN_NOBBY_RUN_ID'] = RUN2                                           # stated by the agent's process, and by nothing else: through commit c07a86b this was its run ID
+        d.update({'NOBBY_SOURCE': 'harness', 'SPAN_NOBBY_RUN_ID': RUN2})        # sent by the harness on its socket: its own statement
+        self.entries = [a, b, c, d]
         got = {s['trace']: s['run_id'] for s in tr.entries('today')[0]}
-        self.assertEqual(got, {'a' * 32: RUN1, 'b' * 32: RUN1, 'c' * 32: RUN2})
+        self.assertEqual(got, {'a' * 32: RUN1, 'b' * 32: RUN1, 'c' * 32: None, 'd' * 32: RUN2})
         self.assertIn('NOBBY_RUN_ID', tr.FIELDS)
 
 class ProxySpans(Base):

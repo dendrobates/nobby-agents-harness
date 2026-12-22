@@ -231,14 +231,17 @@ def identifies(of=None):
     the reason it cannot (peer.check())."""
     return peers.check(of)
 
-def has_span(doc, trace, span):
-    """Whether an OTLP/JSON document has a span with this trace ID and span ID, compared without
-    case and surrounding whitespace. No list of the spans is made."""
+def has_run_span(doc):
+    """Whether an OTLP/JSON document has a span with the IDs a run span has: a span ID that is the first 16
+    hexadecimal digits of its own trace ID (run_span.py), compared without case and surrounding whitespace.
+    The rule needs no list of the runs: it holds for the run span of every unit and every start. Two IDs
+    chosen at random have this form once in 2^64. No list of the spans is made."""
     for rs in _list(_dict(doc).get('resourceSpans')):
         for ss in _list(_dict(rs).get('scopeSpans')):
             for s in _list(_dict(ss).get('spans')):
                 s = _dict(s)
-                if str(s.get('traceId')).strip().lower() == trace and str(s.get('spanId')).strip().lower() == span: return True
+                trace, span = str(s.get('traceId')).strip().lower(), str(s.get('spanId')).strip().lower()
+                if len(span) == 16 and len(trace) == 32 and trace.startswith(span): return True
     return False
 
 def span_ids(doc):
@@ -665,6 +668,16 @@ def _handler(proxy, harness=False):
                     proxy.reject(self.sender, other)
                     return self.refuse(400, f'gen_ai.agent.name must be "{self.sender.agent}" or absent: the request came from the unit {self.sender.unit}' if self.sender.agent is not None
                                        else 'gen_ai.agent.name is the name of an installed agent, and the request did not come from that agent\'s unit')
+                # A run span has the invocation ID of its unit's start as its trace ID and the first 16 digits of
+                # it as its span ID (run_span.py), and only the harness sends one, on its own socket. A span of
+                # that form on this port is rejected, whoever sent it and whichever unit's run it names: stored,
+                # it would precede that run span, and a backend would get two spans with one ID in one trace.
+                if traces:
+                    try: claimed = has_run_span(doc) if json_ else otlp_protobuf.has_run_span(body)
+                    except Exception: claimed = False
+                    if claimed:
+                        proxy.reject_key(self.sender, RUN_SPAN)
+                        return self.refuse(400, 'a span has a span ID that is the first 16 digits of its trace ID, which are the IDs of a run span, and only the harness sends a run span')
                 if self.sender.agent is not None:
                     unit, named = self.sender.unit, self.sender.agent
                     # A key only the harness states (docs/design/span-context.md): with another value than
@@ -678,19 +691,6 @@ def _handler(proxy, harness=False):
                     if key is not None:
                         proxy.reject_key(self.sender, key)
                         return self.refuse(400, f'{key} is an attribute the harness sets for the unit {self.sender.unit}, and the request states another value')
-                    # The run span of this start of the unit has the invocation ID as its trace ID and the first
-                    # 16 digits of it as its span ID (run_span.py), which the agent knows. A span from the unit
-                    # with those IDs is rejected: stored, it would precede the run span, and a backend would get
-                    # two spans with one ID.
-                    run = self.sender.invocation_id
-                    if traces and run:
-                        try:
-                            if json_: claimed = has_span(doc, run, run[:16])
-                            else: claimed = otlp_protobuf.has_span(body, bytes.fromhex(run), bytes.fromhex(run[:16]))
-                        except Exception: claimed = False
-                        if claimed:
-                            proxy.reject_key(self.sender, RUN_SPAN)
-                            return self.refuse(400, f'a span has the trace ID and the span ID of the run span of {self.sender.unit}, which the harness sends')
                     # The values are added to each resource of an OTLP/JSON request. The journal entries
                     # are made from the document so changed, and it is what is forwarded. A failure
                     # here leaves the request as received.
@@ -821,7 +821,7 @@ class Proxy:
             out.append({'MESSAGE': f'requests stored and forwarded with no attribute of the harness added: {unchanged}. Each had more than {span_context.RESOURCES} resources',
                         'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-added', 'NOBBY_NOT_ADDED_COUNT': str(unchanged)})
         for (unit, key), n in sorted(keyed.items()):
-            said = (f'requests rejected for a span with the trace ID and the span ID of the run span, which the harness sends: {n} from {unit}' if key == RUN_SPAN else
+            said = (f'requests rejected for a span with the IDs of a run span, which only the harness sends: {n} from {unit or "a sender in no unit"}' if key == RUN_SPAN else
                     f'requests rejected for an attribute only the harness states: {n} from {unit} with another value of {key} than the harness has for that unit')
             out.append({'MESSAGE': said,
                         'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected',

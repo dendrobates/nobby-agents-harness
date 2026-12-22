@@ -235,8 +235,10 @@ Each span: `span_id`, `parent_span_id`, `name`, `started`, `ended`, `status` (`o
 `result`, `memory_peak`, `cpu_time`, `restarts`, `trigger`. `server_address` and `server_port`
 are `null` on a span that has no such attribute; `nobby-key-proxy.service` and
 `nobby-host-proxy.service` send them (`design/proxy-spans.md`). `run_id` is the journald field
-`NOBBY_RUN_ID`, which the telemetry proxy writes for a span from an agent unit, else the
-span's attribute `nobby.run_id`, else `null`.
+`NOBBY_RUN_ID`, which the telemetry proxy writes from the kernel for a span from an agent
+unit. For a span the harness sent on its own socket it is the span's attribute
+`nobby.run_id`. Otherwise it is `null`: what a span from an agent's process states as its
+run ID is not used.
 
 `proxy_spans`: section with `truncated` (boolean) and `spans`: array, latest first, at most
 500. Each is a span object with `trace_id`: a span that one of those two services sent and

@@ -119,6 +119,9 @@ class TheSocket(Base):
 
     def test_a_span_received_on_the_tcp_port_has_no_nobby_source_field(self):
         d = doc(); the(d)['attributes'] = [a for a in the(d)['attributes'] if a['key'] != 'nobby.source']
+        self.assertEqual(self.post(d)[0], 400)                    # a run span's IDs on the port: only the harness sends one, on its socket
+        self.nothing_written(); self.there.settimeout(3)
+        the(d)['spanId'] = 'b' * 16                               # a span of an agent's own
         self.assertEqual(self.post(d)[0], 200)
         self.assertNotIn('NOBBY_SOURCE', self.entry())
 
@@ -144,7 +147,7 @@ class TheSocket(Base):
         self.assertEqual(line['NOBBY_NOT_STORED_REFUSED'], str(len(claims)))
 
     def test_nobby_source_as_an_attribute_value_and_not_a_key_is_accepted(self):
-        d = doc(); the(d)['attributes'] = [{'key': 'note', 'value': {'stringValue': 'nobby.source'}}]
+        d = doc(); the(d)['attributes'] = [{'key': 'note', 'value': {'stringValue': 'nobby.source'}}]; the(d)['spanId'] = 'b' * 16
         self.assertEqual(self.post(d)[0], 200); self.assertEqual(self.entry()['SPAN_NOTE'], 'nobby.source')
 
     def test_the_socket_accepts_only_spans_with_nobby_source_and_only_otlp_json_traces(self):
@@ -156,7 +159,7 @@ class TheSocket(Base):
     def test_a_client_that_closes_before_the_response_is_written_still_gets_its_journal_entry(self):
         def pair(i):                                               # one invocation ID for each request: a repeated span id is dropped
             body = json.dumps(doc(MONITOR_INVOCATION_ID=f'{i + 1:032x}')).encode()
-            plain = json.loads(body); the(plain)['attributes'] = []
+            plain = json.loads(body); the(plain)['attributes'] = []; the(plain)['spanId'] = f'{i + 1:016x}'[::-1]      # not a run span's ID
             return body, json.dumps(plain).encode()
         def gone(s, body):
             s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n' + f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)

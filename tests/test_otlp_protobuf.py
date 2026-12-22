@@ -242,35 +242,37 @@ class Add(unittest.TestCase):
             t = time.monotonic(); got = op.add(data, PAIRS)
             self.assertLess(time.monotonic() - t, 20, what); self.assertGreater(len(got), len(data))
 
-class HasSpan(unittest.TestCase):
-    """has_span(): whether a traces request has a span with a trace ID and a span ID (issue 89)."""
-    T, S = b'\xab' * 16, b'\xcd' * 8
+class HasRunSpan(unittest.TestCase):
+    """has_run_span(): whether a traces request has a span with the IDs a run span has, its span ID the first 8
+    bytes of its trace ID (issue 89, and for every unit and sender from commit c07a86b on)."""
+    T = bytes(range(0xa0, 0xb0)); S = T[:8]
     def request(self, *spans): return ld(1, ld(1, ld(1, kv('service.name', text('x')))) + ld(2, ld(1, ld(1, b'scope')) + b''.join(ld(2, s) for s in spans)))
     def one(self, trace, span, more=b''): return ld(1, trace) + ld(2, span) + ld(5, b'name') + more
 
-    def test_it_is_true_for_a_span_with_both_ids_and_false_for_one_or_neither(self):
-        self.assertTrue(op.has_span(self.request(self.one(b'\x01' * 16, b'\x02' * 8), self.one(self.T, self.S)), self.T, self.S))
-        self.assertTrue(op.has_span(self.request(self.one(self.T, self.S)) + self.request(), self.T, self.S))
-        for trace, span in ((self.T, b'\x02' * 8), (b'\x01' * 16, self.S), (self.S, self.T), (b'', b'')):
-            self.assertFalse(op.has_span(self.request(self.one(trace, span)), self.T, self.S), (trace, span))
-        self.assertFalse(op.has_span(self.request(self.one(self.T, b'\x02' * 8), self.one(b'\x01' * 16, self.S)), self.T, self.S))     # the IDs of two spans
-        self.assertFalse(op.has_span(b'', self.T, self.S)); self.assertFalse(op.has_span(self.request(), self.T, self.S))
+    def test_it_is_true_for_a_span_whose_span_id_is_the_first_half_of_its_trace_id_whatever_the_trace(self):
+        self.assertTrue(op.has_run_span(self.request(self.one(b'\x01' * 16, b'\x02' * 8), self.one(self.T, self.S))))
+        self.assertTrue(op.has_run_span(self.request(self.one(self.T, self.S)) + self.request()))
+        other = bytes(range(16)); self.assertTrue(op.has_run_span(self.request(self.one(other, other[:8]))))      # the run of any unit
+        for trace, span in ((self.T, b'\x02' * 8), (b'\x01' * 16, self.S), (self.T, self.T[8:]), (self.T, self.T[1:9]), (b'', b''), (self.S, self.S), (self.T, self.S[:4]), (self.T, b'')):
+            self.assertFalse(op.has_run_span(self.request(self.one(trace, span))), (trace, span))
+        self.assertFalse(op.has_run_span(self.request(self.one(self.T, b'\x02' * 8), self.one(b'\x01' * 16, self.S))))     # the IDs of two spans
+        self.assertFalse(op.has_run_span(b'')); self.assertFalse(op.has_run_span(self.request()))
 
     def test_of_an_id_given_twice_in_a_span_the_last_is_compared_as_a_parser_keeps_it(self):
-        self.assertTrue(op.has_span(self.request(ld(1, b'\x01' * 16) + self.one(self.T, self.S)), self.T, self.S))
-        self.assertFalse(op.has_span(self.request(self.one(self.T, self.S) + ld(2, b'\x02' * 8)), self.T, self.S))
+        self.assertTrue(op.has_run_span(self.request(ld(1, b'\x01' * 16) + self.one(self.T, self.S))))
+        self.assertFalse(op.has_run_span(self.request(self.one(self.T, self.S) + ld(2, b'\x02' * 8))))
 
     def test_ids_in_an_event_or_a_link_are_not_a_spans(self):
         link = ld(13, ld(1, self.T) + ld(2, self.S))
-        self.assertFalse(op.has_span(self.request(self.one(b'\x01' * 16, b'\x02' * 8, link)), self.T, self.S))
+        self.assertFalse(op.has_run_span(self.request(self.one(b'\x01' * 16, b'\x02' * 8, link))))
 
     def test_a_body_that_cannot_be_read_is_malformed_and_4_mib_takes_no_list(self):
         for bad in (b'\x0a\x05ab', b'\x0a', ld(1, b'\x12\x09a')):
-            with self.assertRaises(op.Malformed, msg=bad): op.has_span(bad, self.T, self.S)
+            with self.assertRaises(op.Malformed, msg=bad): op.has_run_span(bad)
         import tracemalloc
         data = ld(1, ld(2, ld(2, b'') * (2 * 1024 * 1024 - 16)))                 # 2 million empty spans
         tracemalloc.start()
-        try: self.assertFalse(op.has_span(data, self.T, self.S)); peak = tracemalloc.get_traced_memory()[1]
+        try: self.assertFalse(op.has_run_span(data)); peak = tracemalloc.get_traced_memory()[1]
         finally: tracemalloc.stop()
         self.assertLess(peak, 64 * 1024)
 
