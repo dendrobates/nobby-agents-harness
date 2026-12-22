@@ -39,9 +39,10 @@ agent, as `nobby adopt` prints them today.
   something and confirms the preview.
 - A changing command run through `pkexec` produces one authentication dialog, after the
   preview is displayed. The unit written is the unit displayed, or nothing is written.
-- With `pkexec` not installed, or with no polkit authentication agent in the session, each
-  changing control is insensitive and states the reason. The read-only views are unchanged.
-  A desktop installation of either test target has `pkexec` installed.
+- With `pkexec` not installed, or with no polkit authentication agent in the session, a
+  changing control stays sensitive, and its use changes nothing and gives one sentence with
+  the command that does the same at a terminal. The read-only views are unchanged. A desktop
+  installation of either test target has `pkexec` installed.
 - The window runs one privileged command at a time. A second request made while a dialog is
   displayed is not shown, and `systemctl` ends such a request after about 25 seconds.
 - At a terminal, each changing command behaves as in release 0.8.5 when none of `--preview`,
@@ -243,13 +244,26 @@ of Kind, drop the change: `nobby adopt` has no option that states them.
 
 | Operation | Control | Confirmation |
 |---|---|---|
-| Add a path | Permissions view, a button in the header of "Readable paths" and of "Writable paths", `GtkFileDialog` | The preview's changed lines of the unit, then "Add" |
-| Remove a path | A button at the end of the path's row | The preview, then "Remove" |
-| Start, stop, restart, enable, disable, run once | Buttons on the agent's page | None in the window. polkit's dialog is the confirmation |
-| Remove an agent | Agent's page menu | `AdwAlertDialog` listing `deletes` and `keeps`, a switch for `--purge`, the button "Remove" with style `destructive-action` |
+| Add a path | The agent's menu, and in the Permissions view a button in the header of "Readable paths" and of "Writable paths". The dialog "Add a path": a path row with a `GtkFileDialog` button for a directory, and Read or Read and write | The preview: the change, whether the agent restarts, the mount units, the effects. Then "Add" |
+| Remove a path | A button at the end of the path's row | The same dialog with the path fixed, then "Remove", style `destructive-action` |
+| Start, stop, restart, enable, disable, run once | The agent's menu, an `AdwHeaderBar` menu button that F10 opens. The controls are those of `documents.controls()` for how the agent runs | None in the window. polkit's dialog is the confirmation |
+| Remove an agent | The agent's menu | The dialog "Remove the agent": the paths of `deletes` and `keeps`, the token sentence, a switch for `--purge`, the button "Remove" with style `destructive-action` |
+| Enable after an adopt | A button of the adopt's result page | None in the window |
 
-"Copy command" on each confirmation copies the command as typed at a terminal, with `sudo`
+The three dialogs with a preview are one class, `ChangeDialog`, an `AdwDialog` with the form,
+the progress page and the result page of the adopt dialog. The removal uses it in place of an
+`AdwAlertDialog`, which has no place for a switch whose change reads a new preview.
+
+"Copy command" of each of the three copies the command as typed at a terminal, with `sudo`
 in place of `pkexec` and without `--expect` and `--json`.
+
+| Outcome of `systemctl` or `nobby run` | The agent's page |
+|---|---|
+| `systemctl` exits with 0 | A toast with the command. The agent is read again |
+| `systemctl` exits with another status | A banner: the command, the exit status, the first line of its standard error. Measured for a dismissed authentication: exit status 4 from `stop`, 1 from `disable --now` |
+| `nobby run` exits | An `AdwAlertDialog`: the exit status and the last 60 lines of its output |
+| `pkexec` exits with 126 or 127 and prints nothing | The banner, with the sentences of the adopt dialog |
+| Another change is in progress | A toast. The command is not started |
 
 ### GNOME Human Interface Guidelines
 
@@ -265,7 +279,10 @@ constructors, not by running it:
 | A trace opens with `Gtk.Expander` | `AdwExpanderRow` |
 | Groups of the Permissions view are titled boxes | `AdwPreferencesGroup` |
 
-Each is corrected in the step that adds controls to that view. Not reviewed: spacing, label
+The three were corrected in step 5: an agent is an `AdwActionRow` whose subtitle has its
+values and whose end has its state, when active or failed, in its color and as text; a group
+of Permissions and of Activity is an `AdwPreferencesGroup` of `AdwActionRow`s with the style
+`property`; a trace is an `AdwExpanderRow`. Not reviewed: spacing, label
 capitalization, keyboard navigation and the header bar against the guidelines; that needs
 the window in a GNOME session.
 
@@ -389,8 +406,11 @@ Each step ends with the maintainer's review.
    `documents.py`; `AdoptDialog` in `app.py`; `desktop/data/dev.nobbyagents.nobby.policy`.
    Not in this step: the button that offers `systemctl enable --now UNIT` after the result,
    which is built with the `systemctl` controls of step 5.
-5. The window: path controls in Permissions, the `systemctl` controls, remove; the three
-   guideline corrections.
+5. The window: path controls, the `systemctl` controls, run once, remove, the enable button
+   after an adopt, and the three corrections of "GNOME Human Interface Guidelines". Built:
+   `paths_add()`, `paths_remove()`, `remove()`, `run_once()`, `systemctl()` in `client.py`;
+   `paths_plan()`, `remove_plan()`, `applied()`, `controls()` in `documents.py`; the agent's
+   menu, `ChangeDialog`, `PathDialog` and `RemoveDialog` in `app.py`.
 6. Package build, lintian, install and upgrade on both test targets; guides, man pages,
    release notes; `direction.md` and `design/commands.md`.
 
@@ -459,3 +479,13 @@ and the apply, which wrote nothing.
 Not tested in the window: the pointer; a text row and a choice row of the advanced form; a
 first run that fails; a session with no authentication agent; accessibility with a screen
 reader; the installed package.
+
+Run on 2026-12-21 in the same two virtual machines, with the pointer and the keyboard
+(`trials/desktop-operations.md`): on both machines the timer enabled, a run, a path added and
+removed, and an agent removed, each through polkit's dialog; on one machine the controls of a
+daemon agent, two dismissed authentications, a refused path, and the enable button after an
+adopt.
+
+Not tested in the window: `--purge`; a changed preview in the path and removal dialogs; a
+path that needs an ID-mapped mount; a path the agent's user cannot reach; "Copy command" of
+the dialogs; a failed run.

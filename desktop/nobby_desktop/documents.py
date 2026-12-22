@@ -20,6 +20,9 @@ None for a command that has not finished.
     adopt_form(preview)                        the rows of the adopt dialog's Advanced form, each prefilled
     adopt_plan(preview)                        the unit it would have, and what adopting does
     adopt_result(result)                       the steps of an adopt that was applied
+    paths_plan(preview), remove_plan(preview)  what a change of paths, and a removal, would do
+    applied(result, done, failed)              the steps of any change that was applied
+    controls(show)                             the systemctl controls an agent has, by how it runs
 
 Python standard library only.
 """
@@ -316,7 +319,11 @@ _EFFECT = {'create_user': 'Creates the Unix user {}', 'copy_code': 'Copies the c
 _BARE = {'limit_network': 'Limits its network to this machine. Its list of hosts is empty'}
 _STEP = {'create_user': 'Create the Unix user', 'copy_code': 'Copy the code', 'start_mounts': 'Start the mount units', 'write_unit': 'Write the unit',
          'daemon_reload': 'Reload systemd', 'limit_network': 'Limit the network', 'run_once': 'Run the agent once', 'start': 'Start the agent',
-         'grant_key': 'Give it a key proxy token', 'telemetry_on': 'Turn on telemetry from inside it'}
+         'grant_key': 'Give it a key proxy token', 'telemetry_on': 'Turn on telemetry from inside it',
+         'stop': 'Stop the agent', 'replace_mounts': 'Replace the mount units', 'revoke_tokens': 'Revoke its key proxy tokens', 'delete': 'Delete its files',
+         'telemetry_off': 'Turn off telemetry from inside it'}
+_EFFECT.update({'stop': 'Stops {}', 'replace_mounts': 'Replaces its mount units: {}', 'daemon_reload': 'Reloads systemd', 'revoke_tokens': 'Revokes its key proxy tokens',
+                'delete': 'Deletes the files listed', 'telemetry_off': 'Turns off telemetry from inside it'})
 
 def adopt_form(preview):
     """The rows of the Advanced form -> (the Fields, in the order shown; a sentence when there is none).
@@ -378,12 +385,16 @@ def adopt_plan(preview):
                 effects, mounts, network), None
 
 def adopt_result(result):
-    """The steps of an adopt that was applied -> Applied(ok, title, steps). steps: Lines, one for each
-    step with its status as text, and under a failed one its sentence. ok: every step was done and
-    the exit status is 0."""
+    """The steps of an adopt that was applied -> Applied, as applied()."""
+    return applied(result, 'The agent is adopted', 'The adopt did not finish as previewed')
+
+def applied(result, done, unfinished):
+    """The steps of a change that was applied -> Applied(ok, title, steps). steps: Lines, one for each
+    step with its status as text, and under a failed one its sentence; for a removal, the number of
+    key proxy tokens revoked. ok: every step was done and the exit status is 0. title: done or unfinished."""
     section = result.get('result') if isinstance(result, dict) else None
     if not isinstance(section, dict) or section.get('status') != 'ok':
-        return Applied(False, 'The result was not read', [Line(unavailable(section, 'the result of the adopt') or 'The document does not have the steps.', 0, 'error')])
+        return Applied(False, 'The result was not read', [Line(unavailable(section, 'the result of the change') or 'The document does not have the steps.', 0, 'error')])
     status, lines, failed = _whole(section.get('exit_status')), [], False
     for s in _list(section.get('steps')):
         if not isinstance(s, dict): continue
@@ -393,4 +404,84 @@ def adopt_result(result):
         if isinstance(s.get('message'), str) and s['message']: lines.append(Line(clean(s['message'], 600), 1, None))
     ok = status == 0 and not failed
     if status not in (0, None): lines.append(Line(f'Exit status {status}', 0, 'error'))
-    return Applied(ok, 'The agent is adopted' if ok else 'The adopt did not finish as previewed', lines)
+    revoked = _whole(section.get('tokens_revoked'))
+    if revoked is not None: lines.append(Line(f'Key proxy tokens revoked: {revoked:,}', 0, None))
+    return Applied(ok, done if ok else unfinished, lines)
+
+# What a change of paths or a removal would do: its SHA-256 for --expect, and titled lists of lines.
+# changed: False when the preview says there is nothing to change.
+Change = collections.namedtuple('Change', 'sha256 changed parts')
+Part = collections.namedtuple('Part', 'title lines')
+Control = collections.namedtuple('Control', 'verb unit label')
+
+def _effects(preview):
+    section = preview.get('effects') if isinstance(preview.get('effects'), dict) and preview['effects'].get('status') == 'ok' else {}
+    lines = []
+    for e in _list(section.get('effects')):
+        if not isinstance(e, dict): continue
+        name, detail = _word(e.get('effect')), e.get('detail')
+        if isinstance(detail, str) and detail and '{}' in _EFFECT.get(name, '{}'): lines.append(_EFFECT.get(name, name + ': {}').format(clean(detail)))
+        else: lines.append(_BARE.get(name) or _EFFECT.get(name, name).replace(' {}', '').replace(': {}', '').replace(', as', ''))
+    return lines
+
+def paths_plan(preview):
+    """What nobby paths add or remove would do -> (Change, None) or (None, the sentence that says why not)."""
+    unit = preview.get('unit') if isinstance(preview, dict) else None
+    problem = unavailable(unit, 'the unit of the change')
+    if problem: return None, problem
+    if not isinstance(unit.get('sha256'), str): return None, 'The document does not have the SHA-256 of the unit.'
+    def section(key): return preview[key] if isinstance(preview.get(key), dict) and preview[key].get('status') == 'ok' else {}
+    changes = [f'{clean(c.get("path"))}: {clean(c.get("change"), 120)}' + (f' ({clean(c["option"], 20)})' if isinstance(c.get('option'), str) and c['option'] else '')
+               for c in _list(section('changes').get('changes')) if isinstance(c, dict)]
+    parts = [Part('The change to its paths', changes or ['Nothing'])]
+    service = section('service')
+    if service:
+        state = _word(service.get('active_state'))
+        parts.append(Part('The agent', [f'{_word(service.get("unit"))} is {state}. ' + ('It is restarted, so that the change applies.' if service.get('restarted') is True
+                                        else 'It is not restarted: a running agent keeps the paths it started with until it is restarted.' if state == 'active'
+                                        else 'The change applies from its next run.')]))
+    mounts = section('mounts')
+    listed = [f'{clean(m.get("path"))}: owned by {_word(m.get("owner"))}, group {_word(m.get("group"))}' + (', new' if m.get('new') is True else '')
+              for m in _list(mounts.get('mounts')) if isinstance(m, dict)]
+    if mounts.get('replaced') is True: parts.append(Part('Its mount units are written again', listed or ['None remains']))
+    access = preview.get('access') if isinstance(preview.get('access'), dict) else None
+    if access and access.get('status') == 'unavailable':
+        parts.append(Part('Whether the agent\'s user can reach the path', ['Not tested without root. nobby tests it after the authentication and refuses a path the user cannot reach.']))
+    effects = _effects(preview)
+    if effects: parts.append(Part('What applying it does, in order', effects))
+    return Change(unit['sha256'], unit.get('changed') is not False, parts), None
+
+def remove_plan(preview):
+    """What nobby remove would do -> (Change, None) or (None, the sentence that says why not)."""
+    deletes = preview.get('deletes') if isinstance(preview, dict) else None
+    problem = unavailable(deletes, 'what the removal deletes')
+    if problem: return None, problem
+    if not isinstance(deletes.get('sha256'), str): return None, 'The document does not have the SHA-256 of the removal.'
+    def listed(section): return [f'{clean(p.get("path"))}: {clean(p.get("what"), 120)}' for p in _list(section.get('paths')) if isinstance(p, dict)]
+    parts = [Part('It deletes', listed(deletes) or ['Nothing'])]
+    keeps = preview.get('keeps') if isinstance(preview.get('keeps'), dict) and preview['keeps'].get('status') == 'ok' else {}
+    kept = listed(keeps)
+    if isinstance(keeps.get('user'), str) and keeps['user']: kept.append(f'The Unix user {clean(keeps["user"], 80)}: the harness never deletes a user')
+    parts.append(Part('It keeps', kept or ['Nothing']))
+    tokens = preview.get('tokens') if isinstance(preview.get('tokens'), dict) else {}
+    count = _whole(tokens.get('count')) if tokens.get('status') == 'ok' else None
+    parts.append(Part('Its key proxy tokens', ['It has none.' if count == 0 else f'{count:,} are revoked.' if count else
+                                                'They are revoked. Their number is not readable without root; the result states it.']))
+    effects = _effects(preview)
+    if effects: parts.append(Part('What removing it does, in order', effects))
+    return Change(deletes['sha256'], True, parts), None
+
+def controls(show):
+    """The systemctl controls of an agent, from nobby show AGENT --json -> [Control(verb, unit, label)].
+    A scheduled agent: its timer is enabled and disabled. A daemon agent: its service is started,
+    stopped, restarted, enabled and disabled. An agent whose mode or unit was not read has none."""
+    agent = show.get('agent') if isinstance(show, dict) and isinstance(show.get('agent'), dict) and show['agent'].get('status') == 'ok' else {}
+    unit, mode = agent.get('unit'), agent.get('mode')
+    if not isinstance(unit, str) or not unit.endswith('.service'): return []
+    if mode == 'daemon':
+        return [Control('start', unit, 'Start'), Control('stop', unit, 'Stop'), Control('restart', unit, 'Restart'),
+                Control('enable', unit, 'Enable and start'), Control('disable', unit, 'Disable and stop')]
+    if mode == 'scheduled':
+        timer = unit[:-len('.service')] + '.timer'
+        return [Control('enable', timer, 'Enable its timer'), Control('disable', timer, 'Disable its timer')]
+    return []

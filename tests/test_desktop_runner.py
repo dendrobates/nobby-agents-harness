@@ -172,6 +172,25 @@ class Applies(Runs):
         r, = self.wait()
         self.assertEqual(r.failure.code, 'not_installed'); self.assertIsNone(self.runner.applying)
 
+    def test_systemctl_runs_without_pkexec_and_its_failure_has_the_first_line_it_printed(self):
+        was = client.SYSTEMCTL; self.addCleanup(setattr, client, 'SYSTEMCTL', was)
+        client.SYSTEMCTL = self.script('systemctl', 'echo "$@" > "$0.args"; echo "Failed to start: Access denied" >&2; echo "See the logs" >&2; exit 4')
+        req = client.systemctl('enable', 'agent-bot.timer')
+        self.assertTrue(self.runner.apply(req, self.got.append))
+        r, = self.wait()
+        self.assertEqual(open(client.SYSTEMCTL + '.args').read(), 'enable --now agent-bot.timer\n')
+        self.assertEqual(r.failure.code, 'failed'); self.assertTrue(r.failure.message.endswith('(exit status 4). Failed to start: Access denied'))
+        client.SYSTEMCTL = self.script('systemctl', 'exit 0')
+        self.runner.apply(client.systemctl('start', 'agent-bot.service'), self.got.append)
+        self.assertEqual([(r.failure, r.status) for r in self.wait(results=2)][-1], (None, 0))
+
+    def test_nobby_run_gives_its_exit_status_and_output_and_more_output_than_the_limit_does_not_stop_it(self):
+        client.NOBBY = self.script('nobby', "head -c 300000 /dev/zero | tr '\\0' a; echo; echo 'status 3, 0.1 seconds'; exit 3")
+        client.LIMIT = 65536
+        self.runner.apply(client.run_once('bot'), self.got.append)
+        r, = self.wait()
+        self.assertEqual((r.failure, r.status), (None, 3)); self.assertTrue(r.output.endswith('status 3, 0.1 seconds\n')); self.assertLessEqual(len(r.output), 65536)
+
     def test_only_the_last_bytes_of_standard_error_are_kept(self):
         req = self.write(f"head -c 200000 /dev/zero | tr '\\0' a >&2; echo the-end >&2; echo '{json.dumps(RESULT)}'")
         self.runner.apply(req, self.got.append)

@@ -28,7 +28,8 @@ class Requests(unittest.TestCase):
         self.assertEqual(client.request('show', 'mail').argv, ['/usr/bin/nobby', 'show', 'mail', '--json'])
         self.assertEqual(client.request('network show', 'mail', since='yesterday').argv, ['/usr/bin/nobby', 'network', 'show', 'mail', '--since', 'yesterday', '--json'])
         self.assertEqual(client.request('telemetry show', 'a-1').argv, ['/usr/bin/nobby', 'telemetry', 'show', 'a-1', '--json'])
-        self.assertEqual(sorted(client.COMMANDS), ['adopt', 'list', 'network show', 'show', 'telemetry show'])
+        self.assertEqual(sorted(client.COMMANDS), ['adopt', 'list', 'network show', 'paths add', 'paths remove', 'remove', 'show', 'telemetry show'])
+        self.assertEqual(client.READS, ('list', 'show', 'network show', 'telemetry show'))
 
     def test_a_command_it_does_not_run_and_a_name_that_is_no_agents_name_are_refused(self):
         for command, agent in (('remove', 'mail'), ('run', 'mail'), ('list', 'mail'), ('show', None), ('show', '--all'), ('show', '-x'), ('show', 'a b'),
@@ -79,7 +80,7 @@ class Outcomes(unittest.TestCase):
         slow = client.interpret(client.request('telemetry show', 'mail'), client.Outcome(b'', None, 'timeout'))
         self.assertIn('did not finish in 30 seconds', slow.failure.message)
         self.assertEqual(self.failure(client.Outcome(b'', None, 'cancelled')).code, 'cancelled')
-        self.assertEqual((client.LIMIT, client.KILL, client.TIMEOUT), (8 * 1024 * 1024, 2, {'list': 15, 'show': 15, 'network show': 15, 'telemetry show': 30, 'adopt': 30}))
+        self.assertEqual((client.LIMIT, client.KILL, client.TIMEOUT), (8 * 1024 * 1024, 2, {'list': 15, 'show': 15, 'network show': 15, 'telemetry show': 30, 'adopt': 30, 'paths add': 30, 'paths remove': 30, 'remove': 30}))
 
     def test_text_of_a_document_in_a_message_has_no_control_character_and_a_fixed_length(self):
         f = self.failure(printed({**jd.error('list', 'x\x1b[2J', 'a\x1b]0;title\x07b' + 'c' * 900)}, status=1))
@@ -461,6 +462,126 @@ class AdoptView(unittest.TestCase):
         self.assertEqual([(l.text, l.depth, l.tone) for l in failed.steps], [('Write the unit: done', 0, 'success'), ('Run the agent once: failed', 0, 'error'),
                                                                              ('Its first run ended with exit status 3.?', 1, None), ('Exit status 3', 0, 'error')])
         self.assertFalse(documents.adopt_result({'result': 'x'}).ok); self.assertFalse(documents.adopt_result(None).ok)
+
+def paths_preview(changed=True, restarted=False, state='inactive', access='unavailable'):
+    return jd.document('paths add', {
+        'changes': jd.ok(changes=[{'path': '/srv/a', 'option': '--ro', 'change': 'added'}]),
+        'unit': jd.ok(path='/etc/systemd/system/agent-bot.service', text='x', timer_path=None, timer_text=None, sha256='d' * 64, changed=changed),
+        'mounts': jd.ok(replaced=restarted, mounts=[{'path': '/srv/a', 'owner': 'me', 'group': 'me', 'new': True, 'foreign_count': 0, 'foreign_first': None}] if restarted else []),
+        'access': jd.unavailable('permission_denied') if access == 'unavailable' else jd.ok(paths=[]),
+        'effects': jd.ok(effects=[{'effect': 'stop', 'detail': 'agent-bot.service'}, {'effect': 'write_unit', 'detail': '/etc/systemd/system/agent-bot.service'},
+                                  {'effect': 'daemon_reload', 'detail': None}]),
+        'service': jd.ok(unit='agent-bot.service', active_state=state, restarted=restarted)}, now=1797000000)
+
+def remove_preview(count=None):
+    return jd.document('remove', {
+        'deletes': jd.ok(paths=[{'path': '/etc/systemd/system/agent-bot.service', 'what': 'its unit'}], sha256='e' * 64, purge=False),
+        'keeps': jd.ok(paths=[{'path': '/etc/nobby-agents/bot/', 'what': 'its settings'}], user='_nobby-agent-bot'),
+        'tokens': dict(jd.unavailable('permission_denied'), count=None) if count is None else jd.ok(count=count),
+        'effects': jd.ok(effects=[{'effect': 'stop', 'detail': 'agent-bot.service'}, {'effect': 'revoke_tokens', 'detail': None}, {'effect': 'delete', 'detail': None}])}, now=1797000000)
+
+class ChangeRequests(unittest.TestCase):
+    def test_paths_add_and_remove_have_a_preview_as_this_user_and_an_apply_through_pkexec(self):
+        self.assertEqual(client.paths_add('bot', ['/srv/a'], ['/srv/b c']).argv, ['/usr/bin/nobby', 'paths', 'add', 'bot', '--ro', '/srv/a', '--rw', '/srv/b c', '--preview', '--json'])
+        req = client.paths_add('bot', [], ['/srv/b c'], 'd' * 64)
+        self.assertEqual(req.argv, ['/usr/bin/pkexec', '/usr/bin/nobby', 'paths', 'add', 'bot', '--rw', '/srv/b c', '--yes', '--expect', 'd' * 64, '--json'])
+        self.assertEqual((req.command, req.privileged, req.plain, client.text_form(req)), ('paths add', True, False, "sudo nobby paths add bot --rw '/srv/b c'"))
+        self.assertEqual(client.paths_remove('bot', ['/srv/a']).argv, ['/usr/bin/nobby', 'paths', 'remove', 'bot', '/srv/a', '--preview', '--json'])
+        req = client.paths_remove('bot', ['/srv/a'], 'd' * 64)
+        self.assertEqual((req.argv[:5], client.text_form(req)), (['/usr/bin/pkexec', '/usr/bin/nobby', 'paths', 'remove', 'bot'], 'sudo nobby paths remove bot /srv/a'))
+        self.assertEqual(client.text_form(client.paths_remove('bot', ['/srv/a'])), 'nobby paths remove bot /srv/a --preview')
+
+    def test_remove_has_purge_only_when_asked(self):
+        self.assertEqual(client.remove('bot').argv, ['/usr/bin/nobby', 'remove', 'bot', '--preview', '--json'])
+        req = client.remove('bot', True, 'e' * 64)
+        self.assertEqual(req.argv, ['/usr/bin/pkexec', '/usr/bin/nobby', 'remove', 'bot', '--purge', '--yes', '--expect', 'e' * 64, '--json'])
+        self.assertEqual(client.text_form(req), 'sudo nobby remove bot --purge')
+
+    def test_run_once_and_systemctl_are_privileged_and_plain(self):
+        req = client.run_once('bot')
+        self.assertEqual((req.argv, req.privileged, req.plain, client.text_form(req)), (['/usr/bin/pkexec', '/usr/bin/nobby', 'run', 'bot'], True, True, 'sudo nobby run bot'))
+        for verb, words in (('start', ['start']), ('stop', ['stop']), ('restart', ['restart']), ('enable', ['enable', '--now']), ('disable', ['disable', '--now'])):
+            req = client.systemctl(verb, 'agent-bot.timer')
+            self.assertEqual((req.argv, req.privileged, req.plain), (['/usr/bin/systemctl', *words, 'agent-bot.timer'], True, True))
+        self.assertEqual(client.text_form(client.systemctl('enable', 'agent-bot.service')), 'sudo systemctl enable --now agent-bot.service')
+
+    def test_what_is_not_an_agent_a_path_a_verb_or_an_agents_unit_is_refused(self):
+        for call in (lambda: client.paths_add('Bot', ['/a']), lambda: client.paths_add('bot'), lambda: client.paths_add('bot', ['--yes']), lambda: client.paths_add('bot', '/a'),
+                     lambda: client.paths_add('bot', ['/a'], expect='x'), lambda: client.paths_remove('bot', []), lambda: client.paths_remove('bot', ['-x']), lambda: client.paths_remove('bot', ['a\nb']),
+                     lambda: client.remove('--purge'), lambda: client.remove('bot', 'yes'), lambda: client.run_once('a b'), lambda: client.run_once('--yes'),
+                     lambda: client.systemctl('kill', 'agent-bot.service'), lambda: client.systemctl('start', 'sshd.service'), lambda: client.systemctl('start', 'agent-bot.service --now'),
+                     lambda: client.systemctl('start', 'agent-bot.mount'), lambda: client.systemctl('daemon-reload', 'agent-bot.service'), lambda: client.systemctl('start', None)):
+            self.assertRaises(ValueError, call)
+
+class ChangeOutcomes(unittest.TestCase):
+    def test_systemctl_that_fails_is_a_failure_with_its_exit_status_and_the_first_line_it_printed(self):
+        got = client.interpret(client.systemctl('stop', 'agent-bot.service'), client.Outcome(b'', 4, None, b'Failed to stop agent-bot.service: Access denied\nSee system logs.\n'))
+        self.assertEqual((got.failure.code, got.failure.message), ('failed', '"systemctl stop agent-bot.service" did not succeed (exit status 4). Failed to stop agent-bot.service: Access denied'))
+        ok = client.interpret(client.systemctl('stop', 'agent-bot.service'), client.Outcome(b'', 0, None, b''))
+        self.assertEqual((ok.failure, ok.document, ok.status), (None, None, 0))
+        self.assertEqual(client.interpret(client.systemctl('stop', 'agent-bot.service'), client.Outcome(b'', 126, None, b'')).failure.code, 'failed')       # 126 is pkexec's only through pkexec
+
+    def test_nobby_run_gives_its_exit_status_and_what_it_printed_and_pkexecs_refusals_are_failures(self):
+        run = client.run_once('bot')
+        got = client.interpret(run, client.Outcome(b'hello\x1b[0m\nstatus 3, 0.1 seconds\n', 3, None, b'warned\n'))
+        self.assertEqual((got.failure, got.document, got.status, got.output, got.stderr), (None, None, 3, 'hello?[0m\nstatus 3, 0.1 seconds\n', 'warned\n'))
+        self.assertEqual(client.interpret(run, client.Outcome(b'', 126, None, b'')).failure.code, 'not_authorized')
+        self.assertEqual(client.interpret(run, client.Outcome(b'', 127, None, b'')).failure.code, 'no_authorization')
+        self.assertEqual(client.interpret(run, client.Outcome(b'x', None, None, b'')).failure.code, 'failed')
+        missing = client.interpret(client.systemctl('start', 'agent-bot.service'), client.Outcome(b'', None, 'not_installed'))
+        self.assertIn('/usr/bin/systemctl is not installed', missing.failure.message); self.assertNotIn(' or ', missing.failure.message.split(',')[0])
+
+    def test_a_preview_and_a_result_of_paths_and_remove_are_read_as_documents_of_their_command(self):
+        self.assertIsNone(client.interpret(client.paths_add('bot', ['/srv/a']), printed(paths_preview())).failure)
+        self.assertEqual(client.interpret(client.remove('bot'), printed(paths_preview())).failure.code, 'not_json')            # the document of another command
+        self.assertIsNone(client.interpret(client.remove('bot'), printed(remove_preview())).failure)
+
+class ChangeView(unittest.TestCase):
+    def test_the_plan_of_a_change_of_paths_states_the_change_whether_the_agent_restarts_and_each_effect(self):
+        change, problem = documents.paths_plan(paths_preview())
+        self.assertEqual((problem, change.sha256, change.changed), (None, 'd' * 64, True))
+        parts = {p.title: p.lines for p in change.parts}
+        self.assertEqual(parts['The change to its paths'], ['/srv/a: added (--ro)'])
+        self.assertEqual(parts['The agent'], ['agent-bot.service is inactive. The change applies from its next run.'])
+        self.assertIn("Whether the agent's user can reach the path", parts)
+        self.assertEqual(parts['What applying it does, in order'], ['Stops agent-bot.service', 'Writes /etc/systemd/system/agent-bot.service', 'Reloads systemd'])
+        self.assertNotIn('Its mount units are written again', parts)
+
+    def test_a_restart_a_running_agent_that_is_not_restarted_and_nothing_to_change_are_each_stated(self):
+        restarted = {p.title: p.lines for p in documents.paths_plan(paths_preview(restarted=True, state='active', access='ok'))[0].parts}
+        self.assertIn('It is restarted', restarted['The agent'][0]); self.assertEqual(restarted['Its mount units are written again'], ['/srv/a: owned by me, group me, new'])
+        self.assertNotIn("Whether the agent's user can reach the path", restarted)
+        kept = {p.title: p.lines for p in documents.paths_plan(paths_preview(state='active'))[0].parts}
+        self.assertIn('keeps the paths it started with', kept['The agent'][0])
+        self.assertFalse(documents.paths_plan(paths_preview(changed=False))[0].changed)
+        doc = paths_preview(); del doc['unit']
+        self.assertEqual(documents.paths_plan(doc), (None, 'The document does not have the unit of the change.'))
+        for junk in (None, 'x', {}): self.assertIsNone(documents.paths_plan(junk)[0]); self.assertIsNone(documents.remove_plan(junk)[0])
+
+    def test_the_plan_of_a_removal_lists_what_is_deleted_and_kept_and_never_a_number_of_tokens_that_was_not_read(self):
+        change, problem = documents.remove_plan(remove_preview())
+        parts = {p.title: p.lines for p in change.parts}
+        self.assertEqual((problem, change.sha256, change.changed), (None, 'e' * 64, True))
+        self.assertEqual(parts['It deletes'], ['/etc/systemd/system/agent-bot.service: its unit'])
+        self.assertEqual(parts['It keeps'], ['/etc/nobby-agents/bot/: its settings', 'The Unix user _nobby-agent-bot: the harness never deletes a user'])
+        self.assertEqual(parts['Its key proxy tokens'], ['They are revoked. Their number is not readable without root; the result states it.'])
+        self.assertEqual({p.title: p.lines for p in documents.remove_plan(remove_preview(0))[0].parts}['Its key proxy tokens'], ['It has none.'])
+        self.assertEqual({p.title: p.lines for p in documents.remove_plan(remove_preview(3))[0].parts}['Its key proxy tokens'], ['3 are revoked.'])
+
+    def test_the_result_of_a_removal_states_the_number_of_tokens_revoked(self):
+        doc = applied(0, ('stop', 'done', None), ('revoke_tokens', 'done', None), ('delete', 'done', None)); doc['command'] = 'remove'; doc['result']['tokens_revoked'] = 2
+        done = documents.applied(doc, 'The agent is removed', 'The removal did not finish as previewed')
+        self.assertEqual((done.ok, done.title, [l.text for l in done.steps]), (True, 'The agent is removed', ['Stop the agent: done', 'Revoke its key proxy tokens: done', 'Delete its files: done', 'Key proxy tokens revoked: 2']))
+
+    def test_the_controls_are_the_timer_for_a_scheduled_agent_and_the_service_for_a_daemon_agent(self):
+        def show(mode, unit='agent-bot.service'): return {'agent': jd.ok(name='bot', unit=unit, kind=None, mode=mode)}
+        self.assertEqual([(c.verb, c.unit, c.label) for c in documents.controls(show('scheduled'))],
+                         [('enable', 'agent-bot.timer', 'Enable its timer'), ('disable', 'agent-bot.timer', 'Disable its timer')])
+        self.assertEqual([(c.verb, c.unit) for c in documents.controls(show('daemon'))], [(v, 'agent-bot.service') for v in ('start', 'stop', 'restart', 'enable', 'disable')])
+        for c in documents.controls(show('daemon')) + documents.controls(show('scheduled')): client.systemctl(c.verb, c.unit)       # each is a request the client builds
+        for other in (show('other'), show('daemon', None), show('daemon', 'x.timer'), {'agent': jd.unavailable('permission_denied')}, {}, None, 'x'):
+            self.assertEqual(documents.controls(other), [])
+
 
 if __name__ == '__main__':
     unittest.main()

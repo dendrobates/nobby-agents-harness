@@ -16,6 +16,9 @@ which polkit authorizes. A Request with privileged set is such an apply.
     Runner().run(view, request, done)  runs it with Gio.Subprocess and calls done(Result)
     adopt(name, command, edited)       the preview of nobby adopt: Request
     adopt(name, command, edited, sha)  its apply through pkexec: a privileged Request
+    paths_add(), paths_remove(), remove()  the same two forms for nobby paths and nobby remove
+    run_once(agent)                    pkexec /usr/bin/nobby run AGENT: privileged, and plain
+    systemctl(verb, unit)              /usr/bin/systemctl as the signed-in user: privileged, and plain
     Runner().apply(request, done)      runs a privileged Request -> False when one is running
 
 request(), text_form() and interpret() use the Python standard library only, so that they are
@@ -32,6 +35,8 @@ tested with no display. Runner imports gi when it is constructed.
                            and a change ended part-way is worse than one that is late. One
                            runs at a time. Its standard error is read, the last ERR bytes kept
     pkexec exits 126, 127  with no document: the failures not_authorized, no_authorization
+    A plain request        prints no JSON document. Its Result has no document: it has the exit
+                           status and what was printed, or the failure "failed" for systemctl
 
 A Result has either a document, with status ok or partial, or a Failure(code, message).
 message is one English sentence with the command. Text from a document is passed through
@@ -41,9 +46,15 @@ import collections, json, os, re, shlex, signal
 
 NOBBY = '/usr/bin/nobby'
 PKEXEC = '/usr/bin/pkexec'
+SYSTEMCTL = '/usr/bin/systemctl'
 SCHEMA = 1                         # the schema of nobby --json this version reads
 LIMIT = 8 * 1024 * 1024            # the bytes read of standard output
-TIMEOUT = {'list': 15, 'show': 15, 'network show': 15, 'telemetry show': 30, 'adopt': 30}     # seconds, for each command run as the signed-in user
+TIMEOUT = {'list': 15, 'show': 15, 'network show': 15, 'telemetry show': 30,
+           'adopt': 30, 'paths add': 30, 'paths remove': 30, 'remove': 30}     # seconds, for each command run as the signed-in user
+READS = ('list', 'show', 'network show', 'telemetry show')                    # the commands request() builds
+# What the window runs with systemctl (docs/design/desktop-operations.md, "Scope"): the verb it shows -> the words.
+VERBS = {'start': ['start'], 'stop': ['stop'], 'restart': ['restart'], 'enable': ['enable', '--now'], 'disable': ['disable', '--now']}
+UNIT = re.compile(r'agent-[a-z0-9][a-z0-9-]*\.(service|timer)\Z')
 COMMANDS = tuple(TIMEOUT)
 ERR = 64 * 1024                    # the bytes kept of the standard error of a privileged request: the last ones
 GRACE = 1                          # seconds a pipe may stay open after the process exited
@@ -53,14 +64,16 @@ SHOWN = 300                        # the characters shown of text a document hol
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')        # an agent's name, as nobby new accepts it
 _CONTROL = re.compile(r'[\x00-\x1f\x7f-\x9f]')
 
-# text: the text form, when it is not the argument vector without --json. privileged: an apply through pkexec.
-Request = collections.namedtuple('Request', 'command argv text privileged', defaults=(None, False))
+# text: the text form, when it is not the argument vector without --json. privileged: a change: an
+# apply through pkexec, or systemctl. plain: it prints no JSON document.
+Request = collections.namedtuple('Request', 'command argv text privileged plain', defaults=(None, False, False))
 # stdout: the bytes read. status: the exit status, or None when the process did not exit by itself.
 # ended: None, or why this program ended it or did not start it: timeout, too_large, cancelled, not_installed, not_started.
 Outcome = collections.namedtuple('Outcome', 'stdout status ended stderr', defaults=(b'',))
 Failure = collections.namedtuple('Failure', 'code message')
-# stderr: what a privileged request printed on standard error, as text.
-Result = collections.namedtuple('Result', 'request document failure stderr', defaults=('',))
+# stderr: what a privileged request printed on standard error, as text. For a plain request that
+# ran: status, its exit status, and output, what it printed on standard output, as text.
+Result = collections.namedtuple('Result', 'request document failure stderr status output', defaults=('', None, ''))
 
 def clean(text, most=SHOWN):
     """Text as it is shown: each control character replaced with "?", and at most `most` characters."""
@@ -70,7 +83,7 @@ def clean(text, most=SHOWN):
 def request(command, agent=None, since=None):
     """The process to start for a command of COMMANDS -> Request. ValueError for a command that is
     not one of them, an agent's name that is not a name, and --since on a command that takes none."""
-    if command not in TIMEOUT or command == 'adopt': raise ValueError(f'not a command nobby-desktop reads with: {command!r}')
+    if command not in READS: raise ValueError(f'not a command nobby-desktop reads with: {command!r}')
     words = command.split()
     if command == 'list':
         if agent is not None: raise ValueError('nobby list takes no agent')
@@ -124,7 +137,7 @@ def adopt(name, command, edited=None, expect=None):
     is not sent, and nobby takes its default. Without expect: the preview, as the signed-in
     user. With expect, the sha256 of the preview shown: the apply through pkexec.
     ValueError for a name, a word, a key or a value that is not given to nobby."""
-    if not isinstance(name, str) or not AGENT.match(name): raise ValueError(f'not the name of an agent: {name!r}')
+    _agent(name)
     if not isinstance(command, (list, tuple)) or not command: raise ValueError('the command is empty')
     for word in command:
         if not isinstance(word, str) or not word or _CONTROL.search(word): raise ValueError(f'not a word of a command: {word!r}')
@@ -139,6 +152,49 @@ def adopt(name, command, edited=None, expect=None):
     if not isinstance(expect, str) or not SHA.match(expect): raise ValueError(f'not a SHA-256: {expect!r}')
     return Request('adopt', [PKEXEC, NOBBY, 'adopt', name, *options, '--yes', '--expect', expect, '--json', '--', *command],
                    shlex.join(['sudo', 'nobby', 'adopt', name, *options, '--', *command]), True)
+
+def _agent(name):
+    if not isinstance(name, str) or not AGENT.match(name): raise ValueError(f'not the name of an agent: {name!r}')
+    return name
+
+def _change(command, words, sudo, expect):
+    """The preview of a changing command, or with expect its apply through pkexec -> Request.
+    words: the command's words after "nobby". sudo: its text form at a terminal."""
+    if expect is None: return Request(command, [NOBBY, *words, '--preview', '--json'], shlex.join(['nobby', *words, '--preview']))
+    if not isinstance(expect, str) or not SHA.match(expect): raise ValueError(f'not a SHA-256: {expect!r}')
+    return Request(command, [PKEXEC, NOBBY, *words, '--yes', '--expect', expect, '--json'], shlex.join(['sudo', 'nobby', *sudo]), True)
+
+def paths_add(agent, ro=(), rw=(), expect=None):
+    """nobby paths add AGENT [--ro PATH]... [--rw PATH]... -> Request: its preview, or with expect its apply."""
+    options = [w for option, paths in (('--ro', ro), ('--rw', rw)) for p in _list_of(paths) for w in (option, _value(p))]
+    if not options: raise ValueError('no path')
+    words = ['paths', 'add', _agent(agent), *options]
+    return _change('paths add', words, words, expect)
+
+def paths_remove(agent, paths, expect=None):
+    """nobby paths remove AGENT PATH... -> Request: its preview, or with expect its apply."""
+    paths = [_value(p) for p in _list_of(paths)]
+    if not paths: raise ValueError('no path')
+    words = ['paths', 'remove', _agent(agent), *paths]
+    return _change('paths remove', words, words, expect)
+
+def remove(agent, purge=False, expect=None):
+    """nobby remove AGENT [--purge] -> Request: its preview, or with expect its apply."""
+    if not isinstance(purge, bool): raise ValueError(f'not true or false: {purge!r}')
+    words = ['remove', _agent(agent), *(['--purge'] if purge else [])]
+    return _change('remove', words, words, expect)
+
+def run_once(agent):
+    """pkexec /usr/bin/nobby run AGENT -> Request. nobby run prints no JSON document: the Result has
+    its exit status and what it printed."""
+    return Request('run', [PKEXEC, NOBBY, 'run', _agent(agent)], shlex.join(['sudo', 'nobby', 'run', agent]), True, True)
+
+def systemctl(verb, unit):
+    """systemctl VERB UNIT as the signed-in user -> Request. systemd asks polkit for the
+    authorization. VERB is a key of VERBS; UNIT is agent-NAME.service or agent-NAME.timer."""
+    if verb not in VERBS: raise ValueError(f'not a systemctl verb nobby-desktop runs: {verb!r}')
+    if not isinstance(unit, str) or not UNIT.match(unit): raise ValueError(f'not the unit of an agent: {unit!r}')
+    return Request('systemctl', [SYSTEMCTL, *VERBS[verb], unit], shlex.join(['sudo', 'systemctl', *VERBS[verb], unit]), True, True)
 
 def words(text):
     """The words of a command typed on one line, split as a shell splits them, with no expansion.
@@ -156,16 +212,26 @@ def interpret(req, outcome):
     def failed(code, message): return Result(req, None, Failure(code, message), printed)
     if ended == 'cancelled': return failed('cancelled', f'"{said}" was ended for a newer request.')
     if ended == 'not_installed' and req.privileged:
-        return failed('not_installed', f'{req.argv[0]} or {req.argv[1]} is not installed, and nobby-desktop changes an agent with them. Nothing was changed. The same change at a terminal: {said}')
+        needs = ' or '.join(_programs(req))
+        return failed('not_installed', f'{needs} is not installed, and nobby-desktop changes an agent with {"them" if " or " in needs else "it"}. Nothing was changed. The same change at a terminal: {said}')
     if ended == 'not_installed':
         return failed('not_installed', f'{req.argv[0]} is not installed, and nobby-desktop reads agents with the command "{said}".')
     if ended == 'not_started': return failed('not_started', f'The command "{said}" could not be started.')
     if ended == 'timeout': return failed('timeout', f'The command "{said}" did not finish in {TIMEOUT[req.command]} seconds and was ended.')
     if ended == 'too_large': return failed('too_large', f'The command "{said}" printed more than {LIMIT // (1024 * 1024)} MiB and was ended.')
-    if req.privileged and not outcome.stdout.strip() and outcome.status == 126:
+    through = req.privileged and req.argv[0] == PKEXEC
+    if through and not outcome.stdout.strip() and outcome.status == 126:
         return failed('not_authorized', 'The authentication was dismissed or did not succeed. Nothing was changed.')
-    if req.privileged and not outcome.stdout.strip() and outcome.status == 127:
+    if through and not outcome.stdout.strip() and outcome.status == 127:
         return failed('no_authorization', f'pkexec did not run the command: no authentication agent answered in this session, or polkit refused. Nothing was changed. The same change at a terminal: {said}')
+    if req.plain:
+        output = _CONTROL.sub(lambda m: m.group() if m.group() == '\n' else '?', outcome.stdout.decode('utf-8', 'replace'))
+        if req.argv[0] == SYSTEMCTL and outcome.status != 0:
+            # systemctl prints why on standard error: an authentication that was dismissed, a unit that failed to start.
+            why = clean(printed.strip().split('\n')[0]) if printed.strip() else 'It printed nothing.'
+            return failed('failed', f'"{shlex.join(["systemctl", *req.argv[1:]])}" did not succeed ({"no exit status" if outcome.status is None else f"exit status {outcome.status}"}). {why}')
+        if outcome.status is None: return failed('failed', f'The command "{said}" was ended by a signal.')
+        return Result(req, None, None, printed, outcome.status, output)
     how = 'no exit status' if outcome.status is None else f'exit status {outcome.status}'
     unread = failed('not_json', f'The command "{said}" did not print one JSON document of nobby ({how}).')
     try: doc = json.loads(outcome.stdout.decode('utf-8'))
@@ -179,6 +245,10 @@ def interpret(req, outcome):
         return failed(clean(error.get('code') or 'error', 60), clean(error.get('message') or f'The command "{said}" reported an error and gave no message.'))
     if doc.get('status') not in ('ok', 'partial'): return unread
     return Result(req, doc, None, printed)
+
+def _programs(req):
+    """The programs a privileged request needs installed."""
+    return req.argv[:2] if req.argv[0] == PKEXEC else req.argv[:1]
 
 class Runner:
     """Runs requests with Gio.Subprocess, one at a time for each view. Use it from the main loop."""
@@ -230,7 +300,7 @@ class _Job:
         self.open, self.exited, self.waiter = 0, False, 0
 
     def start(self):
-        if not all(os.path.exists(p) for p in self.req.argv[:2 if self.req.privileged else 1]):
+        if not all(os.path.exists(p) for p in (_programs(self.req) if self.req.privileged else self.req.argv[:1])):
             self.GLib.idle_add(self._finish, Outcome(b'', None, 'not_installed')); return
         flags = self.Gio.SubprocessFlags.STDOUT_PIPE | (self.Gio.SubprocessFlags.STDERR_PIPE if self.req.privileged else self.Gio.SubprocessFlags.STDERR_SILENCE)
         try: self.proc = self.Gio.Subprocess.new(self.req.argv, flags)
@@ -257,6 +327,10 @@ class _Job:
         """Keep what standard output gave -> whether to read on."""
         self.data += chunk
         if len(self.data) <= LIMIT: return True
+        if self.req.privileged:
+            # It is not ended, and a pipe that is not read would stop it: the last LIMIT bytes are kept.
+            del self.data[:-LIMIT]
+            return True
         self.stop('too_large')
         return False
 

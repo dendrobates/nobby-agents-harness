@@ -6,7 +6,8 @@ Specification: `design/desktop.md` and, for what changes an agent,
 
 `nobby-desktop` is one window that displays the agents of the machine it runs on: each
 agent, the permissions its unit states, and its activity. It is a client of the `nobby`
-command. Release 0.8.5 was read-only. Since release 0.8.6 it adopts an agent.
+command. Release 0.8.5 was read-only. Since release 0.8.6 it adopts an agent, changes the
+paths of one, starts, stops, enables, disables and runs one, and removes one.
 
 ## Install
 
@@ -22,10 +23,10 @@ Start it from the desktop launcher, where its name is Nobby, or with `nobby-desk
   no password.
 - It runs `/usr/bin/nobby` with `--json` and displays the result. It imports no module of
   the harness and reads no file of it.
-- It changes an agent in one way: it runs `pkexec /usr/bin/nobby adopt ...`, which polkit
-  authorizes with its own dialog and which runs as `root` ("Adopt an agent"). It changes no
-  other unit, setting or credential, and has no control that starts, stops or removes an
-  agent.
+- It changes an agent only by running a command that polkit authorizes with its own dialog:
+  `pkexec /usr/bin/nobby adopt`, `paths add`, `paths remove`, `remove` or `run`, which run as
+  `root`, or `systemctl` for the agent's unit, for which systemd asks polkit ("Adopt an
+  agent", "Change an agent"). It changes no other unit, setting or credential.
 - It installs no unit and opens no socket. No process of it remains after the window
   closes.
 - It reads when the window opens, when an agent is selected, and on Refresh (Ctrl+R or
@@ -66,11 +67,48 @@ The + button of the Agents view, or Ctrl+N, opens the dialog "Adopt an agent". I
   preview is shown.
 - The agent runs once after it is adopted, as with the command. "Run once after adopting"
   in Advanced turns that off. A daemon agent is started.
-- The timer of a scheduled agent is not enabled. `sudo systemctl enable --now
-  agent-NAME.timer` enables it.
+- The timer of a scheduled agent is not enabled. The button "Enable its timer" of the
+  result page, or `sudo systemctl enable --now agent-NAME.timer`, enables it.
 - During the apply the dialog cannot be closed. The window does not end the command and
   sets no time limit for it: it runs as `root`, and the agent's first run takes as long as
   the agent takes.
+
+## Change an agent
+
+The menu button of an agent's page (F10) has the controls below. The window runs one such
+command at a time.
+
+| Control | Shown for | Command the window runs | Before the password |
+|---|---|---|---|
+| Run once now | A scheduled agent | `pkexec /usr/bin/nobby run AGENT` | Nothing. polkit's dialog is the confirmation |
+| Enable its timer, Disable its timer | A scheduled agent | `systemctl enable --now agent-AGENT.timer`, `systemctl disable --now agent-AGENT.timer` | Nothing. systemd asks polkit |
+| Start, Stop, Restart, Enable and start, Disable and stop | A daemon agent | `systemctl start`, `stop`, `restart`, `enable --now`, `disable --now` with `agent-AGENT.service` | Nothing. systemd asks polkit |
+| Add a path… | Every agent | `nobby paths add AGENT --ro PATH` or `--rw PATH` | The dialog "Add a path": the path, Read or Read and write, and what `nobby paths add --preview` says the change does |
+| Remove the agent… | Every agent | `nobby remove AGENT`, with `--purge` when "Also delete its settings and state" is on | The dialog "Remove the agent": what `nobby remove --preview` deletes and keeps |
+
+In Permissions, the + button of "Readable paths" and of "Writable paths" opens "Add a path",
+and the button at the end of a path's row opens "Remove a path", which runs
+`nobby paths remove AGENT PATH`.
+
+- "Add a path", "Remove a path" and "Remove the agent" work as "Adopt an agent" does: the
+  preview is read as the signed-in user, the button runs the command through `pkexec` with
+  `--yes --expect SHA256 --json`, and `nobby` makes the change only when it is the one that
+  was shown. The result lists each step.
+- The preview of a path states whether the agent is restarted, and that a running agent
+  that is not restarted keeps the paths it started with.
+- `nobby` refuses to remove an agent's settings, state and code directories, and to add a
+  path the user of an agent with a copy cannot reach. The window shows the sentence.
+- The removal dialog does not state how many key proxy tokens the agent has: that is not
+  readable without root. It states that they are revoked. The result states the number.
+- After "Run once now" a dialog has the exit status and the last 60 lines the run printed.
+  The output is not shown while the agent runs.
+- A `systemctl` command that fails, a dismissed password dialog included, is stated in a
+  banner with `systemctl`'s exit status and the first line it printed.
+- The button "Copy command" of each of the three dialogs copies the command as typed at a
+  terminal, with `sudo` and without `--expect` and `--json`.
+- After a successful adopt, the result page has the button "Enable its timer" for a
+  scheduled agent, or "Enable it at boot" for a daemon agent. It runs `systemctl enable
+  --now` for that unit.
 
 ### Permissions
 
@@ -144,8 +182,10 @@ system journal.
 - Network policy `limited` states that the allowlist file exists and the unit's
   `IPAddressDeny` is set. Every agent reaches every port on `127.0.0.1` and every abstract
   socket (`threat-model.md`).
-- Any operation that changes an agent, a unit or a setting, other than adopt. Use the
-  `nobby` command.
+- Any other operation that changes an agent, a unit or a setting: `nobby new`, `network`,
+  `keys`, `model`, `telemetry on` and `off`, `approvals`, `user set`. Use the `nobby`
+  command.
+- The output of "Run once now" while the agent runs.
 - A time limit for an apply, and a way to end one from the window.
 - `--provider` of `nobby adopt`. Use the command.
 - Automatic refresh, notifications, a background process, translation, another host.

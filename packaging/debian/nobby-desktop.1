@@ -11,7 +11,8 @@ with
 .B \-\-json
 and displays the result. It runs as the user who started it, with that user's groups and no
 other privilege. It installs no unit and opens no socket, and no process of it remains after
-the window closes. It changes an agent in one way, "Adopt an agent" below.
+the window closes. It changes an agent only with the commands of "Adopt an agent" and
+"Agent menu" below, each authorized by polkit.
 .TP
 .B Agents
 One row for each agent, from
@@ -72,6 +73,27 @@ polkit asks for the password, for the action
 The result lists each step. See
 .BR nobby (1),
 PREVIEW AND APPLY.
+.TP
+.B Agent menu
+The menu button of an agent's page, or F10. Run once now runs
+.B pkexec /usr/bin/nobby run
+.IR AGENT .
+The start, stop, restart, enable and disable controls run
+.B systemctl
+for
+.BI agent\- AGENT .service
+of a daemon agent, and enable and disable for
+.BI agent\- AGENT .timer
+of a scheduled agent; systemd asks polkit. Add a path and, in Permissions, the button at the
+end of a path's row run
+.B nobby paths add
+and
+.BR "nobby paths remove" ;
+Remove the agent runs
+.BR "nobby remove" .
+These three show the preview first and apply through pkexec with
+.BR \-\-expect ,
+as Adopt does.
 .PP
 The window reads when it opens, when an agent is selected, and on Refresh (Ctrl+R or F5). It
 has no timer. "Copy command" copies the text form of each command the visible view ran. After
@@ -101,7 +123,9 @@ The program.
 .TP
 .I /usr/bin/pkexec
 Runs
-.B nobby adopt
+.B nobby adopt, paths, remove
+and
+.B run
 as root, once polkit has authorized it.
 .TP
 .I /usr/share/polkit-1/actions/dev.nobbyagents.nobby.policy
@@ -111,7 +135,10 @@ The polkit actions for
 .B remove
 and
 .BR run ,
-each with the default auth_admin. The window uses the first.
+each with the default auth_admin.
+.TP
+.I /usr/bin/systemctl
+Starts, stops, enables and disables the unit of an agent, as the user. systemd asks polkit.
 .SH SEE ALSO
 .BR nobby (1),
 .BR nobby-telemetry (1),

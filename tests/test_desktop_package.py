@@ -102,7 +102,7 @@ class Data(unittest.TestCase):
         from nobby_desktop import client
         guide, man = read(REPO, 'docs', 'desktop.md'), read(DEBIAN, 'nobby-desktop.1')
         for command in client.COMMANDS: self.assertIn(f'nobby {command}', guide)
-        self.assertEqual(sorted(set(re.findall(r'`nobby ((?:network |telemetry )?(?:list|show))[ `]', guide))), sorted([*(c for c in client.COMMANDS if c != 'adopt'), 'telemetry list']))
+        self.assertEqual(sorted(set(re.findall(r'`nobby ((?:network |telemetry )?(?:list|show))[ `]', guide))), sorted([*client.READS, 'telemetry list']))
         for view in ('Agents', 'Permissions', 'Activity'): self.assertIn(f'.B {view}\n', man); self.assertIn(f'| {view} |', guide)
         self.assertIn(f'{client.TIMEOUT["list"]} s', guide); self.assertIn(f'{client.TIMEOUT["telemetry show"]} s', guide); self.assertIn(f'{client.LIMIT // (1024 * 1024)} MiB', guide)
 

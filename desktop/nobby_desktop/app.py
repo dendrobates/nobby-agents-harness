@@ -5,7 +5,7 @@
 The program runs as the signed-in user. It runs /usr/bin/nobby with --json through client.py
 and displays the result. It installs no unit, opens no socket, and has no process after its
 window closes. It changes an agent only by running a nobby command that polkit authorizes
-(docs/design/desktop-operations.md): in this version, nobby adopt.
+(docs/design/desktop-operations.md), or systemctl, for which systemd asks polkit.
 
     Agents view     nobby list --json: one row for each agent, with its kind and mode, its state,
                     the result of its last run, its network and its telemetry
@@ -21,6 +21,12 @@ window closes. It changes an agent only by running a nobby command that polkit a
     Failed refresh  the last result stays, with the time it was read, and a banner states the failure
     Adopt           the dialog AdoptDialog (Ctrl+N): a name and a command, the preview nobby gives
                     for them, and the apply through pkexec with the SHA-256 of that preview
+    Agent menu      on an agent's page (F10): run once, the systemctl controls documents.controls()
+                    gives for it, add a path, remove the agent. Each path of Permissions has a
+                    button that removes it
+    A change        of paths, and a removal: the dialog ChangeDialog, a preview and then the apply
+                    through pkexec, as adopt. systemctl and nobby run have no preview: polkit's
+                    dialog is the confirmation
 
 Every status is text; color is additional. Every control has an accessible name. A value of a
 document is set as text, never as markup. The minimum width is WIDTH logical pixels.
@@ -53,7 +59,6 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title='Nobby')
         self.set_default_size(820, 680); self.set_size_request(WIDTH, 294)
         self.runner, self.request, self.read = client.Runner(), client.request('list'), False
-        self.columns = {}                    # a cell's title -> the size group that gives it one width in every row
 
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title='Nobby', subtitle='Agents'))
         self.refresh = _named(Gtk.Button(icon_name='view-refresh-symbolic', tooltip_text='Refresh (Ctrl+R)', action_name='win.refresh'), 'Refresh')
@@ -134,15 +139,82 @@ class Window(Adw.ApplicationWindow):
             self.views.add_titled_with_icon(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=Adw.Clamp(maximum_size=900, child=sheet)), tag, title, icon)
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title=name, subtitle='Agent'))
         header.pack_start(_named(Gtk.Button(icon_name='view-refresh-symbolic', tooltip_text='Refresh (Ctrl+R)', action_name='win.refresh'), 'Refresh'))
+        self.menu, self.menu_of = Gio.Menu(), None
+        header.pack_end(_named(Gtk.MenuButton(icon_name='view-more-symbolic', menu_model=self.menu, primary=True, tooltip_text='Agent menu (F10)'), 'Agent menu'))
         header.pack_end(_named(Gtk.Button(icon_name='edit-copy-symbolic', tooltip_text='Copy command', action_name='win.copy-command'), 'Copy command'))
         switcher = _named(Adw.ViewSwitcher(stack=self.views, policy=Adw.ViewSwitcherPolicy.WIDE, halign=Gtk.Align.CENTER, margin_bottom=6), 'View')
         self.agent_banner = Adw.Banner(revealed=False, use_markup=False)
+        self.change_banner = Adw.Banner(revealed=False, use_markup=False)          # a systemctl or run in progress, or its failure
+        self.change_banner.connect('button-clicked', lambda b: b.set_revealed(False))
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        body.append(self.agent_banner); body.append(self.views)
+        body.append(self.change_banner); body.append(self.agent_banner); body.append(self.views)
         view = Adw.ToolbarView(content=body)
         view.add_top_bar(header); view.add_top_bar(switcher)
-        self.pages.push(Adw.NavigationPage(child=view, title=name, tag='agent'))
+        page = Adw.NavigationPage(child=view, title=name, tag='agent')
+        actions = Gio.SimpleActionGroup()
+        for action, run in (('run', lambda: self.operate(client.run_once(name))), ('add-path', lambda: PathDialog(self, name).present(self)),
+                            ('remove', lambda: RemoveDialog(self, name).present(self))):
+            entry = Gio.SimpleAction.new(action, None)
+            entry.connect('activate', lambda *a, run=run: run())
+            actions.add_action(entry)
+        entry = Gio.SimpleAction.new('systemctl', GLib.VariantType.new('s'))
+        entry.connect('activate', lambda action, target: self.operate(client.systemctl(*target.get_string().split(' ', 1))))
+        actions.add_action(entry)
+        page.insert_action_group('agent', actions)
+        self.pages.push(page)
         self.read_agent()
+
+    def fill_menu(self, show):
+        """The agent's menu, from what nobby show says of how it runs. It is made again only when that changes."""
+        controls = documents.controls(show) if isinstance(show, dict) else []
+        scheduled = any(c.unit.endswith('.timer') for c in controls)
+        key = (tuple(controls), scheduled)
+        if key == self.menu_of: return
+        self.menu_of = key
+        self.menu.remove_all()
+        service = Gio.Menu()
+        if scheduled: service.append('Run once now', 'agent.run')
+        for c in controls:
+            item = Gio.MenuItem.new(c.label, None)
+            item.set_action_and_target_value('agent.systemctl', GLib.Variant('s', f'{c.verb} {c.unit}'))
+            service.append_item(item)
+        if service.get_n_items(): self.menu.append_section(None, service)
+        paths = Gio.Menu(); paths.append('Add a path…', 'agent.add-path')
+        last = Gio.Menu(); last.append('Remove the agent…', 'agent.remove')
+        self.menu.append_section(None, paths); self.menu.append_section(None, last)
+
+    def operate(self, req):
+        """Run systemctl or nobby run for the agent shown. Neither has a preview: polkit's dialog is the
+        confirmation. One runs at a time; the banner states it, then its failure."""
+        agent, said = self.agent, client.text_form(req)
+        def finished(result):
+            if agent != self.agent: return
+            if result.failure:
+                self.change_banner.set_title(result.failure.message); self.change_banner.set_button_label('Dismiss'); self.change_banner.set_revealed(True)
+            else:
+                self.change_banner.set_revealed(False)
+                if req.command == 'run': self.ran(agent, result)
+                else: self.toasts.add_toast(Adw.Toast(title=f'Done: {said}', use_markup=False))
+            self.read_agent(); self.reread()
+        if not self.runner.apply(req, finished):
+            return self.toasts.add_toast(Adw.Toast(title='Another change is in progress.', use_markup=False))
+        self.change_banner.set_title(f'Authenticate in the dialog that opens. Running: {said}'); self.change_banner.set_button_label(''); self.change_banner.set_revealed(True)
+
+    def ran(self, agent, result):
+        """nobby run finished: its exit status, and the last lines it printed."""
+        printed = (result.output + result.stderr).strip('\n').split('\n')[-PRINTED:]
+        box = Adw.AlertDialog(heading=f'{agent} ran: exit status {result.status}', body='\n'.join(client.clean(line, 400) for line in printed), body_use_markup=False)
+        box.add_response('close', 'Close')
+        box.present(self)
+
+    def changed(self, agent, removed):
+        """A change of the agent was applied in a dialog: read again; a removed agent's page is closed."""
+        self.reread()
+        if agent != self.agent: return
+        if removed:
+            self.pages.pop()
+            self.toasts.add_toast(Adw.Toast(title=f'{agent} is removed', use_markup=False))
+        else: self.read_agent()
 
     def read_agent(self):
         for command in AGENT:
@@ -172,6 +244,7 @@ class Window(Adw.ApplicationWindow):
             elif result.failure: shown[command] = result.failure.message
             else: shown[command] = result.document
         self.agent_banner.set_title('Not refreshed. ' + ' '.join(failed)); self.agent_banner.set_revealed(bool(failed))
+        self.fill_menu(shown['show'])
         self.fill('permissions', self.permissions(shown), [shown[c] for c in PERMISSIONS])
         self.fill('activity', self.activity(shown), [shown[c] for c in ACTIVITY])
 
@@ -185,12 +258,24 @@ class Window(Adw.ApplicationWindow):
     def permissions(self, shown):
         out = [_label('Configured in the unit', 'title-3'),
                _label('What the unit file and the allowlist file state. Not measured in a running sandbox.', 'dim-label')]
-        return out + [self.group(g) for g in documents.permissions(shown['show'], shown['network show'])]
+        agent = self.agent
+        for g in documents.permissions(shown['show'], shown['network show']):
+            if g.title in ('Readable paths', 'Writable paths') and not g.problem:
+                out.append(self.group(g, add=lambda write=g.title == 'Writable paths': PathDialog(self, agent, write).present(self),
+                                      remove=lambda path: PathDialog(self, agent, path=path).present(self)))
+            else: out.append(self.group(g))
+        return out
 
     def activity(self, shown):
         a = documents.activity(shown['show'], shown['telemetry show'], shown['network show'])
         out = [self.group(a.last), self.titled('Tokens', [_label(a.tokens)])]
-        traces = [_label(a.traces.problem, 'dim-label')] if a.traces.problem else [self.trace(t, n == 0) for n, t in enumerate(a.traces.rows)] or [_label('None', 'dim-label')]
+        if a.traces.problem: traces = [_label(a.traces.problem, 'dim-label')]
+        elif a.traces.rows:
+            rows = _named(Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE), a.traces.title)
+            rows.add_css_class('boxed-list')
+            for n, t in enumerate(a.traces.rows): rows.append(self.trace(t, n == 0))
+            traces = [rows]
+        else: traces = [_label('None', 'dim-label')]
         out.append(self.titled(a.traces.title, traces, a.traces.note))
         if a.proxy or a.proxy_note:
             inner = [self.lines(g.title, g.rows) for g in a.proxy] or []
@@ -205,21 +290,35 @@ class Window(Adw.ApplicationWindow):
         if note: box.append(_label(note, 'dim-label', 'caption'))
         return box
 
-    def group(self, group):
-        """One titled list: its cells as rows, or the sentence that says why there is none."""
-        if group.problem: return self.titled(group.title, [_label(group.problem, 'dim-label')], group.note)
-        if not group.rows: return self.titled(group.title, [_label('None', 'dim-label')], group.note)
-        rows = _named(Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE), group.title)
-        rows.add_css_class('boxed-list')
+    def group(self, group, add=None, remove=None):
+        """One AdwPreferencesGroup: its cells as rows, or the sentence that says why there is none.
+        add: called by a button in the group's header. remove(value): called by a button at the
+        end of each row."""
+        box = Adw.PreferencesGroup(title=GLib.markup_escape_text(group.title), description=GLib.markup_escape_text(group.note or ''))
+        if add:
+            button = _named(Gtk.Button(icon_name='list-add-symbolic', valign=Gtk.Align.CENTER, tooltip_text='Add a path'), f'Add a path to {group.title}')
+            button.add_css_class('flat')
+            button.connect('clicked', lambda *a: add())
+            box.set_header_suffix(button)
+        if group.problem or not group.rows:
+            row = Adw.ActionRow(title=group.problem or 'None', use_markup=False)
+            row.add_css_class('dim-label')
+            box.add(row)
+            return box
         for cell in group.rows:
-            pair = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=8, margin_bottom=8, margin_start=12, margin_end=12)
-            if cell.title: pair.append(_label(cell.title, 'dim-label', 'caption'))
-            value = _label(cell.value)
-            value.set_selectable(True)
-            if cell.tone: value.add_css_class(cell.tone)
-            pair.append(value)
-            rows.append(_named(Gtk.ListBoxRow(child=pair, activatable=False), f'{cell.title}: {cell.value}' if cell.title else cell.value))
-        return self.titled(group.title, [rows], group.note)
+            row = Adw.ActionRow(use_markup=False, subtitle_selectable=True, title_selectable=True)
+            if cell.title:
+                row.set_title(cell.title); row.set_subtitle(cell.value)
+                row.add_css_class('property')                          # the title small, the value prominent
+            else: row.set_title(cell.value)
+            if cell.tone: row.add_css_class(cell.tone)
+            if remove:
+                button = _named(Gtk.Button(icon_name='user-trash-symbolic', valign=Gtk.Align.CENTER, tooltip_text='Remove this path'), f'Remove {cell.value}')
+                button.add_css_class('flat')
+                button.connect('clicked', lambda *a, value=cell.value: remove(value))
+                row.add_suffix(button)
+            box.add(row)
+        return box
 
     def lines(self, title, lines):
         """Spans as lines under one title, each indented by its depth."""
@@ -233,17 +332,18 @@ class Window(Adw.ApplicationWindow):
         return box
 
     def trace(self, trace, opened):
-        """One trace: a row that opens to its spans. The spans are built when it is first opened."""
-        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        title = _label(trace.title)
-        if trace.tone: title.add_css_class(trace.tone)
-        head.append(title); head.append(_label(trace.about, 'dim-label', 'caption'))
-        expander = _named(Gtk.Expander(label_widget=head, margin_top=4, margin_bottom=4), f'Trace of {trace.title}, {trace.about}')
+        """One trace: an AdwExpanderRow that opens to its spans. The spans are built when it is first opened."""
+        row = _named(Adw.ExpanderRow(title=trace.title, subtitle=trace.about, use_markup=False), f'Trace of {trace.title}, {trace.about}')
+        if trace.tone: row.add_css_class(trace.tone)
         def build(*a):
-            if expander.get_expanded() and expander.get_child() is None: expander.set_child(self.lines(None, trace.lines))
-        expander.connect('notify::expanded', build)
-        expander.set_expanded(opened)
-        return expander
+            if row.get_expanded() and not getattr(row, 'built', False):
+                row.built = True
+                spans = self.lines(None, trace.lines)
+                spans.set_margin_top(8); spans.set_margin_bottom(8); spans.set_margin_end(12)
+                row.add_row(Gtk.ListBoxRow(child=spans, activatable=False))
+        row.connect('notify::expanded', build)
+        row.set_expanded(opened)
+        return row
 
     def display(self, result):
         """Display the result of nobby list --json. A failure leaves the rows of the last result."""
@@ -259,7 +359,7 @@ class Window(Adw.ApplicationWindow):
         self.read_line.set_label(documents.read_line(result.document))
         if problem: return self.say('dialog-warning-symbolic', 'The agents were not read', problem)
         if not rows: return self.say('computer-symbolic', 'There is no agent on this machine', 'Adopt one that exists with the + button (Ctrl+N), or make one: sudo nobby new NAME')
-        self.rows.remove_all(); self.columns = {}
+        self.rows.remove_all()
         for agent in rows: self.rows.append(self.row(agent))
         self.stack.set_visible_child_name('agents')
 
@@ -268,19 +368,14 @@ class Window(Adw.ApplicationWindow):
         self.stack.set_visible_child_name('status')
 
     def row(self, agent):
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
-        box.append(_label(agent.name, 'heading')); box.append(_label(agent.about, 'dim-label'))
-        cells = Adw.WrapBox(child_spacing=24, line_spacing=6, margin_top=6)
+        """One agent: an AdwActionRow that opens its page. Its state, when it is active or failed, and
+        a failed last result are at the end of the row in their color and as text."""
+        row = Adw.ActionRow(title=agent.name, subtitle=agent.about + '\n' + '   '.join(f'{c.title}: {c.value}' for c in agent.cells), use_markup=False, activatable=True)
         for cell in agent.cells:
-            pair = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            pair.append(_label(cell.title, 'dim-label', 'caption', wrap=False))
-            value = _label(cell.value)
-            if cell.tone: value.add_css_class(cell.tone)
-            pair.append(value)
-            self.columns.setdefault(cell.title, Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)).add_widget(pair)
-            cells.append(pair)
-        box.append(cells)
-        row = _named(Gtk.ListBoxRow(child=box, activatable=True), agent.sentence + ' Opens its permissions and activity.')
+            if cell.tone == 'error' or (cell.tone == 'success' and cell.title == 'State'):
+                row.add_suffix(_label(cell.value if cell.title == 'State' else f'{cell.title}: {cell.value}', cell.tone, wrap=False))
+        row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+        _named(row, agent.sentence + ' Opens its permissions and activity.')
         row.agent = agent.name
         return row
 
@@ -304,6 +399,7 @@ class AdoptDialog(Adw.Dialog):
         self.edited, self.rows, self.keys, self.filling = {}, {}, (), False     # the values changed; the Advanced rows by key
         self.current, self.pending, self.done = None, 0, None                   # (name, words, edited, sha256) of the preview shown
         self.changed = None                  # the sentence to show with the next preview, after an apply that found another unit
+        self.timer = False                   # whether the preview shown has a timer
 
         self.cancel = Gtk.Button(label='Cancel')
         self.cancel.connect('clicked', lambda *a: self.close())
@@ -407,6 +503,7 @@ class AdoptDialog(Adw.Dialog):
         self.say(self.changed or '', bool(self.changed))
         self.changed = None
         self.current = (*asked, plan.sha256)
+        self.timer = bool(plan.timer_text)
         self.adopt.set_sensitive(True)
 
     def fill(self, fields):
@@ -541,6 +638,7 @@ class AdoptDialog(Adw.Dialog):
             self.result.append(self.window.titled('What the command printed on standard error, the agent\'s first run included',
                                                   [self.file('Standard error', '\n'.join(client.clean(line, 400) for line in printed))],
                                                   f'Its last {PRINTED} lines. The whole log: journalctl -u agent-{name}.service'))
+        if done.ok: self.result.append(self.enabler(name))
         self.cancel.set_visible(False); self.adopt.set_visible(False); self.finish.set_visible(True)
         self.banner.set_revealed(False)
         self.set_default_widget(self.finish)
@@ -548,12 +646,237 @@ class AdoptDialog(Adw.Dialog):
         self.finish.grab_focus()
         self.window.reread()
 
+    def enabler(self, name):
+        """After an adopt: the button that runs the systemctl enable --now that nobby adopt prints.
+        Adopting enables neither the timer of a scheduled agent nor a daemon agent at boot."""
+        unit = f'agent-{name}.timer' if self.timer else f'agent-{name}.service'
+        label = 'Enable its timer' if self.timer else 'Enable it at boot'
+        about = (f'Its timer is not enabled, so nothing runs it on its schedule. This runs: sudo systemctl enable --now {unit}' if self.timer else
+                 f'It is started, and not enabled at boot. This runs: sudo systemctl enable --now {unit}')
+        button = Gtk.Button(label=label, halign=Gtk.Align.START)
+        def finished(result):
+            if result.failure:
+                button.set_label(label); button.set_sensitive(True)
+                self.banner.set_title(result.failure.message); self.banner.set_revealed(True)
+            else:
+                button.set_label('Enabled'); self.banner.set_revealed(False)
+                self.window.reread()
+        def clicked(*a):
+            if not self.runner.apply(client.systemctl('enable', unit), finished): return
+            button.set_label('Waiting for the authentication'); button.set_sensitive(False)
+        button.connect('clicked', clicked)
+        return self.window.titled('Not enabled', [_label(about, 'dim-label'), button])
+
     def left(self):
         """The dialog closed: end its preview, and show the agent when one was adopted."""
         if self.pending: GLib.source_remove(self.pending)
         self.pending = 0
         self.runner.cancel('adopt')
         if self.done: self.window.adopted(*self.done)
+
+class Incomplete(Exception):
+    """The form of a change is not filled in yet. Its text is the sentence to show."""
+
+class ChangeDialog(Adw.Dialog):
+    """A change of one agent that nobby previews (docs/design/desktop-operations.md, "Other
+    operations"): the form, what nobby --preview --json says the change does, and the apply
+    through pkexec with --expect and the SHA-256 of the preview shown.
+
+    A subclass gives: heading, the dialog's title; verb, the label of its button; destructive,
+    whether that button has the style destructive-action; done and unfinished, the titles of the
+    result; removed, whether the agent is gone after it; inputs(), the rows of its form;
+    request(expect), the Request, or Incomplete; plan(document), documents.paths_plan or remove_plan.
+    """
+    heading, verb, destructive, done, unfinished, removed = '', 'Apply', False, 'The change is applied', 'The change did not finish as previewed', False
+
+    def __init__(self, window, agent):
+        super().__init__(title=self.heading, content_width=560, content_height=560)
+        self.window, self.runner, self.agent = window, window.runner, agent
+        self.current, self.pending, self.applied_ok, self.changed = None, 0, None, None     # the sha256 of the preview shown
+
+        self.cancel = Gtk.Button(label='Cancel')
+        self.cancel.connect('clicked', lambda *a: self.close())
+        self.apply = Gtk.Button(label=self.verb, sensitive=False, tooltip_text=f'{self.verb} (Ctrl+Enter)')
+        self.apply.add_css_class('destructive-action' if self.destructive else 'suggested-action')
+        self.apply.connect('clicked', lambda *a: self.on_apply())
+        self.finish = Gtk.Button(label='Close', visible=False)
+        self.finish.connect('clicked', lambda *a: self.close())
+        self.copy = _named(Gtk.Button(icon_name='edit-copy-symbolic', tooltip_text='Copy command'), 'Copy command')
+        self.copy.connect('clicked', lambda *a: self.on_copy())
+        header = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
+        header.pack_start(self.cancel); header.pack_end(self.apply); header.pack_end(self.finish); header.pack_end(self.copy)
+
+        self.note = _label('', 'dim-label')
+        self.plan = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, visible=False)
+        form = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+        for w in (*self.inputs(), self.note, self.plan): form.append(w)
+        self.working = Adw.StatusPage(title=self.heading, child=Adw.Spinner(width_request=32, height_request=32, halign=Gtk.Align.CENTER))
+        self.result = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+        self.stack = Gtk.Stack(vexpand=True)
+        def scrolled(child): return Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=Adw.Clamp(maximum_size=640, child=child), vexpand=True)
+        self.stack.add_named(scrolled(form), 'form'); self.stack.add_named(self.working, 'working'); self.stack.add_named(scrolled(self.result), 'result')
+        self.banner = Adw.Banner(revealed=False, use_markup=False)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.append(self.banner); body.append(self.stack)
+        view = Adw.ToolbarView(content=body)
+        view.add_top_bar(header)
+        self.set_child(view)
+        self.set_default_widget(self.apply)
+        self.connect('closed', lambda *a: self.left())
+        keys = Gtk.ShortcutController(scope=Gtk.ShortcutScope.MANAGED)
+        keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string('<Control>Return'), action=Gtk.CallbackAction.new(lambda *a: self.on_apply() or True)))
+        self.add_controller(keys)
+        if getattr(self, 'entry', None): self.set_focus(self.entry)
+        self.schedule(0)
+
+    def inputs(self): return []
+    def request(self, expect=None): raise NotImplementedError
+    def read(self, document): raise NotImplementedError
+
+    def say(self, text, error=False):
+        self.banner.set_title(text if error else ''); self.banner.set_revealed(error)
+        self.note.set_label('' if error else text); self.note.set_visible(bool(text) and not error)
+
+    def schedule(self, delay=DELAY):
+        self.current = None; self.apply.set_sensitive(False)
+        if self.pending: GLib.source_remove(self.pending)
+        self.pending = GLib.timeout_add(delay, self.preview)
+
+    def preview(self):
+        self.pending = 0
+        try: req = self.request()
+        except Incomplete as e:
+            self.runner.cancel('change'); self.plan.set_visible(False); self.say(str(e))
+            return False
+        except ValueError as e:
+            self.runner.cancel('change'); self.plan.set_visible(False); self.say(f'Not given to nobby: {client.clean(e)}', True)
+            return False
+        self.say(f'Reading what nobby would do: {client.text_form(req)}')
+        self.runner.run('change', req, lambda result: self.previewed(req, result))
+        return False
+
+    def previewed(self, req, result):
+        if self.stack.get_visible_child_name() != 'form': return
+        change, problem = (None, result.failure.message) if result.failure else self.read(result.document)
+        if problem:
+            self.plan.set_visible(False)
+            return self.say(problem, True)
+        while self.plan.get_first_child(): self.plan.remove(self.plan.get_first_child())
+        for part in change.parts:
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(part.title))
+            for line in part.lines: group.add(Adw.ActionRow(title=line, use_markup=False, title_selectable=True))
+            self.plan.append(group)
+        self.plan.set_visible(True)
+        self.say(self.changed or ('' if change.changed else 'Nothing to change.'), bool(self.changed))
+        self.changed = None
+        if change.changed:
+            self.current = change.sha256
+            self.apply.set_sensitive(True)
+
+    def on_copy(self):
+        """Copy the command as typed at a terminal: with sudo, without --expect and --json."""
+        try: said = client.text_form(self.request('0' * 64))
+        except (Incomplete, ValueError): return
+        self.get_clipboard().set(said)
+        self.window.toasts.add_toast(Adw.Toast(title=f'Copied: {said}', use_markup=False))
+
+    def on_apply(self):
+        if self.current is None or self.stack.get_visible_child_name() != 'form': return
+        try: req = self.request(self.current)
+        except (Incomplete, ValueError) as e: return self.say(client.clean(e), True)
+        if not self.runner.apply(req, self.applied):
+            return self.say('Another change is in progress. Try again when it has finished.', True)
+        self.set_can_close(False)
+        for button in (self.cancel, self.apply): button.set_sensitive(False)
+        self.banner.set_revealed(False)
+        self.working.set_description(GLib.markup_escape_text('Authenticate in the dialog that opens. nobby then makes the change shown and nothing else.'))
+        self.stack.set_visible_child_name('working')
+
+    def applied(self, result):
+        self.set_can_close(True)
+        self.cancel.set_sensitive(True)
+        if result.failure:
+            self.stack.set_visible_child_name('form')
+            self.say(result.failure.message, True)
+            if result.failure.code == 'preview_changed':
+                self.changed = 'What nobby would do changed after it was shown here. Nothing was changed. This is what it would do now: read it, then choose again.'
+                self.schedule(0)
+            elif self.current: self.apply.set_sensitive(True)
+            return
+        done = documents.applied(result.document, self.done, self.unfinished)
+        self.applied_ok = done.ok
+        while self.result.get_first_child(): self.result.remove(self.result.get_first_child())
+        title = _label(done.title, 'title-2')
+        title.add_css_class('success' if done.ok else 'error')
+        self.result.append(title)
+        self.result.append(self.window.lines(None, done.steps))
+        printed = result.stderr.strip('\n').split('\n')[-PRINTED:] if result.stderr.strip() else []
+        if printed: self.result.append(self.window.titled('What the command printed on standard error', [_label('\n'.join(client.clean(line, 400) for line in printed), 'monospace')]))
+        for button in (self.cancel, self.apply, self.copy): button.set_visible(False)
+        self.finish.set_visible(True); self.set_default_widget(self.finish)
+        self.stack.set_visible_child_name('result')
+        self.finish.grab_focus()
+
+    def left(self):
+        if self.pending: GLib.source_remove(self.pending)
+        self.pending = 0
+        self.runner.cancel('change')
+        if self.applied_ok is not None: self.window.changed(self.agent, self.removed and self.applied_ok)
+
+class PathDialog(ChangeDialog):
+    """Add a path to an agent, or with `path` remove that one: nobby paths add, nobby paths remove."""
+    def __init__(self, window, agent, write=False, path=None):
+        self.path, self.write = path, write
+        self.heading = 'Remove a path' if path else 'Add a path'
+        self.verb, self.destructive = ('Remove', True) if path else ('Add', False)
+        self.done = 'The path is removed' if path else 'The path is added'
+        super().__init__(window, agent)
+
+    def inputs(self):
+        group = Adw.PreferencesGroup(description=GLib.markup_escape_text(f'A directory or a file the agent {self.agent} may use.'))
+        if self.path:
+            group.add(Adw.ActionRow(title='Path', subtitle=self.path, use_markup=False, css_classes=['property']))
+            return [group]
+        self.entry = Adw.EntryRow(title='Path', activates_default=True)
+        browse = _named(Gtk.Button(icon_name='document-open-symbolic', valign=Gtk.Align.CENTER, tooltip_text='Choose a directory'), 'Choose a directory')
+        browse.add_css_class('flat')
+        browse.connect('clicked', lambda *a: self.browse())
+        self.entry.add_suffix(browse)
+        self.entry.connect('changed', lambda *a: self.schedule())
+        self.access = Adw.ComboRow(title='Access', model=Gtk.StringList.new(['Read', 'Read and write']), selected=1 if self.write else 0)
+        self.access.connect('notify::selected', lambda *a: self.schedule(0))
+        group.add(self.entry); group.add(self.access)
+        return [group]
+
+    def browse(self):
+        chooser = Gtk.FileDialog(title='Choose a directory the agent may use')
+        def chosen(dialog, task):
+            try: path = dialog.select_folder_finish(task).get_path()
+            except GLib.Error: return
+            if path: self.entry.set_text(path)
+        chooser.select_folder(self.window, None, chosen)
+
+    def request(self, expect=None):
+        if self.path: return client.paths_remove(self.agent, [self.path], expect)
+        path = self.entry.get_text().strip()
+        if not path: raise Incomplete('Enter a path.')
+        return client.paths_add(self.agent, *(((), [path]) if self.access.get_selected() == 1 else ([path], ())), expect=expect)
+
+    def read(self, document): return documents.paths_plan(document)
+
+class RemoveDialog(ChangeDialog):
+    """Remove an agent: nobby remove AGENT [--purge]."""
+    heading, verb, destructive, done, unfinished, removed = 'Remove the agent', 'Remove', True, 'The agent is removed', 'The removal did not finish as previewed', True
+
+    def inputs(self):
+        group = Adw.PreferencesGroup(description=GLib.markup_escape_text(f'Removes the agent {self.agent}. This cannot be undone from this window.'))
+        self.purge = Adw.SwitchRow(title='Also delete its settings and state', subtitle='As nobby remove --purge. Off: they are kept')
+        self.purge.connect('notify::active', lambda *a: self.schedule(0))
+        group.add(self.purge)
+        return [group]
+
+    def request(self, expect=None): return client.remove(self.agent, self.purge.get_active(), expect)
+    def read(self, document): return documents.remove_plan(document)
 
 class App(Adw.Application):
     def __init__(self):

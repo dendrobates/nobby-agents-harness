@@ -9,7 +9,7 @@
   <description>
     <p>
       The graphical interface of nobby-agents-harness, which runs unattended AI agents as systemd services
-      in a bubblewrap sandbox. It displays what the nobby command reports, and adopts an agent with that command once polkit has authorized it.
+      in a bubblewrap sandbox. It displays what the nobby command reports, and changes an agent with that command, or with systemctl, once polkit has authorized it.
     </p>
     <ul>
       <li>Agents: each agent with the state of its unit, the result of its last run, its network policy and its telemetry</li>

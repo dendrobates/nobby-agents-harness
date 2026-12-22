@@ -399,3 +399,60 @@ keeps it.
 - A screen reader, a narrow window, the dark style, a larger text size.
 - The installed package: its policy file path, its dependency on `pkexec`, lintian.
 - Fedora and Debian.
+
+## 2026-12-21: the agent menu, the path dialogs and the removal dialog of `nobby-desktop`
+
+Step 5 of `design/desktop-operations.md`.
+
+### Environment
+
+Machines A and B as in the trial of the adopt dialog, each started with a `virtio-tablet-pci`
+device, so that a pointer position and a button press could be sent through QMP beside key
+presses. `nobby-desktop` ran from the working tree. The package was not built or installed.
+
+### Observed
+
+| Action, in order | Machine | Observed |
+|---|---|---|
+| The window opens | A, B | Each agent is one row: its name, how it runs, and one line "State: ... Last result: ... Network: ... Telemetry: ...", with an arrow at the end |
+| Click the row of a scheduled agent | A, B | Its page. Permissions: "Unix user" as three rows with a small title and the value; "Readable paths" and "Writable paths" each with a + button in the header and a button at the end of each path |
+| F10 | A | The menu: Run once now, Enable its timer, Disable its timer, Add a path…, Remove the agent… |
+| Enable its timer; the trial password in systemd's polkit dialog | A, B | The toast "Done: sudo systemctl enable --now agent-NAME.timer". `systemctl is-enabled`: `enabled`. On A `is-active`: `active` |
+| Run once now; the trial password | A, B | A dialog "NAME ran: exit status 0" with the lines the run printed, the last "status 0, 0.1 seconds" |
+| Add a path…; `/srv/shared`; Read | A, B | The preview: "/srv/shared: added (--ro)"; "agent-NAME.service is inactive. The change applies from its next run."; for the agent with a copy, that reaching the path is not tested without root |
+| Ctrl+Enter; the trial password | A, B | "The path is added", two steps `done`. The unit had the line `--ro /srv/shared`. The page showed the path after the dialog closed |
+| The button at the end of the row of the agent's settings directory | A | "Remove a path" with the banner `nobby paths remove: /etc/nobby-agents/sched is not removed: it is its settings directory ...`. Remove not sensitive |
+| The button at the end of the row `/srv/shared`; Ctrl+Enter; the trial password | A, B | The preview "/srv/shared: removed (--ro)", then the result. The unit had no such line |
+| Remove the agent…; Ctrl+Enter; the trial password | A, B | The preview listed the unit, the timer, the drop-in directory, the list of hosts and, on A, the code; the result "The agent is removed", four steps `done`, "Key proxy tokens revoked: 0". After Close: the Agents view without it and the toast "NAME is removed" |
+| The page of a daemon agent; F10 | A | Start, Stop, Restart, Enable and start, Disable and stop, Add a path…, Remove the agent… |
+| Start; the trial password | A | `systemctl is-active`: `active` |
+| Stop; Escape in the polkit dialog | A | The banner `"systemctl stop agent-ip.service" did not succeed (exit status 4). ...` with the button Dismiss. Still `active` |
+| Stop; the trial password | A | `inactive` |
+| Activity | A | "Last invocation of agent-ip.service" as rows; each trace a row that opens to its spans |
+| Adopt an agent; on the result page the button "Enable its timer"; the trial password | A | `agent-en.timer` `enabled` |
+| Disable its timer; Escape in the polkit dialog | A | The banner `"systemctl disable --now agent-en.timer" did not succeed (exit status 1). Failed to disable unit: Access denied`. Still `enabled` |
+
+The first build under test showed the last line `systemctl` printed, "See system logs and
+'systemctl status ...' for details."; the build recorded here shows the first.
+
+### Found about the keyboard
+
+Tab moves to the selectable text of a row before it moves to the row's button, so a row of
+Permissions is two or three stops. Escape on an agent's page returns to the Agents view.
+Neither was changed.
+
+### Not run
+
+- "Also delete its settings and state" in the removal dialog.
+- A change that another command made between a preview and the apply, in these three
+  dialogs. The adopt dialog's case was run in the trial above, and the commands' in the
+  trial of step 3.
+- A path for an agent adopted in place that needs an ID-mapped mount, and so a restart.
+- Read and write for a path; a path the agent's user cannot reach; the directory chooser.
+- Restart, "Enable and start", "Disable and stop" of a daemon agent; "Disable its timer"
+  with the password.
+- A run that fails or prints more than 60 lines; a second change started while one runs.
+- "Copy command" in the three dialogs.
+- A session with no authentication agent; a machine without `pkexec`.
+- A screen reader, a narrow window, the dark style, a larger text size.
+- The installed package.
