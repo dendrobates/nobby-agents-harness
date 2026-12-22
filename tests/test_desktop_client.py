@@ -236,6 +236,31 @@ class ActivityView(unittest.TestCase):
         self.assertEqual(documents.activity(shown(), doc, reached()).tokens, '22,724 tokens in, 127 out since 24 hours ago. Each model call is counted once. Not every stored span was read.')
 
     def test_each_span_is_a_line_under_its_parent_by_the_time_it_began_with_who_sent_it(self):
+        self.assertIsNone(documents.activity(shown(), spans([self.trace()]), reached()).stored)
+
+    def test_a_telemetry_proxy_that_is_not_running_is_stated_with_who_receives_the_spans_and_no_trace_is_not_none(self):
+        def state(active, listening=None, held=None):
+            doc = spans()
+            doc['telemetry_proxy'] = jd.ok(unit='nobby-telemetry-proxy.service', active_state=active, port=4318, port_listening=listening, port_held_by=held)
+            return doc
+        a = documents.activity(shown(), state('inactive', True, 'otelcol'), reached())
+        self.assertEqual(a.stored, 'The telemetry proxy is not running: nobby-telemetry-proxy.service is inactive. '
+                                   'otelcol receives the spans agents send to port 4318, and nothing is stored on this machine.')
+        self.assertEqual((a.traces.rows, a.traces.problem), ([], 'None is stored for this time.'))
+        self.assertTrue(documents.activity(shown(), state('inactive', True), reached()).stored.endswith('Another program receives the spans agents send to port 4318, and nothing is stored on this machine.'))
+        self.assertEqual(documents.activity(shown(), state('failed', False), reached()).stored,
+                         'The telemetry proxy is not running: nobby-telemetry-proxy.service is failed. Nothing listens on port 4318: every span agents send is dropped.')
+        before = state('inactive', False); before['traces']['traces'] = [self.trace()]
+        a = documents.activity(shown(), before, reached())
+        self.assertTrue(a.stored); self.assertEqual((len(a.traces.rows), a.traces.problem), (1, None))          # traces stored before it stopped are still listed
+        a = documents.activity(shown(), state('active'), reached())
+        self.assertEqual((a.stored, a.traces.problem), (None, None))
+        for other in ({'status': 'unavailable', 'reason': 'command_failed'}, 'x', None, {'status': 'ok'}, {'status': 'ok', 'active_state': 7}):
+            doc = spans(); doc['telemetry_proxy'] = other
+            self.assertIsNone(documents.activity(shown(), doc, reached()).stored)
+        self.assertIsNone(documents.activity(shown(), 'The command failed.', reached()).stored)
+
+    def test_a_trace_row_states_when_it_began_and_what_its_spans_state(self):
         t, = documents.activity(shown(), spans([self.trace()]), reached()).traces.rows
         self.assertEqual((t.title, t.tone), ('2026-12-11 14:40 UTC, 4.2 s', 'error'))
         self.assertEqual([(line.depth, line.text, line.tone) for line in t.lines], [

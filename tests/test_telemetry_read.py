@@ -410,6 +410,28 @@ class Json(Base):
         status, d = self.json('digest', '--since', 'sometime')
         self.assertEqual((status, d['status'], d['error']['code']), (1, 'error', 'invalid_since')); self.assertIn('Failed to parse timestamp', self.err.getvalue())
 
+    def test_show_json_states_whether_the_telemetry_proxy_runs_and_who_listens_on_its_port_when_it_does_not(self):
+        states = {'ActiveState': 'active'}
+        hosts_cli._property = lambda name, which: states.get(which)
+        self.assertEqual(self.json('nobody')[1]['telemetry_proxy'],
+                         {'status': 'ok', 'unit': 'nobby-telemetry-proxy.service', 'active_state': 'active', 'port': 4318, 'port_listening': None, 'port_held_by': None})
+        for state, holder, listening, held in (('inactive', 'otelcol', True, 'otelcol'), ('failed', '', False, None), ('inactive', tr.UNSEEN, True, None)):
+            states['ActiveState'] = state; tr._holder = lambda: holder
+            status, d = self.json('nobody')
+            self.assertEqual((status, d['status'], d['traces']['status'], d['traces']['traces']), (0, 'ok', 'ok', []))       # the journal was read and is empty
+            self.assertEqual(d['telemetry_proxy'], {'status': 'ok', 'unit': 'nobby-telemetry-proxy.service', 'active_state': state, 'port': 4318,
+                                                    'port_listening': listening, 'port_held_by': held})
+
+    def test_show_json_has_the_section_unavailable_when_systemd_did_not_answer_and_also_when_the_journal_was_not_read(self):
+        hosts_cli._property = lambda name, which: None
+        status, d = self.json('nobody')
+        self.assertEqual((status, d['status']), (0, 'partial'))
+        self.assertEqual(d['telemetry_proxy'], {'status': 'unavailable', 'reason': 'command_failed', 'unit': None, 'active_state': None, 'port': None,
+                                                'port_listening': None, 'port_held_by': None})
+        hosts_cli._property = lambda name, which: 'inactive'; tr._may = lambda: False
+        d = self.json('nobody')[1]
+        self.assertEqual((d['traces']['status'], d['telemetry_proxy']['active_state'], d['telemetry_proxy']['port_listening']), ('unavailable', 'inactive', False))
+
     def test_an_agent_with_no_span_is_an_empty_array_and_since_is_passed_unchanged_and_list_takes_no_json(self):
         status, d = self.json('nobody', '--since', '2 days ago')
         self.assertEqual((status, d['status'], d['traces']['traces'], d['traces']['since'], self.asked), (0, 'ok', [], '2 days ago', ['2 days ago']))

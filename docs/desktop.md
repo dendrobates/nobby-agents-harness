@@ -125,6 +125,11 @@ never shown.
 1. **Last invocation of the unit.** From systemd: state, result and exit status, start and
    exit times, restarts, invocation ID, and the timer's next run. A run made with
    `nobby run AGENT` is a transient unit and is not here; its run span is among the traces.
+   When `nobby-telemetry-proxy.service` is not `active`, one sentence follows, above Tokens
+   and Traces: the unit's state, and either the program that listens on its port and
+   receives what agents send, or that nothing listens and every span is dropped. Traces
+   stored before it stopped are listed; with none, Traces has "None is stored for this
+   time."
 2. **Tokens.** One sentence: tokens in and out for the time read, with each model call
    counted once. They are the numbers `nobby telemetry list` prints (`telemetry.md`).
 3. **Traces.** The last 24 hours, at most 100, the latest first. A row states when the

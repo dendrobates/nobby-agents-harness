@@ -481,3 +481,38 @@ versions of the dependencies.
 - The launcher entry and the icon in GNOME Shell and in GNOME Software.
 - A desktop installation of either release.
 - An install from the PPA: the packages were installed from files.
+
+## 2026-12-21: `telemetry_proxy` in `nobby telemetry show AGENT --json`, and the Activity view
+
+The fix of [#84](https://github.com/dendrobates/nobby-agents-harness/issues/84).
+
+### Environment
+
+One virtual machine, Ubuntu 26.04.1, systemd 259, with the working tree's `nobby_harness`
+copied over the installed package and `nobby-desktop` started from the working tree in the
+GNOME session of `tester`. Commands ran as `tester`, a member of `adm`, unless `root` is
+named. The agent `sched` had four traces in the last 24 hours.
+
+### Observed
+
+| State made, in order | `telemetry_proxy` of `nobby telemetry show sched --json` | Activity view of `sched` |
+|---|---|---|
+| `nobby-telemetry-proxy.service` `active` | `active_state` `active`, `port` 4318, `port_listening` `null`, `port_held_by` `null` | Not captured |
+| `systemctl stop` of it, as `root` | `inactive`, `port_listening` `false`, `port_held_by` `null`. `traces`: `ok`, 4 traces | A row with a warning icon between the last invocation and Tokens: "The telemetry proxy is not running: nobby-telemetry-proxy.service is inactive. Nothing listens on port 4318: every span agents send is dropped." |
+| `python3 -m http.server 4318` on 127.0.0.1 as `tester` | `inactive`, `port_listening` `true`, `port_held_by` `python3` | After a refresh: "... is inactive. python3 receives the spans agents send to port 4318, and nothing is stored on this machine." |
+| The same listener as `root` in place of the one of `tester` | `inactive`, `port_listening` `true`, `port_held_by` `null` | Not captured |
+| `systemctl start nobby-telemetry-proxy.service` as `root` with that listener | `systemctl is-active`: `inactive`. The section as in the row above | Not captured |
+| The listener stopped; the service started, then `systemctl kill -s KILL` of it | `activating`, `port_listening` `false`. `systemctl show`: `SubState=auto-restart`, `Result=signal` | Not captured |
+
+`nobby telemetry show sched`, the text form, printed in the second state: "The telemetry proxy
+is not running, so nothing is stored now. See: systemctl status
+nobby-telemetry-proxy.service". It printed that line before this fix.
+
+### Not run
+
+- The state `failed`: the service restarts after a signal, and does not start while another
+  program holds the port. Covered by an offline test of the sentence.
+- An agent with no trace in the time read, for "None is stored for this time.": every
+  agent of the machine had traces. Covered by an offline test.
+- Ubuntu 26.10.
+- The sentence for a listener whose name the user cannot see, in the window.

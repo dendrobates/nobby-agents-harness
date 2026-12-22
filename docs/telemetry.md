@@ -104,6 +104,9 @@ request: traces, logs and metrics, as OTLP/JSON and as OTLP/protobuf
 - Both read at most 50,000 journal entries, the latest: `list` of every agent, `show` of the
   agent named. When the journal holds more for the time asked, both print one line that
   says so.
+- `show AGENT --json` has the section `telemetry_proxy`: the `ActiveState` of
+  `nobby-telemetry-proxy.service` and, when it is not `active`, whether a program listens on
+  its port and that program's name. The text form prints the same fact as one line.
 - `show AGENT --json` prints one JSON document (`design/desktop.md`): the agent's traces of
   the last 24 hours unless `--since` is given, at most 100 traces and 5,000 spans. Each span
   has `provenance`: `harness` for the run span and the spans of the key proxy and the

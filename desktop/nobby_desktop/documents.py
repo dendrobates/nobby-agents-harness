@@ -41,7 +41,7 @@ Trace = collections.namedtuple('Trace', 'title about lines tone')
 # The Activity view. last: the unit's last invocation. tokens: the sentence with the counted total, or why there is none.
 # traces: Group whose rows are Traces. proxy: Groups, one for each run ID, of the spans that are each the only span of a trace.
 # proxy_note: one sentence, or None. connections: the egress proxy's counts for each host.
-Activity = collections.namedtuple('Activity', 'last tokens traces proxy proxy_note connections')
+Activity = collections.namedtuple('Activity', 'last tokens traces proxy proxy_note connections stored', defaults=(None,))
 
 UNKNOWN = 'unknown'
 RUNNING = ('active', 'activating', 'reloading')            # systemd's ActiveState of a unit that has not exited
@@ -236,6 +236,20 @@ def activity(show, telemetry, network):
             if timer.get('next') is not None: rows.append(Cell('Next run', when(timer['next']), None))
         last = Group(title, rows, None, 'From systemd. A run made with "nobby run" is not this unit and is among the traces.')
 
+    # Whether a span sent now is stored. Without this sentence "Traces: None" under an agent that just ran
+    # reads as "the agent sent no span". A document of a nobby that has no such section gives no sentence.
+    stored = None
+    state = telemetry.get('telemetry_proxy') if isinstance(telemetry, dict) and isinstance(telemetry.get('telemetry_proxy'), dict) else {}
+    if state.get('status') == 'ok' and isinstance(state.get('active_state'), str) and state['active_state'] != 'active':
+        port = _whole(state.get('port'))
+        port = f'port {port}' if port else 'its port'
+        stored = f'The telemetry proxy is not running: {_word(state.get("unit"))} is {_word(state["active_state"])}. '
+        if state.get('port_listening') is True:
+            who = clean(state['port_held_by'], 40) if isinstance(state.get('port_held_by'), str) and state['port_held_by'] else 'Another program'
+            stored += f'{who} receives the spans agents send to {port}, and nothing is stored on this machine.'
+        elif state.get('port_listening') is False: stored += f'Nothing listens on {port}: every span agents send is dropped.'
+        else: stored += 'Nothing is stored on this machine now.'
+
     totals, problem = _section(telemetry, 'totals', 'the tokens')
     if problem: tokens = problem
     else:
@@ -259,7 +273,7 @@ def activity(show, telemetry, network):
         if section.get('truncated') is True:
             note = {'traces': f'The latest {len(found)} traces are shown.', 'spans': 'Older traces are not shown: the limit of spans was reached.',
                     'entries': 'Older traces are not shown: the limit of journal entries read was reached.'}.get(section.get('limit'), 'Older traces are not shown.')
-        traces = Group(f'Traces since {_word(section.get("since"))}', found, None, note)
+        traces = Group(f'Traces since {_word(section.get("since"))}', found, 'None is stored for this time.' if stored and not found else None, note)
 
     section, problem = _section(telemetry, 'proxy_spans', 'the spans of the key proxy and the egress proxy')
     proxy, proxy_note = [], None
@@ -284,7 +298,7 @@ def activity(show, telemetry, network):
             if reasons: value += f' ({", ".join(reasons)})'
             rows.append(Cell(host, value, 'error' if _whole(h.get('refused')) else None))
         connections = Group(f'Connections through the egress proxy since {_word(reached.get("since"))}', rows, None, 'Counts for each host. They are not attached to a trace.')
-    return Activity(last, tokens, traces, proxy, proxy_note, connections)
+    return Activity(last, tokens, traces, proxy, proxy_note, connections, stored)
 
 
 # The adopt dialog (docs/design/desktop-operations.md, "The window"). The window computes no

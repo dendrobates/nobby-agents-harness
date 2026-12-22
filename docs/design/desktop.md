@@ -205,6 +205,18 @@ row as not attributed to the agent.
 
 ### `nobby telemetry show AGENT [--since WHEN] --json`
 
+`telemetry_proxy`: section with `unit` (`nobby-telemetry-proxy.service`), `active_state`
+(`ActiveState` as systemd reports it), `port` (the TCP port agents send to),
+`port_listening` and `port_held_by`. `port_listening` is `null` when `active_state` is
+`active`; otherwise `true` or `false`: whether a program listens on the port, as `ss`
+reports. `port_held_by` is that program's name, or `null` when none listens or the user
+cannot see its name. The section is `unavailable`, `command_failed`, when systemd did not
+answer. It is read from systemd and `ss`, not from the journal, and is present when `traces`
+is `unavailable`. Added in release 0.8.6 with `schema` unchanged
+([#84](https://github.com/dendrobates/nobby-agents-harness/issues/84)): an empty `traces`
+array with status `ok` states what the journal holds, and this section states whether a span
+sent now is stored.
+
 `totals`: section with `since`, `tokens_in`, `tokens_out` and `truncated` (boolean). The
 two counts are the agent's tokens for the time read, each model call counted once
 (`design/proxy-spans.md`): the numbers `nobby telemetry list` prints for the agent and the

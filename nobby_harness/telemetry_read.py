@@ -404,7 +404,26 @@ def show_json(agent, out, err, since=RECENT):
         if e.code == 'invalid_since': return jd.write(out, jd.error('telemetry show', 'invalid_since', f'nobby telemetry show: {e}'), err)
         section, proxy = jd.unavailable(e.code, 'since', 'truncated', 'limit', 'traces'), jd.unavailable(e.code, 'truncated', 'spans')
         totals = jd.unavailable(e.code, 'since', 'tokens_in', 'tokens_out', 'truncated')
-    return jd.write(out, jd.document('telemetry show', {'totals': totals, 'traces': section, 'proxy_spans': proxy}))
+    return jd.write(out, jd.document('telemetry show', {'telemetry_proxy': proxy_state(), 'totals': totals, 'traces': section, 'proxy_spans': proxy}))
+
+def proxy_state():
+    """The section "telemetry_proxy" of nobby telemetry show AGENT --json: whether a span sent now is stored.
+    An empty "traces" states what the journal holds, and not why: this section states whether the telemetry
+    proxy runs, and when it does not, whether another program listens on its port.
+
+        unit            nobby-telemetry-proxy.service
+        active_state    ActiveState as systemd reports it: active, inactive, failed, ...
+        port            the TCP port agents send to
+        port_listening  true, false, or null when the telemetry proxy is active: whether a program listens on the port
+        port_held_by    the name of that program as ss prints it; null when none listens or this user cannot see its name
+
+    unavailable, command_failed, when systemd did not answer."""
+    from . import json_document as jd
+    state = hosts_cli._property(UNIT, 'ActiveState')
+    if not state: return jd.unavailable('command_failed', 'unit', 'active_state', 'port', 'port_listening', 'port_held_by')
+    held = '' if state == 'active' else _holder()
+    return jd.ok(unit=UNIT, active_state=jd.plain(state), port=tp.PORT, port_listening=None if state == 'active' else bool(held),
+                 port_held_by=jd.plain(held) if held and held != UNSEEN else None)
 
 def _named(s):
     """A span's name as show prints it. A span the egress proxy sent has its host and port after the name."""
@@ -455,13 +474,15 @@ def show(agent, out, since='today'):
     _rest(out, since, {'truncated': shown.get('truncated')})
     return 0
 
+UNSEEN = 'a program whose name this user cannot see'
+
 def _holder():
     """The program that listens on the telemetry proxy's port, as ss names it. '' when none is seen."""
     try: r = subprocess.run(['ss', '-H', '-ltnp', f'sport = :{tp.PORT}'], capture_output=True, text=True, errors='replace')
     except OSError: return ''
     if r.returncode != 0 or not r.stdout.strip(): return ''
     m = re.search(r'users:\(\("([^"]+)"', r.stdout)
-    return plain(m.group(1), 40) if m else 'a program whose name this user cannot see'
+    return plain(m.group(1), 40) if m else UNSEEN
 
 ENDPOINTS = ('NOBBY_OTEL_ENDPOINT', 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'OTEL_EXPORTER_OTLP_ENDPOINT')
 LOCAL = ('http://127.0.0.1:4318', 'http://localhost:4318')     # the telemetry proxy's own address

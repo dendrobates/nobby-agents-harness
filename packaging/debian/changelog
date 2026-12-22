@@ -18,6 +18,10 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     it through pkexec, which polkit authorizes. The package installs
     /usr/share/polkit-1/actions/dev.nobbyagents.nobby.policy and depends
     on pkexec (#86).
+  * nobby telemetry show AGENT --json has the section telemetry_proxy: the
+    state of nobby-telemetry-proxy.service and, when it does not run, the
+    program that listens on its port. The Activity view of nobby-desktop
+    states it, where it showed "Traces: None" (#84).
   * nobby-desktop: the menu of an agent's page runs the agent once, starts,
     stops, restarts, enables and disables its unit with systemctl, adds a
     path and removes the agent; each path of Permissions has a button
