@@ -41,7 +41,7 @@ Trace = collections.namedtuple('Trace', 'title about lines tone')
 # The Activity view. last: the unit's last invocation. tokens: the sentence with the counted total, or why there is none.
 # traces: Group whose rows are Traces. proxy: Groups, one for each run ID, of the spans that are each the only span of a trace.
 # proxy_note: one sentence, or None. connections: the egress proxy's counts for each host.
-Activity = collections.namedtuple('Activity', 'last tokens traces proxy proxy_note connections stored', defaults=(None,))
+Activity = collections.namedtuple('Activity', 'last tokens traces proxy proxy_note connections stored sent', defaults=(None, None))
 
 UNKNOWN = 'unknown'
 RUNNING = ('active', 'activating', 'reloading')            # systemd's ActiveState of a unit that has not exited
@@ -209,6 +209,10 @@ def _lines(spans):
         if id(s) not in seen: seen.add(id(s)); lines.append(_line(s, 0))
     return lines
 
+LEFT = {'harness': ('harness', "the harness sends the run span and the spans of the key proxy and the egress proxy. "
+                                 "nobby_harness.otel and nobby-agent in the agent's own process send none."),
+        'none': ('off', 'no span about this agent is sent, so no trace of a run made from now is stored.')}
+
 def activity(show, telemetry, network):
     """The Activity view -> Activity. The unit's last invocation (nobby show AGENT --json), then the
     tokens, the traces and the proxies' single spans (nobby telemetry show AGENT --json), then the
@@ -298,7 +302,13 @@ def activity(show, telemetry, network):
             if reasons: value += f' ({", ".join(reasons)})'
             rows.append(Cell(host, value, 'error' if _whole(h.get('refused')) else None))
         connections = Group(f'Connections through the egress proxy since {_word(reached.get("since"))}', rows, None, 'Counts for each host. They are not attached to a trace.')
-    return Activity(last, tokens, traces, proxy, proxy_note, connections, stored)
+    # Which spans the agent's unit leaves (NOBBY_OTEL=harness or =off): stated, since an absent trace is otherwise not explained.
+    sent = None
+    said = show.get('telemetry') if isinstance(show, dict) and isinstance(show.get('telemetry'), dict) else {}
+    if said.get('status') == 'ok' and isinstance(said.get('spans'), str) and said['spans'] in LEFT:
+        where = _word(said.get('spans_set_in')) if isinstance(said.get('spans_set_in'), str) else "The agent's unit"
+        sent = f'{where} sets NOBBY_OTEL={LEFT[said["spans"]][0]}: {LEFT[said["spans"]][1]}'
+    return Activity(last, tokens, traces, proxy, proxy_note, connections, stored, sent)
 
 
 # The adopt dialog (docs/design/desktop-operations.md, "The window"). The window computes no

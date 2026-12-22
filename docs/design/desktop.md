@@ -134,7 +134,7 @@ when at least one is `unavailable`, and `error` when the command produced no sec
 `mode` (`scheduled`, `daemon`), `active_state` (systemd's `ActiveState`, or `null`),
 `last_result` and `last_exit` (as `result` and `exited` of `nobby show AGENT --json`), `network`
 (`open`, `limited`, `limited_not_loaded`, `unknown`), `telemetry` (`on`, `off`, `partly`,
-`none`, `unknown`).
+`none`, `unknown`), `spans` (`all`, `harness`, `none`: as in `nobby show AGENT --json`).
 
 `limited_not_loaded`: the allowlist file exists and the unit's `IPAddressDeny` property is
 empty. Text output prints this case as `limited` in 0.8.4; that is a defect, corrected in
@@ -151,7 +151,7 @@ Starts no process as the agent and does not require root.
 | `identity` | Unit file, NSS | `user`, `group`, `uid`, `shared_with` (other agents whose unit names the same `User=`) |
 | `grants` | `unit_file.grants()`, `LoadCredential=` lines | `evidence`: `configured`. `paths`: array in the unit's order of `{option, path}`. `models`: array of model service names. `credentials`: array of credential names; never a path or a value. `recognized`: `false` when the unit does not have the form the harness writes, and then `paths` and `models` are `null` |
 | `network` | Allowlist file, `systemctl show` | `policy` (as `network` in `list`), `dns` (boolean), `watch_until` (time or `null`), `hosts` (integer, the number of allowlist entries) |
-| `telemetry` | `telemetry_cli.status()` | `state` |
+| `telemetry` | `telemetry_cli.status()`, `telemetry_read.spans_of()` | `state`. `spans`: `all`, `harness` (the unit sets `NOBBY_OTEL=harness`) or `none` (`NOBBY_OTEL=off`). `spans_set_in`: the path of the unit file or drop-in whose assignment takes effect, or `null` (`docs/telemetry.md`, "What `NOBBY_OTEL` in an agent unit leaves") |
 | `approvals` | `approve_cli.status()` | `state`, `enforced`: `false` |
 | `sandbox_view` | Not collected | `status`: `not_collected`, `reason`: `requires_root` |
 
@@ -183,7 +183,7 @@ A document for an agent whose allowlist file has mode 0600:
        "paths":[{"option":"--ro","path":"/etc/nobby-agents/my-agent"},{"option":"--rw","path":"/var/lib/nobby-agents/my-agent"}],
        "models":["local"],"credentials":[]},
      "network":{"status":"unavailable","reason":"permission_denied","policy":null,"dns":null,"watch_until":null,"hosts":null},
-     "telemetry":{"status":"ok","state":"none"},
+     "telemetry":{"status":"ok","state":"none","spans":"all","spans_set_in":null},
      "approvals":{"status":"ok","state":"off","enforced":false},
      "sandbox_view":{"status":"not_collected","reason":"requires_root"}}
 
@@ -298,7 +298,7 @@ set for `show AGENT --json`, a document of 1.5 MiB.
 |---|---|---|
 | Agents | `nobby list --json` | One row for each agent: name, kind, mode, `active_state`, `last_result` with `last_exit`, network, telemetry. `active_state` and `last_result` are separate cells |
 | Permissions | `nobby show AGENT --json`, `nobby network show AGENT --json` | Groups: Unix user, readable paths, writable paths, model services, credential names, network. Heading: "Configured in the unit". An `unavailable` section shows its reason in place of its rows |
-| Activity | `nobby show AGENT --json`, `nobby telemetry show AGENT --json`, `nobby network show AGENT --json` | The unit's last invocation from systemd; `totals`; traces, latest first; `proxy_spans` by run ID; then the egress proxy's counts for each host with their time range, not attached to a trace. Each span line states who sent it |
+| Activity | `nobby show AGENT --json`, `nobby telemetry show AGENT --json`, `nobby network show AGENT --json` | The unit's last invocation from systemd; `totals`; traces, latest first; `proxy_spans` by run ID; then the egress proxy's counts for each host with their time range, not attached to a trace. Each span line states who sent it. A row above Tokens states `NOBBY_OTEL=harness` or `NOBBY_OTEL=off` in the unit, with the file |
 
 Each view has "Copy command", which copies the text form of each command it ran, one on each line. Every status
 is text; color is additional. Every control has an accessible name. The minimum width is 360

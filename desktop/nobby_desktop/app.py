@@ -269,9 +269,10 @@ class Window(Adw.ApplicationWindow):
     def activity(self, shown):
         a = documents.activity(shown['show'], shown['telemetry show'], shown['network show'])
         out = [self.group(a.last)]
-        if a.stored:
-            # The telemetry proxy is not running: stated above the tokens and the traces, which are of what was stored before.
-            row = Adw.ActionRow(title=a.stored, use_markup=False, title_selectable=True)
+        for said in (a.stored, a.sent):
+            # The telemetry proxy is not running, or the unit sets NOBBY_OTEL: stated above the tokens and the traces, which are of what was stored before.
+            if not said: continue
+            row = Adw.ActionRow(title=said, use_markup=False, title_selectable=True)
             row.add_prefix(Gtk.Image(icon_name='dialog-warning-symbolic'))
             row.add_css_class('warning')
             note = Adw.PreferencesGroup(); note.add(row)

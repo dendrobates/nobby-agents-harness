@@ -22,6 +22,13 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     state of nobby-telemetry-proxy.service and, when it does not run, the
     program that listens on its port. The Activity view of nobby-desktop
     states it, where it showed "Traces: None" (#84).
+  * New value NOBBY_OTEL=harness for an agent unit: nobby_harness.otel and
+    nobby-agent in the agent's own process send no span, and the harness
+    still sends the run span and the spans of the key proxy and the egress
+    proxy. NOBBY_OTEL=off is unchanged. nobby show AGENT, nobby list,
+    nobby check and the Activity view of nobby-desktop state either value
+    and the file that sets it; nobby show AGENT --json and nobby list
+    --json have the key spans (#83).
   * nobby-desktop: the menu of an agent's page runs the agent once, starts,
     stops, restarts, enables and disables its unit with systemctl, adds a
     path and removes the agent; each path of Permissions has a button

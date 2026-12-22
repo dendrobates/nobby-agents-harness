@@ -1020,7 +1020,7 @@ def listing(out, err=None, as_json=False):
     network is limited, and whether telemetry from inside it is on (for a kind that has a plugin). An agent is a unit agent-NAME.service where the owner's units are.
     With as_json: one JSON document (docs/design/desktop.md). A directory of units that this user
     cannot list is an error, exit status 1: it is not a machine with no agent."""
-    from . import agent_state, json_document as jd
+    from . import agent_state, json_document as jd, telemetry_read
     err = err or sys.stderr
     try: names = agent_state.names(_dirs())
     except agent_state.Unreadable as e:
@@ -1039,6 +1039,9 @@ def listing(out, err=None, as_json=False):
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for r in rows: print('  '.join(c.ljust(w) for c, w in zip(r, widths)).rstrip(), file=out)
     print(f'One of them in full: nobby show AGENT    Its log: journalctl -u agent-AGENT.service', file=out)
+    for state, value in (('none', 'off'), ('harness', 'harness')):
+        those = [r['name'] for r in found if r['spans'] == state]
+        if those: print(f'NOBBY_OTEL={value} in the unit of {", ".join(those)}: {telemetry_read.SPANS_SAID[state].replace("this agent", "such an agent")}.', file=out)
     if any(r['network'] == 'limited_not_loaded' for r in found):
         print('limited, not loaded: the agent has a list of hosts and its unit has no IPAddressDeny=, so it reaches any host: sudo nobby network limit AGENT', file=out)
     return 0
@@ -1060,6 +1063,10 @@ def about(name):
             ('log', '', f'journalctl -u {service}'),
             ('systemd', '', f'systemctl status {service}')]
     if unit_file.packaged(name, _dirs()): rows.append(('unit', '', f'{unit}, which a package installed'))
+    from . import telemetry_read
+    sent, where = telemetry_read.spans_of(name, _dirs())
+    if sent != 'all':                                              # NOBBY_OTEL=off or =harness in the unit: stated, since no other line explains an absent trace
+        rows.insert(3, ('spans', sent, f'{where} sets NOBBY_OTEL={"off" if sent == "none" else "harness"}: {telemetry_read.SPANS_SAID[sent]}'))
     wide = max(len(r[1]) for r in rows)
     return [f'{what:<11}{value:<{wide}}  {more}'.rstrip() for what, value, more in rows]
 

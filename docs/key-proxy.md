@@ -147,7 +147,7 @@ prints it with `sent by the key proxy`.
       usage_off = SERVICE ...
 
   Each name must be in `services`. The span is still sent, without those fields.
-- An agent unit with `Environment=NOBBY_OTEL=off` has no span.
+- An agent unit with `Environment=NOBBY_OTEL=off` has no span. One with `NOBBY_OTEL=harness` has it.
 - No limit of the key proxy reads spans. The daily limit counts requests in the key proxy.
 - `traceparent`, `tracestate` and `baggage` request headers are not forwarded to the model
   service. A valid `traceparent` sets the trace and the parent of the span.

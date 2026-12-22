@@ -154,7 +154,10 @@ def _hex(value, length):
     value = (value or '').strip().lower()
     return value if len(value) == length and not value.strip('0123456789abcdef') and value.strip('0') else None
 
-_off = os.environ.get('NOBBY_OTEL') == 'off'
+# off: no span about this agent is sent, by this module or by the harness from outside the sandbox.
+# harness: this module and a `claude -p` child send none; the run span and the spans of the key
+# proxy and the egress proxy, which the harness sends from outside the sandbox, are still sent.
+_off = os.environ.get('NOBBY_OTEL') in ('off', 'harness')
 # The run's trace: one the caller names, else the systemd invocation ID of this run of the unit, else new.
 _trace_id = os.environ.get('AGENT_TRACE_ID') or _hex(os.environ.get('INVOCATION_ID'), 32) or secrets.token_hex(16)
 _run_id = _hex(os.environ.get('INVOCATION_ID'), 32)        # this run of the unit, when systemd started it
@@ -237,7 +240,7 @@ def child_env(agent, span_id):
     that runs the agents needs nothing in its Claude Code settings. A variable already set in
     the agent's environment is left as it is, and when any OTEL_EXPORTER_OTLP_* variable is set
     the endpoint and protocol are left to the environment entirely. A person's own Claude Code
-    sessions are unchanged. Empty when NOBBY_OTEL=off."""
+    sessions are unchanged. Empty when NOBBY_OTEL=off or NOBBY_OTEL=harness."""
     if _off:
         return {}
     res = f'nobby.run_id={_trace_id},nobby.agent={agent},gen_ai.agent.name={agent}'   # Claude Code sets no agent name on its spans

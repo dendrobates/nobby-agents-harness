@@ -419,6 +419,9 @@ class TraceParent(Base):
         self.assertEqual(self.traceparent(INVOCATION_ID='not-an-id', NOBBY_RUN_SPAN='1'), 'none')
         self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1', NOBBY_OTEL='off'), 'none')
 
+    def test_it_is_set_with_nobby_otel_harness(self):
+        self.assertEqual(self.traceparent(INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1', NOBBY_OTEL='harness'), f'00-{self.RUN}-{self.RUN[:16]}-01')
+
     def test_it_is_not_set_for_a_daemon_agent(self):
         self.assertEqual(self.traceparent('--daemon', INVOCATION_ID=self.RUN, NOBBY_RUN_SPAN='1'), 'none')
 

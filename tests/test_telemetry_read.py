@@ -78,6 +78,41 @@ class OwnEndpoint(Base):
         self.assertIn('agent "mail": its unit sets NOBBY_OTEL_ENDPOINT', said); self.assertIn('no root span', said); self.assertIn('nobby telemetry export NAME --address URL', said)
         self.own, self.out = [], io.StringIO(); tr.check(self.out); self.assertNotIn('its unit sets', self.out.getvalue())
 
+    def test_which_spans_a_unit_leaves_is_read_from_the_last_assignment_of_nobby_otel_in_the_unit_and_its_drop_ins(self):
+        d = self.units({'agent-a.service': '[Service]\nEnvironment=NOBBY_AGENT=a\n',
+                        'agent-b.service': '[Service]\nEnvironment=NOBBY_AGENT=b NOBBY_OTEL=off\n',
+                        'agent-c.service': '[Service]\nEnvironment="NOBBY_OTEL=harness"\n# Environment=NOBBY_OTEL=off\n',
+                        'agent-d.service': '[Service]\nEnvironment=NOBBY_OTEL=off\n',
+                        'agent-d.service.d/10-own.conf': '[Service]\nEnvironment=NOBBY_OTEL=harness\n',
+                        'agent-e.service': '[Service]\nEnvironment=NOBBY_OTEL=off\n',
+                        'agent-e.service.d/10-own.conf': '[Service]\nEnvironment=\nEnvironment=NOBBY_AGENT=e\n',
+                        'agent-f.service': '[Service]\nEnvironment=NOBBY_OTEL=harness\n',
+                        'agent-f.service.d/10-own.conf': '[Service]\nEnvironment=NOBBY_OTEL=on\n',
+                        'agent-g.service': '[Service]\nEnvironment=X=NOBBY_OTEL=off NOBBY_OTEL=offline\n'})
+        at = lambda name: os.path.join(d, name)
+        self.assertEqual(tr.spans_of('a', d), ('all', None))
+        self.assertEqual(tr.spans_of('b', d), ('none', at('agent-b.service')))
+        self.assertEqual(tr.spans_of('c', d), ('harness', at('agent-c.service')))
+        self.assertEqual(tr.spans_of('d', d), ('harness', at('agent-d.service.d/10-own.conf')))
+        self.assertEqual(tr.spans_of('e', d), ('all', None))                                        # an empty Environment= removes the earlier assignments
+        self.assertEqual(tr.spans_of('f', d), ('all', at('agent-f.service.d/10-own.conf')))         # a value that is neither: as unset, and the file is named
+        self.assertEqual(tr.spans_of('g', d), ('all', at('agent-g.service')))
+        self.assertEqual(tr.spans_of('absent', d), ('all', None))
+        self.assertEqual(tr.limited_spans(d), [('b', 'none', at('agent-b.service')), ('c', 'harness', at('agent-c.service')), ('d', 'harness', at('agent-d.service.d/10-own.conf'))])
+        self.assertEqual(tr.limited_spans(os.path.join(d, 'absent')), [])
+
+    def test_check_names_each_agent_whose_unit_limits_its_spans_and_its_status_is_unchanged(self):
+        was = tr.limited_spans; self.addCleanup(setattr, tr, 'limited_spans', was)
+        tr.limited_spans = lambda units=None: []
+        plain = io.StringIO(); status = tr.check(plain)
+        tr.limited_spans = lambda units=None: [('mail', 'none', '/etc/systemd/system/agent-mail.service'), ('news', 'harness', '/etc/systemd/system/agent-news.service.d/10-own.conf')]
+        self.assertEqual(tr.check(self.out), status)
+        said = self.out.getvalue()
+        self.assertTrue(said.startswith(plain.getvalue()))
+        self.assertIn('agent "mail": /etc/systemd/system/agent-mail.service sets NOBBY_OTEL=off, so no span about this agent is sent', said)
+        self.assertIn('nobby telemetry list and a backend do not have it. To send every span, remove the assignment.', said)
+        self.assertIn('agent "news": /etc/systemd/system/agent-news.service.d/10-own.conf sets NOBBY_OTEL=harness, so the harness sends the run span', said)
+
     def test_an_agent_unit_whose_nobby_agent_is_not_its_own_name_is_found_with_the_value_systemd_uses(self):
         d = self.units({'agent-a.service': '[Service]\nEnvironment=NOBBY_AGENT=a NOBBY_AGENT_KIND=hermes\n',
                         'agent-b.service': '[Service]\nEnvironment=NOBBY_AGENT=bee\n',

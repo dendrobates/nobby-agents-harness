@@ -130,6 +130,9 @@ never shown.
    receives what agents send, or that nothing listens and every span is dropped. Traces
    stored before it stopped are listed; with none, Traces has "None is stored for this
    time."
+   When the agent's unit sets `NOBBY_OTEL=harness` or `NOBBY_OTEL=off`, one sentence
+   follows in the same place: the file that sets it, and which spans are then not sent
+   (`telemetry.md`, "What `NOBBY_OTEL` in an agent unit leaves").
 2. **Tokens.** One sentence: tokens in and out for the time read, with each model call
    counted once. They are the numbers `nobby telemetry list` prints (`telemetry.md`).
 3. **Traces.** The last 24 hours, at most 100, the latest first. A row states when the

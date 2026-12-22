@@ -180,7 +180,11 @@ is sent to that program without
 .BR nobby.source .
 A unit with
 .B Environment=NOBBY_OTEL=off
-gets no run span. The guide,
+gets no run span. A unit with
+.B Environment=NOBBY_OTEL=harness
+gets it, and sends nothing through
+.BR nobby\-agent (1)
+from its own process. The guide,
 .IR /usr/share/doc/nobby\-agents\-harness/docs/telemetry.md ,
 lists the attributes.
 .SH SPANS OF THE KEY PROXY AND THE EGRESS PROXY
@@ -215,7 +219,9 @@ does not count those under TRACES or FAILED, and counts their tokens.
 A refused request has a span with an error status, at most 16 for each agent and service in
 10 seconds. A unit with
 .B Environment=NOBBY_OTEL=off
-has no span from either service. A request can have no span, and no limit of the harness
+has no span from either service, and a unit with
+.B Environment=NOBBY_OTEL=harness
+has them. A request can have no span, and no limit of the harness
 reads spans. The guide lists the attributes.
 .SH EXPORTING TELEMETRY
 The package starts the telemetry proxy,

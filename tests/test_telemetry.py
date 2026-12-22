@@ -172,6 +172,15 @@ class Step(Base):
         self.assertIs(otel._send([{}]), False)
         with otel.step('work'): pass
 
+    def test_nobby_otel_harness_sends_nothing_from_the_agents_process_and_another_value_sends(self):
+        self.load(NOBBY_OTEL='harness')
+        importlib.reload(otel)
+        self.assertIs(otel._off, True); self.assertIs(otel._send([{}]), False)
+        self.assertEqual(otel.child_env('mail', 'a' * 16), {})
+        for other in ('', 'on', 'Harness', 'OFF', 'offline'):
+            self.load(NOBBY_OTEL=other); importlib.reload(otel)
+            self.assertIs(otel._off, False, other)
+
 class Run(Base):
     def test_the_trace_is_the_id_systemd_gave_this_run_of_the_unit(self):
         self.load(INVOCATION_ID=RUN)

@@ -237,6 +237,14 @@ class ActivityView(unittest.TestCase):
 
     def test_each_span_is_a_line_under_its_parent_by_the_time_it_began_with_who_sent_it(self):
         self.assertIsNone(documents.activity(shown(), spans([self.trace()]), reached()).stored)
+        self.assertIsNone(documents.activity(shown(), spans([self.trace()]), reached()).sent)                  # a document with no `spans` key, and 'all' below
+        self.assertIsNone(documents.activity(shown(telemetry=jd.ok(state='none', spans='all', spans_set_in=None)), spans(), reached()).sent)
+        a = documents.activity(shown(telemetry=jd.ok(state='none', spans='harness', spans_set_in='/etc/systemd/system/agent-mail.service')), spans(), reached())
+        self.assertEqual(a.sent, '/etc/systemd/system/agent-mail.service sets NOBBY_OTEL=harness: the harness sends the run span and the spans of the key proxy and '
+                                 "the egress proxy. nobby_harness.otel and nobby-agent in the agent's own process send none.")
+        a = documents.activity(shown(telemetry=jd.ok(state='none', spans='none', spans_set_in=None)), spans(), reached())
+        self.assertEqual(a.sent, "The agent's unit sets NOBBY_OTEL=off: no span about this agent is sent, so no trace of a run made from now is stored.")
+        self.assertIsNone(documents.activity(shown(telemetry=jd.ok(state='none', spans=['none'])), spans(), reached()).sent)
 
     def test_a_telemetry_proxy_that_is_not_running_is_stated_with_who_receives_the_spans_and_no_trace_is_not_none(self):
         def state(active, listening=None, held=None):

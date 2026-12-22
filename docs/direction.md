@@ -183,7 +183,7 @@ Release 0.8.6 has two features, named by the maintainer on 2026-12-21.
   own process carry what the harness knows about the agent
   ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43),
   [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)); a unit that sets
-  `NOBBY_OTEL=off` is reported
+  `NOBBY_OTEL=off` is reported, and `NOBBY_OTEL=harness` keeps the harness's own spans
   ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)); and a telemetry proxy
   that is not running is stated where traces are shown
   ([#84](https://github.com/dendrobates/nobby-agents-harness/issues/84)).

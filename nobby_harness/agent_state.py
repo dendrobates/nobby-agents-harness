@@ -24,7 +24,7 @@ LoadCredential= line, the name before the colon only.
 Python standard library only.
 """
 import os, pwd, subprocess
-from . import approve_cli, agents, hosts_cli, host_proxy, json_document as jd, telemetry_cli, unit_file, users
+from . import approve_cli, agents, hosts_cli, host_proxy, json_document as jd, telemetry_cli, telemetry_read, unit_file, users
 
 SERVICE = ('ActiveState', 'SubState', 'Result', 'ExecMainStatus', 'InvocationID', 'ExecMainStartTimestamp', 'ExecMainExitTimestamp',
            'NRestarts', 'MemoryMax', 'IPAddressDeny')
@@ -149,7 +149,8 @@ def row(agent, units=None):
             'last_result': result(shown),
             'last_exit': jd.when(_time((shown or {}).get('ExecMainExitTimestamp'))),
             'network': network(agent, shown),
-            'telemetry': {'-': 'none', 'not known': 'unknown'}.get(telemetry, telemetry)}
+            'telemetry': {'-': 'none', 'not known': 'unknown'}.get(telemetry, telemetry),
+            'spans': telemetry_read.spans_of(agent, _units(units))[0]}
 
 
 def _systemd(agent, text):
@@ -210,6 +211,7 @@ def sections(agent, units=None):
     text = lines(agent, units)
     systemd, shown = _systemd(agent, text)
     telemetry = telemetry_cli.status(agent, _units(units))
+    sent, set_in = telemetry_read.spans_of(agent, _units(units))          # which spans NOBBY_OTEL in the unit leaves: all, harness or none
     return {
         'agent': jd.ok(name=agent, unit=f'agent-{agent}.service', unit_file=unit_file.find(agent, units),
                        kind=agents.kind_of(agent, _units(units)) or None, mode=mode(text)),
@@ -217,7 +219,7 @@ def sections(agent, units=None):
         'identity': _identity(agent, text, units),
         'grants': _grants(agent, text, units),
         'network': _network(agent, shown),
-        'telemetry': jd.ok(state={'-': 'none', 'not known': 'unknown'}.get(telemetry, telemetry)),
+        'telemetry': jd.ok(state={'-': 'none', 'not known': 'unknown'}.get(telemetry, telemetry), spans=sent, spans_set_in=set_in),
         'approvals': jd.ok(state={'not known': 'unknown'}.get(approve_cli.status(agent, _units(units)), approve_cli.status(agent, _units(units))), enforced=False),
         'sandbox_view': jd.not_collected('requires_root'),
     }

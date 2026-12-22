@@ -98,7 +98,7 @@ nobby-telemetry-proxy.service does not start. No program checks who sent that re
 does not carry an attribute that says the harness did. When nothing listens there either,
 nothing is sent and nothing is logged. The unit's NOBBY_OTEL_ENDPOINT is not used.
 
-A unit with Environment=NOBBY_OTEL=off gets no run span.
+A unit with Environment=NOBBY_OTEL=off gets no run span. NOBBY_OTEL=harness does not disable it.
 
 It always exits 0. connect(), send() and recv() share a timeout of SEND seconds, and each of
 the two programs has the same timeout.

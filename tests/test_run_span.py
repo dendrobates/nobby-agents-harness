@@ -69,6 +69,7 @@ class TheSpan(unittest.TestCase):
 
     def test_no_span_for_nobby_otel_off_a_unit_name_that_is_no_agent_unit_or_no_invocation_id(self):
         self.assertIsNone(doc(given={'NOBBY_OTEL': 'off'}))
+        self.assertEqual(the(doc(given={'NOBBY_OTEL': 'harness'}))['name'], the(doc())['name'])      # harness: the run span is still sent
         for unit in ('mail.service', 'agent-.service', 'agent-mail.timer', 'agent-a/b.service', '', 'agent-mail.service\n'):
             self.assertIsNone(doc(unit), unit)
         self.assertIsNone(doc(MONITOR_INVOCATION_ID='nope')); self.assertIsNone(doc(MONITOR_INVOCATION_ID='0' * 32))

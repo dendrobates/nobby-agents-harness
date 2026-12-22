@@ -124,7 +124,7 @@ the bytes relayed (`design/proxy-spans.md`, `telemetry.md`). No path, header or 
   spans. The entries are unchanged.
 - At most 16 spans for refused requests of one agent in 10 s. Each refusal still has its
   journald entry. A connection refused before a request is read has no span.
-- An agent unit with `Environment=NOBBY_OTEL=off` has no span.
+- An agent unit with `Environment=NOBBY_OTEL=off` has no span. One with `NOBBY_OTEL=harness` has it.
 - When the service is stopped, each open connection has its span sent with
   `nobby.end=service-stopped`.
 

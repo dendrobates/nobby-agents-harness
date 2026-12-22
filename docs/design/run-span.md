@@ -341,6 +341,14 @@ transient unit's name. It is omitted from every other run span.
    for an agent: what its own process sends, and what the harness sends about it. The
    setting is read from the unit's `Environment=` lines, which only root can write, so an
    agent cannot set it for itself. The alternative was to send the run span anyway.
+   Amended 2026-12-21 for release 0.8.6
+   ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)): a second value,
+   `NOBBY_OTEL=harness`, disables what the agent's own process sends through
+   `nobby_harness.otel` and `nobby-agent` and keeps the run span, the spans of the key proxy
+   and the egress proxy, and `TRACEPARENT`. `off` is unchanged. Both values are reported by
+   `nobby show`, `nobby list`, `nobby check` and `nobby-desktop`. The reason: with `off` a
+   packaged or hand-written unit removed the record that the unit ran, and nothing said so.
+   The table is in `docs/telemetry.md`, "What `NOBBY_OTEL` in an agent unit leaves".
 
 2026-12-08:
 

@@ -65,6 +65,25 @@ class Base(unittest.TestCase):
 
 
 class Show(Base):
+    def test_show_and_list_state_which_spans_the_unit_leaves_and_the_file_that_sets_it(self):
+        d = self.nobby('show', 'mail', '--json')[1]
+        self.assertEqual((d['telemetry']['spans'], d['telemetry']['spans_set_in'], d['schema']), ('all', None, 1))
+        self.assertNotIn('spans ', '\n'.join(agent_cli.about('mail')))
+        self.nobby('list'); self.assertNotIn('NOBBY_OTEL', self.out.getvalue())
+        file = os.path.join(self.units, 'agent-mail.service')
+        for value, state in (('harness', 'harness'), ('off', 'none')):
+            self.unit('mail', UNIT.format(secret=SECRET) + f'Environment=NOBBY_OTEL={value}\n')
+            d = self.nobby('show', 'mail', '--json')[1]
+            self.assertEqual((d['telemetry']['spans'], d['telemetry']['spans_set_in']), (state, file))
+            self.assertEqual(self.nobby('list', '--json')[1]['agents']['agents'][-1]['spans'], state)
+            line = [l for l in agent_cli.about('mail') if l.split()[:1] == ['spans']]
+            self.assertEqual(len(line), 1); self.assertIn(f'{file} sets NOBBY_OTEL={value}: ', line[0]); self.assertEqual(line[0].split()[1], state)
+            self.nobby('list'); self.assertIn(f'NOBBY_OTEL={value} in the unit of mail: ', self.out.getvalue())
+        os.makedirs(file + '.d'); self.addCleanup(__import__('shutil').rmtree, file + '.d')
+        with open(os.path.join(file + '.d', '10-own.conf'), 'w') as f: f.write('[Service]\nEnvironment=NOBBY_OTEL=harness\n')
+        d = self.nobby('show', 'mail', '--json')[1]
+        self.assertEqual((d['telemetry']['spans'], d['telemetry']['spans_set_in']), ('harness', os.path.join(file + '.d', '10-own.conf')))
+
     def test_show_json_is_one_document_with_the_unit_systemds_properties_and_the_settings_and_no_process_is_started(self):
         started = []
         self.addCleanup(setattr, agent_cli, '_run_agent', agent_cli._run_agent); agent_cli._run_agent = lambda *a, **k: started.append(a) or (0, '')
@@ -181,7 +200,7 @@ class Listing(Base):
         status, d = self.nobby('list', '--json')
         self.assertEqual((status, d['status'], d['command'], [a['name'] for a in d['agents']['agents']]), (0, 'ok', 'list', ['alpha', 'mail']))
         self.assertEqual(d['agents']['agents'][1], {'name': 'mail', 'unit': 'agent-mail.service', 'kind': None, 'mode': 'scheduled', 'active_state': 'failed',
-                                                    'last_result': 'exit-code', 'last_exit': '2026-12-11T14:40:04Z', 'network': 'limited_not_loaded', 'telemetry': 'none'})
+                                                    'last_result': 'exit-code', 'last_exit': '2026-12-11T14:40:04Z', 'network': 'limited_not_loaded', 'telemetry': 'none', 'spans': 'all'})
         self.assertEqual(d['agents']['agents'][0]['mode'], 'daemon')
 
     def test_a_machine_with_no_agent_is_an_empty_array_and_status_0(self):

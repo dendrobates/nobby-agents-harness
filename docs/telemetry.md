@@ -229,8 +229,9 @@ Specification: `design/proxy-spans.md`. Both services send their spans to
   in 10 s. The rest are counted in one journald entry of the service,
   `agent=NAME spans-not-sent=refusal-limit n=COUNT`. A connection refused before a request
   is read has no span.
-- An agent unit with `Environment=NOBBY_OTEL=off` has no span from either service
-  ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)).
+- An agent unit with `Environment=NOBBY_OTEL=off` has no span from either service. A unit
+  with `Environment=NOBBY_OTEL=harness` has them: see "What `NOBBY_OTEL` in an agent unit
+  leaves".
 - A request can have no span: each service queues at most 1,024 spans and drops the oldest,
   and journald's rate limit can suppress the entry. No limit and no count of the key proxy
   or the egress proxy reads spans.
@@ -275,7 +276,49 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
   request with that attribute key gets HTTP 400. The journald entry has
   `NOBBY_SOURCE=harness`.
 - `Environment=NOBBY_OTEL=off` in an agent unit disables the run span and all spans from
-  `nobby_harness.otel` and `nobby-agent` for that unit.
+  `nobby_harness.otel` and `nobby-agent` for that unit. `Environment=NOBBY_OTEL=harness`
+  disables the spans from `nobby_harness.otel` and `nobby-agent` and keeps the run span.
+
+### What `NOBBY_OTEL` in an agent unit leaves
+
+| Sender | Not set | `NOBBY_OTEL=harness` | `NOBBY_OTEL=off` |
+|---|---|---|---|
+| `nobby_harness.otel` and `nobby-agent`, in the agent's own process, and the variables they give a `claude -p` child | Sent | Not sent | Not sent |
+| The run span | Sent | Sent | Not sent |
+| The span of `nobby-key-proxy.service` and of `nobby-host-proxy.service` for each request | Sent | Sent | Not sent |
+| `TRACEPARENT` in the sandbox of a scheduled agent | Set | Set | Not set |
+
+- Any other value is as not set.
+- The harness reads the value from the `Environment=` lines of the unit file and its
+  drop-ins, which only root can write. The last assignment takes effect. A drop-in in
+  `/etc/systemd/system/agent-NAME.service.d` sets it for a unit a package installed.
+- With `harness` the journal has what the harness itself observed of the agent, which the
+  agent cannot write or withhold, and nothing the agent's own process said through the
+  harness library.
+- Where it is reported, for `harness` and `off`
+  ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)):
+  - `nobby show AGENT`: one line `spans`, with the file that sets it.
+  - `nobby list`: one line under the table that names the agents.
+  - `sudo nobby check`: one line for each such agent. The exit status is unchanged.
+  - `nobby show AGENT --json`: in the section `telemetry`, `spans` (`all`, `harness`,
+    `none`) and `spans_set_in` (the path of the file whose assignment takes effect, or
+    `null`). `nobby list --json`: `spans` for each agent.
+  - `nobby-desktop`: one row in the Activity view.
+
+Not enforced
+
+- `NOBBY_OTEL` does not stop an OpenTelemetry SDK in the agent's own process, and it does not
+  stop the Hermes Agent plugin. Spans they send to TCP port 4318 are stored and forwarded as
+  before. `nobby telemetry off AGENT` removes the plugin.
+- A process in the sandbox can unset the variable for itself and call `nobby-agent`, which
+  then sends. The run span and the proxies' spans do not depend on the agent's environment.
+
+Not implemented
+
+- A setting in `/etc/nobby-agents` that applies one value to every agent, or that an owner
+  uses to override a packaged unit without a drop-in ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)).
+- `EnvironmentFile=` is not read for the report. systemd applies a value set there, and the
+  commands above report `all`.
 
 ## Hermes Agent plugin
 
@@ -385,7 +428,8 @@ Set in the agent unit with `Environment=`:
 | Variable | Effect |
 |---|---|
 | `NOBBY_AGENT` | `gen_ai.agent.name` on spans from the agent's own process. Written by `nobby new` and `nobby adopt`. It must be the NAME of the unit `agent-NAME.service`: see "Verification of `gen_ai.agent.name` against the sender's unit" |
-| `NOBBY_OTEL=off` | No spans from `nobby_harness.otel` and `nobby-agent`, and no run span |
+| `NOBBY_OTEL=off` | No spans from `nobby_harness.otel` and `nobby-agent`, no run span, and no span from the key proxy or the egress proxy |
+| `NOBBY_OTEL=harness` | No spans from `nobby_harness.otel` and `nobby-agent`. The run span and the spans of the key proxy and the egress proxy are sent |
 | `NOBBY_OTEL_ENDPOINT` | Full URL that replaces `http://127.0.0.1:4318/v1/traces` for spans from the agent's own process. The run span is not sent there: see "Not implemented" |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL; `/v1/traces` is appended |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Full URL |

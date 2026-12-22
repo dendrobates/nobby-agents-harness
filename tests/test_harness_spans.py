@@ -158,6 +158,7 @@ class UnitSettings(unittest.TestCase):
         for old in ('--long-running ', '--stays-up '):                              # the option's names in units an earlier release wrote
             self.assertEqual(self.units({'ExecStart': self.SANDBOX % old}).of('agent-a.service', RUN), ('daemon', False), old)
         self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'X=NOBBY_OTEL=off NOBBY_OTEL=offline'}).of('agent-a.service', RUN)[1], False)
+        self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'NOBBY_OTEL=harness NOBBY_AGENT=a'}).of('agent-a.service', RUN)[1], False)   # harness: the proxies' spans are still sent
 
     def test_a_unit_is_read_once_for_a_run_id_and_again_for_the_next_run_id(self):
         u = self.units({'ExecStart': self.SANDBOX % ''})

@@ -510,6 +510,43 @@ def _environment(units=None):
                     found.append((agent, key, value))
     return found
 
+SENT = {'off': 'none', 'harness': 'harness'}           # the value of NOBBY_OTEL -> which spans are sent; any other value: all
+SPANS_SAID = {'none': 'no span about this agent is sent: not by its own process, not the run span, and not by the key proxy or the egress proxy',
+              'harness': 'the harness sends the run span and the spans of the key proxy and the egress proxy; nobby_harness.otel and nobby-agent '
+                         'in the agent\'s own process send none'}
+
+def spans_of(agent, units=None):
+    """Which spans are sent for one agent, from NOBBY_OTEL in the Environment= lines of its unit file and its drop-ins
+    -> (state, path). state: 'all', 'harness' (NOBBY_OTEL=harness) or 'none' (NOBBY_OTEL=off). path: the file whose
+    assignment takes effect, None for 'all' with no assignment. The last assignment takes effect, and an empty
+    Environment= removes the earlier ones, as systemd applies them. EnvironmentFile= is not read. Never raises:
+    a file that cannot be read assigns nothing."""
+    units = units or hosts_cli._units()
+    value, where = None, None
+    try: files = [unit_file.find(agent, units)] + unit_file.dropins(agent, units)
+    except OSError: files = []
+    for path in files:
+        try:
+            with open(path, errors='replace') as h: lines = h.read().splitlines()
+        except (OSError, TypeError): continue
+        for line in lines:
+            line = line.strip()
+            if not line.startswith('Environment='): continue
+            if not line[len('Environment='):].strip(): value, where = None, None; continue
+            try: words = shlex.split(line[len('Environment='):])
+            except ValueError: continue
+            for word in words:
+                key, _, given = word.partition('=')
+                if key == 'NOBBY_OTEL': value, where = given, path
+    return SENT.get(value, 'all'), where
+
+def limited_spans(units=None):
+    """Each agent whose unit limits its spans -> [(agent, state, path)], state 'harness' or 'none'."""
+    units = units or hosts_cli._units()
+    try: names = unit_file.names(units)
+    except OSError: return []
+    return [(agent, state, path) for agent in names for state, path in [spans_of(agent, units)] if state != 'all']
+
 def own_endpoints(units=None):
     """The agent units that set an OTLP endpoint of their own -> [(agent, variable)]. The spans of such an agent's own
     process go to that address, and its run span goes to the telemetry proxy, so the trace at that address has no root
@@ -542,6 +579,10 @@ def check(out):
         print(f'agent "{plain(agent, 40)}": its unit sets {variable}. The spans of its own process are sent to that address and its run span '
               f'is sent to the telemetry proxy, so the trace at that address has no root span. To send every span to another address, '
               f'remove the variable from the unit and run: sudo nobby telemetry export NAME --address URL', file=out)
+    for agent, state, path in limited_spans():
+        print(f'agent "{plain(agent, 40)}": {path} sets NOBBY_OTEL={"off" if state == "none" else "harness"}, so {SPANS_SAID[state]}. '
+              + ('nobby telemetry list and a backend do not have it. ' if state == 'none' else '')
+              + 'To send every span, remove the assignment.', file=out)
     return status
 
 def _rest_today(out, counts):
