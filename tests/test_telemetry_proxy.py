@@ -672,6 +672,27 @@ class HarnessKeys(Base):
         self.assertEqual(self.post(doc)[0], 200); e = self.entry()
         self.assertEqual((e['RESOURCE_NOBBY_RUN_ID'], e.get('NOBBY_RUN_ID'), e['RESOURCE_NOBBY_UNIT']), ('f' * 32, None, 'agent-mail.service'))
 
+    def test_a_span_with_the_trace_id_and_span_id_of_the_units_run_span_is_rejected_in_both_encodings(self):
+        # The run span's IDs are the invocation ID and its first 16 digits (run_span.py). An agent knows both, and its span is stored first (issue 89).
+        for trace, sid in ((self.RUN, self.RUN[:16]), (self.RUN.upper(), self.RUN[:16].upper()), (f' {self.RUN} ', self.RUN[:16])):
+            status, _, said = self.post(body(span(), span(trace=trace, sid=sid, name='invoke_agent mail')))
+            self.assertEqual(status, 400, trace); self.assertIn('the trace ID and the span ID of the run span of agent-mail.service', json.loads(said)['message'])
+        self.nothing_written(); self.there.settimeout(3)
+        for trace, sid in ((self.RUN, 'b' * 16), ('a' * 32, self.RUN[:16])):      # one of the two: accepted. A child of the run span has its trace ID
+            self.assertEqual(self.post(body(span(trace=trace, sid=sid, parent=self.RUN[:16])))[0], 200); self.entry()
+        run, first = bytes.fromhex(self.RUN), bytes.fromhex(self.RUN[:16])
+        def request(trace, sid): return pb.ld(1, pb.ld(2, pb.ld(2, pb.ld(1, b'\x01' * 16) + pb.ld(2, b'\x02' * 8) + pb.ld(5, b'a')) + pb.ld(2, pb.ld(1, trace) + pb.ld(2, sid) + pb.ld(5, b'b'))))
+        self.assertEqual(self.post(request(run, first), kind=self.PROTOBUF)[0], 400)
+        self.assertEqual(self.post(request(run, b'\x02' * 8), kind=self.PROTOBUF)[0], 200)
+        self.assertEqual(self.post(request(run, first), path='/v1/logs', kind=self.PROTOBUF)[0], 200)     # logs have no span
+        e = [x for x in self.proxy.tell_rejected() if x.get('NOBBY_REJECTED_KEY') == 'span_id'][0]
+        self.assertEqual((e['NOBBY_REJECTED_UNIT'], e['NOBBY_REJECTED_COUNT']), ('agent-mail.service', '4'))
+        self.assertIn('with the trace ID and the span ID of the run span, which the harness sends: 4 from agent-mail.service', e['MESSAGE'])
+        self.who = peer.Peer('agent-news.service', 'news', 981, '/system.slice/agent-news.service', 'c' * 32)     # another agent's unit: not its run span
+        self.assertEqual(self.post(body(span(trace=self.RUN, sid=self.RUN[:16])))[0], 200)
+        self.who = peer.Peer('agent-mail.service', 'mail', 980, '/system.slice/agent-mail.service', None)         # no invocation ID from the kernel: not checked
+        self.assertEqual(self.post(body(span(trace=self.RUN, sid=self.RUN[:16])))[0], 200)
+
     def test_the_rejections_are_counted_for_each_unit_and_key_and_written_as_entries(self):
         for n in range(3): self.post(body(span(nobby__unit='x')))
         self.post(body(span(nobby__agent__kind='x')))

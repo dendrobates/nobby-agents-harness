@@ -225,7 +225,9 @@ below are applied. `truncated` is `true` when the limit on journal entries was r
 
 `traces`: section with `since`, `truncated` (boolean), `limit` (the limit reached, or
 `null`), and `traces`: array, latest first. Each trace: `trace_id`, `started`, `ended`,
-`duration`, `failed`, `tokens_in`, `tokens_out`, `spans`.
+`duration`, `failed`, `tokens_in`, `tokens_out`, `spans`, and from release 0.8.6 `displaced`:
+the number of stored spans not in `spans` because the harness sent a span with the same span
+ID (`telemetry.md`, "Read stored spans").
 
 Each span: `span_id`, `parent_span_id`, `name`, `started`, `ended`, `status` (`ok`, `error`,
 `unset`), `message`, `operation`, `error_type`, `tokens_in`, `tokens_out`, `provenance`,

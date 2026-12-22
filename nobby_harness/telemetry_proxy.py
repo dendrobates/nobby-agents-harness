@@ -163,6 +163,7 @@ SOURCE, HARNESS = 'nobby.source', 'harness'
 TRUSTED = (0,)                 # the UIDs accepted on SOCKET
 ADMITTED = ('nobby-key-proxy.service', 'nobby-host-proxy.service')   # the units accepted on SOCKET, whatever their UID
 SOCKET_MODE = 0o666            # the mode of SOCKET: the unit's UMask= would leave it 0700
+RUN_SPAN = 'span_id'            # reject_key()'s key for a request rejected for a span with the run span's IDs
 PROTOBUF_KEYS = tuple(k.encode('ascii') for k in span_context.KEYS)   # as otlp_protobuf compares them
 REMEMBERED = 4096              # the (trace id, span id) pairs remembered, to drop a span sent on SOCKET a second time
 
@@ -229,6 +230,16 @@ def identifies(of=None):
     """None when this process can determine the unit of the sender of a loopback TCP connection, else
     the reason it cannot (peer.check())."""
     return peers.check(of)
+
+def has_span(doc, trace, span):
+    """Whether an OTLP/JSON document has a span with this trace ID and span ID, compared without
+    case and surrounding whitespace. No list of the spans is made."""
+    for rs in _list(_dict(doc).get('resourceSpans')):
+        for ss in _list(_dict(rs).get('scopeSpans')):
+            for s in _list(_dict(ss).get('spans')):
+                s = _dict(s)
+                if str(s.get('traceId')).strip().lower() == trace and str(s.get('spanId')).strip().lower() == span: return True
+    return False
 
 def span_ids(doc):
     """The (traceId, spanId) of every span in an OTLP/JSON document."""
@@ -667,6 +678,19 @@ def _handler(proxy, harness=False):
                     if key is not None:
                         proxy.reject_key(self.sender, key)
                         return self.refuse(400, f'{key} is an attribute the harness sets for the unit {self.sender.unit}, and the request states another value')
+                    # The run span of this start of the unit has the invocation ID as its trace ID and the first
+                    # 16 digits of it as its span ID (run_span.py), which the agent knows. A span from the unit
+                    # with those IDs is rejected: stored, it would precede the run span, and a backend would get
+                    # two spans with one ID.
+                    run = self.sender.invocation_id
+                    if traces and run:
+                        try:
+                            if json_: claimed = has_span(doc, run, run[:16])
+                            else: claimed = otlp_protobuf.has_span(body, bytes.fromhex(run), bytes.fromhex(run[:16]))
+                        except Exception: claimed = False
+                        if claimed:
+                            proxy.reject_key(self.sender, RUN_SPAN)
+                            return self.refuse(400, f'a span has the trace ID and the span ID of the run span of {self.sender.unit}, which the harness sends')
                     # The values are added to each resource of an OTLP/JSON request. The journal entries
                     # are made from the document so changed, and it is what is forwarded. A failure
                     # here leaves the request as received.
@@ -797,7 +821,9 @@ class Proxy:
             out.append({'MESSAGE': f'requests stored and forwarded with no attribute of the harness added: {unchanged}. Each had more than {span_context.RESOURCES} resources',
                         'PRIORITY': '5', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'not-added', 'NOBBY_NOT_ADDED_COUNT': str(unchanged)})
         for (unit, key), n in sorted(keyed.items()):
-            out.append({'MESSAGE': f'requests rejected for an attribute only the harness states: {n} from {unit} with another value of {key} than the harness has for that unit',
+            said = (f'requests rejected for a span with the trace ID and the span ID of the run span, which the harness sends: {n} from {unit}' if key == RUN_SPAN else
+                    f'requests rejected for an attribute only the harness states: {n} from {unit} with another value of {key} than the harness has for that unit')
+            out.append({'MESSAGE': said,
                         'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected',
                         'NOBBY_REJECTED_UNIT': unit, 'NOBBY_REJECTED_KEY': key, 'NOBBY_REJECTED_COUNT': str(n)})
         if more_keyed:

@@ -271,6 +271,8 @@ def activity(show, telemetry, network):
             counted = _tokens(t.get('tokens_in'), t.get('tokens_out'))
             if counted and counted != '0 in, 0 out': about.append(f'its spans state {counted}')
             if isinstance(t.get('trace_id'), str) and t['trace_id']: about.append(f'trace {clean(t["trace_id"], 32)}')
+            other = _whole(t.get('displaced'))
+            if other: about.append(f'{other} span{"" if other == 1 else "s"} of the agent\'s own process with the ID of a span the harness sent {"is" if other == 1 else "are"} not shown')
             lasted = took(t.get('duration'))
             found.append(Trace(f'{when(t.get("started")) or "unknown time"}' + (f', {lasted}' if lasted else ''), ', '.join(about), _lines(t.get('spans')), 'error' if failed else None))
         note = None

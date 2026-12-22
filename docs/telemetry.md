@@ -109,6 +109,23 @@ They are the attributes the telemetry proxy adds itself.
   place of `NOBBY_REJECTED_NAME`, and are in the same sum.
 - One such attribute rejects every span of the request.
 
+### The run span's IDs
+
+The run span of one start of an agent unit has the invocation ID as its trace ID and the
+first 16 hexadecimal digits of it as its span ID, both of which the agent can read. From
+release 0.8.6 a traces request from the unit, as OTLP/JSON or OTLP/protobuf, that has a span
+with both IDs is answered 400 and neither stored nor forwarded
+([#89](https://github.com/dendrobates/nobby-agents-harness/issues/89)). In OTLP/JSON the IDs are
+compared without case and surrounding whitespace.
+
+- A span with the run's trace ID and another span ID is accepted: the spans of a scheduled
+  agent's own process are in the run's trace.
+- Not checked: a sender in another unit or in none, and a unit whose invocation ID the
+  kernel did not report. The reader's rule above then decides which span is the run's.
+- Rejections are reported as the others are, with `NOBBY_REJECTED_KEY=span_id`.
+- Through release 0.8.5 such a span was stored before the run span, and `nobby telemetry
+  show` printed it in place of the run span.
+
 ### Attributes the telemetry proxy adds
 
 From release 0.8.6, for a request from an agent unit, traces, logs or metrics, as OTLP/JSON
@@ -179,6 +196,15 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
   spans have the same token counts in and out and the key proxy's span lies within the time
   of the agent's, 2 s allowed at each end. Two calls of one agent with the same counts at
   the same time, one of them not through the key proxy, are counted as one.
+- A run is the spans of one agent in one trace. Spans that another agent sends with the
+  trace ID of a run are a run of that other agent, and are not in the first run or its
+  sums. A span with no agent name is in the run of the one agent its trace has spans of.
+- Two stored spans of a run with one span ID: when the harness sent one and not the other,
+  the harness's is the span of the run, whichever was stored first. `show` prints one line
+  with the count of the others and the `journalctl` command that prints both; `show
+  --json` has the count as `displaced` of the trace
+  ([#89](https://github.com/dendrobates/nobby-agents-harness/issues/89)). Two from the same
+  sender are one span sent twice, and the first is kept.
 - A request of a daemon agent through the key proxy or the egress proxy is a trace of
   one span. `list` does not count it under `TRACES` or `FAILED` and counts its tokens.
   `show` prints the latest 50 after the traces, by run ID, and one line with the count of

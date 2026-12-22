@@ -234,3 +234,22 @@ def add(data, pairs, most=RESOURCES):
         out.append(bytes(data[copied:]))
         return b''.join(out)
     except IndexError: raise Malformed('truncated') from None
+
+
+def has_span(data, trace, span):
+    """Whether a traces export request has a span with this trace ID and span ID, each as bytes.
+    Span: trace_id = 1, span_id = 2, in ResourceSpans (1) > ScopeSpans (2) > Span (2). One pass, no
+    list. Malformed when the body cannot be read."""
+    try:
+        for tag, _, a, b in _whole(data, 0, len(data)):
+            if tag != 10: continue
+            for tag, _, c, d in _whole(data, a, b):
+                if tag != 18: continue
+                for tag, _, e, f in _whole(data, c, d):
+                    if tag != 18: continue
+                    ids = {}
+                    for tag, _, g, h in _whole(data, e, f):
+                        if tag in (10, 18): ids[tag] = bytes(data[g:h])       # of several, the last, as a parser keeps
+                    if ids.get(10) == trace and ids.get(18) == span: return True
+        return False
+    except IndexError: raise Malformed('truncated') from None

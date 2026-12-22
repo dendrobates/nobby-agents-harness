@@ -29,6 +29,11 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     (#43, #28, steps 2 and 3 of docs/design/span-context.md). A span of a
     hand-written unit that sets no NOBBY_AGENT has the agent's name in a
     backend.
+  * A span an agent sends with the trace ID and the span ID of its run
+    span no longer takes the run span's place. The telemetry proxy
+    rejects it with HTTP 400, and nobby telemetry list and show keep the
+    span the harness sent when two stored spans have one span ID, state
+    the other, and do not count the spans of another agent in a run (#89).
   * The journald entry of a span from an agent unit has the field
     NOBBY_RUN_ID, the invocation ID of the unit, written from no
     attribute; nobby telemetry show AGENT --json gives it as run_id (#88).

@@ -232,6 +232,9 @@ class ActivityView(unittest.TestCase):
         a = documents.activity(shown(), spans([self.trace()], tin=412, tout=96), reached())
         self.assertEqual(a.tokens, '412 tokens in, 96 out since 24 hours ago. Each model call is counted once.')
         self.assertEqual(a.traces.rows[0].about, 'failed, its spans state 824 in, 192 out, trace ' + 'a' * 32)
+        for n, said in ((0, ''), (1, ", 1 span of the agent's own process with the ID of a span the harness sent is not shown"), (3, ", 3 spans of the agent's own process with the ID of a span the harness sent are not shown"), ('x', '')):
+            t = dict(self.trace(), displaced=n)
+            self.assertEqual(documents.activity(shown(), spans([t]), reached()).traces.rows[0].about, 'failed, its spans state 824 in, 192 out, trace ' + 'a' * 32 + said, n)
         doc = spans(tin=22724, tout=127); doc['totals']['truncated'] = True
         self.assertEqual(documents.activity(shown(), doc, reached()).tokens, '22,724 tokens in, 127 out since 24 hours ago. Each model call is counted once. Not every stored span was read.')
 

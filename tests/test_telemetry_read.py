@@ -496,6 +496,55 @@ def own(agent, trace, id_, parent, rid='', tin=None, tout=None, at=0):
     if rid: e['SPAN_GEN_AI_RESPONSE_ID'] = rid
     return e
 
+class WhoseSpan(Base):
+    """Two spans with one span ID, and the spans of two agents in one trace (issue 89)."""
+    T = 'd' * 32
+    def run_span(self, failed=True):
+        e = span('mail', self.T, self.T[:16], 'invoke_agent mail', '', 0, 3200, failed=failed, said='exit-code' if failed else '', operation='invoke_agent', error_type='exit-code' if failed else '')
+        e['NOBBY_SOURCE'] = 'harness'
+        return e
+    def claim(self):
+        e = span('mail', self.T, self.T[:16], 'invoke_agent mail', '', 0, 3200, operation='invoke_agent')      # the agent's: status ok, the run span's IDs
+        e['NOBBY_UNIT'] = 'agent-mail.service'
+        return e
+
+    def test_the_harnesss_span_is_the_span_of_the_run_whichever_was_stored_first_and_the_other_is_counted(self):
+        for order in ((self.claim(), self.run_span()), (self.run_span(), self.claim())):
+            self.entries = list(order) + [span('mail', self.T, 's1', 'work', self.T[:16], 1, 100)]
+            r, = tr.runs(tr.entries('today')[0])
+            top, = r['top']
+            self.assertEqual((top['harness'], top['failed'], r['failed'], r['displaced'], len(r['spans'])), (True, True, True, 1, 2))
+        self.out = io.StringIO(); self.nobby('show', 'mail')
+        said = self.out.getvalue()
+        self.assertIn('failed', said.splitlines()[0])
+        self.assertIn(f"Not shown: 1 span that the agent's own process sent with the span ID of a span the harness sent. The harness's is shown. Both are stored: journalctl NOBBY_TRACE_ID={self.T}", said)
+        self.out = io.StringIO(); self.nobby('show', 'mail', '--json')
+        t, = json.loads(self.out.getvalue())['traces']['traces']
+        self.assertEqual((t['failed'], t['displaced'], t['spans'][0]['provenance']), (True, 1, 'harness'))
+
+    def test_a_span_sent_twice_by_one_sender_is_one_span_and_nothing_is_counted(self):
+        self.entries = [self.run_span(), self.run_span(), span('mail', self.T, 's1', 'work', self.T[:16], 1, 100), span('mail', self.T, 's1', 'work again', self.T[:16], 1, 100)]
+        r, = tr.runs(tr.entries('today')[0])
+        self.assertEqual((r['displaced'], sorted(s['name'] for s in r['spans'])), (0, ['invoke_agent mail', 'work']))
+
+    def test_the_spans_another_agent_sends_with_the_trace_id_of_a_run_are_a_run_of_its_own(self):
+        other = span('news', self.T, 'x1', 'chat m', self.T[:16], 1, 100, operation='chat', tin=9000, tout=900)
+        mine = span('mail', self.T, 'c1', 'chat m', self.T[:16], 1, 100, operation='chat', tin=10, tout=1)
+        again = span('news', self.T, self.T[:16], 'invoke_agent mail', '', 0, 1)                    # and one with the run span's IDs, from the other agent's unit
+        self.entries = [other, again, self.run_span(failed=False), mine]
+        by = {r['agent']: r for r in tr.runs(tr.entries('today')[0])}
+        self.assertEqual(sorted(by), ['mail', 'news'])
+        self.assertEqual((by['mail']['sum_in'], by['mail']['sum_out'], by['mail']['displaced'], sorted(s['id'] for s in by['mail']['spans'])), (10, 1, 0, ['c1', self.T[:16]]))
+        self.assertEqual((by['news']['sum_in'], sorted(s['id'] for s in by['news']['spans'])), (9000, [self.T[:16], 'x1']))
+        self.out = io.StringIO(); self.nobby('show', 'mail'); self.assertNotIn('9,000', self.out.getvalue()); self.assertNotIn('9000', self.out.getvalue())
+
+    def test_a_span_with_no_agent_is_in_the_run_of_the_one_agent_its_trace_has(self):
+        unnamed = span('', self.T, 's1', 'work', self.T[:16], 1, 100)
+        self.entries = [self.run_span(failed=False), unnamed]
+        r, = tr.runs(tr.entries('today')[0]); self.assertEqual((r['agent'], len(r['spans'])), ('mail', 2))
+        self.entries = [self.run_span(failed=False), unnamed, span('news', self.T, 'x1', 'work', '', 1, 100)]      # two agents: it is in neither
+        self.assertEqual(sorted((r['agent'], len(r['spans'])) for r in tr.runs(tr.entries('today')[0])), [('', 1), ('mail', 1), ('news', 1)])
+
 class RunId(Base):
     """The run ID of a span in show --json: the field the telemetry proxy writes from the kernel, else the attribute the span states (issue 88)."""
     def test_the_field_of_the_telemetry_proxy_is_used_before_the_spans_own_attribute(self):

@@ -251,14 +251,35 @@ def runs(spans):
     """The spans as runs, the latest first. A run: its trace, agent, spans in the order they began,
     its root spans, start, end, whether it failed, its tokens in and out with each call counted
     once (`in`, `out`), the sums of what its own spans state (`sum_in`, `sum_out`), and `proxy`:
-    it is one span that the key proxy or the egress proxy sent, and no run span."""
-    traces = {}
+    it is one span that the key proxy or the egress proxy sent, and no run span.
+
+    A run is the spans of one agent in one trace. A span's agent is NOBBY_AGENT, which for a
+    sender in an agent unit is that unit's agent whatever the span states, so the spans one agent
+    sends with the trace ID of another agent's run are a run of their own and are not in that
+    run or its sums. A span with no agent is in the run of the one agent the trace has spans of,
+    when it has spans of one only.
+
+    Two spans of a run with one span ID: when one was sent by the harness (NOBBY_SOURCE) and the
+    other was not, the harness's is the span of the run, whichever was stored first, and the run's
+    `displaced` counts the other. The run span's IDs are the invocation ID and its first 16
+    digits, which an agent knows, and the agent's span is stored first. Two of the same sender
+    are one span sent twice: the first is kept and nothing is counted."""
+    named_in = {}
     for s in spans:
-        t = traces.setdefault(s['trace'], {})
-        t.setdefault(s['id'], s)                                   # a span sent twice is one span: the first is kept
+        if s['agent']: named_in.setdefault(s['trace'], set()).add(s['agent'])
+    traces, displaced = {}, {}
+    for s in spans:
+        those = named_in.get(s['trace'], ())
+        key = (s['trace'], s['agent'] or (next(iter(those)) if len(those) == 1 else ''))
+        t = traces.setdefault(key, {})
+        had = t.get(s['id'])
+        if had is None: t[s['id']] = s
+        elif had['harness'] != s['harness']:
+            if s['harness']: t[s['id']] = s
+            displaced[key] = displaced.get(key, 0) + 1
     twice = _twice(traces)
     out = []
-    for trace, by_id in traces.items():
+    for (trace, whose), by_id in traces.items():
         mine = sorted(by_id.values(), key=lambda s: (s['start'] is None, s['start'] or 0))
         top = [s for s in mine if not s['parent'] or s['parent'] not in by_id]
         # Spans whose parents form a cycle have no root span: the first of them is used as the root.
@@ -276,7 +297,7 @@ def runs(spans):
         starts, ends = [s['start'] for s in mine if s['start'] is not None], [s['end'] for s in mine if s['end'] is not None]
         counted = [s for s in mine if s['operation'] != 'invoke_agent' and id(s) not in twice]
         proxy = len(mine) == 1 and mine[0]['harness'] and mine[0]['operation'] != 'invoke_agent' and not mine[0]['name'].startswith('invoke_agent')
-        out.append({'trace': trace, 'agent': named[0] if named else '', 'spans': mine, 'top': top, 'proxy': proxy,
+        out.append({'trace': trace, 'agent': named[0] if named else '', 'spans': mine, 'top': top, 'proxy': proxy, 'displaced': displaced.get((trace, whose), 0),
                     'start': min(starts) if starts else None, 'end': max(ends) if ends else None,
                     'failed': any(s['failed'] for s in top),
                     'in': sum(s['in'] or 0 for s in counted), 'out': sum(s['out'] or 0 for s in counted),
@@ -393,7 +414,8 @@ def sections(agent, since=RECENT):
                 'server_address': jd.plain(s['server_address']) or None, 'server_port': s['server_port'], 'run_id': jd.plain(s['run_id'], 32) or None}
     traces = [{'trace_id': jd.plain(r['trace'], 32), 'started': jd.when_ns(r['start']), 'ended': jd.when_ns(r['end']),
                'duration': None if r['start'] is None or r['end'] is None else max(0, r['end'] - r['start']) // 1000000,
-               'failed': r['failed'], 'tokens_in': r['sum_in'], 'tokens_out': r['sum_out'], 'spans': [one(s) for s in r['spans']]} for r in mine]
+               'failed': r['failed'], 'tokens_in': r['sum_in'], 'tokens_out': r['sum_out'], 'displaced': r['displaced'],
+               'spans': [one(s) for s in r['spans']]} for r in mine]
     return (jd.ok(since=since, truncated=limit is not None, limit=limit, traces=traces),
             jd.ok(truncated=more, spans=[{'trace_id': jd.plain(r['trace'], 32), **one(r['spans'][0])} for r in apart]), totals)
 
@@ -460,6 +482,9 @@ def show(agent, out, since='today'):
             parts = _said(s)
             print(f'  {"  " * min(depth, DEEP)}{_named(s)}' + ('    ' + '    '.join(parts) if parts else ''), file=out)
             todo += [(c, depth + 1) for c in reversed(under.get(s['id'], []))]
+        if r['displaced']:
+            print(f'  Not shown: {r["displaced"]} span{"" if r["displaced"] == 1 else "s"} that the agent\'s own process sent with the span ID of a span the harness sent. '
+                  f'The harness\'s is shown. Both are stored: journalctl NOBBY_TRACE_ID={plain(r["trace"], 32)}', file=out)
     if apart:
         # One span of the key proxy or the egress proxy with no other span in its trace: a request of a daemon agent.
         print('Requests the key proxy and the egress proxy served, each a trace of one span, by run ID:', file=out)
