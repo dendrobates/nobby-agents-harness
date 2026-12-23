@@ -1190,8 +1190,9 @@ def _remove(name, purge, sure, todo, stdin):
     from . import key_proxy
     tokens = key_proxy.tokens_file()
     # A user who is not root cannot read the tokens file: the preview then says so (docs/design/desktop-operations.md, decision 12).
-    try: has = sum(1 for agent in key_proxy.known(tokens).values() if agent == name)
+    try: has = sum(1 for agent in key_proxy.known(tokens, True).values() if agent == name)
     except PermissionError: has = None
+    except OSError: has = 0                 # a file that cannot be read for another reason: the revocation below reports it
     # The secrets the unit was granted, read before the unit is removed.
     held = []
     try:

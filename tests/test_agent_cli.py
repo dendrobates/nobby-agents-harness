@@ -392,14 +392,24 @@ class Remove(Base):
         self.assertEqual((status, doc['status'], self.there()), (0, 'ok', [False, False, False, True, True]))
         self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps']], [('stop', 'done'), ('revoke_tokens', 'done'), ('delete', 'done'), ('daemon_reload', 'done')])
 
-    def test_a_tokens_file_this_user_cannot_read_makes_the_tokens_section_unavailable(self):
+    def test_a_tokens_file_this_user_cannot_read_makes_the_tokens_section_unavailable_and_is_not_reported_as_no_token(self):
+        # Issue 116. key_proxy.known() itself is called: only open() is replaced, and fails with EACCES as it does for
+        # a user who is not root, whose tokens file is in a directory of mode 0700 that the key proxy's user owns.
         from nobby_harness import key_proxy
-        def closed(path): raise PermissionError(13, 'Permission denied', path)
-        self.addCleanup(setattr, key_proxy, 'known', key_proxy.known); key_proxy.known = closed
+        os.makedirs(key_proxy.STATE, exist_ok=True); self.addCleanup(shutil.rmtree, key_proxy.STATE, True)
+        key_proxy.issue(key_proxy.tokens_file(), 'digest', service='hosted')
+        self.assertEqual(json.loads(self.agent('remove', 'digest', '--preview', '--json')[1])['tokens'], {'status': 'ok', 'count': 1})
+        def closed(path, *a, **k):
+            if path == key_proxy.tokens_file(): raise PermissionError(13, 'Permission denied', path)
+            return open(path, *a, **k)
+        key_proxy.open = closed; self.addCleanup(lambda: vars(key_proxy).pop('open', None))
         status, out, _ = self.agent('remove', 'digest', '--preview', '--json')
         doc = json.loads(out)
         self.assertEqual((status, doc['status'], doc['tokens']), (0, 'partial', {'status': 'unavailable', 'reason': 'permission_denied', 'count': None}))
-        self.assertIn('not readable without root', self.agent('remove', 'digest', '--preview')[1])
+        text = self.agent('remove', 'digest', '--preview')[1]
+        self.assertIn('its tokens of the key proxy, when it has any    their number is not readable without root', text)
+        # What every other caller gets from such a file is unchanged: no token, and no exception.
+        self.assertEqual((key_proxy.known(key_proxy.tokens_file()), key_proxy.made_for(key_proxy.tokens_file())), ({}, {}))
 
     def test_json_without_yes_or_preview_is_a_wrong_command_line(self):
         self.assertEqual(self.agent('remove', 'digest', '--json')[0], 2); self.assertEqual(self.there(), [True] * 5)

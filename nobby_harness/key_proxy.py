@@ -229,9 +229,10 @@ def _lines(path, fails=False):
         if fails: raise
     return out
 
-def known(path):
-    """The tokens file -> {SHA-256: agent}."""
-    return {h: agent for h, agent, _ in _lines(path)}
+def known(path, fails=False):
+    """The tokens file -> {SHA-256: agent}. fails: a file that exists and cannot be read raises its
+    OSError, PermissionError for a user who may not read it; without it such a file has no token."""
+    return {h: agent for h, agent, _ in _lines(path, fails)}
 
 def made_for(path):
     """The tokens file -> {SHA-256: the model service the token is valid for, or None for every one}."""
