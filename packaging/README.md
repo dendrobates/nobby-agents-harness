@@ -98,7 +98,8 @@ four agents are fixed, and `nobby remove` never deletes a user, so every release
 four.
 
 Without `docs/releases/<upstream version>.md` neither runs: a release is not created without
-its notes.
+its notes. Neither runs when `README.md` has no line that contains `Release <upstream version>
+is packaged`: the Status section of `README.md` names the release.
 
 `bash packaging/release.sh copy` runs step 8 alone, without the wait, for the version at the top
 of the changelog. It needs `PPA=` and `COPY_TO=`, and no `KEY=`. It fails when no series has

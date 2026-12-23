@@ -84,6 +84,9 @@ BUILT=("${DEBS[@]}" "$OUT/nobby-desktop_${V}_all.deb")
 # The notes the release on the code host shows: what a user of this version has to know.
 NOTES="docs/releases/$U.md"
 [ -s "$NOTES" ] || fail "there are no release notes for $U: write $NOTES and commit it (packaging/README.md says what goes in it)"
+# README.md is the page a visitor to the code host reads, and the package installs it. Its Status
+# section names the release: release 0.8.6 was made with a README.md that stated 0.8.5.
+grep -qF "Release $U is packaged" README.md || fail "README.md does not state release $U: update its Status section and what else $U changed in it, and commit it"
 
 log=$(mktemp); trap 'rm -f "$log"' EXIT
 # verify: steps 1 to 4 are not run.

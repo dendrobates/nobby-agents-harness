@@ -159,6 +159,9 @@ Procedure: `packaging/README.md`.
 - Each change adds its entry to `packaging/debian/changelog` under the `UNRELEASED` version,
   and to `docs/releases/<version>.md`, the release notes: what a user of the release must
   know, breaking changes first.
+- Each release updates `README.md` wherever the release changed what it states: the
+  features, the commands, the table of mechanisms and the Status section.
+  `packaging/release.sh` stops when the Status section does not name the release.
 - `bash packaging/release.sh` runs the tests, tags, builds, installs the build, verifies it
   as root, and uploads after the maintainer types `yes`. An upload cannot be reverted. Only
   the maintainer runs this command.

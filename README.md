@@ -100,7 +100,7 @@ socket.
 | Capability | Mechanism |
 |---|---|
 | Scheduling, restart and resource limits | systemd units, timers and resource controls |
-| Filesystem and process confinement | bubblewrap and Linux namespaces |
+| Filesystem and process confinement | bubblewrap and Linux namespaces; `nobby paths` changes the paths a unit grants |
 | A Unix user for each agent | `nobby new`, `nobby adopt`, `nobby user`, `systemd-sysusers`, and ID-mapped mounts for an agent adopted in place |
 | The calling agent identified by its unit | `nobby_harness/peer.py`: the cgroup of a connection's peer, from `SO_PEERPIDFD` for a Unix domain socket and `NETLINK_SOCK_DIAG` for loopback TCP |
 | An egress allowlist for each agent | `nobby network`, `IPAddressDeny=` on the agent's unit, and the egress proxy (`nobby-host-proxy.service`) |
@@ -219,7 +219,7 @@ cooperation, and what is open.
 
 ## Status
 
-Release 0.8.5 is packaged for Ubuntu 26.04. The author runs his own agents on it.
+Release 0.8.6 is packaged for Ubuntu 26.04. The author runs his own agents on it.
 
 - Tested with OpenClaw and Hermes Agent, in one virtual machine. Each guide ends with what was
   tested and what was not.
@@ -231,8 +231,16 @@ Release 0.8.5 is packaged for Ubuntu 26.04. The author runs his own agents on it
 - Since release 0.8.5 `nobby-key-proxy.service` and `nobby-host-proxy.service` send one span
   for each request, in the agent's trace ([design](docs/design/proxy-spans.md),
   [test record](docs/trials/proxy-spans.md)).
-- `nobby-desktop` was run under a virtual X display on Ubuntu 26.04.1 and Ubuntu 26.10. It was
-  not run in a GNOME session ([test record](docs/trials/desktop.md)).
+- `nobby-desktop` adopts, changes, runs and removes an agent since release 0.8.6. Those
+  operations were run in a GNOME session on Wayland, on desktop installations of Ubuntu
+  26.04.1 and Ubuntu 26.10. Not run: an X11 session and a desktop other than GNOME
+  ([test record](docs/trials/desktop-operations.md)).
+- Since release 0.8.6 `nobby paths add` and `nobby paths remove` change the paths an agent
+  may read or write. Through release 0.8.5 the owner edited `ExecStart=` in the unit
+  ([guide](docs/existing-agent.md)).
+- Release 0.8.6 corrects a defect of releases through 0.8.5: an agent whose unit has
+  `--model` could run code outside its sandbox at its next start
+  ([release notes](docs/releases/0.8.6.md), "Security").
 - Since release 0.8.4 a new agent runs as a Unix user of its own, and each service of the
   harness identifies the calling agent by its systemd unit
   ([issue #46](https://github.com/dendrobates/nobby-agents-harness/issues/46);
