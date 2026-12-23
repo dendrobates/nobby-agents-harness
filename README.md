@@ -219,7 +219,7 @@ cooperation, and what is open.
 
 ## Status
 
-Release 0.8.6 is packaged for Ubuntu 26.04. The author runs his own agents on it.
+Release 0.8.6.1 is packaged for Ubuntu 26.04. The author runs his own agents on it.
 
 - Tested with OpenClaw and Hermes Agent, in one virtual machine. Each guide ends with what was
   tested and what was not.
@@ -307,8 +307,8 @@ discussion, an integration report, a bug or a proposal.
   what is open
 - `docs/design/` the decisions behind each feature, and `docs/trials/` the dated test runs.
   `docs/design/oversight.md` is a proposal, not built
-- `tests/` 37 test files, `test_*.py`. Each runs by itself: `python3 tests/test_key_proxy.py`.
-  They run offline
+- `tests/` 51 test files, `test_*.py`. Each runs by itself: `python3 tests/test_key_proxy.py`.
+  `bash tests/run-all` runs them all, one process for each processor. They run offline
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian
   and Ubuntu. It is not part of the source tarball; see `packaging/README.md`
 

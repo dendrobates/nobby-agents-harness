@@ -1,3 +1,59 @@
+nobby-agents-harness (0.8.6.1-0ppa1) UNRELEASED; urgency=medium
+
+  * Corrections to release 0.8.6. No new feature, no new command and no
+    change to a settings file.
+  * A model service's error message no longer shows the first characters
+    of the API key: nobby model add and model.ask() replaced the key
+    after they cut the message to 300 characters (#110).
+  * nobby model add, nobby model list and model.ask() read at most 16 MiB
+    of a model service's response; a longer one is the error bad_reply.
+    The read had no limit (#110).
+  * A notification channel and the Slack approval frontend do not follow
+    an HTTP redirect: it is a failed send. An invalid HTTP response or
+    URL is a failed send too, where it ended nobby-approval-service with
+    a traceback that could contain a webhook URL (#110).
+  * nobby-host-proxy.service refuses, with refused=not-a-host and before
+    a name is resolved: a host written as an IPv4 address in a form other
+    than dotted decimal with four parts (3221225994, 0xc000020a,
+    192.0.522, 0300.0.2.10), which reached an unlisted address while an
+    agent was watched; a port outside 1 to 65535; and a request target
+    that cannot be parsed. A port, Content-Length, watch value or setting
+    in digits that are not ASCII is not a number (#108).
+    An agent's list of hosts with an address in such a form is not parsed
+    and allows no host until the entry is written as dotted decimal.
+  * nobby-telemetry-proxy.service answers 411 to a Content-Length in
+    digits that are not ASCII, where it closed the connection. Its unit
+    allows AF_INET6, for an export to a backend at [::1]. nobby telemetry
+    list and nobby telemetry show print "?" for a span whose time is out
+    of range, where one such span made list fail for every agent (#115).
+  * The first nobby keys grant while nobby-key-proxy.service runs could
+    leave the service refusing every agent until it was restarted. The
+    tokens file is now renamed into place with its owner set, and a file
+    the service could not read is read again at the next request (#112).
+  * nobby remove AGENT --preview without root reports the number of key
+    proxy tokens as unavailable (permission_denied, document status
+    partial), where it reported 0 (#116).
+  * nobby run AGENT, nobby show AGENT and the first run of nobby adopt:
+    when a mount the agent's unit requires does not start, the command is
+    not run and the exit status is 1, where it was 0 (#116).
+  * nobby adopt (--code, --ro, --rw) and nobby paths add refuse a path
+    with %, $, a backslash, a quotation mark, whitespace or a control
+    character, and a path with a colon that needs an ID-mapped mount, at
+    --preview as at the apply. nobby adopt refuses an argument of the
+    command with % or $. systemd interprets these in a unit. A path
+    already in a unit is left and can be removed (#113).
+  * nobby telemetry on and off refuse an agent whose unit a package
+    installed, wherever --kind is on the command line. nobby telemetry on
+    --kind KIND AGENT installed the plugin for such an agent and
+    restarted it (#113).
+  * tests/run-all runs the test files in parallel, one process for each
+    processor; packaging/release.sh step 1 uses it (#117).
+  * packaging/release.sh stops when the Status section of README.md does
+    not name the release, and its step 8 prints the command that copies
+    the release to the other series and does not wait for Launchpad.
+
+ -- Rick Clark <dendrocloud@gmail.com>  Wed, 23 Dec 2026 13:30:00 -0500
+
 nobby-agents-harness (0.8.6-0ppa1) resolute; urgency=medium
 
   * New commands nobby paths add AGENT [--ro PATH]... [--rw PATH]... and
