@@ -164,8 +164,8 @@ def _make(agent, name, like):
     path = key_proxy.tokens_file()
     if not os.path.isdir(os.path.dirname(path)):
         os.makedirs(os.path.dirname(path), 0o700); os.chown(os.path.dirname(path), uid, gid)
-    made = key_proxy.issue(path, agent, like if like is not None else _beginning(model.service(name)), service=name)
-    os.chown(path, uid, gid)
+    # The tokens file gets its owner before it has its name: the running proxy never finds one it cannot read (issue 112).
+    made = key_proxy.issue(path, agent, like if like is not None else _beginning(model.service(name)), service=name, owner=(uid, gid))
     return made, s
 
 def grant_show(agent, name, like, out):

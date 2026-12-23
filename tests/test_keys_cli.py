@@ -103,6 +103,18 @@ class Tokens(Base):
         self.assertEqual(os.stat(key_proxy.tokens_file()).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(os.path.dirname(key_proxy.tokens_file())).st_mode & 0o777, 0o700)
 
+    def test_the_tokens_file_is_given_to_the_proxys_user_before_it_has_its_name_and_its_owner_is_not_changed_after(self):
+        # Issue 112: nobby-key-proxy.service never finds a tokens file that root owns with mode 0600.
+        path, events, me = key_proxy.tokens_file(), [], (os.getuid(), os.getgid())
+        fchown, replace, chown = os.fchown, os.replace, os.chown
+        for name, real in (('fchown', fchown), ('replace', replace), ('chown', chown)): self.addCleanup(setattr, os, name, real)
+        os.fchown = lambda fd, uid, gid: (events.append(('fchown', os.path.exists(path), (uid, gid))), fchown(fd, uid, gid))[1]
+        os.replace = lambda a, b: (events.append(('replace', a, b)), replace(a, b))[1]
+        os.chown = lambda p, uid, gid: (events.append(('chown', p)), chown(p, uid, gid))[1]
+        self.assertEqual(self.keys('grant', '--show', 'bot', 'anthropic')[0], 0)
+        self.assertEqual(events, [('chown', os.path.dirname(path)), ('fchown', False, me), ('replace', path + '.new', path)])
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
     def test_it_has_the_prefix_of_keys_of_that_kind_and_nothing_else_of_the_key(self):
         # The key here has a "-" among its secret characters, right after the known beginning.
         for _ in range(20):

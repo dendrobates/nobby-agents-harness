@@ -318,11 +318,49 @@ class OneAgentAndTheOthers(Base):
         # the first reading has the token, any later one has not.
         h, readings = key_proxy._hash(self.token), []
         self.addCleanup(setattr, key_proxy, '_lines', key_proxy._lines)
-        key_proxy._lines = lambda path: (readings.append(1), [(h, 'bot', 'anthropic')] if len(readings) == 1 else [])[1]
+        key_proxy._lines = lambda path, fails=False: (readings.append(1), [(h, 'bot', 'anthropic')] if len(readings) == 1 else [])[1]
         self.proxy._seen = 'another file'
         status, _ = self.ask('/openai/v1/chat/completions', of='bot')
         self.assertEqual(status, 403, 'read twice, the token was its agent\'s by the first reading and good for every service by the second')
         self.assertEqual(Upstream.seen, []); self.assertEqual(len(readings), 1)
+
+    def test_a_tokens_file_the_proxy_could_not_read_grants_nothing_and_is_read_again_when_only_its_owner_changed(self):
+        # Issue 112. The file as the proxy's user finds it before it is given to that user: open() fails with
+        # EACCES. A change of owner then changes neither its inode, its size nor its modification time.
+        def closed(path, *a, **k):
+            if path == self.tokens: raise PermissionError(13, 'Permission denied', path)
+            return open(path, *a, **k)
+        key_proxy.open = closed; self.addCleanup(lambda: vars(key_proxy).pop('open', None))
+        before = os.stat(self.tokens)
+        self.assertEqual(self.ask('/anthropic/v1/messages', of='bot')[0], 403, 'no token is accepted from a file that cannot be read')
+        self.assertEqual((Upstream.seen, self.proxy._tokens, self.proxy._seen), ([], {}, None))
+        del key_proxy.open
+        after = os.stat(self.tokens)
+        self.assertEqual((after.st_ino, after.st_size, after.st_mtime_ns), (before.st_ino, before.st_size, before.st_mtime_ns))
+        self.assertEqual(self.ask('/anthropic/v1/messages', of='bot')[0], 200, 'the same file, readable now, was not read again')
+
+    def test_issue_writes_the_tokens_file_under_another_name_sets_its_owner_and_mode_and_then_renames_it(self):
+        # Issue 112. The owner is set on FILE.new before the rename, and the file of the name FILE is a new inode.
+        events, me = [], (os.getuid(), os.getgid())
+        fchown, replace = os.fchown, os.replace
+        self.addCleanup(setattr, os, 'fchown', fchown); self.addCleanup(setattr, os, 'replace', replace)
+        os.fchown = lambda fd, uid, gid: (events.append(('fchown', os.fstat(fd).st_ino, os.stat(self.tokens + '.new').st_ino, os.fstat(fd).st_mode & 0o777, (uid, gid))), fchown(fd, uid, gid))[1]
+        os.replace = lambda a, b: (events.append(('replace', a, b)), replace(a, b))[1]
+        before = os.stat(self.tokens).st_ino
+        second = key_proxy.issue(self.tokens, 'other', owner=me)
+        new = os.stat(self.tokens)
+        self.assertEqual(events, [('fchown', new.st_ino, new.st_ino, 0o600, me), ('replace', self.tokens + '.new', self.tokens)])
+        self.assertNotEqual(new.st_ino, before); self.assertEqual(new.st_mode & 0o777, 0o600); self.assertFalse(os.path.exists(self.tokens + '.new'))
+        self.assertEqual(key_proxy.known(self.tokens), {key_proxy._hash(self.token): 'bot', key_proxy._hash(second): 'other'}, 'the token there was is kept')
+        # Without an owner given, the new file has the owner of the file it replaces.
+        del events[:]; key_proxy.issue(self.tokens, 'third')
+        self.assertEqual([e[4] for e in events if e[0] == 'fchown'], [(new.st_uid, new.st_gid)])
+        # An owner that cannot be set: the token is not issued and the tokens file is unchanged.
+        def refused(fd, uid, gid): raise PermissionError(1, 'Operation not permitted')
+        os.fchown = refused; text = open(self.tokens).read()
+        with self.assertRaises(PermissionError): key_proxy.issue(self.tokens, 'fourth', owner=me)
+        self.assertEqual(open(self.tokens).read(), text)
+        self.assertEqual(self.ask('/anthropic/v1/messages', of='bot')[0], 200, 'the proxy reads the renamed file')
 
     def test_an_agent_has_no_more_requests_in_progress_than_it_may_and_another_agent_is_not_delayed(self):
         self.proxy.requests = 1; Upstream.go.clear(); self.addCleanup(Upstream.go.set)

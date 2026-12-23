@@ -168,15 +168,28 @@ class Refused(Exception):
 
 def _hash(token): return hashlib.sha256(token.encode()).hexdigest()
 
-def issue(path, agent, prefix='', service=None):
+def issue(path, agent, prefix='', service=None, owner=None):
     """Create a token for an agent and store its SHA-256 -> the token, which is shown once. A
     prefix makes it look like the service's own keys, for a client that checks a key's prefix.
-    service: the one model service the token is valid for; without it, every one the proxy serves."""
+    service: the one model service the token is valid for; without it, every one the proxy serves.
+    owner: the (uid, gid) of the tokens file; without it, those of the file that exists, or of this
+    process when none exists. The file is written whole as FILE.new, with its owner and mode 0600
+    set, and renamed over FILE: under the name FILE there is never a file that its owner cannot
+    read (issue 112). When the owner cannot be set, OSError, and FILE is unchanged."""
     if not AGENT.match(agent or ''): raise ValueError('an agent\'s name is lower-case letters, digits and "-"')
     if service is not None and not config.NAME.match(service): raise ValueError('a model service\'s name is a settings name')
     token = prefix + secrets.token_urlsafe(48)
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, 'a') as f: f.write(f'{_hash(token)} {agent}' + (f' {service}' if service else '') + '\n')
+    try:
+        with open(path) as f: text = f.read()
+        if owner is None: st = os.stat(path); owner = (st.st_uid, st.st_gid)
+    except FileNotFoundError: text = ''
+    if text and not text.endswith('\n'): text += '\n'
+    fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        os.fchmod(fd, 0o600)
+        if owner is not None: os.fchown(fd, *owner)
+        f.write(text + f'{_hash(token)} {agent}' + (f' {service}' if service else '') + '\n')
+    os.replace(path + '.new', path)
     return token
 
 def revoke(path, agent, only=None, service=None, keep=None):
@@ -200,8 +213,10 @@ def revoke(path, agent, only=None, service=None, keep=None):
     os.replace(path + '.new', path)
     return len(lines) - len(kept)
 
-def _lines(path):
-    """The tokens file -> [(SHA-256, agent, service or None)]. A line that cannot be parsed grants nothing."""
+def _lines(path, fails=False):
+    """The tokens file -> [(SHA-256, agent, service or None)]. A line that cannot be parsed grants nothing.
+    A file that does not exist has no line. One that exists and cannot be read has none either, unless
+    fails: then its OSError is raised."""
     out = []
     try:
         with open(path) as f:
@@ -209,7 +224,9 @@ def _lines(path):
                 parts = line.split()
                 if len(parts) in (2, 3) and re.fullmatch(r'[0-9a-f]{64}', parts[0]) and AGENT.match(parts[1]) and (len(parts) == 2 or config.NAME.match(parts[2])):
                     out.append((parts[0], parts[1], parts[2] if len(parts) == 3 else None))
-    except OSError: pass
+    except FileNotFoundError: pass
+    except OSError:
+        if fails: raise
     return out
 
 def known(path):
@@ -260,10 +277,15 @@ class Proxy:
         that was revoked is refused at the next request, also when it was revoked within one clock tick.
         The file is read once: a token's agent and its service come from the same lines. Read twice, a
         token revoked between the two reads was still its agent's and valid for every service.
+        A file that exists and cannot be read grants no token, and its inode, size and modification
+        time are not stored: it is read again at the next request. A change of its owner or mode
+        changes none of the three (issue 112).
         Called with the lock held."""
         try: st = os.stat(self.tokens_file); seen = (st.st_ino, st.st_size, st.st_mtime_ns)
         except OSError: seen = None
-        if seen != self._seen: self._tokens, self._seen = {h: (agent, service) for h, agent, service in _lines(self.tokens_file)}, seen
+        if seen != self._seen:
+            try: self._tokens, self._seen = {h: (agent, service) for h, agent, service in _lines(self.tokens_file, True)}, seen
+            except OSError: self._tokens, self._seen = {}, None
 
     def agent(self, headers):
         """The agent a request's token was issued to, and the model service the token is valid for
