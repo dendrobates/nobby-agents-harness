@@ -517,8 +517,8 @@ def _adopt(name, command, given, todo, stdin):
     except PermissionError: raise Refused(f'{command[0]} cannot be examined by this user: a directory above it is closed to it. Run the command as root.') from None
     except OSError: raise Refused(f'there is no {command[0]}.') from None
     for word in command:
-        if not word or any(ch.isspace() for ch in word) or '"' in word or "'" in word or '\\' in word:
-            raise Refused('an argument of the command contains a space, a quote or a backslash, which adopt does not write into a unit. Put the command in a small script and give that.')
+        if not word or any(ch.isspace() for ch in word) or any(c in word for c in '"\'\\%$'):
+            raise Refused('an argument of the command contains a space, a quote, a backslash, a percent sign or a dollar sign, which adopt does not write into a unit: systemd interprets % and $ in ExecStart=. Put the command in a small script and give that.')
     if not todo.preview:                                     # a preview writes nothing and requires no root
         try:
             for d in (UNITS, CODE, paths.ETC): os.makedirs(d, 0o755, exist_ok=True)

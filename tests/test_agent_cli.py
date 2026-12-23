@@ -977,7 +977,9 @@ class Adopt(Base):
 
     def test_a_command_a_unit_cannot_carry_is_refused_and_nothing_is_written(self):
         for command, word in ((['python3', self.run_py], 'full path'), (['/nowhere/python3'], 'there is no'),
-                              (['/usr/bin/python3', self.run_py, 'two words'], 'a space, a quote or a backslash')):
+                              (['/usr/bin/python3', self.run_py, 'two words'], 'a space, a quote, a backslash, a percent sign or a dollar sign'),
+                              (['/usr/bin/python3', self.run_py, '--at=%H'], 'a percent sign or a dollar sign'),
+                              (['/usr/bin/python3', self.run_py, '$HOME'], 'a percent sign or a dollar sign')):
             status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', '--', *command)
             self.assertEqual((status, self.made()), (1, ([], [])), command); self.assertIn(word, err)
 
