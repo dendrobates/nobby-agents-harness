@@ -452,6 +452,23 @@ class DigitsThatAreNotAscii(Base):
             with open(source, 'w') as f: f.write(f'[host-proxy]\n{line}\n')
             with self.assertRaises(config.ConfigError, msg=line): host_proxy._settings()
 
+class PortOutOfRange(Base):
+    def test_a_port_that_is_not_1_to_65535_is_refused_in_a_tunnel_and_in_a_plain_request_also_while_watching_and_nothing_is_connected(self):
+        self.agent('bot', '127.0.1.21', 'site.test', watch=2000)
+        made = []
+        def connect(address, port): made.append(port); return socket.create_connection(self.there.server_address, timeout=10)
+        self.out.connect = connect
+        for port in ('0', '65536', '99999', '4294967739', '-1'):
+            self.assertEqual(self.tunnel('bot', f'site.test:{port}')[0], 403, port)
+            self.assertEqual(self.get('bot', f'http://site.test:{port}/x')[0], 403, port)
+        s = socket.create_connection(self.at('bot'), timeout=5); s.sendall(b'GET http://site.test:\xb2/x HTTP/1.1\r\nHost: site.test\r\n\r\n')   # a port that is no number
+        self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 403 ')); s.close()
+        self.assertEqual((self.looked_up, made), ([], []))
+        lines = self.said(11)
+        self.assertEqual(len(lines), 11); self.assertTrue(all(l.endswith(' refused=not-a-host') for l in lines), lines)
+        self.assertEqual([self.tunnel('bot', 'site.test:65535')[0], self.tunnel('bot', 'site.test:1')[0], self.get('bot', 'http://site.test:65535/x')[0]], [200, 200, 200])   # the limits, while watching
+        self.assertEqual(made, [65535, 1, 65535])
+
 def until(what, seconds=5):
     end = time.monotonic() + seconds
     while time.monotonic() < end:

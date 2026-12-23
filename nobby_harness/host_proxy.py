@@ -25,7 +25,8 @@ An agent's file, /etc/nobby-agents/hosts/AGENT.conf, section [hosts]:
     kind = openclaw                  optional: the agent is one the harness knows (nobby_harness/agents)
 The last two belong to nobby network, stored here with the rest; the proxy ignores them.
 A name is a host, or "*." and a name of two labels or more for every host under it; never "*"
-for everything. A host is reached on ports 443 and 80; another port is written with it. A
+for everything. A host is reached on ports 443 and 80; another port is written with it. A port
+is 1 to 65535 in ASCII digits; a request with another port is refused as not-a-host. A
 numeric address is reached only when it is listed literally. An IPv4 address is written in dotted
 decimal with four parts: a host of one to four parts that are each a decimal, octal (leading 0)
 or hexadecimal (0x) number, the forms inet_aton() reads as an address, is refused as not-a-host
@@ -448,7 +449,7 @@ def _handler(out, agent):
 
         def do_CONNECT(self):
             host, _, port = self.path.rpartition(':')
-            if not host or not (port.isascii() and port.isdigit()): return self.refuse('not-a-host', self.path[:80].split('/')[0])
+            if not host or not (port.isascii() and port.isdigit()) or not 1 <= int(port) <= 65535: return self.refuse('not-a-host', self.path[:80].split('/')[0])
             got = self.reach(host.strip('[]'), int(port))
             if not got: return
             verdict, up, where = got
@@ -457,7 +458,9 @@ def _handler(out, agent):
 
         def plain(self):
             url = urllib.parse.urlsplit(self.path)
-            if url.scheme != 'http' or not url.hostname: return self.refuse('not-a-host', '-')
+            try: port = 80 if url.port is None else url.port
+            except ValueError: port = 0         # url.port raises for a port that is no number of ASCII digits, or is above 65535
+            if url.scheme != 'http' or not url.hostname or not port: return self.refuse('not-a-host', '-')
             # The request's length has to be given once and unambiguously: the proxy forwards that many
             # bytes and no more. One with Transfer-Encoding, or with two lengths, is refused, not interpreted.
             lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
