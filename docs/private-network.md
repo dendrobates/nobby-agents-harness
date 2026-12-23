@@ -48,7 +48,14 @@ An allowlist starts empty. The package ships none.
 | Exact host name | `api.example.com` | Ports 443 and 80 |
 | Wildcard | `*.example.com` | At least two labels after `*`. No entry matches every host |
 | Host with port | `api.example.com:8443` | That port only |
-| IP address | `192.0.2.10` | Matches only when the entry is the address itself |
+| IP address | `192.0.2.10` | Matches only when the entry is the address itself. An IPv4 address is in dotted decimal with four parts |
+
+A host of one to four parts that are each a decimal, octal (leading `0`) or hexadecimal
+(`0x`) number, and that is not an IPv4 address in dotted decimal with four parts, is not
+accepted: `3221225994`, `0xc000020a`, `192.0.522` and `0300.0.2.10` are forms that
+`inet_aton()` reads as `192.0.2.10`. A request for such a host is refused with
+`refused=not-a-host`, also during a watch. An agent file with such an entry is not parsed, so
+it allows no host, and `nobby network allow` rejects the entry.
 
 A name that resolves to a private address is rejected. A model service on a private network
 is listed by its IP address. `nobby adopt` reports when this applies. An address is accepted

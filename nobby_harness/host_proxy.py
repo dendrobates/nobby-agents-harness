@@ -26,7 +26,10 @@ An agent's file, /etc/nobby-agents/hosts/AGENT.conf, section [hosts]:
 The last two belong to nobby network, stored here with the rest; the proxy ignores them.
 A name is a host, or "*." and a name of two labels or more for every host under it; never "*"
 for everything. A host is reached on ports 443 and 80; another port is written with it. A
-numeric address is reached only when it is listed literally. A name that resolves to a loopback
+numeric address is reached only when it is listed literally. An IPv4 address is written in dotted
+decimal with four parts: a host of one to four parts that are each a decimal, octal (leading 0)
+or hexadecimal (0x) number, the forms inet_aton() reads as an address, is refused as not-a-host
+in a request, and in a list it is an entry that cannot be parsed. A name that resolves to a loopback
 or private address is refused, so that a listed name cannot be used for DNS rebinding into the
 local network.
 
@@ -85,6 +88,8 @@ PORTS = (443, 80)              # the ports a listed host is reached on, unless t
 SETTINGS = 'host-proxy'
 LABEL = r'[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
 HOST = re.compile(rf'{LABEL}(\.{LABEL})*\Z')
+PART = r'(0x[0-9a-f]*|[0-9]+)'
+NUMBER = re.compile(rf'{PART}(\.{PART}){{0,3}}\Z')   # one to four parts, each decimal, octal or hexadecimal: what inet_aton() and getaddrinfo() may read as an IPv4 address
 AGENT = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
 MOST = 300                     # seconds a connection may be silent
 AGAIN = 5                      # seconds between checks that an open connection's host is still allowed
@@ -122,6 +127,7 @@ def name(text):
         port = int(p)
     if text == '*' or text in ('*.', ''): raise ValueError('"*" would allow every host, and no entry can: remove an agent\'s limit with nobby network open')
     if _address(text): return text, port
+    if NUMBER.match(text): raise ValueError(f'"{text}": an IPv4 address is written in dotted decimal with four parts, such as 192.0.2.10')
     if text.startswith('*.'):
         rest = text[2:]
         if '*' in rest or not HOST.match(rest) or '.' not in rest:
@@ -244,7 +250,9 @@ class Out:
         if mine is None: raise Refused('no-list')
         host = host.lower().rstrip('.')
         numeric = _address(host) is not None
-        if not numeric and not HOST.match(host): raise Refused('not-a-host')
+        # A host of the form NUMBER that is not dotted decimal with four parts (3221225994, 0xc000020a, 192.0.522, 0300.0.2.10)
+        # has the form of a host name, and getaddrinfo() would return the address it denotes with no query (#108).
+        if not numeric and (not HOST.match(host) or NUMBER.match(host)): raise Refused('not-a-host')
         listed = mine['rules'].allows(host, port)
         watching = mine['watch'] > self.clock()
         if numeric:                              # an address is reached only when it is listed literally, also while watching

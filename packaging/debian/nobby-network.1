@@ -146,7 +146,9 @@ or "*." and a name of two labels or more for every host under it,
 No entry allows every host. A host is reached on ports 443 and 80; another port is written
 with it,
 .IR example.com:8443 .
-A numeric address is reached only when it is listed literally. A name that resolves to an address of
+A numeric address is reached only when it is listed literally. An IPv4 address is written in
+dotted decimal with four parts; a host of one to four parts that are each a decimal, octal or
+hexadecimal number, such as 3221225994 or 0xc000020a, is refused in a request and rejected as an entry. A name that resolves to an address of
 this machine or of a private network is refused.
 .SH DNS
 The egress proxy resolves names, so a limited agent needs no DNS and has none. An agent

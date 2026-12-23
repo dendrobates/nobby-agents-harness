@@ -32,6 +32,24 @@ class Names(unittest.TestCase):
         for bad in ('*', '*.', '*.com', 'a.*.example.com', '*example.com', 'exa mple.com', 'example.com:0', 'example.com:port', '', '-a.example.com', 'http://example.com'):
             with self.assertRaises(ValueError, msg=bad): host_proxy.name(bad)
 
+    # Forms of 192.0.2.10 and 192.0.0.10 other than dotted decimal with four parts, and two strings of the same form that are no address.
+    FORMS = ('3221225994', '0xc000020a', '0XC000020A', '192.0.522', '192.10', '0300.0.2.10', '192.0.2.0xa', '192.0.2.010', '0', '256.0.2.10', '0x', '08.0.2.10')
+
+    def test_an_ipv4_address_in_a_form_other_than_dotted_decimal_with_four_parts_is_no_entry_of_a_list(self):
+        for bad in self.FORMS + ('3221225994:8443', '192.0.522.'):
+            with self.assertRaises(ValueError, msg=bad): host_proxy.name(bad)
+        self.assertEqual([host_proxy.name(n) for n in ('192.0.2.10', '192.0.2.10:8443', '2001:db8::1')], [('192.0.2.10', None), ('192.0.2.10', 8443), ('2001:db8::1', None)])
+
+    def test_every_form_inet_aton_reads_as_an_address_is_an_address_or_matches_number_and_a_host_name_does_not(self):
+        # socket.inet_aton() parses a string and sends nothing. NUMBER has to match every string it accepts that ipaddress does not.
+        for form in self.FORMS + ('192.0.2.10', '1.2.3.4.5', 'example.com', '10.example.com', 'example.10', '0x10.example', 'a0.0x1', '0xg', '1-2.3', '4a.4'):
+            try: socket.inet_aton(form); read = True
+            except OSError: read = False
+            flagged = host_proxy._address(form) is not None or bool(host_proxy.NUMBER.match(form.lower()))
+            if read: self.assertTrue(flagged, form)
+        for real in ('1.2.3.4.5', 'example.com', '10.example.com', 'example.10', '0x10.example', 'a0.0x1', '0xg', '1-2.3', '4a.4', '3com.example', '0x0.st'):
+            self.assertIsNone(host_proxy.NUMBER.match(real), real); self.assertEqual(host_proxy.name(real), (real, None))
+
     def test_a_listed_host_is_reached_on_443_and_80_and_another_port_only_when_written(self):
         r = host_proxy.Rules(['example.com', 'example.net:8443', '*.example.org'])
         self.assertEqual([r.allows('example.com', p) for p in (443, 80, 22, 8443)], [True, True, False, False])
@@ -190,6 +208,21 @@ class Refuses(Base):
         self.agent('bot', '127.0.1.21', 'gone.test')
         self.no('bot', 'gone.test:443', 'no-such-host')
         self.assertEqual(self.get('bot', '/not-through-a-proxy')[0], 403)
+
+    def test_an_ipv4_address_in_a_form_other_than_dotted_decimal_with_four_parts_is_refused_and_not_resolved_also_while_watching(self):
+        self.agent('bot', '127.0.1.21', 'site.test 203.0.113.9', watch=2000)
+        self.out.connect = lambda address, port: self.fail('connect was called')
+        for form in ('3405803785', '0xcb007109', '0XCB007109', '203.0.28937', '203.28937', '0313.0.113.9', '203.0.113.011', '203.0.113.0x9'):   # forms of 203.0.113.9, which is listed
+            self.no('bot', f'{form}:443', 'not-a-host'); self.assertEqual(self.tunnel('bot', f'{form}.:443')[0], 403, form)
+            self.assertEqual(self.get('bot', f'http://{form}/x')[0], 403, form)
+        self.assertEqual(self.looked_up, [])
+        self.out.connect = lambda address, port: socket.create_connection(self.there.server_address, timeout=10)
+        self.assertEqual([self.tunnel('bot', w)[0] for w in ('203.0.113.9:443', '10.wide.test:443')], [200, 200])    # the address as listed, and a name while watching
+
+    def test_an_agent_file_with_an_address_entry_in_such_a_form_cannot_be_parsed_and_allows_nothing(self):
+        with open(host_proxy.file_of('bot'), 'w') as f: f.write('[hosts]\naddress = 127.0.1.21\nnames = site.test 3405803785\n')
+        with self.assertRaises(config.ConfigError): host_proxy.read('bot')
+        self.no('bot', 'site.test:443', 'no-list')
 
     def test_one_agent_does_not_get_anothers_list(self):
         self.assertEqual(self.tunnel('narrow', 'only.test:443')[0], 200)
