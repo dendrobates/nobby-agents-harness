@@ -13,7 +13,7 @@
 #                                      COPY_TO, and no KEY.
 #
 # What it does, in order, stopping at the first failure:
-#   1. runs every test file
+#   1. runs every test file, in parallel (tests/run-all)
 #   2. marks the changelog entry for release if it is UNRELEASED, commits that, and tags
 #   3. builds the packages from the tag (build-deb.sh): python3-nobby-harness, nobby-agents-harness
 #      and nobby-desktop
@@ -92,9 +92,9 @@ log=$(mktemp); trap 'rm -f "$log"' EXIT
 # verify: steps 1 to 4 are not run.
 if [ "$MODE" != verify ]; then
 step "1/8 the tests"
-for t in tests/test_*.py; do
-  python3 "$t" > "$log" 2>&1 || { tail -25 "$log"; fail "$t"; }
-done
+# tests/run-all runs the files in parallel, one process for each processor or JOBS, and prints each file that
+# fails with the last 25 lines of its output.
+bash tests/run-all > "$log" 2>&1 || { cat "$log"; fail "bash tests/run-all"; }
 echo "   ok every test file passes"
 
 if [ "$MODE" = check ]; then

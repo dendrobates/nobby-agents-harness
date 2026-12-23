@@ -66,9 +66,11 @@ the next step starts.
 - Each test file runs standalone: `python3 tests/<file>`.
 - No test connects to another host. External services are mocks.
 - A test's name states the behavior it verifies.
-- Run every test file before each commit:
+- Run every test file before each commit. `tests/run-all` runs them in parallel, one process
+  for each processor (`JOBS=N` sets another number), and prints each file that fails with the
+  last 25 lines of its output:
 
-      for f in tests/test_*.py; do python3 "$f" || break; done
+      tests/run-all
 
 ### 7. Dependencies
 

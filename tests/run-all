@@ -1,0 +1,36 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# tests/run-all: runs test files in parallel, each as `python3 FILE` in a process of its own.
+#   tests/run-all              every test_*.py in the directory of this script
+#   tests/run-all FILE...      the files named
+#   JOBS=4 tests/run-all       at most 4 processes at a time. The default is the output of nproc.
+# The output of a file that exits 0 is not printed. For each file that exits non-zero it prints
+# "FAILED FILE" and the last 25 lines of the file's output (stdout and stderr), in the order of
+# the arguments, then "FAILED N of M test files".
+# Exit status: 0 and the line "ok every test file passes" when every file exits 0; 1 when a file
+# exits non-zero; 2 when JOBS is not a positive integer.
+# packaging/release.sh step 1 runs it. CLAUDE.md rule 6 names it as the command to run before
+# each commit.
+set -u
+JOBS=${JOBS:-$(nproc)}
+case "$JOBS" in ''|0|*[!0-9]*) echo "run-all: JOBS must be a positive integer, not '$JOBS'" >&2; exit 2;; esac
+[ $# -gt 0 ] || set -- "$(dirname "$0")"/test_*.py
+logs=$(mktemp -d) || exit 1; trap 'rm -rf "$logs"' EXIT
+i=0; running=0
+for f in "$@"; do
+  i=$((i + 1))
+  ( python3 "$f" > "$logs/$i.out" 2>&1; echo $? > "$logs/$i.status" ) &
+  running=$((running + 1))
+  if [ "$running" -ge "$JOBS" ]; then wait -n; running=$((running - 1)); fi
+done
+wait
+i=0; failed=0
+for f in "$@"; do
+  i=$((i + 1))
+  if [ "$(cat "$logs/$i.status" 2>/dev/null)" != 0 ]; then
+    failed=$((failed + 1)); echo "FAILED $f"; tail -25 "$logs/$i.out"
+  fi
+done
+if [ "$failed" -gt 0 ]; then echo "FAILED $failed of $# test files"; exit 1; fi
+echo "ok every test file passes"

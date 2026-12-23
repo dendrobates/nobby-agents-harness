@@ -59,7 +59,9 @@ One command, run by the maintainer, as themselves:
 
 It does a whole release in order and stops at the first failure:
 
-1. Runs every test file.
+1. Runs every test file: `bash tests/run-all`, which runs them in parallel, one process for
+   each processor that `nproc` counts. `JOBS=N bash packaging/release.sh` sets another number.
+   A file that fails is printed with the last 25 lines of its output, and the release stops.
 2. Marks the changelog entry for release if it is `UNRELEASED`, commits that, and tags
    `v<upstream version>`.
 3. Builds the packages from the tag.
