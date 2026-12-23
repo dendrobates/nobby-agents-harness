@@ -571,6 +571,11 @@ proxy, and after a reboot; the unit files, settings and allowlists recorded befo
 upgrade were unchanged after it; `nobby check` reported nothing wrong; and `nobby paths add
 --preview` and `nobby show --json` gave their documents for the agents of 0.8.5.
 
-Not tested: `nobby-desktop` started from the installed package, in a session; the four
-machines had no desktop, and the window was driven from the working tree. An agent whose unit a package installs. Fedora and
-Debian.
+Run later on 2026-12-22, with test builds of that day installed in the two machines that
+have a GNOME session (`trials/desktop-operations.md`, "corrections from two outside reviews"):
+`nobby-desktop` started from GNOME's overview on both; on one of them an adopt, the timer
+enabled, a path added and a removal with its settings and state, each through polkit's
+dialog with the policy file the package installs.
+
+Not tested: the dialogs for a path, a run and a removal from the installed package on the
+other machine. Fedora and Debian.

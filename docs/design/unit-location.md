@@ -179,5 +179,13 @@ without it; the refusal of `nobby remove` with and without `--preview`, `--expec
 `--json`, with no file changed and no process started; the lines of `nobby show`,
 `nobby show --json` and `nobby check`.
 
-Not tested: any command on a machine with a packaged agent. Implementation step 1 has offline
-tests only, and there is no test record.
+Run on 2026-12-22 on Ubuntu 26.04 and Ubuntu 26.10, with a test build of 0.8.6
+(`trials/desktop-operations.md`, "An agent whose unit a package installs"): a package made
+with `dpkg-deb` that installs `agent-pk.service` in `/usr/lib/systemd/system`; the commands
+that read; each refusal of a command that changes the unit file, after which the file's
+SHA-256 was unchanged; `nobby network limit`, which writes a drop-in under `/etc`; and a
+second package with a unit of the name of an adopted agent, for which `nobby check` has a
+note and `nobby remove` is refused until the package is removed.
+
+Not tested: a drop-in an administrator wrote for a packaged agent; a package from a
+distribution's archive.

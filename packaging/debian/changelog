@@ -178,6 +178,11 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     its checks fails with an error, and answers 503; it went on as if the
     check had found nothing. An attribute key written to the journal field
     of nobby.source, such as nobby_source, is refused as that key is.
+  * docs/trials/desktop-operations.md has the runs of the corrections
+    above on Ubuntu 26.04 and 26.10, the release checks with the package
+    installed, and an agent whose unit a package installs.
+    docs/threat-model.md states that an agent can read the approval
+    decisions of other agents (#100).
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 

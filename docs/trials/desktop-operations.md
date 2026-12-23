@@ -542,6 +542,140 @@ are not shown.
 
 ### Not run
 
-- `nobby-desktop` started from the installed package.
-- An agent whose unit a package installs.
+- `nobby-desktop` started from the installed package, and an agent whose unit a package
+  installs: both were run later the same day, in the section below.
+- Fedora and Debian.
+
+## 2026-12-22: corrections from two outside reviews, and the release checks repeated
+
+Two outside reviews of commit `082294b` named defects. Each was run on a machine before its
+correction where a machine can show it, and after. The corrections are the commits `f2be888`,
+`b606da0`, `363bd34`, `3e3af2f` and `e7d03ba`.
+
+### Environment
+
+Machines A (Ubuntu 26.04.1, systemd 259) and B (Ubuntu 26.10, systemd 261) of the trials
+above, each with a GNOME session. "Before": the packages built from `082294b`, or from the
+commit before the correction. "After": the working tree copied over the installed package,
+and then again with the three packages built from the tree of `e7d03ba` and installed, where
+`dpkg -V` reported no changed file before and after the runs. The results were the same on A
+and B unless a row says otherwise.
+
+### The telemetry proxy while one agent keeps port 4318 in use
+
+One agent sent gzip requests with the body a byte at a time, four at once, and held 300 idle
+connections, for 40 s. Another agent was started three times meanwhile.
+
+| Measured | Before | After |
+|---|---|---|
+| The harness's run span of the other agent stored | 0 of 3 | 3 of 3 |
+| The other agent's own span on the port | 503, or the connection closed | 503, or the connection closed, in most attempts ([#105](https://github.com/dendrobates/nobby-agents-harness/issues/105)) |
+| The first agent's run span, after it ended | Stored | Stored |
+| `nobby-telemetry-proxy.service` | Active, 0 restarts, `MemoryPeak` 30 MB | The same |
+
+The requests of [#97](https://github.com/dendrobates/nobby-agents-harness/issues/97), run
+again after: 10,000 spans 200 and all stored, 10,001 spans 413, four requests of 4 MiB of
+empty spans at once 413, the service active with 0 restarts, `MemoryPeak` 137 MB to 138 MB.
+
+### Python started before the sandbox
+
+An agent with `--model` wrote a `.pth` file in `HOME/.local/lib/python3.14/site-packages`
+from inside its sandbox, and was started a second time. The file's line wrote down the
+number of entries of `/home` and `/run` where it was run.
+
+| Measured at the second start | Before | After |
+|---|---|---|
+| The line was run outside the sandbox | Yes: 2 entries of `/home` and more than 50 of `/run`, with the unit's credentials directory | No |
+| The line was run by the agent's own Python inside the sandbox | Yes: 0 entries of `/home`, 3 of `/run` | Yes, the same |
+
+### A change of an agent while systemd has a reload pending
+
+A daemon agent adopted in place, running. `User=` and `Group=` in its unit file were
+changed to another user, and systemd was not reloaded.
+
+| Command | `082294b` | `363bd34`, which refused | `e7d03ba`, which reloads first |
+|---|---|---|---|
+| `nobby paths add AGENT --rw PATH --yes` | Mount units for the earlier user. "It could not be started", exit status 1 | Refused, exit status 1, nothing changed | Mount units for the user of the file. The agent restarted and runs as that user |
+| A file the agent then made in PATH | Not reached | Not reached | Owned on disk by the owner of the directory |
+| `nobby user set`, `nobby approvals on` | Each reported success | Refused | Not run for this agent |
+
+`363bd34` was found wrong in the release checks. On B a snap was refreshed by snapd while
+`nobby-desktop` was open, seconds after an adopt in it, and the dialog "Add a path" then
+showed the refusal for the agent just adopted. Reproduced on A and B: after `systemctl
+--no-reload enable` of an unrelated mount unit, `systemctl show -p NeedDaemonReload` gave
+`yes` for the agent's unit and for `cron.service`, until the next reload.
+
+| With that unrelated reload pending | `363bd34` | `e7d03ba` |
+|---|---|---|
+| `nobby paths add --preview` without root | Refused | Exit status 0, and the reload stays pending |
+| `nobby paths add --yes`, `nobby paths remove --yes`, `nobby user set --yes`, `nobby approvals on` | Each refused | Each exit status 0, and no reload pending afterwards |
+| "Add a path" in `nobby-desktop` on B, started from the installed package | The refusal | polkit's dialog, and the path is in the unit |
+
+`NeedDaemonReload` was `no` after each of eleven commands of `nobby` run one after another.
+
+A unit with `Group=` naming a group that may use a directory of mode 0770: before, `nobby
+paths add` printed that the agent's user cannot read it, and the agent wrote there; after, it
+prints no such line, and the agent wrote there.
+
+### The egress proxy, and request headers
+
+From an agent with an egress allowlist. A name on the list resolved to `100.64.0.5`, an
+address added to the loopback interface, where a server answered.
+
+| Request | Before (run on B) | After |
+|---|---|---|
+| `GET` to the listed name | 200 | 403, `resolves-to-private-address` |
+| A plain `POST` through the egress proxy with `Transfer-Encoding:` and then `Transfer-Encoding: chunked` | 200; the server received both headers | 400, `framing` |
+| The same two headers to the telemetry proxy | 200 | 411 |
+| `Content-Length: 2` and `Content-Length: 20` to the telemetry proxy | 200 | 411 |
+| A span whose resource has the key `nobby_source` | 200 | 400 |
+| A span whose resource has the key `service.namespace` | 200 | 200 |
+
+### The release checks, repeated with the packages built from the tree of `e7d03ba`
+
+| Check | Observed |
+|---|---|
+| Offline tests | 50 files, 0 failed |
+| `dpkg-buildpackage`, `lintian` | Three packages, no tag |
+| Installation on a machine that never had the harness, two machines made from the cloud images | As in the section above |
+| Upgrade from released 0.8.5, two more such machines, four checks each | As in the section above; the differences were times |
+| `nobby-desktop` started from GNOME's overview with the package installed | On A and B with the packages built from `082294b` and from `3e3af2f`, and on B with those of `e7d03ba`: `/usr/bin/nobby-desktop`; the list of agents |
+| In that window on B, each through polkit's dialog with the policy file of the package | With the packages of `082294b`: an agent adopted, with its first run's output shown; its timer enabled; the agent removed with its settings and state. With those of `3e3af2f`: an agent adopted. With those of `e7d03ba`: a path added |
+
+### An agent whose unit a package installs
+
+In the two machines of the installation check. A package made there with `dpkg-deb` had
+`/usr/lib/systemd/system/agent-pk.service`, with the text `nobby adopt` writes for an agent.
+The results were the same on both.
+
+| Command | Observed |
+|---|---|
+| `nobby list`, `nobby show pk`, `nobby show pk --json`, `nobby user list`, `nobby check`, `nobby run pk`, `systemctl start` | Each as for another agent. `nobby show` has the line `unit` with the file, "which a package installed" |
+| `nobby adopt pk`, `nobby new pk` | Exit status 1: there is an agent "pk" already |
+| `nobby paths add` with and without `--preview`, `nobby user set`, `nobby telemetry on`, `nobby remove` with and without `--preview` | Exit status 1: `nobby` changes no file there |
+| `nobby network limit pk HOST` | Exit status 0: a drop-in in `/etc/systemd/system/agent-pk.service.d` |
+| The SHA-256 of the packaged unit file after all of them | Unchanged |
+
+A second package had a unit with the name of an agent `nobby adopt` had made. systemd went
+on loading the unit in `/etc/systemd/system`. `nobby check` had a note, `nobby show --json`
+had the other file in `agent.other_unit_files`, and `nobby remove` was refused with and
+without `--preview`, with the unit still there. After `dpkg -r` of that package `nobby
+remove` removed the agent.
+
+### Found, and not corrected in 0.8.6
+
+- One agent can keep other agents' spans from the port ([#105](https://github.com/dendrobates/nobby-agents-harness/issues/105)).
+- After a purge and a new installation, `nobby user list` gave "the owner" for a user the
+  harness had created ([#106](https://github.com/dendrobates/nobby-agents-harness/issues/106)).
+- The findings of the security review that were not corrected: [#100](https://github.com/dendrobates/nobby-agents-harness/issues/100), [#101](https://github.com/dendrobates/nobby-agents-harness/issues/101), [#102](https://github.com/dendrobates/nobby-agents-harness/issues/102),
+  [#103](https://github.com/dendrobates/nobby-agents-harness/issues/103) and [#104](https://github.com/dendrobates/nobby-agents-harness/issues/104).
+
+### Not run
+
+- On a machine: the key proxy's refusal of the two `Transfer-Encoding` headers; a shared
+  service with nested brackets and with a request sent a byte at a time; a check of the
+  telemetry proxy that fails with an error. Offline tests send each to the code.
+- An ID-mapped mount for a unit with `Group=`.
+- A drop-in an administrator wrote for the packaged agent.
+- The dialogs for a path, a run and a removal on A with the package installed.
 - Fedora and Debian.
