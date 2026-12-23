@@ -23,6 +23,7 @@ A path owned by root is never mapped.
 Nothing here decides what an agent is granted; the caller gives the grants of the unit.
 """
 import os, pwd, re, stat, subprocess
+from . import unit_file
 
 _stat, _lstat = os.stat, os.lstat          # tests replace both: the files they make are owned by whoever runs them
 
@@ -130,7 +131,8 @@ def plan(grants, uid, gid):
     A path is mapped when its owner is neither root nor the agent's user, and the agent's
     user cannot already use it: read it, for --ro, or write it, for --rw. Raises Refused for a
     path granted --rw that root owns, for a path to map that is or lies below a symbolic link
-    root does not own, and, without root, for a path whose owner cannot be read."""
+    root does not own, for a path to map that write() refuses (unit_file.refuses), and, without
+    root, for a path whose owner cannot be read."""
     wanted = []
     for option, path in grants:
         if option not in ('--ro', '--rw') or not path: continue
@@ -161,6 +163,7 @@ def plan(grants, uid, gid):
             except KeyError: group = 0
             if group == 0: raise Refused(f'{path} is in the group root, and its owner, UID {st.st_uid}, has no other group that could be mapped to the agent\'s')
         _no_link(path)
+        if unit_file.refuses(path, mapped=True): raise Refused(unit_file.refuses(path, mapped=True))
         wanted.append((path, st.st_uid, group))
     mounts = []
     for path, owner, group in sorted(set(wanted)):
@@ -236,8 +239,7 @@ def write(agent, mounts, uid, gid):
     are there already are refused: remove(agent) first."""
     if of(agent): raise Refused(f'the agent "{agent}" has mount units already: {", ".join(os.path.basename(p) for p in of(agent))}')
     for path, _, _ in mounts:
-        if any(c.isspace() or c in '%\\"\'' for c in path) or ':' in path:
-            raise Refused(f'{path} has a space, a colon, a quote, a backslash or a percent sign in its name, which the harness does not write into a mount unit')
+        if unit_file.refuses(path, mapped=True): raise Refused(unit_file.refuses(path, mapped=True))
     names = []
     for n, (path, owner, group) in enumerate(mounts, 1):
         file = os.path.join(UNITS, unit(agent, n))

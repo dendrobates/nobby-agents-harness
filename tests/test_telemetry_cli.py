@@ -127,6 +127,13 @@ class On(Base):
             self.assertIn(said, err)
         self.assertEqual(self.cli('on', 'nobody')[0], 1)
 
+    def test_on_refuses_a_plugin_directory_with_a_character_systemd_interprets_and_writes_nothing(self):
+        home = os.path.join(self.tmp.name, 'a%b', '.hermes'); os.makedirs(home)
+        self.write_unit(grants=[('--ro', '/etc/nobby-agents/bot'), ('--rw', home)]); before = self.read(self.unit)
+        status, out, err = self.cli('on', 'bot')
+        self.assertEqual((status, out, self.read(self.unit), os.listdir(home), self.asked, self.ran), (1, '', before, [], [], []))
+        self.assertIn(f'{home}/plugins/nobby has a percent sign (%) in its name, which nobby does not write into a unit: it is the directory of the plugin. Nothing was changed', err)
+
     def test_a_symbolic_link_the_agent_created_in_the_path_is_not_followed(self):
         elsewhere = os.path.join(self.tmp.name, 'elsewhere'); os.makedirs(elsewhere)
         os.symlink(elsewhere, os.path.join(self.home, 'plugins'))

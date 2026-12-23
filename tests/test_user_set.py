@@ -311,6 +311,14 @@ class InPlace(Base):
 
     def mount(self, n): return self.lines(os.path.join(self.units, idmap.unit('mail', n)))
 
+    def test_a_granted_path_with_a_colon_that_the_new_user_needs_a_mount_for_is_refused_before_the_prompt_and_nothing_is_stopped(self):
+        # Through release 0.8.6 idmap.write() refused the path after the prompt was answered and the agent was stopped.
+        timed = os.path.join(TOP, 'with:colon'); os.makedirs(timed); os.chmod(timed, 0o700)
+        self.place(more=[('--rw', timed)]); before = self.unit()
+        status, out, err = self.set('mail', typed='y\n')
+        self.assertEqual((status, out, self.unit(), self.mounted, idmap.of('mail'), self.lines(self.asked)), (1, '', before, [], [], []))
+        self.assertIn(f'{timed} has a colon (:) in its name and needs an ID-mapped mount, and nobby does not write such a path into a mount unit. Nothing was changed.', err)
+
     def test_it_gets_a_user_of_its_own_and_a_mount_unit_for_each_directory_and_the_units_lines(self):
         before = self.unit()
         status, out, err = self.set('mail', '--yes')

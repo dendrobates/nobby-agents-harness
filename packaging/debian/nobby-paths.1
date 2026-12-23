@@ -86,6 +86,16 @@ commands that give the user access. A path the user reaches and cannot read,
 or cannot write, is added, and the command states before the prompt that the
 agent gets "Permission denied" there.
 .PP
+.B add
+refuses a path with a percent sign, a dollar sign, a backslash, a quotation
+mark, whitespace or a control character in its name, which systemd interprets
+in
+.BR ExecStart= ,
+and a path with a colon in its name that needs an ID-mapped mount. It names
+the character and the path and writes nothing;
+.B \-\-preview
+refuses it too. A path of that kind that the unit has already stays as it is.
+.PP
 Neither command changes a unit that does not have the form the harness writes;
 it prints the line to add or to take out. Neither changes the unit of an agent
 that a package installed.

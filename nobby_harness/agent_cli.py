@@ -85,6 +85,9 @@ first. The group root is not mapped: the owner's primary group is. A path that r
 does not support such a mount, adopt removes what it wrote and names --copy and --user.
 An agent whose code stays where it is gets an empty home directory it may write, in memory
 and discarded when it stops, with only what the unit adds back inside it.
+A path for --code, --ro or --rw with %, $, a backslash, a quotation mark, whitespace or a control
+character in its name is refused, and so is one with a colon that needs such a mount: systemd
+interprets these in a unit (unit_file.refuses).
 A limited agent whose model service is on another machine has that service's host on its list
 from the start. When that host is a name that resolves to a private address, which the egress
 proxy refuses, adopt says so and says what to change. adopt says what the limit means for the
@@ -451,11 +454,13 @@ def _ordered(grants):
     return out
 
 def _paths(text, what):
-    """'/a /b' -> ['/a', '/b'], each absolute and existing. Raises ValueError saying which is not."""
+    """'/a /b' -> ['/a', '/b'], each absolute, existing and without a character that is not written into a unit
+    (unit_file.refuses). Raises ValueError saying which is not."""
     found = []
     for p in text.split():
         p = p.rstrip('/') or '/'
         if not os.path.isabs(p): raise ValueError(f'"{p}" does not begin with /')
+        if unit_file.refuses(p): raise ValueError(unit_file.refuses(p))
         try: os.lstat(p)
         except PermissionError: raise ValueError(f'{p} cannot be examined by this user: a directory above it is closed to it. Run the command as root') from None
         except OSError: raise ValueError(f'there is no {p}') from None
@@ -667,6 +672,7 @@ def _adopt(name, command, given, todo, stdin):
         # were. Empty and writable, in memory, with only what the unit adds back inside it.
         owner = idmap.owner(code)
         home = _home_of(owner[0]) if owner and owner[0] else None
+        if home and unit_file.refuses(home): raise Refused(f'{unit_file.refuses(home)}: it is the home directory of the owner of {code}. Nothing was written.')
         grants = [('--ro', etc)] + ([('--tmp', home)] if home and _hidden(home) and os.path.isdir(home) else []) + ([('--ro', code)] if _hidden(code) else [])
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != code] + [('--rw', p) for p in rw]),
                          user=user, group=group or user, state=False, workdir=code, stays=stays, memory=memory, groups=groups, kind=kind,

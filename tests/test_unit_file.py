@@ -149,6 +149,42 @@ class Grants(Base):
         for value in ('/etc/a b', '/etc/a\\', '/etc/a\n    --rw /', ''):
             self.assertEqual((unit_file.add('mail', '--ro', value), self.read()), (None, before), value)
 
+    def test_add_writes_no_path_with_a_percent_sign_a_dollar_sign_or_a_quotation_mark(self):
+        self.written(); before = self.read()
+        for value in ('/etc/a%b', '/etc/%h', '/etc/a$b', '/etc/${HOME}', '/etc/a"b', "/etc/a'b", '/etc/a\tb', '/etc/a\x07b'):
+            self.assertEqual((unit_file.add('mail', '--ro', value), self.read()), (None, before), value)
+
+    def test_add_writes_a_path_with_a_hyphen_an_underscore_a_dot_a_plus_an_at_sign_a_comma_and_a_colon(self):
+        self.written()
+        self.assertEqual(unit_file.add('mail', '--ro', '/etc/a-b_c.d+e@f,g:h'), 'added')
+        self.assertIn('    --ro /etc/a-b_c.d+e@f,g:h \\\n    -- ', self.read())
+
+class Refuses(unittest.TestCase):
+    """unit_file.refuses(): the characters of a path that no command writes into a unit."""
+    def test_refuses_names_the_character_and_the_path_for_each_character_systemd_interprets(self):
+        for path, what in (('/d/a%b', 'a percent sign (%)'), ('/d/a$b', 'a dollar sign ($)'), ('/d/a\\', 'a backslash (\\)'), ('/d/a"b', 'a double quotation mark (")'),
+                           ("/d/a'b", "a single quotation mark (')"), ('/d/a b', 'a space'), ('/d/a\tb', 'a tab'), ('/d/a\nb', 'a line feed'), ('/d/a\rb', 'a carriage return'),
+                           ('/d/a\x07b', 'the control character U+0007'), ('/d/a\x7fb', 'the control character U+007F'), ('/d/a\u00a0b', 'the whitespace character U+00A0'),
+                           ('/d/a\udc80b', 'a byte that is not UTF-8')):
+            for mapped in (False, True):
+                said = unit_file.refuses(path, mapped=mapped)
+                self.assertIn(f' has {what} in its name, which nobby does not write into a unit', said, repr(path))
+                self.assertTrue(said.isprintable(), repr(said)); said.encode()           # the reason can be printed, whatever the path has
+        self.assertTrue(unit_file.refuses('/d/a%b').startswith('/d/a%b has '))
+        self.assertTrue(unit_file.refuses('/d/a\nb').startswith('/d/a\\nb has '))
+
+    def test_refuses_names_the_first_such_character_of_a_path_that_has_two(self):
+        self.assertIn('a dollar sign', unit_file.refuses('/d/a$b%c')); self.assertIn('a percent sign', unit_file.refuses('/d/a%b$c:d', mapped=True))
+
+    def test_a_path_with_a_hyphen_an_underscore_a_dot_a_plus_an_at_sign_a_comma_or_a_letter_that_is_not_ascii_is_not_refused(self):
+        for path in ('/', '/srv/a-b_c.d+e@f,g', '/srv/caf\u00e9/=~#!&()[]{};*?<>|^'):
+            self.assertIsNone(unit_file.refuses(path), path); self.assertIsNone(unit_file.refuses(path, mapped=True), path)
+
+    def test_a_colon_is_refused_only_in_a_path_that_gets_an_id_mapped_mount(self):
+        self.assertIsNone(unit_file.refuses('/srv/2026-12-23T10:00'))
+        said = unit_file.refuses('/srv/2026-12-23T10:00', mapped=True)
+        self.assertTrue(said.startswith('/srv/2026-12-23T10:00 has a colon (:) in its name and needs an ID-mapped mount'), said)
+
 class Approvals(Base):
     """nobby approvals on and off: the two grants in the agent's unit."""
     def setUp(self):

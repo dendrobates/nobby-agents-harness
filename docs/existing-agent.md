@@ -138,6 +138,8 @@ Each prints what it will change and prompts `Change it? [y/N]`; `--yes` skips th
 | `add --rw` of a path the unit has with `--ro` | The line is set to `--rw` |
 | `add --ro` of a path the unit has with `--rw` | Nothing is changed |
 | `add` of a directory that contains a granted path | The directory's line is written before the path's, the order `libexec/sandbox` applies them in |
+| `add` of a path with `%`, `$`, a backslash, `"`, `'`, whitespace or a control character in its name | Refused, with the character and the path, exit status 1. systemd interprets these in `ExecStart=`. `--preview` refuses it too |
+| `add` of a path with `:` in its name that needs an ID-mapped mount | Refused, exit status 1: `BindPaths=` separates its source from its destination with `:`. A path with `:` that needs no mount is added |
 | `remove` of the settings directory, the state directory or the code directory | Refused: the agent runs from them. `nobby remove NAME` removes the agent |
 | `remove` of a path `nobby approvals on` or `nobby telemetry on` granted | Refused, with the command that removes it |
 | `remove` of a path the unit does not grant | Nothing is changed, exit status 0 |
@@ -211,6 +213,10 @@ Remove it with what installed it, then run `nobby remove` again
   unit works.
 - A COMMAND argument that contains a space or a quote. `adopt` rejects it. Put the command
   in a script.
+- A path for `--code`, `--ro` or `--rw` with `%`, `$`, a backslash, `"`, `'`, whitespace or a
+  control character in its name, and a path with `:` in its name that needs an ID-mapped
+  mount. `adopt` rejects it, at `--preview` too, names the character and the path, and
+  writes nothing. A unit that an earlier release wrote with such a path is not changed.
 - A COMMAND under `/snap/bin`
   ([#18](https://github.com/dendrobates/nobby-agents-harness/issues/18)).
 - Reuse of an existing name. `adopt` rejects it and changes nothing.

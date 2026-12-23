@@ -1046,6 +1046,35 @@ class Adopt(Base):
             self.assertEqual(status, 1, argv); self.assertIn('Nothing was written', err)
         self.assertNotIn('agent-bot.service', os.listdir(self.units))
 
+    def test_adopt_refuses_ro_rw_and_code_with_a_character_systemd_interprets_at_the_preview_as_at_the_apply_and_names_it(self):
+        for name, said in (('a%b', 'a percent sign (%)'), ('%h', 'a percent sign (%)'), ('a$b', 'a dollar sign ($)'), ('a\\', 'a backslash (\\)'), ('a"b', 'a double quotation mark (")'),
+                           ("a'b", "a single quotation mark (')"), ('a\x07b', 'the control character U+0007')):
+            bad = os.path.join(self.other, name); os.makedirs(bad, exist_ok=True)
+            for option in ('--ro', '--rw', '--code'):
+                for how in (('--in-place',), ('--copy',), ('--in-place', '--preview')):
+                    status, out, err = self.agent('adopt', 'bot', *how, '--no-model', option, bad, '--yes', '--no-run', *self.command)
+                    self.assertEqual((status, self.made()), (1, ([], [])), (name, option, how))
+                    self.assertIn(f'has {said} in its name, which nobby does not write into a unit. Nothing was written.', err); self.assertIn(self.other + '/', err)
+
+    def test_adopt_writes_a_path_with_a_hyphen_an_underscore_a_dot_a_plus_an_at_sign_a_comma_and_a_colon(self):
+        fine = os.path.join(self.other, 'a-b_c.d+e@f,g:h'); os.makedirs(fine)
+        os.chmod(fine, 0o755)                                   # every user can read it, so it gets no ID-mapped mount, where a colon is refused
+        status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--ro', fine, '--yes', '--no-run', *self.command)
+        self.assertEqual((status, err), (0, '')); self.assertIn(f'    --ro {fine} \\\n', self.unit())
+
+    def test_adopt_refuses_at_the_preview_a_path_with_a_colon_that_needs_an_id_mapped_mount(self):
+        private = os.path.join(self.other, 'with:colon'); os.makedirs(private); os.chmod(private, 0o700)
+        for more in (('--preview',), ()):
+            status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--rw', private, '--yes', '--no-run', *more, *self.command)
+            self.assertEqual((status, self.made()), (1, ([], [])), more)
+            self.assertIn(f'{private} has a colon (:) in its name and needs an ID-mapped mount, and nobby does not write such a path into a mount unit. Nothing was written.', err)
+
+    def test_adopt_refuses_a_home_directory_of_the_owner_of_the_code_with_a_character_systemd_interprets(self):
+        agent_cli._home_of = lambda uid: '/home/a%b' if uid == 1500 else None
+        status, out, err = self.agent('adopt', 'bot', '--in-place', '--no-model', '--yes', '--no-run', *self.command)
+        self.assertEqual((status, self.made()), (1, ([], [])))
+        self.assertIn(f'/home/a%b has a percent sign (%) in its name, which nobby does not write into a unit: it is the home directory of the owner of {self.proj}. Nothing was written.', err)
+
     def test_it_gets_the_home_of_the_owner_of_its_code_empty_and_writable_listed_before_what_is_added_back_inside_it(self):
         home = os.path.dirname(self.proj)                       # under a root the sandbox hides, and the code is inside it
         agent_cli._home_of = lambda uid: home if uid == 1500 else None

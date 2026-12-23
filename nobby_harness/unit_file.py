@@ -141,6 +141,31 @@ def dropins(agent, units=None):
     return [by[n] for n in sorted(by)]
 
 
+# The characters of a path that no command writes into a unit, each with the name a refusal gives it. In ExecStart=
+# systemd expands % and $, ends an argument at whitespace, and reads a quotation mark and a backslash as quoting; a
+# backslash at the end of a line continues the line (systemd.service(5), "Command lines"; systemd.unit(5), "Specifiers").
+NOT_WRITTEN = {'%': 'a percent sign (%)', '$': 'a dollar sign ($)', '\\': 'a backslash (\\)', '"': 'a double quotation mark (")', "'": 'a single quotation mark (\')',
+               ' ': 'a space', '\t': 'a tab', '\n': 'a line feed', '\r': 'a carriage return'}
+
+def refuses(path, mapped=False):
+    """Why a path is not written into a unit -> the reason, with no period, which names the first such character and
+    the path; None for a path that is written. Refused: a character of NOT_WRITTEN, any other whitespace or control
+    character, and a byte that is not UTF-8 (a surrogate in the string, which cannot be written to the file).
+    mapped: the path gets an ID-mapped mount (nobby_harness/idmap.py), so it is written into BindPaths=, where a
+    colon separates the source from the destination: a colon is refused too. In ExecStart= a colon is not interpreted.
+    Every command that writes a path into an agent's unit or a mount unit asks this, the preview as the apply, so
+    both give one reason. A path that a unit on disk has already is not examined."""
+    for c in path:
+        what = NOT_WRITTEN.get(c)
+        if what is None and (c.isspace() or ord(c) < 32 or 127 <= ord(c) < 160): what = f'the {"whitespace" if c.isspace() else "control"} character U+{ord(c):04X}'
+        if what is None and 0xD800 <= ord(c) <= 0xDFFF: what = 'a byte that is not UTF-8'
+        if what is None and not (c == ':' and mapped): continue
+        shown = ''.join(ch if ch.isprintable() else ch.encode('unicode_escape').decode('ascii') for ch in path)
+        if what is None: return f'{shown} has a colon (:) in its name and needs an ID-mapped mount, and nobby does not write such a path into a mount unit'
+        return f'{shown} has {what} in its name, which nobby does not write into a unit'
+    return None
+
+
 def _read(agent, units):
     """The unit's lines, and where its grants are: (lines, first grant, the command's line).
     None when there is no such unit or it cannot be parsed as one the harness wrote."""
@@ -176,10 +201,10 @@ def _write(agent, units, lines):
 
 def add(agent, option, value, units=None):
     """Add one grant, last. -> 'added', 'there' when the unit already has it, None when the unit
-    is not one to change (see above); then nothing is written."""
+    is not one to change (see above) or the value is one refuses() names; then nothing is written."""
     if packaged(agent, units): return None           # a package's unit: nothing is written (docs/design/unit-location.md)
     got = _read(agent, units)
-    if got is None or not value or any(c.isspace() or c == '\\' for c in value): return None
+    if got is None or not value or refuses(value): return None
     lines, first, command = got
     if (option, value) in grants(agent, units): return 'there'
     lines.insert(command, f'    {option} {value} \\')
@@ -255,8 +280,8 @@ def set_user(agent, user, group, units=None, mapped=None, root=None):
 
 def paths_text(agent, entries, units=None, mapped=None, root=None):
     """The text of the unit with the grants that name a path set -> (the text it has, the text it
-    would have); None when the unit is not one to change, or an entry has a space or a backslash.
-    Nothing is written.
+    would have); None when the unit is not one to change, or an entry that the unit does not have yet
+    names a path refuses() names. Nothing is written.
     entries: (option, path) for every grant whose value is a path (--ro, --rw, --tmp), in the order
     the sandbox is to apply them. They take the place of the lines of that kind, where the first of
     those is; a line of another kind (--daemon, --model NAME) stays where it is. With no line of
@@ -267,8 +292,9 @@ def paths_text(agent, entries, units=None, mapped=None, root=None):
     they are."""
     got = _read(agent, units)
     if got is None or packaged(agent, units): return None
-    if any(not path or any(c.isspace() or c == '\\' for c in path) for _, path in entries): return None
     lines, first, command = got
+    has = {l.split()[1] for l in lines[first:command] if len(l.split()) == 3}         # a path the unit has is written again as it is
+    if any(not path or (path not in has and refuses(path)) for _, path in entries): return None
     before = '\n'.join(lines)
     old = lines[first:command]
     def names_path(line): return len(line.split()) == 3 and line.split()[1].startswith('/')

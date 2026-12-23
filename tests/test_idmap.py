@@ -179,6 +179,21 @@ class Units(Base):
             with self.assertRaises(idmap.Refused): idmap.write('other', [(self.make(bad), P, PG)], A, AG)
         self.assertEqual(idmap.of('other'), [])
 
+    def test_plan_refuses_a_path_to_map_that_write_refuses_with_the_reason_write_gives(self):
+        # Through release 0.8.6 plan() returned such a path, a preview succeeded, and write() refused it at the apply.
+        for bad, said in (('with:colon', 'has a colon (:) in its name and needs an ID-mapped mount'), ('with%percent', 'a percent sign (%)'), ('with$dollar', 'a dollar sign ($)'),
+                          ('with space', 'a space'), ('with"quote', 'a double quotation mark (")'), ('with\\', 'a backslash (\\)')):
+            d = self.make(bad, mode=0o700)
+            with self.assertRaises(idmap.Refused) as planned: idmap.plan([('--ro', d)], A, AG)
+            with self.assertRaises(idmap.Refused) as written: idmap.write('other', [(d, P, PG)], A, AG)
+            self.assertEqual(str(planned.exception), str(written.exception)); self.assertIn(said, str(planned.exception)); self.assertIn(d, str(planned.exception))
+        self.assertEqual(idmap.of('other'), [])
+
+    def test_plan_leaves_a_path_with_a_colon_that_needs_no_mount_and_maps_one_with_ordinary_characters(self):
+        open_to_all, private = self.make('with:colon', mode=0o755), self.make('a-b_c.d+e@f,g', mode=0o700)
+        self.assertEqual(idmap.plan([('--ro', open_to_all), ('--rw', private)], A, AG)[0], [(private, P, PG)])
+        self.assertEqual(len(idmap.write('other', [(private, P, PG)], A, AG)), 1)
+
     def test_start_reloads_and_starts_each_and_names_the_one_that_fails(self):
         self.assertIsNone(idmap.start(['a.mount', 'b.mount']))
         self.assertEqual(self.asked, [['daemon-reload'], ['start', 'a.mount'], ['start', 'b.mount']])

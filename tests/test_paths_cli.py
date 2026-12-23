@@ -138,6 +138,32 @@ class Add(Base):
             status, _, err = self.run_it('add', 'mail', '--ro', path)
             self.assertEqual(status, 1, path); self.assertIn(said, err); self.assertEqual(self.lines(unit), before)
 
+    def test_add_refuses_a_path_with_a_character_systemd_interprets_at_the_preview_as_at_the_apply_and_names_it(self):
+        unit = self.copied(); before = self.lines(unit)
+        for name, said in (('a%b', 'a percent sign (%)'), ('%h', 'a percent sign (%)'), ('a$b', 'a dollar sign ($)'), ('a\\', 'a backslash (\\)'), ('a"b', 'a double quotation mark (")'),
+                           ("a'b", "a single quotation mark (')"), ('a\tb', 'a tab'), ('a\x07b', 'the control character U+0007')):
+            path = self.place(name)
+            for more in (('--preview',), ()):
+                status, out, err = self.run_it('add', 'mail', '--rw', path, *more)
+                self.assertEqual((status, self.lines(unit), self.asked), (1, before, []), (name, more))
+                self.assertIn(f'has {said} in its name, which nobby does not write into a unit. Nothing was changed.', err)
+            self.assertIn(self.data + '/', err)                  # the path is named
+        status, doc, _ = Preview.doc(self, 'add', 'mail', '--ro', self.place('a%b'), '--preview', '--json')
+        self.assertEqual((status, doc['error']['code']), (1, 'refused')); self.assertIn('a percent sign (%)', doc['error']['message'])
+
+    def test_add_writes_a_path_with_a_hyphen_an_underscore_a_dot_a_plus_an_at_sign_a_comma_and_a_colon(self):
+        unit, path = self.copied(), self.place('a-b_c.d+e@f,g:h')
+        status, out, err = self.run_it('add', 'mail', '--rw', path)
+        self.assertEqual((status, err), (0, '')); self.assertIn(f'    --rw {path} \\', self.lines(unit))
+
+    def test_a_path_the_unit_has_already_with_such_a_character_does_not_stop_the_change_of_another_path(self):
+        # A unit on disk is not examined: an earlier release wrote the first path, and the command writes its line again as it is.
+        unit, docs = self.copied(extra=[('--ro', '/srv/a%b')]), self.place('docs')
+        status, out, err = self.run_it('add', 'mail', '--ro', docs)
+        self.assertEqual((status, err), (0, ''))
+        self.assertIn('    --ro /srv/a%b \\', self.lines(unit)); self.assertIn(f'    --ro {docs} \\', self.lines(unit))
+        self.assertEqual(self.run_it('remove', 'mail', '/srv/a%b')[0], 0); self.assertNotIn('    --ro /srv/a%b \\', self.lines(unit))
+
     def test_without_root_a_change_is_refused(self):
         unit, docs = self.copied(), self.place('docs'); before = self.lines(unit)
         paths_cli._root = lambda: False
@@ -574,6 +600,8 @@ class SetPaths(Base):
     def test_set_paths_refuses_an_entry_with_a_space_and_a_unit_of_another_form(self):
         unit = self.copied(); before = self.lines(unit)
         self.assertIsNone(unit_file.set_paths('mail', [('--ro', '/a b')], self.units)); self.assertEqual(self.lines(unit), before)
+        for path in ('/a%b', '/a$b', '/a\\', '/a"b', "/a'b"):
+            self.assertIsNone(unit_file.set_paths('mail', self.grants('mail') + [('--ro', path)], self.units), path); self.assertEqual(self.lines(unit), before)
         with open(os.path.join(self.units, 'agent-own.service'), 'w') as f: f.write('[Service]\nExecStart=/usr/bin/true\n')
         self.assertIsNone(unit_file.set_paths('own', [('--ro', '/srv')], self.units))
 

@@ -229,6 +229,7 @@ def on(agent, kind, out):
     if os.geteuid() != 0: raise Refused('on changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, kind)
     home, parts, folder = _where(agent, recipe)
+    if unit_file.refuses(folder): raise Refused(f'{unit_file.refuses(folder)}: it is the directory of the plugin. Nothing was changed')
     owner = _owner(agent, home)
     agents.remember(agent, kind, unit_file.UNITS)
     names = _place(kind, home, parts, owner)

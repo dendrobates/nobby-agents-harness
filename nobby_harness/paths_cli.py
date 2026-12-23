@@ -17,6 +17,11 @@ add of a path the agent has with the same option changes nothing. --rw for a pat
 what it may write. A path goes after every path it is inside, the order the sandbox applies
 them in.
 
+add refuses a path with %, $, a backslash, a quotation mark, whitespace or a control character
+in its name, which systemd interprets in ExecStart=, and a path with a colon that needs an
+ID-mapped mount (unit_file.refuses). It names the character and the path; --preview refuses it
+too. A path of that kind that the unit has already is written again as it is.
+
 remove refuses the paths the agent runs from: its settings directory, its state directory and
 its code directory. It refuses a path another command granted and names the command that
 removes it: the directories and the rules file of nobby approvals on, and the plugin directory
@@ -121,7 +126,8 @@ def plan(agent, add, remove, units=None):
     for option, path in add:
         if not os.path.isabs(path): raise Refused(f'"{path}" does not begin with /. Nothing was changed.')
         path = path.rstrip('/') or '/'
-        if any(c.isspace() or c in '\\"\'' for c in path): raise Refused(f'{path} has a space, a quote or a backslash in its name, which nobby does not write into a unit. Nothing was changed.')
+        why = unit_file.refuses(path)
+        if why: raise Refused(f'{why}. Nothing was changed.')
         try: os.lstat(path)
         except PermissionError: raise Refused(f'{path} cannot be examined by this user: a directory above it is closed to it. Run the command as root. Nothing was changed.') from None
         except OSError: raise Refused(f'there is no {path}. Nothing was changed.') from None

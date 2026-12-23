@@ -230,6 +230,15 @@ text mode: for `adopt`, the exit status of the agent's first run. A failed step 
 - A path already granted with the same option: exit status 0, reported as present. A path
   granted `--ro` and added `--rw` replaces the line. A path granted `--rw` and added `--ro`
   changes nothing.
+- `unit_file.refuses()` decides which paths no command writes into a unit: a path with `%`,
+  `$`, a backslash, `"`, `'`, whitespace, a control character or a byte that is not UTF-8,
+  and, for a path that gets an ID-mapped mount, `:`. `nobby paths add` and `nobby adopt`
+  (`--code`, `--ro`, `--rw`) refuse such a path before anything is written, at `--preview`
+  as at the apply, with exit status 1 and a message that names the character and the path.
+  `idmap.plan()` and `idmap.write()` give the same reason for a path to map, so
+  `nobby user set` refuses, before its prompt, a granted path with `:` that the new user
+  needs a mount for. `unit_file.add()` and `unit_file.paths_text()` return `None` for such a path. A
+  path that the unit on disk has already is not examined and is written again unchanged.
 - The path grants are written in the order `agent_cli._ordered()` gives: a directory before
   a granted path inside it. `libexec/sandbox` applies them in order, and a directory applied
   after a path inside it would replace that path's grant.
@@ -521,6 +530,16 @@ refusals, including a path `nobby approvals on` or `nobby telemetry on` granted,
 another form and a packaged agent; an answer other than yes; a failed `daemon-reload`; the
 stop, the mount units and the start for a change of mounts; a mount that fails; a command
 of `nobby run` in progress; `unit_file.set_paths()`.
+
+Covered by offline tests of the paths `unit_file.refuses()` names (`tests/test_unit_file.py`,
+`tests/test_paths_cli.py`, `tests/test_agent_cli.py`, `tests/test_idmap.py`,
+`tests/test_user_set.py` and `tests/test_telemetry_cli.py`, with systemd mocked): the reason
+for each character; the refusal by `nobby paths add` and by `nobby adopt` for `--code`,
+`--ro` and `--rw`, with `--preview` and without; the same reason from `idmap.plan()` and
+`idmap.write()`; a path with `:` that needs no mount, which is written; a path with `-`,
+`_`, `.`, `+`, `@` and `,`, which is written; a path with `%` that the unit has already,
+beside which another path is added. Not tested: what systemd does with such a path in a
+unit.
 
 Not tested:
 
