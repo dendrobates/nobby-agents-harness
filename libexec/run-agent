@@ -97,5 +97,18 @@ if [ "$(id -u)" = 0 ]; then
     else unit=(--unit "${name%.service}.cmd-$run.service"); fi
   fi
 fi
+# The mounts first, in a transient unit of their own that runs /bin/true. When a mount unit does not
+# start, the start job of a transient unit that requires it ends with the result "dependency" and
+# the command never runs. systemd-run with --wait, with or without --pipe, then exits 0: observed
+# with systemd 259 (Ubuntu 26.04) and 261 (Ubuntu 26.10), issue #116. Without --wait systemd-run
+# waits for the start job, prints "A dependency job for UNIT failed" and exits 1; that is passed on.
+if [ ${#mounts[@]} -gt 0 ]; then
+  need=(); for p in "${mounts[@]}"; do need+=(-p "$p"); done
+  if ! why=$(systemd-run "${scope[@]}" --collect "${need[@]}" -- /bin/true 2>&1); then
+    echo "nobby run: $name was not started: systemd did not start a transient unit with ${mounts[*]}" >&2
+    [ -z "$why" ] || printf '%s\n' "$why" >&2
+    exit 1
+  fi
+fi
 # sh -c lets relative commands resolve inside the unit's working directory.
 exec systemd-run "${scope[@]}" --wait --pipe --collect --quiet "${unit[@]}" "${props[@]}" -- /bin/sh -c 'export NOBBY_RUN_SPAN="$0"; exec "$@"' "$span" "${sandbox[@]}" "$@"

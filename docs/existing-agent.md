@@ -87,6 +87,11 @@ the agent's unit (`design/agent-identity.md`, "An agent adopted in place").
 - `--user OWNER`, with the owner of the directories, runs the agent as that user with no
   mount, as release 0.8.3 did. The kernel then does not separate the agent from that user.
 - `sudo nobby run NAME -- COMMAND` starts the mounts for its transient unit.
+- `sudo nobby run NAME`, with or without `-- COMMAND`, when a mount unit does not start:
+  the command is not run, `libexec/run-agent` prints `nobby run: agent-NAME.service was not
+  started`, the `RequiresMountsFor=` line and what `systemd-run` printed, and the exit status
+  is 1. `systemd-run` with `--wait` exits 0 in that case, which `nobby run` reported as
+  `status 0` in releases through 0.8.6 (systemd 259 and 261).
 - A mount unit is removed only when its mount has stopped. `nobby remove` with a mount that
   does not stop, because a process has a file open there, removes the rest of the agent,
   keeps that mount unit, names it and exits with status 1; `sudo nobby remove NAME` again

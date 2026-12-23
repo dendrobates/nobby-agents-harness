@@ -5,7 +5,9 @@ drop-ins (docs/design/measured-baseline.md, change 1).
 systemctl and systemd-run are mocks here, first on the path. The mock for systemctl
 prints a text the test wrote, in the form `systemctl cat` prints a unit and its drop-ins. The
 mock for systemd-run writes down the arguments it was given and runs nothing. So these prove
-what the command would ask systemd to run. They do not prove that systemd prints a unit's files
+what the command would ask systemd to run. For a mount that does not start, the mock fails the
+call without --pipe with a line in the form systemd-run has; that systemd-run fails that call, and
+exits 0 from the call with --pipe, is not proven here. They do not prove that systemd prints a unit's files
 in the order it applies them, or that a transient unit accepts every setting: no systemd runs
 here. Nothing leaves this machine.
 Run: python3 tests/test_run_agent.py
@@ -112,6 +114,37 @@ class TheUnitAlone(Base):
         props, _ = self.would_run(unit)
         self.assertEqual(props[:3], ['User=_nobby-agent-mail', 'TemporaryFileSystem=/home/p:mode=0755', 'BindPaths=/run/m/mail/1:/home/p/a /run/m/mail/2:/home/p/b'])
         self.assertEqual(props[-1], 'RequiresMountsFor=/run/m/mail/1 /run/m/mail/2')
+
+    MOUNTS = UNIT.replace('After=network-online.target\n', 'After=network-online.target\nRequiresMountsFor=/run/m/mail/1 /run/m/mail/2\n')
+
+    def calls(self, fails):
+        """A mock of systemd-run that writes down each call on one line. With fails, a call without
+        --pipe prints a line in the form systemd-run has for a start job with the result "dependency", exit 1."""
+        said = "echo \"A dependency job for run-r0.service failed. See 'journalctl -xe' for details.\" >&2; exit 1"
+        self.script('systemd-run', f'echo "$*" >> "{self.ran}"\ncase " $* " in *" --pipe "*) exit 0;; esac\n{said if fails else "exit 0"}\n')
+
+    def test_the_mounts_are_started_in_a_transient_unit_of_their_own_before_the_run(self):
+        self.calls(fails=False)
+        r = self.run_agent('mail', unit=self.MOUNTS)
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        with open(self.ran) as f: first, second = f.read().splitlines()
+        self.assertRegex(first, r'\A--(system|user) --collect -p RequiresMountsFor=/run/m/mail/1 /run/m/mail/2 -- /bin/true\Z')
+        self.assertIn(' --wait --pipe ', second); self.assertTrue(second.endswith('/usr/bin/python3 triage.py'))
+
+    def test_a_mount_that_does_not_start_is_exit_1_with_what_systemd_run_printed_and_the_command_is_not_run(self):
+        self.calls(fails=True)
+        for argv in (('mail',), ('mail', '--', '/bin/true')):
+            r = self.run_agent(*argv, unit=self.MOUNTS)
+            self.assertEqual((r.returncode, r.stdout), (1, ''))
+            self.assertEqual(r.stderr, 'nobby run: agent-mail.service was not started: systemd did not start a transient unit with RequiresMountsFor=/run/m/mail/1 /run/m/mail/2\n'
+                                       "A dependency job for run-r0.service failed. See 'journalctl -xe' for details.\n")
+            with open(self.ran) as f: self.assertFalse([c for c in f.read().splitlines() if '--pipe' in c])
+
+    def test_a_unit_that_requires_no_mount_is_run_with_one_call_of_systemd_run(self):
+        self.calls(fails=True)
+        r = self.run_agent('mail', unit=UNIT)
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        with open(self.ran) as f: self.assertEqual(len(f.read().splitlines()), 1)
 
     def test_an_empty_assignment_in_a_drop_in_clears_the_mounts_the_unit_requires(self):
         unit = UNIT.replace('After=network-online.target\n', 'After=network-online.target\nRequiresMountsFor=/run/m/mail/1\n') + '\n# /etc/systemd/system/agent-mail.service.d/x.conf\n[Unit]\nRequiresMountsFor=\n'
