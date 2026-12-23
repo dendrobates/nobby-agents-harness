@@ -180,23 +180,50 @@ Still open inside the sandbox:
 
 ## The next release
 
-Release 0.8.7 has one feature and four corrections. Listed by the maintainer, 2026-12-22 and
+Release 0.8.6.1 has corrections and no feature. Listed by the maintainer, 2026-12-23. None is
+built.
+
+- Secrets ([#110](https://github.com/dendrobates/nobby-agents-harness/issues/110)): the Hermes
+  Agent token is given to Hermes Agent's own program on standard input, not as an argument; a
+  secret is replaced in an error text before the text is cut to its limit; `post.py` follows no
+  redirect and catches `http.client.HTTPException`; `nobby model add` reads a response up to a
+  limit.
+- `nobby-host-proxy.service` ([#108](https://github.com/dendrobates/nobby-agents-harness/issues/108)):
+  an IPv4 literal that is not in dotted-decimal form is refused; a port that is not ASCII
+  digits, or is outside 1 to 65535, is refused.
+- `nobby-telemetry-proxy.service` ([#115](https://github.com/dendrobates/nobby-agents-harness/issues/115)):
+  a `Content-Length` that is not ASCII digits is refused; its unit allows `AF_INET6`, for an
+  export to `[::1]`. `nobby telemetry list` passes over a span whose time is out of range.
+- `nobby-key-proxy.service` ([#112](https://github.com/dendrobates/nobby-agents-harness/issues/112)):
+  the tokens file is written under another name with its owner set, then renamed.
+- `nobby run AGENT` reports a run that did not start, and `nobby remove --preview --json`
+  without root reports the token count as unavailable
+  ([#116](https://github.com/dendrobates/nobby-agents-harness/issues/116)).
+- A path with `%`, `$` or a backslash at its end is refused by every command that writes a
+  path into a unit, and `nobby telemetry on` refuses a packaged agent wherever its name is on
+  the command line ([#113](https://github.com/dendrobates/nobby-agents-harness/issues/113)).
+- The test files run in parallel ([#117](https://github.com/dendrobates/nobby-agents-harness/issues/117)).
+
+Release 0.8.7 follows it. Its features, in the order they are built. Listed by the maintainer,
 2026-12-23. None is built.
 
-- [#118](https://github.com/dendrobates/nobby-agents-harness/issues/118): removal of an agent revokes the authority that names it
-  (`design/agent-removal.md`). `nobby remove` removes the agent's name from `services.conf` and
-  its lines from `[standing]` of `approvals.conf`, ends its socket at each shared service, and
-  retires its approval records; `nobby remove --purge` deletes them. `nobby new` and `nobby
-  adopt` refuse a name that authority already names. `nobby network open --stopped` opens an
-  agent that is not active. `nobby new` creates its code directory with mode 0750.
-- [#111](https://github.com/dendrobates/nobby-agents-harness/issues/111), two of its parts, in code that feature changes: the approval directories
-  `nobby remove --purge` leaves, and a request filed again within 14 days of its settlement
-  that is not posted.
-- [#102](https://github.com/dendrobates/nobby-agents-harness/issues/102): `nobby-approval-service.service` stops at a request its frontend rejects, and
-  shows no later request.
-- [#106](https://github.com/dendrobates/nobby-agents-harness/issues/106): after a package purge and a new installation, `nobby new` and `nobby adopt`
-  refuse the name of a removed agent.
-- [#117](https://github.com/dendrobates/nobby-agents-harness/issues/117): the test files run in parallel.
+- Authority ends when an agent is removed
+  ([#118](https://github.com/dendrobates/nobby-agents-harness/issues/118), `design/agent-removal.md`).
+- One reader of an agent's configuration: the unit file, what systemd has loaded, and the
+  running process. Its design note is not written. It includes an agent whose unit a package
+  installs ([#85](https://github.com/dendrobates/nobby-agents-harness/issues/85)), and whether
+  an agent is scheduled or a daemon when its unit runs no sandbox
+  ([#119](https://github.com/dendrobates/nobby-agents-harness/issues/119)).
+- Network segregation: an agent with an egress allowlist reaches on localhost only what its
+  unit grants. A prototype on Ubuntu 26.04 and Ubuntu 26.10, with OpenClaw and Hermes Agent,
+  precedes its design note.
+
+Not started before the network segregation of 0.8.7 is decided, because each depends on how an
+agent reaches a service of the harness: the removal of the socket for each agent, the key
+proxy's token and the loopback address for each agent
+([#73](https://github.com/dendrobates/nobby-agents-harness/issues/73)); model access through
+`nobby-key-proxy.service` by default; capacity reserved for the harness's own spans; and
+approvals that a shared service enforces.
 
 Moved out of 0.8.6 by the maintainer on 2026-12-22, and not built: storing a span
 received as OTLP/protobuf ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), and the copy of a packaged unit before a change, the
