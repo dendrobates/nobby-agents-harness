@@ -679,3 +679,66 @@ remove` removed the agent.
 - A drop-in an administrator wrote for the packaged agent.
 - The dialogs for a path, a run and a removal on A with the package installed.
 - Fedora and Debian.
+
+## 2026-12-23: corrections from an outside review of `f2be888`, and the release checks repeated
+
+An outside review of commit `f2be888` named six defects as critical and ten as high. Twelve
+were corrected before the release, in the commits `f1c6e47`, `cd24596`, `00ad9db` and
+`7b6a572`. The others are issues ([#107](https://github.com/dendrobates/nobby-agents-harness/issues/107) to [#116](https://github.com/dendrobates/nobby-agents-harness/issues/116)). Each correction was run on a
+machine before it and after it where a machine can show it. Machines A (Ubuntu 26.04.1,
+systemd 259) and B (Ubuntu 26.10, systemd 261) are those of the sections above. "Before"
+and "after" are the working tree of the commit before the correction, and of the
+correction, copied over the installed package. Where no machine is named the result was the
+same on A and B.
+
+### What was run before and after each correction
+
+| Defect | Before | After |
+|---|---|---|
+| The telemetry proxy forwarded a request it had checked as another: a second gzip member, a key given twice in one JSON object, a key with spaces around it, keys in snake case | With an export to a receiver on the machine, the receiver got a request with `nobby.source`, and one with another agent's name | Each answered 400; the receiver got the agent's own span and the harness's run span |
+| A model server on a local port offers a model ID with a newline and the lines `[env]` and `ld_preload = ...` | `nobby model add` wrote them into the root-owned service file: two sections | The ID is not offered; the file has one section |
+| A member of `nobby-approvers` leaves a symbolic link `ID.json.new` to a file only root reads | `sudo nobby approvals approve` wrote the decision into that file and set its mode to 0644 | The file is unchanged, mode 0600; the decision is a regular file; the link is as it was |
+| `nobby adopt --copy` in root's own shell, of a directory with a set-user-ID file | The copy: `-rwsr-x--- root` | `-rwxr-x--- root` |
+| `sudo nobby exec AGENT -- grep NoNewPrivs /proc/self/status`, and the open descriptors of a command there | `NoNewPrivs: 0`; four descriptors of namespaces | `NoNewPrivs: 1`; none |
+| `nobby keys grant --kind` and `nobby network limit --kind` with a kind that has a newline and `ExecStartPre=...` (B) | Exit status 1, and the line was in the agent's unit | Exit status 1, the unit unchanged |
+| `pkexec /usr/bin/nobby adopt --help` on a terminal with no authentication agent (B) | It asks for the password as text and waits | With `--disable-internal-agent`: exit status 127, "No authentication agent found" |
+| "Adopt an agent", a text row of Advanced typed in and not applied (B, after only) | Not run. By reading, Adopt stayed available | Adopt is not available. After Enter in the row it is, and the command polkit asks for has the value typed |
+| A granted path that is a symbolic link to another user's directory, below a home of mode 0700 (before on B) | `nobby adopt` exit status 0; the agent read that user's file of mode 0600 and created a file there, owned on disk by that user | Exit status 1 with the link and what it leads to; nothing written |
+| A granted directory replaced by such a link after adoption, and the mount unit stopped and started (before on B) | The mount was of the other user's directory; the agent listed it and read a file of mode 0644; it could not read one of mode 0600 or create a file | "Assertion failed" for the mount unit; nothing mounted; `systemctl start` of the agent exit status 1 |
+
+After a reboot of B, `/run/nobby-agents-harness/idmap` had mode 0700 and root as owner, and
+the mount units were inactive until an agent started.
+
+### The release checks, repeated with the packages built from the tree of `7b6a572`
+
+| Check | Observed |
+|---|---|
+| Offline tests | 50 files, 0 failed |
+| `dpkg-buildpackage` | Three packages |
+| Installation on a machine that never had the harness, two machines made from the cloud images | As in the sections above: `nobby check` 7 ok, 0 WRONG; an agent adopted with `--expect` and run; no failed unit; purge |
+| Upgrade from released 0.8.5, two more such machines, four checks each | As in the sections above. One count differed by one, in both directions: the requests the mock backend received, 15 or 16 |
+| The machine scripts of the corrections of 2026-12-22 and of this section, with the packages installed on A and B and no tree copied in | Each as in its "after" above; `dpkg -V` reported no changed file before and after |
+
+### Found, and not corrected in 0.8.6
+
+- `nobby run AGENT` printed `status 0, 0.0 seconds` and exited 0 when the agent's mount unit
+  had failed its assertion and the agent had not run ([#116](https://github.com/dendrobates/nobby-agents-harness/issues/116)).
+- After `nobby remove AGENT --purge` the agent's approval `requests` and `decisions`
+  directories were there, and an agent adopted with the same name got the earlier agent's
+  decision for the same action and key ([#111](https://github.com/dendrobates/nobby-agents-harness/issues/111)).
+- A directory above a mapped path that is replaced by a symbolic link ([#107](https://github.com/dendrobates/nobby-agents-harness/issues/107)).
+
+### Not run
+
+- On a machine: the time a request's body has after it waited for its bytes, and a gzip body
+  on `harness.sock` above that socket's limit. Offline tests send both over sockets.
+- A model ID typed by hand with a control character: an offline test.
+- A set-user-ID program started under the earlier `nobby exec`. The value of `NoNewPrivs`
+  was read.
+- `nobby paths add` and `nobby user set` with a path that is a symbolic link. They call the
+  function `nobby adopt` calls.
+- A replaced directory above a mapped path.
+- The window with the packages of `7b6a572` installed: the Advanced row and the polkit
+  dialog were run on B from the working tree.
+- `lintian` on these packages. `packaging/release.sh` runs it on the packages it builds.
+- The findings of the review that are issues, except where an issue says what was confirmed.
