@@ -180,7 +180,23 @@ Still open inside the sandbox:
 
 ## The next release
 
-No feature is named for the release after 0.8.6.
+Release 0.8.7 has one feature and four corrections. Listed by the maintainer, 2026-12-22 and
+2026-12-23. None is built.
+
+- [#118](https://github.com/dendrobates/nobby-agents-harness/issues/118): removal of an agent revokes the authority that names it
+  (`design/agent-removal.md`). `nobby remove` removes the agent's name from `services.conf` and
+  its lines from `[standing]` of `approvals.conf`, ends its socket at each shared service, and
+  retires its approval records; `nobby remove --purge` deletes them. `nobby new` and `nobby
+  adopt` refuse a name that authority already names. `nobby network open --stopped` opens an
+  agent that is not active. `nobby new` creates its code directory with mode 0750.
+- [#111](https://github.com/dendrobates/nobby-agents-harness/issues/111), two of its parts, in code that feature changes: the approval directories
+  `nobby remove --purge` leaves, and a request filed again within 14 days of its settlement
+  that is not posted.
+- [#102](https://github.com/dendrobates/nobby-agents-harness/issues/102): `nobby-approval-service.service` stops at a request its frontend rejects, and
+  shows no later request.
+- [#106](https://github.com/dendrobates/nobby-agents-harness/issues/106): after a package purge and a new installation, `nobby new` and `nobby adopt`
+  refuse the name of a removed agent.
+- [#117](https://github.com/dendrobates/nobby-agents-harness/issues/117): the test files run in parallel.
 
 Moved out of 0.8.6 by the maintainer on 2026-12-22, and not built: storing a span
 received as OTLP/protobuf ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), and the copy of a packaged unit before a change, the
