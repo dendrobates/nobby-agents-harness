@@ -50,7 +50,9 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 # AF_NETLINK: the unit of a connection's sender is read from the kernel over NETLINK_SOCK_DIAG
 # (nobby_harness/peer.py). A netlink socket reaches the kernel and no address.
-RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+# AF_INET6: a backend at [::1], which nobby telemetry export sets with no egress proxy
+# (telemetry_export._here()). IPAddressAllow=localhost below includes ::1/128 and no other IPv6 address.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # It reaches no address but this machine's own. A backend on another machine is reached through
 # the egress proxy, which is at an address of this machine.
 IPAddressDeny=any

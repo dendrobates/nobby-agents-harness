@@ -70,7 +70,7 @@ port 4318 ([#46](https://github.com/dendrobates/nobby-agents-harness/issues/46))
 | `NoNewPrivileges=`, `PrivateDevices=`, `RestrictNamespaces=`, `LockPersonality=` | `yes` |
 | `ProtectSystem=` | `strict`, with `ReadOnlyPaths=/run` and read-only `TemporaryFileSystem=` on `/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue` |
 | `RuntimeDirectory=` | `nobby-telemetry`, mode 0755. The only writable path |
-| `RestrictAddressFamilies=` | `AF_INET AF_UNIX AF_NETLINK`. `AF_NETLINK` is for the lookup of a sender's unit (`design/agent-identity.md`) |
+| `RestrictAddressFamilies=` | `AF_INET AF_INET6 AF_UNIX AF_NETLINK`. `AF_NETLINK` is for the lookup of a sender's unit (`design/agent-identity.md`). `AF_INET6` is for a backend at `[::1]`, which `nobby telemetry export` sets with no egress proxy |
 | `IPAddressDeny=`, `IPAddressAllow=` | `any`, `localhost`. Unchanged when a backend is set (decision 8) |
 | `MemoryMax=` | `256M` |
 | `Restart=`, `RestartSec=` | `on-failure`, `30` |

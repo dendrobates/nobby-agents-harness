@@ -1060,9 +1060,18 @@ class Service(unittest.TestCase):
 
     def test_the_unit_may_open_a_netlink_socket_and_is_not_restarted_and_has_failed_after_that_status(self):
         with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: unit = f.read()
-        self.assertIn('\nRestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK\n', unit)
+        self.assertIn('\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\n', unit)
         self.assertIn(f'\nRestartPreventExitStatus={tp.TAKEN} {tp.UNIDENTIFIED}\n', unit)
         self.assertIn(f'\nSuccessExitStatus={tp.TAKEN}\n', unit)
+
+    def test_the_unit_allows_the_address_family_and_the_address_of_a_backend_at_ipv6_loopback_which_export_sets_with_no_egress_proxy(self):
+        # The unit file's text only: systemd does not apply the directives here, and no connection to [::1] is made.
+        from nobby_harness import telemetry_export
+        self.assertTrue(telemetry_export._here('::1'))              # nobby telemetry export writes no `through` for it: the service connects to [::1] itself
+        with open(os.path.join(REPO, 'units', 'nobby-telemetry-proxy.service')) as f: unit = f.read()
+        families, = [l.split('=', 1)[1].split() for l in unit.splitlines() if l.startswith('RestrictAddressFamilies=')]
+        self.assertIn('AF_INET6', families); self.assertIn('AF_INET', families)
+        self.assertIn('\nIPAddressDeny=any\nIPAddressAllow=localhost\n', unit)   # localhost: 127.0.0.0/8 and ::1/128
 
     def test_a_span_with_no_agent_name_takes_the_one_of_its_resource_and_its_own_name_wins(self):
         def doc(*span_attrs):
