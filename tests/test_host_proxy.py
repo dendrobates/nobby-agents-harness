@@ -102,7 +102,10 @@ class Base(unittest.TestCase):
         s = socket.create_connection(self.at(agent), timeout=10)
         s.sendall(f'CONNECT {where} HTTP/1.1\r\nHost: {where}\r\n\r\n'.encode())
         head = b''
-        while b'\r\n\r\n' not in head: head += s.recv(4096)
+        while b'\r\n\r\n' not in head:
+            more = s.recv(4096)
+            if not more: raise AssertionError(f'the proxy closed the connection with no response to CONNECT {where}: {head!r}')
+            head += more
         status = int(head.split()[1])
         text = ''
         if status == 200:
@@ -468,6 +471,15 @@ class PortOutOfRange(Base):
         self.assertEqual(len(lines), 11); self.assertTrue(all(l.endswith(' refused=not-a-host') for l in lines), lines)
         self.assertEqual([self.tunnel('bot', 'site.test:65535')[0], self.tunnel('bot', 'site.test:1')[0], self.get('bot', 'http://site.test:65535/x')[0]], [200, 200, 200])   # the limits, while watching
         self.assertEqual(made, [65535, 1, 65535])
+
+    def test_a_request_target_that_urlsplit_cannot_parse_is_refused_as_not_a_host_and_nothing_is_resolved(self):
+        self.agent('bot', '127.0.1.22', 'site.test', watch=2000)
+        for target in ('http://[x/', 'http://[::1/x'):
+            s = socket.create_connection(self.at('bot'), timeout=5); s.sendall(f'GET {target} HTTP/1.1\r\nHost: site.test\r\n\r\n'.encode())   # http.client refuses such a target itself
+            self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 403 '), target); s.close()
+        self.assertEqual(self.looked_up, [])
+        lines = self.said(2)
+        self.assertEqual(len(lines), 2); self.assertTrue(all(l.endswith(' refused=not-a-host') for l in lines), lines)
 
 def until(what, seconds=5):
     end = time.monotonic() + seconds

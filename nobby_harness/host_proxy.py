@@ -457,7 +457,8 @@ def _handler(out, agent):
             self.carry(verdict, up, where, host.strip('[]'), int(port))
 
         def plain(self):
-            url = urllib.parse.urlsplit(self.path)
+            try: url = urllib.parse.urlsplit(self.path)
+            except ValueError: return self.refuse('not-a-host', '-')     # urlsplit() raises for a target such as http://[x/
             try: port = 80 if url.port is None else url.port
             except ValueError: port = 0         # url.port raises for a port that is no number of ASCII digits, or is above 65535
             if url.scheme != 'http' or not url.hostname or not port: return self.refuse('not-a-host', '-')
