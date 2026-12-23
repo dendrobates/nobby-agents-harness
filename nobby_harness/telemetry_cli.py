@@ -25,6 +25,9 @@ installs it:
      restarted: it then loads the plugin and sees the directory read-only.
 
 off reverses all three, with the agent's own command for removing a plugin.
+Neither changes anything for an agent whose unit a package installed (docs/design/unit-location.md).
+When the unit is not one the harness changes, on prints the line to add, off the line to take
+out, and neither restarts the agent.
 For an agent that is stopped, on and off do the same except for starting it: the agent's own
 command is run in a transient unit with the agent's sandbox, as nobby run AGENT -- COMMAND
 does, and the agent loads the plugin when it is next started.
@@ -224,8 +227,18 @@ def _own(agent, recipe, steps, wait, running=True):
     return None
 
 
+def _not_packaged(agent):
+    """Refused for an agent whose unit a package installed (docs/design/unit-location.md): on and off change nothing
+    for it. on() and off() test this for the agent they are given: nobby_harness/cli.py tests the first word after
+    the verb only, which is --kind in nobby telemetry on --kind KIND AGENT."""
+    from . import agent_cli
+    file = unit_file.packaged(agent)
+    if file: raise Refused(agent_cli.PACKAGED.format(name=agent, unit=file))
+
+
 def on(agent, kind, out):
     def say(text=''): print(text, file=out, flush=True)
+    _not_packaged(agent)
     if os.geteuid() != 0: raise Refused('on changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, kind)
     home, parts, folder = _where(agent, recipe)
@@ -242,6 +255,14 @@ def on(agent, kind, out):
     _systemctl('daemon-reload')
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}):')
     say(f'  plugin    {folder}/    {", ".join(names)}')
+    if granted is None:
+        # unit_file.add() wrote nothing: the unit is not one this command changes. The grant is not reported as present,
+        # and the agent is not restarted: it would load the plugin from a directory it can write.
+        say(f'  unit      {unit_file.path(agent)}    not changed: it is not one this command changes')
+        say('The agent was not restarted. Until its unit has this line last among its sandbox grants, the agent can write the plugin\'s files:')
+        say(f'    --ro {folder} \\')
+        say(f'then: sudo systemctl daemon-reload, and sudo nobby telemetry on {agent}')
+        return 1
     say(f'  unit      {unit_file.path(agent)}    --ro {folder}' + ('' if granted == 'added' else '    already present'))
     if failed:
         say(f'{recipe.SUMMARY} did not enable the plugin: {failed}')
@@ -270,11 +291,17 @@ def on(agent, kind, out):
 
 def off(agent, out):
     def say(text=''): print(text, file=out, flush=True)
+    _not_packaged(agent)
     if os.geteuid() != 0: raise Refused('off changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, None)
     home, parts, folder = _where(agent, recipe)
     service = f'agent-{agent}.service'
     taken = unit_file.remove(agent, '--ro', folder)
+    if taken is None:
+        say(f'The unit of the agent "{agent}" is not one this command changes. Nothing was changed. Remove this line from its sandbox grants:')
+        say(f'    --ro {folder} \\')
+        say(f'then: sudo systemctl daemon-reload, and sudo nobby telemetry off {agent}')
+        return 1
     _systemctl('daemon-reload')
     running = _systemctl('is-active', '--quiet', service) == 0
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}) is turned off:')

@@ -67,6 +67,19 @@ sentence with the path of the unit and the command that copies it, and exits wit
     nobby, copy its unit first: sudo cp /usr/lib/systemd/system/agent-NAME.service
     /etc/systemd/system/ && sudo systemctl daemon-reload
 
+`nobby_harness/cli.py` makes this refusal for the first word after the verb. In
+`nobby telemetry on --kind KIND NAME` that word is `--kind`, so `telemetry_cli.on()` and
+`telemetry_cli.off()` test `unit_file.packaged()` themselves for the agent they are given.
+In releases through 0.8.6 they did not, and `nobby telemetry on --kind KIND NAME` for a
+packaged agent copied the plugin, enabled it, printed the grant as present and restarted the
+agent with the plugin's directory writable to it. `paths_cli`, `user_set` and
+`agent_cli._remove()` make the refusal themselves as well. `approve_cli.on()` and `off()` do
+not: `nobby approvals on` and `off` take the agent as their only argument.
+
+When `unit_file.add()` or `unit_file.remove()` returns `None` in `nobby telemetry on` or
+`off`, the command prints the line to add or to take out, does not restart the agent, and
+exits with status 1.
+
 In implementation step 2 (decision 1) the command makes that copy itself.
 
 ## A unit of the same name elsewhere
@@ -172,6 +185,12 @@ names of a machine; `nobby list --json` and `nobby show AGENT --json` for a pack
 the Unix user of a packaged agent and the agents that share it; each command that changes
 a unit file, which writes nothing in any directory and exits with status 1; `nobby new` and
 `nobby adopt` with the name of a packaged agent.
+
+Covered by offline tests (`tests/test_telemetry_cli.py`, with systemd and the agent's own
+commands mocked): `nobby telemetry on` for a packaged agent with `--kind KIND` before the
+name, after it and absent, and `nobby telemetry off`, each of which writes nothing, runs
+nothing and exits with status 1; `on` and `off` when `unit_file.add()` or
+`unit_file.remove()` returns `None`.
 
 Also covered offline: `unit_file.others()` for a service, a timer alone, a masked unit and
 one directory under two names; the directories from `systemd-analyze` and the list used

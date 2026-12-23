@@ -65,6 +65,14 @@ The kind is read from the agent's unit, where
 wrote it. For an agent adopted before the kind was stored there,
 .BI \-\-kind " KIND"
 gives it once, and it is written into the unit.
+.IP
+For an agent whose unit a package installed,
+.B on
+and
+.B off
+change nothing and exit with status 1, with
+.B \-\-kind
+before the name of the agent or after it.
 .TP
 .BI off " AGENT"
 Turns it off and removes what

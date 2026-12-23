@@ -191,6 +191,66 @@ class Off(Base):
         self.assertEqual((status, self.read(self.unit), self.did('restart')), (0, before, []))
         self.assertIn('it had no grant for the plugin', out)
 
+class Packaged(Base):
+    """An agent whose unit a package installed (docs/design/unit-location.md): its unit file is in the second directory."""
+    def setUp(self):
+        super().setUp()
+        self.lib = os.path.join(self.tmp.name, 'lib'); os.makedirs(self.lib)
+        self.packaged = os.path.join(self.lib, 'agent-bot.service'); os.rename(self.unit, self.packaged)
+        self.addCleanup(setattr, agent_cli, 'UNIT_DIRS', agent_cli.UNIT_DIRS)
+        unit_file.UNITS = agents.UNITS = agent_cli.UNIT_DIRS = (self.units, self.lib)
+        self.said = (f'the unit of the agent "bot" is {self.packaged}, which a package installed, and nobby changes no file there. Nothing was changed. '
+                     f'To change this agent with nobby, copy its unit first: sudo cp {self.packaged} /etc/systemd/system/ && sudo systemctl daemon-reload\n')
+
+    def nothing(self, before):
+        self.assertEqual((self.read(self.packaged), os.listdir(self.units), os.listdir(self.home), self.asked, self.ran, self.apart), (before, [], ['config.yaml'], [], [], []))
+
+    def test_on_refuses_a_packaged_agent_with_kind_before_the_name_and_after_it_and_without_it(self):
+        # Through release 0.8.6 only nobby_harness/cli.py refused, for the first word after the verb: with --kind hermes there, on()
+        # copied the plugin, enabled it, printed that the grant was present and restarted the agent with the plugin directory writable to it.
+        before = self.read(self.packaged)
+        for words in (('on', '--kind', 'hermes', 'bot'), ('on', 'bot', '--kind', 'hermes'), ('on', 'bot')):
+            status, out, err = self.cli(*words)
+            self.assertEqual((status, out, err), (1, '', 'nobby telemetry: ' + self.said), words); self.nothing(before)
+
+    def test_nobby_telemetry_on_with_kind_before_the_name_refuses_a_packaged_agent(self):
+        from nobby_harness import cli
+        before = self.read(self.packaged)
+        for words, prefix in ((('on', '--kind', 'hermes', 'bot'), 'nobby telemetry: '), (('on', 'bot', '--kind', 'hermes'), 'nobby: ')):
+            out, err = io.StringIO(), io.StringIO()
+            self.assertEqual((cli.main(['telemetry', *words], out, err), out.getvalue(), err.getvalue()), (1, '', prefix + self.said), words); self.nothing(before)
+
+    def test_off_refuses_a_packaged_agent(self):
+        before = self.read(self.packaged)
+        status, out, err = self.cli('off', 'bot')
+        self.assertEqual((status, out, err), (1, '', 'nobby telemetry: ' + self.said)); self.nothing(before)
+
+    def test_a_copy_of_the_packaged_unit_in_the_first_directory_is_changed(self):
+        shutil.copy(self.packaged, self.unit)
+        status, out, err = self.cli('on', '--kind', 'hermes', 'bot')
+        self.assertEqual((status, err), (0, '')); self.assertIn(f'    --ro {self.folder} \\\n', self.read(self.unit))
+
+class NotChanged(Base):
+    """unit_file.add() and unit_file.remove() return None for a unit they do not change."""
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, unit_file, 'add', unit_file.add); self.addCleanup(setattr, unit_file, 'remove', unit_file.remove)
+
+    def test_on_does_not_report_the_grant_as_present_and_does_not_restart_the_agent_when_the_unit_was_not_changed(self):
+        unit_file.add = lambda *a, **k: None; before = self.read(self.unit)
+        status, out, err = self.cli('on', 'bot')
+        self.assertEqual((status, err, self.read(self.unit), self.did('restart')), (1, '', before, []))
+        self.assertNotIn('already present', out); self.assertNotIn('It was on already', out)
+        self.assertIn(f'  unit      {self.unit}    not changed: it is not one this command changes\n', out)
+        self.assertIn(f'The agent was not restarted. Until its unit has this line last among its sandbox grants, the agent can write the plugin\'s files:\n    --ro {self.folder} \\\n', out)
+
+    def test_off_removes_nothing_and_restarts_nothing_when_the_unit_was_not_changed(self):
+        self.cli('on', 'bot'); self.asked.clear(); self.ran.clear(); before = self.read(self.unit)
+        unit_file.remove = lambda *a, **k: None
+        status, out, err = self.cli('off', 'bot')
+        self.assertEqual((status, err, self.read(self.unit), self.asked, self.ran, os.path.isdir(self.folder)), (1, '', before, [], [], True))
+        self.assertIn(f'is not one this command changes. Nothing was changed. Remove this line from its sandbox grants:\n    --ro {self.folder} \\\n', out)
+
 class Folder(Base):
     def test_folder_is_the_plugins_directory_when_any_part_of_the_plugin_is_installed_and_none_otherwise(self):
         self.assertIsNone(feature.directory('bot')); self.assertIsNone(feature.directory('nobody'))

@@ -41,8 +41,10 @@ WHOLE = ('    nobby check                                              check the
          '    nobby help [GROUP]                                       every command, or one group\'s\n'
          '    nobby --version                                          the version of the harness')
 HELP = ('-h', '--help')
-# The commands that change an agent's unit file or delete it, each with the agent as its first word. For an agent
-# whose unit file a package installed they change nothing and say why (docs/design/unit-location.md).
+# The commands that change an agent's unit file or delete it. For an agent whose unit file a package installed they
+# change nothing and say why (docs/design/unit-location.md). The test in main() is of the first word after the verb,
+# which an option can be (nobby telemetry on --kind KIND AGENT): a command that takes one before the agent makes the
+# test itself (telemetry_cli, paths_cli, user_set, agent_cli._remove).
 CHANGES = (('remove',), ('user', 'set'), ('paths', 'add'), ('paths', 'remove'), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off'))
 
 
