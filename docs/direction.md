@@ -177,27 +177,11 @@ Still open inside the sandbox:
 
 ## The next release
 
-Release 0.8.6 has two features, named by the maintainer on 2026-12-21.
+No feature is named for the release after 0.8.6.
 
-- `nobby-desktop` operations that change an agent, with `nobby paths`
-  ([#86](https://github.com/dendrobates/nobby-agents-harness/issues/86)).
-- Telemetry: spans from an agent's own process carry what the harness knows about the agent
-  ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43),
-  [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)); a unit that sets
-  `NOBBY_OTEL=off` is reported, and `NOBBY_OTEL=harness` keeps the harness's own spans
-  ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)); and a telemetry proxy
-  that is not running is stated where traces are shown
-  ([#84](https://github.com/dendrobates/nobby-agents-harness/issues/84)).
-
-Both are built and in no release. Moved to a later release by the maintainer on 2026-12-22:
-storing a span received as OTLP/protobuf
-([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), and the copy of a
-packaged unit before a change, the second step of
-[#85](https://github.com/dendrobates/nobby-agents-harness/issues/85).
-
-The release also has the corrections from two outside code reviews
-([#87](https://github.com/dendrobates/nobby-agents-harness/issues/87) to
-[#97](https://github.com/dendrobates/nobby-agents-harness/issues/97)).
+Moved out of 0.8.6 by the maintainer on 2026-12-22, and not built: storing a span
+received as OTLP/protobuf ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), and the copy of a packaged unit before a change, the
+second step of [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85).
 
 Release 0.8.4 had one feature, [#46](https://github.com/dendrobates/nobby-agents-harness/issues/46). Moved
 out of that issue:
@@ -220,6 +204,16 @@ the telemetry proxy against the peer's unit.
 
 ## Released
 
+- 0.8.6: two features, and corrections. [#86](https://github.com/dendrobates/nobby-agents-harness/issues/86): `nobby-desktop` operations that change an
+  agent (adopt, paths, run, remove, and the `systemctl` controls), with `nobby paths add`
+  and `nobby paths remove`, and `--preview`, `--expect` and `--json` on the commands the
+  window runs (`design/desktop-operations.md`, `trials/desktop-operations.md`). Telemetry:
+  spans from an agent's own process carry what the harness knows about the agent
+  ([#43](https://github.com/dendrobates/nobby-agents-harness/issues/43), [#28](https://github.com/dendrobates/nobby-agents-harness/issues/28)); a unit that sets `NOBBY_OTEL=off` is reported, and
+  `NOBBY_OTEL=harness` keeps the harness's own spans ([#83](https://github.com/dendrobates/nobby-agents-harness/issues/83)); a telemetry proxy that is
+  not running is stated where traces are shown ([#84](https://github.com/dendrobates/nobby-agents-harness/issues/84)). Corrections from two outside code
+  reviews ([#87](https://github.com/dendrobates/nobby-agents-harness/issues/87) to [#97](https://github.com/dendrobates/nobby-agents-harness/issues/97)) and a security review, one of them to a defect of releases
+  through 0.8.5 (`releases/0.8.6.md`, "Security").
 - 0.8.5: two features.
   [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13):
   `nobby-key-proxy.service` sends one span for each model API request and
