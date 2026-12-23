@@ -1,4 +1,4 @@
-nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
+nobby-agents-harness (0.8.6-0ppa1) resolute; urgency=medium
 
   * New commands nobby paths add AGENT [--ro PATH]... [--rw PATH]... and
     nobby paths remove AGENT PATH...: add or remove a path an agent may
@@ -220,7 +220,7 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     its path is no symbolic link, and a started mount whose source has
     another owner than its unit maps is failed.
 
- -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Wed, 23 Dec 2026 00:37:03 -0500
 
 nobby-agents-harness (0.8.5-0ppa1) resolute; urgency=medium
 
