@@ -8,9 +8,9 @@
 #   bash packaging/release.sh verify   run step 5 alone, on the build that is installed; no test, no tag,
 #                                      no build, no upload. It needs neither PPA nor KEY, and it runs
 #                                      with uncommitted changes in the checkout.
-#   bash packaging/release.sh copy     run step 8 alone, without the wait: copy the version at the top of
-#                                      the changelog to the series in COPY_TO. It needs PPA and COPY_TO,
-#                                      and no KEY.
+#   bash packaging/release.sh copy     copy the version at the top of the changelog to the series in
+#                                      COPY_TO, once Launchpad has published its build. It needs PPA and
+#                                      COPY_TO, and no KEY.
 #
 # What it does, in order, stopping at the first failure:
 #   1. runs every test file
@@ -28,9 +28,9 @@
 #   6. signs the source package and uploads it to the PPA (release-ppa.sh), after you type yes
 #   7. pushes the branch and the tag, and creates a release on the code host: the notes in
 #      docs/releases/<version>.md, no packages. Without that file nothing is started.
-#   8. with COPY_TO set: waits until Launchpad has published the build, then copies the source and
-#      its binary packages to each series in COPY_TO (copy-ppa.py). Interrupted or failed, the
-#      release is still complete.
+#   8. with COPY_TO set: prints the command that copies the release to each series in COPY_TO,
+#      bash packaging/release.sh copy. It copies nothing and does not wait: Launchpad copies
+#      binary packages only after it has built and published them.
 # Nothing is pushed and nothing is uploaded before step 6's yes. Stopped before that, the tag is
 # deleted, so that the same version can be released again once the fault is fixed. The build
 # from step 4 stays installed. An upload cannot be undone: Launchpad never allows a version to be
@@ -42,7 +42,7 @@
 #     PPA=ppa:<owner>/<name>
 #     KEY=<fingerprint of the key registered with Launchpad>
 #     REPO=<owner>/<name>        optional; without it step 7 creates no release
-#     COPY_TO=<series> ...       optional; without it step 8 copies nothing
+#     COPY_TO=<series> ...       optional; the series bash packaging/release.sh copy copies to
 set -euo pipefail
 MODE=${1:-release}
 SRC=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
@@ -287,7 +287,7 @@ else echo "   no release on the code host: ${REPO:+gh is not installed}${REPO:-n
 echo
 echo "RELEASED $N $V. The PPA builds and publishes it later."
 if [ -n "$COPY_TO" ]; then
-  step "8/8 copy to $COPY_TO, once the PPA has published the build"
-  echo "   Ctrl-C here leaves the release complete; bash packaging/release.sh copy runs this step later"
-  PPA=$PPA COPY_TO=$COPY_TO python3 packaging/copy-ppa.py wait || echo "   NOT COPIED to $COPY_TO. The release is complete. Later: bash packaging/release.sh copy"
+  step "8/8 the copy to $COPY_TO is a separate command"
+  echo "   Launchpad copies binary packages only after it has built and published them."
+  echo "   Once $PPA has $V published with its binary packages: bash packaging/release.sh copy"
 else step "8/8 no copy to another series: COPY_TO is not set"; fi

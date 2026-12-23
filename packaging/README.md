@@ -76,12 +76,11 @@ It does a whole release in order and stops at the first failure:
    maintainer scripts since the release before, so that they are read first.
 7. Pushes the branch and the tag, and creates a release on the code host: the notes in
    `docs/releases/<upstream version>.md`, no packages.
-8. With `COPY_TO` set, waits until Launchpad has published the build, then copies the source
-   and its binary packages to each series `COPY_TO` names (`packaging/copy-ppa.py wait`).
-   Launchpad accepts an upload some minutes after it is sent, and until then the PPA has no
-   record of the version: `wait` polls through that for at most 30 minutes. In release 0.8.5
-   it stopped there with `FAIL`, and the copy was run afterwards.
-   Interrupted or failed, the release is still complete.
+8. With `COPY_TO` set, prints the command that copies the release to each series `COPY_TO`
+   names: `bash packaging/release.sh copy`. It copies nothing and does not wait.
+   `copyPackage` with `include_binaries=true` copies binary packages that are published, and
+   Launchpad publishes them after its build. Through release 0.8.6 this step ran
+   `packaging/copy-ppa.py wait` and blocked until then.
 
 Nothing is pushed and nothing is uploaded before the yes. Stopped before it, the tag is deleted,
 so that the same version can be released again once the fault is fixed; the build stays
@@ -101,8 +100,8 @@ Without `docs/releases/<upstream version>.md` neither runs: a release is not cre
 its notes. Neither runs when `README.md` has no line that contains `Release <upstream version>
 is packaged`: the Status section of `README.md` names the release.
 
-`bash packaging/release.sh copy` runs step 8 alone, without the wait, for the version at the top
-of the changelog. It needs `PPA=` and `COPY_TO=`, and no `KEY=`. It fails when no series has
+`bash packaging/release.sh copy` copies the version at the top of the changelog to each series
+in `COPY_TO`. It needs `PPA=` and `COPY_TO=`, and no `KEY=`. It fails when no series has
 that version published with its binary packages, and skips a series that already has the
 version. The copy is `copyPackage` with `include_binaries=true`: each series gets the build
 Launchpad made for the upload series, under one version. The first copy prints a Launchpad URL
@@ -126,8 +125,10 @@ packages built in step 3 to the release. It now creates the release with notes o
 not run.
 
 The copy, run once: 2026-12-14, `packaging/copy-ppa.py wait` copied 0.8.4.1-0ppa1 from `resolute`
-to `stonking` in the maintainer's PPA, and Launchpad published it there. Not proven: step 8
-started by `release.sh`.
+to `stonking` in the maintainer's PPA, and Launchpad published it there. 2026-12-23, step 8 of
+the 0.8.6 release ran `packaging/copy-ppa.py wait` and copied 0.8.6-0ppa1 from `resolute` to
+`stonking`. Not proven: step 8 as it now is, and `bash packaging/release.sh copy` after a
+release.
 
 ## The release on the code host
 
