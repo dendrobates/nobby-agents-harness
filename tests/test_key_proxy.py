@@ -410,15 +410,16 @@ class OneAgentAndTheOthers(Base):
         self.assertTrue(any(' failed:' in l for l in self.lines), self.lines)
 
     def test_a_request_with_transfer_encoding_or_two_content_lengths_is_refused_and_nothing_is_forwarded(self):
-        for head in ('Transfer-Encoding: chunked', 'Content-Length: 2\r\nContent-Length: 20', 'Content-Length: two', 'Content-Length: -2'):
+        for head in ('Transfer-Encoding: chunked', 'Content-Length: 2\r\nContent-Length: 20', 'Content-Length: two', 'Content-Length: -2',
+                     'Transfer-Encoding:\r\nTransfer-Encoding: chunked\r\nContent-Length: 2'):
             s = socket.create_connection(('127.0.0.1', self.server.server_address[1]), timeout=5)
             s.sendall(b'POST /anthropic/v1/messages HTTP/1.1\r\nx-api-key: ' + self.token.encode() + f'\r\n{head}\r\n\r\n{{}}'.encode())
             self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), head); s.close()
         for _ in range(40):                    # a line is written after its response is sent
-            if len(self.lines) >= 4: break
+            if len(self.lines) >= 5: break
             time.sleep(0.05)
         self.assertEqual(Upstream.seen, []); self.assertEqual(self.proxy._counts, {}, 'none was counted')
-        self.assertTrue(all(l.startswith('agent=bot refused=framing ') for l in self.lines) and len(self.lines) == 4, self.lines)
+        self.assertTrue(all(l.startswith('agent=bot refused=framing ') for l in self.lines) and len(self.lines) == 5, self.lines)
         self.assertEqual(self.ask('/anthropic/v1/messages', body=None, method='GET')[0], 200, 'a request with no body gives no length')
 
     def test_a_request_with_a_folded_header_line_is_refused_and_nothing_is_forwarded(self):

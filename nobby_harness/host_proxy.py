@@ -168,8 +168,14 @@ def agents():
     return sorted(n[:-5] for n in found if n.endswith('.conf') and AGENT.match(n[:-5]))
 
 def _outside(address):
+    """Whether an address a name resolved to is one of the public Internet: globally reachable by the
+    registries of special-purpose addresses, and neither multicast nor reserved. An IPv4-mapped IPv6
+    address is judged as its IPv4 address. The earlier form listed what an address must not be, and
+    100.64.0.0/10 (shared address space, RFC 6598, which overlay networks and cloud networks assign)
+    was in none of those ranges."""
     a = ipaddress.ip_address(address)
-    return not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_reserved or a.is_unspecified)
+    a = getattr(a, 'ipv4_mapped', None) or a
+    return a.is_global and not (a.is_multicast or a.is_reserved)
 
 class Out:
     """The rules and the listeners. port: the port at each agent's address (0: any, for a test)."""
@@ -447,7 +453,7 @@ def _handler(out, agent):
             # The request's length has to be given once and unambiguously: the proxy forwards that many
             # bytes and no more. One with Transfer-Encoding, or with two lengths, is refused, not interpreted.
             lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
-            if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
+            if 'Transfer-Encoding' in self.headers or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
                 return self.refuse('framing', f'{url.hostname.lower()}:{url.port or 80}', 400,
                                    'nobby: the egress proxy accepts a plain request with one Content-Length and no Transfer-Encoding\n')
             # RFC 9112 section 5.2: a proxy that receives a header line folded over more than one line

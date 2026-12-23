@@ -193,6 +193,7 @@ One request and one reply per connection, each one line of JSON:
 | Settings | Parsed and validated against `SETTINGS`. Invalid settings: one line, exit status 2 |
 | Request and reply size | 1 MiB each |
 | Concurrency | One request at a time |
+| Time for a request to arrive | 10 s in all. The connection is then closed with no reply |
 | Time limit | 60 s. The agent then receives `timeout`. The function is not interrupted |
 | Calls while a function is running | `busy` (decision 9) |
 | Rejection | `raise service.Error(CODE)`; the agent receives CODE |
@@ -250,6 +251,12 @@ its secret and with every request agents send it.
   checks the decision itself.
 - **Every operation of a granted service.** A grant covers all of a service's operations.
 - **Call volume.** The size and time of one call are limited. The number of calls is not.
+  One connection is read at a time: an agent that sends each request as slowly as the 10 s
+  allow delays every other agent's call by up to 10 s for each. Through release 0.8.5 the
+  10 s were a limit for one read, and an agent that sent a byte at a time kept the service
+  from every other agent for as long as it sent. A request of nested brackets deeper than
+  Python's recursion limit ended the service for every agent; it is now answered
+  `bad_request`.
 - **A mistyped grant.** `--ro-try` binds nothing for a path that does not exist, whether the
   service is disabled or the path is wrong. `nobby check` detects the wrong path.
 

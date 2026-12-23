@@ -387,11 +387,13 @@ class OneAgentAndTheOthers(Base):
         self.assertEqual(failed, [1]); self.assertEqual(self.tunnel('bot', 'site.test:443')[0], 200)
 
     def test_a_plain_request_with_transfer_encoding_or_two_content_lengths_is_refused_and_no_host_is_resolved(self):
-        for head in ('Transfer-Encoding: chunked', 'Content-Length: 4\r\nContent-Length: 40', 'Content-Length: four', 'Content-Length: -4'):
+        # The last: headers.get() returns the first header of a name, which is empty, and the second reached the upstream server.
+        for head in ('Transfer-Encoding: chunked', 'Content-Length: 4\r\nContent-Length: 40', 'Content-Length: four', 'Content-Length: -4',
+                     'Transfer-Encoding:\r\nTransfer-Encoding: chunked\r\nContent-Length: 4'):
             s = socket.create_connection(self.at('bot'), timeout=5)
             s.sendall(f'POST http://site.test/put HTTP/1.1\r\nHost: site.test\r\n{head}\r\n\r\nbody'.encode())
             self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), head); s.close()
-        self.assertEqual(self.looked_up, []); self.assertTrue(all(l == 'agent=bot host=site.test:80 refused=framing' for l in self.said(4)))
+        self.assertEqual(self.looked_up, []); self.assertTrue(all(l == 'agent=bot host=site.test:80 refused=framing' for l in self.said(5)))
 
 def until(what, seconds=5):
     end = time.monotonic() + seconds
@@ -482,6 +484,15 @@ class Inside(unittest.TestCase):
         for a in ('127.0.0.1', '127.0.1.5', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '0.0.0.0', '::1', 'fe80::1', 'fd00::1', '224.0.0.1'):
             self.assertFalse(host_proxy._outside(a), a)
         self.assertTrue(host_proxy._outside('100.0.0.1'))
+
+    def test_shared_address_space_is_not_public_and_an_ipv4_mapped_address_is_judged_as_its_ipv4_address(self):
+        # 100.64.0.0/10 (RFC 6598), which overlay networks and cloud networks assign, was in none of the ranges the earlier
+        # form excluded: a listed name that resolved there was reached (the security review of 0.8.6).
+        for a in ('100.64.0.1', '100.100.100.100', '100.127.255.254', '::ffff:100.64.0.1', '::ffff:10.0.0.1', '::ffff:127.0.0.1', '192.0.0.1', '198.18.0.1',
+                  '240.0.0.1', '255.255.255.255', 'ff02::1', '::', '64:ff9b::a00:1', '2001:db8::1', '203.0.113.9'):
+            self.assertFalse(host_proxy._outside(a), a)
+        for a in ('8.8.8.8', '100.63.255.255', '100.128.0.1', '::ffff:8.8.8.8', '2606:4700::1'):
+            self.assertTrue(host_proxy._outside(a), a)
 
 class Listeners(Base):
     def test_an_agent_whose_file_is_missing_is_no_longer_listened_for_and_one_whose_address_changed_is_listened_for_at_the_new_one(self):

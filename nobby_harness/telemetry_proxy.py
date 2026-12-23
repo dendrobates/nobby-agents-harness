@@ -174,6 +174,7 @@ ADMITTED = ('nobby-key-proxy.service', 'nobby-host-proxy.service')   # the units
 SOCKET_MODE = 0o666            # the mode of SOCKET: the unit's UMask= would leave it 0700
 TOO_MANY = 'spans'             # reject_key()'s key for a request rejected for more than SPANS spans
 RUN_SPAN = 'span_id'            # reject_key()'s key for a request rejected for a span with the run span's IDs
+UNCHECKED = 'check'            # reject_key()'s key for a request rejected because a check of it failed with an error
 PROTOBUF_KEYS = tuple(k.encode('ascii') for k in span_context.KEYS)   # as otlp_protobuf compares them
 REMEMBERED = 4096              # the (trace id, span id) pairs remembered, to drop a span sent on SOCKET a second time
 
@@ -185,7 +186,7 @@ def marked(doc):
         x = todo.pop()
         if isinstance(x, dict):
             k = x.get('key')
-            if isinstance(k, str) and k.strip().lower() == SOURCE: return True
+            if isinstance(k, str) and field('', k.strip()) == _SOURCE_FIELD: return True
             todo += x.values()
         elif isinstance(x, list): todo += x
     return False
@@ -291,6 +292,10 @@ def _text(v):
 def field(prefix, key):
     """The journal field an attribute is written as: `gen_ai.agent.name` -> SPAN_GEN_AI_AGENT_NAME."""
     return (prefix + ''.join(c if c.isascii() and c.isalnum() else '_' for c in str(key)).upper())[:NAME]
+
+# marked() compares keys as the journal stores them: `nobby_source` and `nobby-source` are written to the field
+# SPAN_NOBBY_SOURCE as `nobby.source` is.
+_SOURCE_FIELD = field('', SOURCE)
 
 def _whole(n):
     try: return int(n)
@@ -648,14 +653,23 @@ def _handler(proxy, harness=False):
         def refuse(self, status, why):
             self.answer(status, 'application/json', json.dumps({'message': why}).encode(), close=True)
 
+        def unchecked(self):
+            """A check of the request raised an error this code does not expect. Nothing of the request is
+            stored or forwarded: a check that fails admits nothing. Counted as the other rejections are."""
+            proxy.reject_key(self.sender if self.sender is not None else peers.Peer('', None, None, '', ''), UNCHECKED)
+            return self.refuse(503, 'the telemetry proxy could not check this request, and stores nothing of it')
+
         def do_POST(self):
             signal = SIGNALS.get(self.path.split('?', 1)[0])
             if not signal: return self.refuse(404, 'this endpoint accepts /v1/traces, /v1/logs and /v1/metrics')
             if self.unknown is not None:
                 proxy.unidentified(self.unknown)
                 return self.refuse(503, 'the telemetry proxy could not determine the unit of the sender of this request')
-            length = self.headers.get('Content-Length') or ''
-            if self.headers.get('Transfer-Encoding') or not length.isdigit(): return self.refuse(411, 'a request needs one Content-Length and no Transfer-Encoding')
+            # The length is given once: a Transfer-Encoding header, with any value or none, and two different
+            # Content-Length values are refused. headers.get() returns the first header of a name only.
+            lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
+            length = lengths.pop() if len(lengths) == 1 else ''
+            if 'Transfer-Encoding' in self.headers or not length.isdigit(): return self.refuse(411, 'a request needs one Content-Length and no Transfer-Encoding')
             # SOCKET has its own limit of one request and its own bytes held at one time (HARNESS_MOST, HARNESS_HELD).
             most, budget = (proxy.harness_most, proxy.harness_budget) if harness else (proxy.most, proxy.budget)
             if int(length) > most: return self.refuse(413, f'a request is at most {most} bytes')
@@ -721,7 +735,7 @@ def _handler(proxy, harness=False):
             # rejected whole, in either encoding, before any entry is made.
             if traces:
                 try: many = count_spans(doc) if json_ else otlp_protobuf.count_spans(body)
-                except Exception: many = 0
+                except Exception: return self.unchecked()
                 if many > proxy.spans:
                     proxy.reject_key(self.sender, TOO_MANY)
                     return self.refuse(413, f'a traces request has at most {proxy.spans} spans, and this one has {many}; send them in several requests')
@@ -762,7 +776,7 @@ def _handler(proxy, harness=False):
                 # it would precede that run span, and a backend would get two spans with one ID in one trace.
                 if traces:
                     try: claimed = has_run_span(doc) if json_ else otlp_protobuf.has_run_span(body)
-                    except Exception: claimed = False
+                    except Exception: return self.unchecked()
                     if claimed:
                         proxy.reject_key(self.sender, RUN_SPAN)
                         return self.refuse(400, 'a span has a span ID that is the first 16 digits of its trace ID, which are the IDs of a run span, and only the harness sends a run span')
@@ -775,7 +789,7 @@ def _handler(proxy, harness=False):
                         added_values = values
                         theirs = states(doc, span_context.KEYS) if json_ else [(k.decode('ascii'), v) for k, v in found if k in PROTOBUF_KEYS]
                         key = span_context.differs(values, unknown, theirs)
-                    except Exception: key = None
+                    except Exception: return self.unchecked()
                     if key is not None:
                         proxy.reject_key(self.sender, key)
                         return self.refuse(400, f'{key} is an attribute the harness sets for the unit {self.sender.unit}, and the request states another value')
@@ -913,6 +927,7 @@ class Proxy:
         for (unit, key), n in sorted(keyed.items()):
             said = (f'requests rejected for a span with the IDs of a run span, which only the harness sends: {n} from {unit or "a sender in no unit"}' if key == RUN_SPAN else
                     f'requests rejected for more than {self.spans} spans: {n} from {unit or "a sender in no unit"}' if key == TOO_MANY else
+                    f'requests rejected because a check of them failed with an error in the telemetry proxy: {n} from {unit or "a sender in no unit"}' if key == UNCHECKED else
                     f'requests rejected for an attribute only the harness states: {n} from {unit} with another value of {key} than the harness has for that unit')
             out.append({'MESSAGE': said,
                         'PRIORITY': '4', 'SYSLOG_IDENTIFIER': 'nobby-telemetry', 'NOBBY_TELEMETRY': 'rejected',

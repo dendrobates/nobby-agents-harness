@@ -290,6 +290,27 @@ class Calls(Running):
         for data in (b'not json\n', b'[1, 2]\n', b'{"args": {}}\n', b'{"op": 7}\n', b'{"op": "echo", "args": "text"}\n', b'\n'):
             self.assertEqual(self.raw(data), {'ok': False, 'error': 'bad_request'}, data)
 
+    def test_deeply_nested_brackets_are_a_bad_request_and_the_service_continues(self):
+        # json.loads raises RecursionError for them, which is not a ValueError: it ended the service for every agent.
+        self.start(ECHO)
+        self.assertEqual(self.raw(b'[' * 100000 + b'\n'), {'ok': False, 'error': 'bad_request'})
+        self.assertEqual(service.call('echo', 'echo', {'text': 'after'}).ok, True)
+
+    def test_a_request_has_a_number_of_seconds_to_arrive_in_all_however_slowly_it_is_sent(self):
+        # One connection is served at a time. The timeout of a socket is a limit for one read: an agent that sent a
+        # byte at a time kept the service from every other agent for as long as it sent.
+        self.start(ECHO)
+        was = service.READ; service.READ = 1; self.addCleanup(setattr, service, 'READ', was)
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(5); s.connect(self.sock('scheduler')); self.addCleanup(s.close)
+        def slowly():
+            try:
+                for _ in range(40): s.sendall(b'x'); time.sleep(0.2)
+            except OSError: pass
+        threading.Thread(target=slowly, daemon=True).start()
+        began = time.monotonic()
+        self.assertEqual(service.call('echo', 'echo', {'text': 'meanwhile'}, timeout=6).ok, True)
+        self.assertLess(time.monotonic() - began, 3)
+
     def test_a_request_longer_than_the_limit_is_refused_and_the_service_continues(self):
         self.start(ECHO)
         self.assertEqual(self.raw(b'{"op": "echo", "args": {"text": "' + b'x' * (service.MAX + 10)), {'ok': False, 'error': 'too_large'})

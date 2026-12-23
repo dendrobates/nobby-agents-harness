@@ -92,13 +92,14 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 |---|---|
 | Other path | 404 |
 | Other method | 405 |
-| No `Content-Length`, or any `Transfer-Encoding` | 411 |
+| No `Content-Length`, two different `Content-Length` values, or a `Transfer-Encoding` header with any value or none | 411 |
 | Body over 4 MiB, compressed or decompressed | 413 |
 | A traces body with more than 10,000 spans, in either encoding | 413 |
 | The bytes of the request do not fit in the bytes held at one time, for 10 s | 503 |
 | Other `Content-Type` or `Content-Encoding` | 415 |
 | A JSON body that does not parse, or is not an object; a protobuf body that `otlp_protobuf.py` cannot read | 400 |
-| A body with attribute key `nobby.source` on any attribute list | 400 |
+| A body with attribute key `nobby.source` on any attribute list, or a key that is written to the same journal field, such as `nobby_source` | 400 |
+| A check of the request fails with an error in the telemetry proxy | 503. Nothing is stored or forwarded. Counted with the rejected requests, `NOBBY_REJECTED_KEY=check` |
 | The sender's unit cannot be determined | 503 |
 | A body with a `gen_ai.agent.name` that the sender's unit may not state (`design/agent-identity.md`, "Verification of `gen_ai.agent.name` on TCP port 4318") | 400 |
 | Otherwise | 200 |

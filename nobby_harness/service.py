@@ -71,12 +71,13 @@ caller alone, as above. A process in no agent unit, another service among them, 
 `denied`. A directory an earlier release created with mode 0750 for the group nobby-callers is
 set to 0755 when the service starts.
 """
-import json, os, re, selectors, socket, sys, threading
+import json, os, re, selectors, socket, sys, threading, time
 from . import config, paths, peer
 from .approval import EFFECTS
 
 OWNERS = 'services'            # the owner's file: which agents each service serves
 MAX = 1 << 20                  # the most bytes in one request or one reply
+READ = 10                      # seconds a request has to arrive, in all
 WORD = re.compile(r'[a-z][a-z0-9_]*\Z')
 SOCKET = 'socket'
 
@@ -189,12 +190,19 @@ def call(name, op, args=None, timeout=30, agent=None):
     if r['ok']: return Reply(True, result=r.get('result'))
     return Reply(False, error=r['error'] if isinstance(r.get('error'), str) and WORD.match(r['error']) else 'bad_reply')
 
-def _line(s):
+def _line(s, wait=None):
     """Bytes up to the first newline, or everything when the peer closes first. It stops
     reading once it holds more than MAX with no newline, so a line longer than MAX comes back
-    longer than MAX and the caller can tell."""
+    longer than MAX and the caller can tell. With `wait`, the line has that many seconds to
+    arrive in all: the timeout of the socket is a limit for one read, and a peer that sent
+    a byte at a time would otherwise be read for as long as it sent. socket.timeout then."""
     data = b''
+    until = None if wait is None else time.monotonic() + wait
     while b'\n' not in data and len(data) <= MAX:
+        if until is not None:
+            left = until - time.monotonic()
+            if left <= 0: raise socket.timeout('the request did not arrive in time')
+            s.settimeout(left)
         chunk = s.recv(65536)
         if not chunk: break
         data += chunk
@@ -349,14 +357,14 @@ def launch(argv):
 def _one(conn, name, agent, functions, settings, limit, late):
     """Read one request from one agent and answer it. `late` holds the thread of a call that ran
     past its limit: while it is alive nothing else is run, and the agent is answered `busy`."""
-    conn.settimeout(10)
-    try: data = _line(conn)
+    conn.settimeout(READ)
+    try: data = _line(conn, READ)                    # one connection is served at a time: a slow sender delays the others by READ seconds at most
     except OSError: return
     kind, op = None, '?'
     if len(data) > MAX: reply = {'ok': False, 'error': 'too_large'}
     else:
         try: req = json.loads(data)
-        except ValueError: req = None
+        except (ValueError, RecursionError): req = None     # deeply nested brackets: RecursionError is not a ValueError
         if not isinstance(req, dict) or not isinstance(req.get('op'), str) or not isinstance(req.get('args', {}), dict):
             reply = {'ok': False, 'error': 'bad_request'}
         elif req['op'] not in functions: reply = {'ok': False, 'error': 'unknown_op'}

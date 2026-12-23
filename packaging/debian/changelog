@@ -162,6 +162,22 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     while the agent ran as the changed file's after the command's own
     reload. nobby paths uses the group a unit assigns with Group=. Found
     by an outside review (docs/design/agent-identity.md, decision 36).
+  * Security: the egress proxy does not reach 100.64.0.0/10 (RFC 6598)
+    for a listed name that resolves there. Such a host is listed by its
+    address.
+  * Security: the egress proxy, the key proxy and the telemetry proxy
+    refuse a request with a Transfer-Encoding header of any value or none.
+    An empty one before a second was not seen, and the egress proxy sent
+    both to the upstream server. The telemetry proxy refuses two different
+    Content-Length values.
+  * Security: a shared service answers bad_request to nested brackets
+    deeper than Python's recursion limit, which ended it for every agent,
+    and gives a request 10 seconds to arrive in all, where an agent that
+    sent a byte at a time kept it from every other agent.
+  * Security: the telemetry proxy stores nothing of a request when one of
+    its checks fails with an error, and answers 503; it went on as if the
+    check had found nothing. An attribute key written to the journal field
+    of nobby.source, such as nobby_source, is refused as that key is.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 

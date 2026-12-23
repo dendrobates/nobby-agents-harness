@@ -170,6 +170,14 @@ class NotKept(Base):
         c = http.client.HTTPConnection(*self.proxy.address, timeout=5)
         c.putrequest('POST', '/v1/traces'); c.putheader('Content-Type', 'application/json'); c.putheader('Transfer-Encoding', 'chunked'); c.endheaders()
         self.assertEqual(c.getresponse().status, 411); c.close()
+        # An empty Transfer-Encoding header before another, and two different lengths: headers.get() returns the first of a name.
+        for head in (b'Transfer-Encoding:\r\nTransfer-Encoding: chunked\r\nContent-Length: 2', b'Content-Length: 2\r\nContent-Length: 20', b'Transfer-Encoding:\r\nContent-Length: 2'):
+            s = socket.create_connection(self.proxy.address, timeout=5)
+            s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n' + head + b'\r\n\r\n{}')
+            self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 411 '), head); s.close()
+        s = socket.create_connection(self.proxy.address, timeout=5)                         # the same length twice is one length
+        s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}')
+        self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 200 ')); s.close()
         self.nothing_written()
 
     def test_a_body_in_no_form_it_recognizes_is_answered_and_never_raises(self):
@@ -640,6 +648,28 @@ class HarnessKeys(Base):
         doc = body(span()); doc['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['events'] = [{'attributes': [{'key': 'nobby.unit', 'value': {'stringValue': 'x'}}]}]
         self.assertEqual(self.post(doc)[0], 400)                                # and on a span event
         self.assertEqual(self.post(body(span(nobby__agent='mail', nobby__other='x')))[0], 200)    # a key that is not one of them
+
+    def test_nobby_source_written_with_another_separator_is_refused_as_it_is_stored_in_the_same_field(self):
+        # nobby_source and nobby-source are written to the journal field SPAN_NOBBY_SOURCE, as nobby.source is (the security review of 0.8.6).
+        for key in ('nobby_source', 'nobby-source', 'NOBBY.Source', ' nobby source '):
+            doc = body(span()); doc['resourceSpans'][0]['resource']['attributes'].append(named('harness', key))
+            status, _, said = self.post(doc)
+            self.assertEqual(status, 400, key); self.assertIn(b'nobby.source', said)
+        self.nothing_written()
+
+    def test_a_check_that_fails_with_an_error_stores_nothing_and_is_answered_503_and_counted(self):
+        # Through commit 363bd34 each of the three went on as if the check had found nothing.
+        def fails(*a, **k): raise RuntimeError('a defect')
+        for module, name in ((tp, 'count_spans'), (tp, 'has_run_span'), (tp.span_context, 'differs')):
+            was = getattr(module, name); setattr(module, name, fails)
+            try: status, _, said = self.post(body(span()))
+            finally: setattr(module, name, was)
+            self.assertEqual((status, json.loads(said)['message']), (503, 'the telemetry proxy could not check this request, and stores nothing of it'), name)
+        self.nothing_written(); self.there.settimeout(3)
+        e = [x for x in self.proxy.tell_rejected() if x.get('NOBBY_REJECTED_KEY') == 'check'][0]
+        self.assertEqual((e['NOBBY_REJECTED_UNIT'], e['NOBBY_REJECTED_COUNT']), ('agent-mail.service', '3'))
+        self.assertIn('requests rejected because a check of them failed with an error in the telemetry proxy: 3 from agent-mail.service', e['MESSAGE'])
+        self.assertEqual(self.post(body(span()))[0], 200); self.entry()
 
     def test_a_key_that_is_written_to_the_journal_field_of_one_of_them_is_that_key(self):
         # field() writes `nobby.unit`, `nobby-unit` and `Nobby_Unit` to one journal field. Through commit abd35f9 the rule

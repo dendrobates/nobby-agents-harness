@@ -531,7 +531,7 @@ def _handler(proxy):
                 if only is not None and only != svc['name']: raise Refused(403, 'wrong-service', 'this token was issued for another model service')
                 # How long the request is has to be said once and plainly: that many bytes are forwarded.
                 lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
-                if self.headers.get('Transfer-Encoding') or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
+                if 'Transfer-Encoding' in self.headers or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
                     raise Refused(400, 'framing', 'the proxy accepts a request with one Content-Length and no Transfer-Encoding')
                 # RFC 9112 section 5.2: a proxy that receives a header line folded over more than one line
                 # (obs-fold) rejects the request or replaces the fold. http.client would send the

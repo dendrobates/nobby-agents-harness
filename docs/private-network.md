@@ -51,7 +51,12 @@ An allowlist starts empty. The package ships none.
 | IP address | `192.0.2.10` | Matches only when the entry is the address itself |
 
 A name that resolves to a private address is rejected. A model service on a private network
-is listed by its IP address. `nobby adopt` reports when this applies.
+is listed by its IP address. `nobby adopt` reports when this applies. An address is accepted
+for a name when it is globally reachable by the registries of special-purpose addresses and
+is neither multicast nor reserved; an IPv4-mapped IPv6 address is judged as its IPv4 address.
+From release 0.8.6 that excludes `100.64.0.0/10`, the shared address space of RFC 6598,
+which overlay networks and cloud networks assign: through 0.8.5 a listed name that resolved
+there was reached. A host with such an address is listed by the address.
 
 ## Enforcement
 
