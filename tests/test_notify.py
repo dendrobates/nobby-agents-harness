@@ -319,7 +319,9 @@ class Ntfy(Base):
         self.assertNotIn('hunter2', ''.join(traceback.format_exception(e.exception)))
 
 class Raw:
-    """A listener on 127.0.0.1 that answers one connection with the given bytes and closes it."""
+    """A listener on 127.0.0.1 that reads one request to its end, answers it with the given bytes and closes the
+    connection. The whole request is read first: closing a socket that has unread data sends a reset, and the
+    client would then report that and not the response."""
     def __init__(self, answer):
         import socket
         self.listener, self.got = socket.socket(), []
@@ -328,7 +330,15 @@ class Raw:
         def run():
             try:
                 c, _ = self.listener.accept(); c.settimeout(5)
-                self.got.append(c.recv(65536)); c.sendall(answer); c.close()
+                data = c.recv(65536)
+                while data and b'\r\n\r\n' not in data: data += c.recv(65536)
+                head, _, body = data.partition(b'\r\n\r\n')
+                length = [int(l.split(b':')[1]) for l in head.split(b'\r\n') if l.lower().startswith(b'content-length:')]
+                while length and len(body) < length[0]:
+                    more = c.recv(65536)
+                    if not more: break
+                    body += more
+                self.got.append(head + b'\r\n\r\n' + body); c.sendall(answer); c.close()
             except OSError: pass
         threading.Thread(target=run, daemon=True).start()
     def close(self): self.listener.close()

@@ -693,7 +693,9 @@ class InTheSandbox(Base):
 
     def test_the_key_is_on_no_command_line(self):
         self.openai()
-        inside = "import os\nfor p in os.listdir('/proc'):\n    if p.isdigit(): print(open(f'/proc/{p}/cmdline').read().replace(chr(0), ' '))\n"
+        # A process of another test file may end between listdir() and open(): it has no command line to read.
+        inside = ("import os\nfor p in os.listdir('/proc'):\n    if not p.isdigit(): continue\n"
+                  "    try: print(open(f'/proc/{p}/cmdline').read().replace(chr(0), ' '))\n    except OSError: pass\n")
         self.INSIDE = inside
         r = self.sandbox('--host-pids', '--model', 'hosted')
         self.assertEqual(r.returncode, 0, r.stderr); self.assertIn('bwrap', r.stdout); self.assertNotIn(KEY, r.stdout)
