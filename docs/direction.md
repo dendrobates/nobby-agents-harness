@@ -120,9 +120,12 @@ Raise a conflict with the maintainer; do not silently pick.
 
 ## Constraints on current design
 
-- Keep each agent's policy (file grants, secrets, limits, schedule) in one place per agent
-  and in a consistent format. A later tool has to read it. No policy hidden in wrapper scripts or
-  scattered across drop-ins.
+- An agent's policy is in its systemd unit: file grants and model services in `ExecStart=`,
+  secrets in `LoadCredential=`, limits in the unit's resource directives, the schedule in its
+  timer. Its egress allowlist is the drop-in `20-hosts.conf` and
+  `/etc/nobby-agents/hosts/AGENT.conf` (`design/private-network.md`). Which agents a shared
+  service, the key proxy or an approval rule serves is in that service's own settings. No
+  policy in a wrapper script, and no second file that restates the unit.
 - A third-party agent will be a separate package that drops its definition into a directory the
   harness owns, with the owner's overrides in `/etc`. Lay out directories so that is
   possible without a redesign.
