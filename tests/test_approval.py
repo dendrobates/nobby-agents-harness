@@ -153,6 +153,19 @@ class Answers(Base):
         self.ask(); self.decide('approved'); self.now += 30 * 86400
         self.assertTrue(self.ask().approved)
 
+    def test_a_decision_is_not_written_through_a_symbolic_link_another_approver_left(self):
+        # The decisions directory is writable by every approver. The decision was written to ID.json.new: with that name a
+        # symbolic link, whoever answered next, root included, wrote the link's target (an outside review of f2be888).
+        self.ask(); r = self.request(); d = approval.directory('scheduler', 'decisions')
+        target = os.path.join(self.tmp.name, 'a-file-of-root'); open(target, 'w').close(); os.chmod(target, 0o600)
+        os.symlink(target, os.path.join(d, r['id'] + '.json.new'))
+        approval.decide(r, 'approved', 'owner')
+        with open(target) as f: self.assertEqual(f.read(), '')
+        self.assertEqual(os.stat(target).st_mode & 0o777, 0o600)
+        self.assertTrue(self.ask().approved)
+        self.assertEqual(sorted(os.listdir(d)), sorted([r['id'] + '.json', r['id'] + '.json.new']))     # the decision, the link as it was, and no other file
+        self.assertEqual(os.stat(os.path.join(d, r['id'] + '.json')).st_mode & 0o777, 0o644)
+
     def test_a_decision_file_that_is_not_one_is_ignored(self):
         self.ask()
         path = os.path.join(approval.directory('scheduler', 'decisions'), self.request()['id'] + '.json')

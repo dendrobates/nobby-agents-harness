@@ -180,8 +180,15 @@ NSENTER = '/usr/bin/nsenter'                    # by absolute path: it is never 
 CGROUP = '/sys/fs/cgroup'                       # the cgroup v2 hierarchy
 # exec: what runs first inside the sandbox, as the agent's user. It reads the agent's environment
 # from the file descriptor whose number it is given, and executes the command with it.
-START = ('import os, sys\n'
+# The program nobby exec starts inside the agent's namespaces, as the agent's user: it reads the environment of
+# the agent's process from the file descriptor in argv[1], closes every other descriptor it was given (those of
+# the namespaces), sets no_new_privs as the agent's unit has it (NoNewPrivileges=yes), and becomes the command.
+# Without no_new_privs a set-user-ID program the agent can reach would run with its owner's privileges here,
+# which it cannot in the agent's unit.
+START = ('import ctypes, os, sys\n'
          'with os.fdopen(int(sys.argv[1]), "rb") as f: items = f.read().split(b"\\0")\n'
+         'os.closerange(3, 4096)\n'
+         'if ctypes.CDLL(None, use_errno=True).prctl(38, 1, 0, 0, 0) != 0: sys.exit("nobby exec: no_new_privs could not be set, so the command was not run")\n'
          'try: os.execvpe(sys.argv[2], sys.argv[2:], dict(i.split(b"=", 1) for i in items if b"=" in i))\n'
          'except OSError as e: sys.exit(f"nobby exec: {sys.argv[2]}: {e.strerror}")\n')
 
@@ -417,7 +424,10 @@ def _share(folder, owner, group):
     for root, dirs, names in os.walk(folder):
         for path in [root] + [os.path.join(root, n) for n in names]:
             if os.path.islink(path): continue
-            mode = os.stat(path).st_mode & 0o7777
+            # Without the set-user-ID, set-group-ID and sticky bits: chown() clears the first two, and the chmod()
+            # below set them again from the mode read here, so a set-user-ID file of the directory that was
+            # copied became one of the copy's new owner, which is root for a command run in root's own shell.
+            mode = os.stat(path).st_mode & 0o777
             os.chown(path, owner[0] if owner else -1, group)
             os.chmod(path, (mode | (0o050 if os.path.isdir(path) else 0o040 | (0o010 if mode & 0o100 else 0))) & ~0o007)
 

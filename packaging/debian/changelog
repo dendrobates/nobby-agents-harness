@@ -192,6 +192,20 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     backend spans with nobby.source or another agent's name. A key
     " gen_ai.agent.name " with spaces around it is checked as that key.
     Found by an outside review.
+  * Security: nobby model add lists and writes no model ID that has a
+    newline or another character that is not printable. A model server on
+    a local port, which an agent can be, gave an ID that added lines to
+    the root-owned service file, a section [env] among them, whose
+    variables libexec/sandbox exports before bubblewrap.
+  * Security: a decision is written to a new file of an unpredictable name
+    and renamed. It was written to ID.json.new in a directory every
+    approver writes: with that name a symbolic link, root's answer wrote
+    the link's target and set its mode to 0644.
+  * Security: nobby adopt --copy keeps no set-user-ID, set-group-ID or
+    sticky bit on the copy. A set-user-ID file of the copied directory
+    became one of the copy's owner, root for a command in root's shell.
+  * Security: nobby exec sets no_new_privs for the command, as the agent's
+    unit has it, and closes the namespace descriptors before the command.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 

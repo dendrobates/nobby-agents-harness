@@ -76,7 +76,9 @@ A property marked enforced holds only if these can be trusted:
   with them.
 - The telemetry proxy, with the key of the backend it exports to and with every span agents send
   it; and `run-span`, which runs as UID 0 in a unit of the harness when an agent's unit stops.
-- The login of every person who may answer an approval.
+- The login of every person who may answer an approval. A member of `nobby-approvers` writes
+  the decisions directory of every agent; through release 0.8.5 such a member could also have
+  root write a file of the member's choosing, through a symbolic link in that directory.
 - The frontend an approval is answered from: the outside chat service, the application
   registered there, and each approver's account on it. Whoever controls one of those can answer.
 - The model provider, which sees every prompt sent to it.

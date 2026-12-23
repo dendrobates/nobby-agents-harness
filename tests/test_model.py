@@ -414,6 +414,23 @@ class Setup(Base):
         self.assertEqual(s.seen[-1]['body']['model'], 'large')
         self.assertEqual(model_cli.main(['list'], out=io.StringIO(), err=io.StringIO()), 0)
 
+    def test_a_model_id_with_a_newline_or_another_character_that_is_not_printable_is_not_offered_and_never_written(self):
+        # The server found on this machine may be an agent's: agents share the machine's network. Its id was written as
+        # `model = ID`, so a newline in it added lines to the service's file, a section [env] among them, whose variables
+        # libexec/sandbox exports before bubblewrap (an outside review of f2be888).
+        bad = 'large\n[env]\nld_preload = /var/lib/nobby-agents/x/lib.so'
+        s = self.stand_in(OPENAI, offers=[bad, 'small', 'esc\x1b[2Aape', 'right\u202eleft'])
+        model_cli.LOCAL_PORTS = (s.server.server_address[1],)
+        status, out, err = self.setup('', '', '', '1', '')
+        self.assertEqual((status, err), (0, ''))
+        self.assertIn('The service offers 1 models:', out); self.assertNotIn('ld_preload', out); self.assertNotIn('\x1b', out)
+        text = self.read('models', 'local.conf')
+        self.assertIn('model = small\n', text); self.assertNotIn('[env]', text)
+        os.unlink(os.path.join(ETC, 'models', 'local.conf'))
+        status, out, err = self.setup('', '', '', 'typed\x1b[2Kid', '')           # an id typed by hand with such a character
+        self.assertEqual(status, 1); self.assertIn('a character that is not printable', out + err)
+        self.assertFalse(os.path.exists(os.path.join(ETC, 'models', 'local.conf')))
+
     def test_a_template_with_a_key_stores_the_key_as_a_secret_only_root_reads_and_never_shows_it(self):
         s = self.stand_in(OPENAI, offers=['a', 'b'], accepts='typed-key')
         status, out, err = self.setup(self.choice('openai:'), 'hosted', s.url + '/v1', 'typed-key', 'b', 'y')

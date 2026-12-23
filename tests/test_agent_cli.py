@@ -794,6 +794,15 @@ class Adopt(Base):
         modes = [os.stat(p).st_mode & 0o777 for p in (self.proj, self.run_py, tool, data)]
         self.assertEqual(modes, [0o750, 0o640, 0o750, 0o770])
 
+    def test_a_copy_keeps_no_set_user_id_set_group_id_or_sticky_bit(self):
+        # chown() clears the first two and the chmod() after it set them again, so a set-user-ID file of the directory
+        # copied became one of the copy's new owner: root, for a command run in root's own shell (an outside review of f2be888).
+        tool, data = os.path.join(self.proj, 'tool'), os.path.join(self.proj, 'data')
+        open(tool, 'w').close()
+        for path, mode in ((tool, 0o6755), (data, 0o3777), (self.run_py, 0o4600)): os.chmod(path, mode)
+        agent_cli._share(self.proj, None, os.getgid())
+        self.assertEqual([oct(os.stat(p).st_mode & 0o7777) for p in (tool, data, self.run_py)], ['0o750', '0o770', '0o640'])
+
     def test_what_it_reads_comes_before_what_it_writes_and_its_code_directory_is_granted_once(self):
         self.agent('adopt', 'bot', '--in-place', '--rw', os.path.join(self.proj, 'data'), '--ro', self.other, '--ro', self.proj,
                    '--no-model', '--yes', '--no-run', *self.command)
@@ -1267,6 +1276,17 @@ class Inside(unittest.TestCase):
         d = os.path.join(self.tmp.name, str(pid), 'task', str(pid)); os.makedirs(d)
         with open(os.path.join(self.tmp.name, str(pid), 'comm'), 'w') as f: f.write(comm + '\n')
         with open(os.path.join(d, 'children'), 'w') as f: f.write(' '.join(str(c) for c in children))
+
+    def test_the_program_exec_starts_sets_no_new_privs_keeps_the_agents_environment_and_closes_the_descriptors_it_was_given(self):
+        # The agent's unit has NoNewPrivileges=yes. Without it here a set-user-ID program the agent can reach ran with its
+        # owner's privileges under nobby exec (an outside review of f2be888).
+        held = os.memfd_create('environment'); os.write(held, b'PATH=/usr/bin:/bin\0FROM_THE_AGENT=yes\0'); os.lseek(held, 0, os.SEEK_SET)
+        other = os.open(os.devnull, os.O_RDONLY)
+        self.addCleanup(os.close, held); self.addCleanup(os.close, other)
+        r = subprocess.run([sys.executable, '-I', '-c', agent_cli.START, str(held), 'sh', '-c',
+                            f'grep NoNewPrivs /proc/self/status; echo "$FROM_THE_AGENT"; [ -e /proc/self/fd/{other} ] && echo open || echo closed; [ -e /proc/self/fd/{held} ] && echo open || echo closed'],
+                           pass_fds=[held, other], capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout.split(), r.stderr), (0, ['NoNewPrivs:', '1', 'yes', 'closed', 'closed'], ''))
 
     def test_the_agents_process_is_the_first_below_the_sandboxs_own(self):
         self.process(10, 'bwrap', [11]); self.process(11, 'bwrap', [12, 40]); self.process(12, 'node', [13]); self.process(13, 'chrome')

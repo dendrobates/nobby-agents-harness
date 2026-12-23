@@ -46,7 +46,10 @@ def _listed(svc, secret, timeout=10):
     try: reply = model.send(svc, svc['module'].check(svc['url']), None, timeout, secret=secret or '')
     except model.Error as e:
         return {'refused': 'refused', 'no_answer': 'no response', 'timeout': 'no response'}.get(e.type, 'responds'), []
-    try: return 'responds', list(svc['module'].models(reply))
+    # An id is text the service chose. One with a character that is not printable, a newline among them, is not
+    # listed: printed, it could move the cursor or hide text on root's terminal, and written into the service's
+    # file as `model = ID` it would add lines to that file, a section [env] among them.
+    try: return 'responds', [i for i in svc['module'].models(reply) if i and i.isprintable()]
     except Exception: return 'responds', []
 
 def _write(path, text, mode):
@@ -163,6 +166,10 @@ def add(out, err, stdin):
     if chosen: lines.append(f'model = {chosen}')
     for title, values in (('request', request), ('headers', headers), ('env', dict(sections.get('env', {})) if sections else {})):
         if values: lines += ['', f'[{title}]'] + [f'{k} = {v}' for k, v in values.items()]
+    # Each line is one setting. A value with a newline or another character that is not printable, typed or
+    # taken from the service's answer, would be read as more lines than one: nothing is written.
+    for line in lines:
+        if not line.isprintable(): raise Stopped('a value has a character that is not printable, such as a newline, and a service file has one setting on a line')
     if item: _write(os.path.join(store, item), secret + '\n', 0o600)
     _write(os.path.join(folder, f'{name}.conf'), '\n'.join(lines) + '\n', 0o644)
     say()

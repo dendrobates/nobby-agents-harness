@@ -47,7 +47,7 @@ shown: change the summary, the detail or the effects and the question is open ag
 This first form is cooperative. It organizes agents that ask; it does not stop one that acts
 without asking. See "The destination" in the design.
 """
-import hashlib, json, os, re, stat, time
+import hashlib, json, os, re, stat, tempfile, time
 from . import config, notify, paths
 
 EFFECTS = ('leaves-machine', 'reaches-outside', 'cannot-undo', 'spends', 'personal-data', 'deletes')
@@ -315,11 +315,21 @@ def decide(req, decision, by, reason=None):
     if state.state in ('withdrawn', 'used', 'expired'): raise Refused(f'this request is {state.state}: there is nothing left to answer')
     if state.state == 'denied' and state.by == 'policy': raise Refused(f'the rules deny this ({state.rule}); an approval would have no effect until that rule is changed')
     path = os.path.join(directory(req['agent'], 'decisions'), req['id'] + '.json')
+    # The decisions directory is writable by every approver, and root answers there too. The decision is
+    # written to a new file of a name no one can know before (O_CREAT | O_EXCL | O_NOFOLLOW, tempfile.mkstemp)
+    # and renamed. Through commit f1c6e47 it was written to ID.json.new: an approver who made that name a
+    # symbolic link had root write the decision to the link's target and set its mode to 0644.
+    new = None
     try:
-        with open(path + '.new', 'w') as f:
+        fd, new = tempfile.mkstemp(dir=os.path.dirname(path), prefix=req['id'] + '.', suffix='.new')
+        with os.fdopen(fd, 'w') as f:
             json.dump({'id': req['id'], 'hash': req['hash'], 'decision': decision, 'by': by, 'at': now, 'reason': reason or None}, f, indent=1)
-        os.chmod(path + '.new', 0o644)
-        os.replace(path + '.new', path)
+            os.fchmod(f.fileno(), 0o644)
+        os.replace(new, path); new = None
     except (PermissionError, FileNotFoundError):
         raise NotAllowed(f'you may not write a decision in {os.path.dirname(path)}') from None
+    finally:
+        if new is not None:
+            try: os.unlink(new)
+            except OSError: pass
     return _stands(req, policy(), now)
