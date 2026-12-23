@@ -442,7 +442,8 @@ class DigitsThatAreNotAscii(Base):
             s = socket.create_connection(self.at('bot'), timeout=5); s.sendall(request)
             self.assertTrue(s.recv(4096).startswith(status), request); s.close()
         self.assertEqual((self.looked_up, made), ([], []))
-        self.assertEqual(self.said(2), ['agent=bot host=site.test:\xb2\xb3 refused=not-a-host', 'agent=bot host=site.test:80 refused=framing'])
+        # Each request has its own connection and thread, so the two lines are written in either order.
+        self.assertEqual(sorted(self.said(2)), ['agent=bot host=site.test:80 refused=framing', 'agent=bot host=site.test:\xb2\xb3 refused=not-a-host'])
 
     def test_a_port_of_an_entry_a_watch_time_and_a_setting_of_digits_that_are_not_ascii_are_not_numbers(self):
         for bad in ('example.com:\xb2', 'example.com:\u0664\u0664\u0663'):          # superscript two; 443 in Arabic-Indic digits
