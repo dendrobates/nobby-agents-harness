@@ -103,6 +103,26 @@ class Plan(Base):
         with self.assertRaises(idmap.Refused) as e: idmap.plan([('--rw', d)], A, AG)
         self.assertIn('is in the group root', str(e.exception))
 
+    def test_a_path_to_map_that_is_or_lies_below_a_symbolic_link_root_does_not_own_is_refused(self):
+        # The owner of a granted path made it a link to another user's closed directory; the mount mapped that
+        # user to the agent, which then read and wrote that user's files (an outside review of f2be888, run on
+        # Ubuntu 26.10).
+        Q = 1600                                                                       # the other user
+        other = self.make('home-q', 'private', mode=0o700); self.owners[other] = (Q, Q)
+        home = self.make('home-p', mode=0o700)
+        os.symlink(other, os.path.join(home, 'work')); os.symlink(os.path.join(self.top, 'home-q'), os.path.join(home, 'via'))
+        for path in (os.path.join(home, 'work'), os.path.join(home, 'via', 'private')):
+            self.owners[path] = (Q, Q)                                                 # what stat() gives through the link
+            for option in ('--ro', '--rw'):
+                with self.assertRaises(idmap.Refused) as e: idmap.plan([(option, path)], A, AG)
+                self.assertIn('is a symbolic link that root does not own', str(e.exception)); self.assertIn(other, str(e.exception))
+        self.assertEqual(idmap.link(os.path.join(home, 'via', 'private')), os.path.join(home, 'via'))
+        # A link root owns is the administrator's, and a path that needs no mount is not examined.
+        self.owners[os.path.join(home, 'via')] = (0, 0)
+        self.assertEqual(idmap.plan([('--rw', os.path.join(home, 'via', 'private'))], A, AG)[0], [(os.path.join(home, 'via', 'private'), Q, Q)])
+        self.owners[os.path.join(home, 'work')] = (A, AG); self.assertEqual(idmap.plan([('--rw', os.path.join(home, 'work'))], A, AG), ([], []))
+        real = self.make('home-p', 'data', mode=0o700); self.assertIsNone(idmap.link(real))
+
     def test_a_path_inside_a_mapped_directory_gets_no_mount_of_its_own(self):
         d = self.make('home', mode=0o700); inner = self.make('home', 'inner', mode=0o700); beside = self.make('home2', mode=0o700)
         self.assertEqual(idmap.plan([('--ro', inner), ('--rw', d), ('--rw', beside)], A, AG)[0], [(d, P, PG), (beside, P, PG)])
@@ -130,11 +150,11 @@ class Units(Base):
     def test_the_mount_unit_binds_the_path_with_the_mapping_and_asserts_the_source(self):
         d = self.make('proj', mode=0o700)
         text = idmap.text('mail', 1, d, P, PG, A, AG)
-        for line in (f'AssertPathIsDirectory={d}\n', f'What={d}\n', 'Where=/run/nobby-agents-harness/idmap/mail/1\n', 'Type=none\n',
+        for line in (f'AssertPathIsDirectory={d}\nAssertPathIsSymbolicLink=!{d}\n\n[Mount]\n', f'What={d}\n', 'Where=/run/nobby-agents-harness/idmap/mail/1\n', 'Type=none\n',
                      f'Options=bind,nosuid,nodev,X-mount.idmap=u:{P}:{A}:1 g:{PG}:{AG}:1\n'): self.assertIn(line, text)
         for word in ('After=', 'Before=', 'DefaultDependencies', '[Install]'): self.assertNotIn(word, text)
         f = self.make('key', mode=0o600, file=True)
-        self.assertIn(f'AssertPathExists={f}\n', idmap.text('mail', 2, f, P, PG, A, AG))
+        self.assertIn(f'AssertPathExists={f}\nAssertPathIsSymbolicLink=!{f}\n', idmap.text('mail', 2, f, P, PG, A, AG))
 
     def test_the_lines_of_the_agents_unit(self):
         self.assertEqual(idmap.lines('mail', [], []), ([], []))
@@ -238,7 +258,14 @@ class Recovery(Base):
         self.assertIn(f'with another mapping than its unit states: its owner there is UID 4999, GID {AG}, and the agent is UID {A}, GID {AG}', idmap.check(*args))
         seen['as'] = (A, 65534); self.assertIn('another mapping', idmap.check(*args))
         self.owners[source] = (1700, 0); self.assertIsNone(idmap.check(*args))            # the group of the source is not the mapped one: not compared
-        seen['as'] = (A, AG); os.rmdir(source); self.assertIn('could not be read after the mount was started', idmap.check(*args))
+        # The source has another owner than the unit maps, or is reached through a link root does not own: the path
+        # changed after the plan. Both were accepted, with no comparison of the mapping (an outside review of f2be888).
+        seen['as'] = (A, AG); self.owners[source] = (1800, 27)
+        self.assertIn(f'is owned by UID 1800, and its mount unit maps UID 1700 to the agent', idmap.check(*args))
+        self.owners[source] = (1700, 27); self.assertIsNone(idmap.check(*args))
+        via = os.path.join(self.top, 'via'); os.symlink(source, via); self.owners[via] = (1700, 27)
+        seen['of'] = via; self.assertIn(f'{via} is a symbolic link that root does not own', idmap.check(point, via, 1700, 27, A, AG))
+        seen['of'] = source; os.rmdir(source); self.assertIn('could not be read after the mount was started', idmap.check(*args))
 
     def test_start_compares_each_mount_when_it_is_given_what_was_written(self):
         d = self.make('code', mode=0o700); self.owners[d] = (1700, 27)

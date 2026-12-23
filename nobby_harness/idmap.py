@@ -91,6 +91,33 @@ def _closed(path):
     return None
 
 
+def link(path):
+    """The first component of a path, from the root down, that is a symbolic link root does not
+    own, or that cannot be examined -> that component, or None. The path itself is the last
+    component. A link that root owns is the administrator's: /home that is a link to another
+    filesystem is one."""
+    at = '/'
+    for part in [p for p in path.split('/') if p]:
+        at = os.path.join(at, part)
+        try: st = _lstat(at)
+        except OSError: return at
+        if stat.S_ISLNK(st.st_mode) and st.st_uid != 0: return at
+    return None
+
+
+def _no_link(path):
+    """Refused for a path that gets a mount and is, or lies below, a symbolic link root does not own.
+    The mount is of what the link leads to, and the owner that is mapped to the agent is that
+    directory's: whoever owns the link would choose whose files the agent gets."""
+    at = link(path)
+    if at is None: return
+    try: leads = os.path.realpath(path)
+    except OSError: leads = None
+    raise Refused(f'{at} is a symbolic link that root does not own, or could not be examined' + (f', and through it {path} is {leads}' if leads and leads != path else '') +
+                  '. A mount there would map the owner of what the link leads to, whoever that is, to the agent, so it is not made. '
+                  'Grant the directory itself, by the path that has no such link')
+
+
 def plan(grants, uid, gid):
     """What an agent that runs as (uid, gid) needs in order to use the paths it is granted.
 
@@ -102,7 +129,8 @@ def plan(grants, uid, gid):
 
     A path is mapped when its owner is neither root nor the agent's user, and the agent's
     user cannot already use it: read it, for --ro, or write it, for --rw. Raises Refused for a
-    path granted --rw that root owns, and, without root, for a path whose owner cannot be read."""
+    path granted --rw that root owns, for a path to map that is or lies below a symbolic link
+    root does not own, and, without root, for a path whose owner cannot be read."""
     wanted = []
     for option, path in grants:
         if option not in ('--ro', '--rw') or not path: continue
@@ -132,6 +160,7 @@ def plan(grants, uid, gid):
             try: group = pwd.getpwuid(st.st_uid).pw_gid
             except KeyError: group = 0
             if group == 0: raise Refused(f'{path} is in the group root, and its owner, UID {st.st_uid}, has no other group that could be mapped to the agent\'s')
+        _no_link(path)
         wanted.append((path, st.st_uid, group))
     mounts = []
     for path, owner, group in sorted(set(wanted)):
@@ -175,7 +204,10 @@ def text(agent, n, path, owner, group, uid, gid):
             f'# On disk nothing changes owner. agent-{agent}.service binds this mount over the path.\n'
             '[Unit]\n'
             f'Description=ID-mapped mount of {path} for the agent {agent}\n'
-            f'{"AssertPathIsDirectory" if folder else "AssertPathExists"}={path}\n\n'
+            f'{"AssertPathIsDirectory" if folder else "AssertPathExists"}={path}\n'
+            # The owner of the path can replace it with a symbolic link after the agent is adopted; the mount
+            # would then be of what the link leads to. This covers the path itself, not a directory above it.
+            f'AssertPathIsSymbolicLink=!{path}\n\n'
             '[Mount]\n'
             f'What={path}\n'
             f'Where={where(agent, n)}\n'
@@ -267,12 +299,16 @@ def check(point, source, owner, group, uid, gid):
     """Compare a mount that systemd reports as started with what its unit states -> None, or what differs.
     systemd reports a start as done for a mount point that already had another mount, and mount(8) can
     make a bind mount without the mapping, so the mount is read back: it is ID-mapped, it is of the
-    source (the same device and inode), and what the mapped owner and group own in the source is the
-    agent's through it."""
+    source (the same device and inode), the source is owned by the user the unit maps and is reached
+    through no symbolic link root does not own, and what the mapped owner and group own in the source
+    is the agent's through it."""
     if not mapped(point): return 'the mount was made without the ID mapping: the filesystem of its source does not support one'
     try: at, of_ = _stat(point), _stat(source)
     except OSError as e: return f'{e.filename or point} could not be read after the mount was started: {e.strerror or type(e).__name__}'
     if (at.st_dev, at.st_ino) != (of_.st_dev, of_.st_ino): return f'what is mounted at {point} is not {source}'
+    through = link(source)
+    if through: return f'{through} is a symbolic link that root does not own, or could not be examined, so what is mounted at {point} is not established to be the path that was granted'
+    if of_.st_uid != owner: return f'{source} is owned by UID {of_.st_uid}, and its mount unit maps UID {owner} to the agent: the path changed after the mounts were planned'
     if (of_.st_uid == owner and at.st_uid != uid) or (of_.st_gid == group and at.st_gid != gid):
         return (f'{source} is mounted at {point} with another mapping than its unit states: its owner there is UID {at.st_uid}, GID {at.st_gid}, '
                 f'and the agent is UID {uid}, GID {gid}')

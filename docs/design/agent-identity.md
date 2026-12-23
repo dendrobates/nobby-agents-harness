@@ -145,6 +145,7 @@ are and runs the agent as a user of its own.
 
       [Unit]
       AssertPathIsDirectory=Dn
+      AssertPathIsSymbolicLink=!Dn
 
       [Mount]
       What=Dn
@@ -157,6 +158,11 @@ are and runs the agent as a user of its own.
   systemd then deletes the mount job at boot.
 - `/run/nobby-agents-harness/idmap` is mode 0700, owned by root, set by a `tmpfiles.d` entry
   of the package. Outside the agent's unit, only root reaches a mount.
+- A `Dn` that is, or lies below, a symbolic link root does not own is refused, and nothing
+  is written (decision 37). `AssertPathIsSymbolicLink=!Dn` fails the mount, and with it the
+  agent's start, when `Dn` is replaced by a symbolic link after the unit was written. A
+  mount unit written before release 0.8.6 does not have that line until `nobby paths add`,
+  `nobby paths remove` or `nobby user set` writes the agent's mounts again.
 - Without `AssertPathIsDirectory=`, systemd creates a missing `Dn`, empty and owned by root,
   and the agent starts with empty state. With it, the agent's start fails with the result
   `dependency`.
@@ -395,6 +401,15 @@ and the run's trace id from the same lookup that authorizes the request.
 - The user is read when a command runs. A drop-in written after that is not seen until the
   next command. Between a change of a file and `systemctl daemon-reload`, the answer is the
   user of the loaded unit, and the difference from the file is printed.
+- **A directory above a mapped path that is replaced by a symbolic link after adoption**
+  ([#107](https://github.com/dendrobates/nobby-agents-harness/issues/107)). The owner of a granted directory owns the directories between their home and it.
+  When the mount unit next starts, systemd resolves the link and mounts what it leads to;
+  no harness code runs then, and `AssertPathIsSymbolicLink=` examines the last component
+  only. The mount maps the original owner's UID, so through it the agent has, of another
+  user's directory, what the mode gives every user: on Ubuntu 26.10, with the last
+  component replaced and no assertion, it listed the directory and read a file of mode
+  0644 below a home of mode 0700, and could not read a file of mode 0600 or create a file.
+  `nobby check` does not report it.
 - `nobby adopt` and `nobby new` write `User=` in the unit file and do not look for a drop-in
   of `service.d` or `agent-.service.d` that would override it. `nobby check` reports the
   difference afterwards.
@@ -643,6 +658,17 @@ and the run's trace id from the same lookup that authorizes the request.
       (`users.resolve_as()`).
     - Not covered: a file that changes between the question to systemd and the command's
       own reload at its end.
+37. A path that needs an ID-mapped mount and is, or lies below, a symbolic link root does not
+    own is refused by `nobby adopt`, `nobby paths add` and `nobby user set`, preview
+    included. The mount is of what the link leads to, and the owner mapped to the agent is
+    that directory's: the owner of the link would choose whose files the agent owns. Run on
+    Ubuntu 26.10 before the change: a user linked a granted path to another user's
+    directory below a home of mode 0700; root's `nobby adopt` exited 0; the agent read that
+    user's file of mode 0600 and created a file there, owned on disk by that user. A link
+    root owns is accepted: `/home` can be one. A path that needs no mount is not examined:
+    the agent has there what its own user has. After a mount starts, `nobby` also fails it
+    when its source is not owned by the user the unit maps. Decided 2026-12-22, by the
+    maintainer, from an outside review. Not closed: [#107](https://github.com/dendrobates/nobby-agents-harness/issues/107).
 
 ## Unresolved design decisions
 

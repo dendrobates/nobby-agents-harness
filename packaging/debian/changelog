@@ -213,6 +213,12 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     row of Advanced that is typed in and not applied turns Adopt off.
   * Security: nobby keys grant --kind and nobby network limit --kind
     refuse a kind the harness does not know before the unit is written.
+  * Security: a path that needs an ID-mapped mount and is, or lies below,
+    a symbolic link root does not own is refused by nobby adopt, nobby
+    paths add and nobby user set. The mount mapped the owner of what the
+    link led to, another user, to the agent. A mount unit asserts that
+    its path is no symbolic link, and a started mount whose source has
+    another owner than its unit maps is failed.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 
