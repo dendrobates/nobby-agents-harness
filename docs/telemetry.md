@@ -151,6 +151,11 @@ A request body is at most 4 MiB, compressed and decompressed. From release 0.8.6
 - The telemetry proxy reads and handles at most 4 MiB of request bodies at one time, of all
   senders together. A request that waits 10 seconds for its turn is answered 503; an OTLP
   sender sends it again. Those are counted in the `not-stored` entry.
+- A gzip body is one complete gzip member. An OTLP/JSON body has no key twice in one
+  object, and its object keys are in lowerCamelCase, as the OTLP specification has them:
+  `resourceSpans`, not `resource_spans`. A request that is otherwise is answered 400.
+  Through release 0.8.5 such a request was checked as one thing and forwarded to the backend
+  as another.
 - The body of a request has 10 seconds to arrive, however it is sent. A request whose body is
   not whole by then is ended and its connection is closed.
 - Those limits are for port 4318, where agents send. The Unix domain socket where the harness

@@ -462,6 +462,50 @@ class WhoseName(Base):
         self.assertEqual(got[-1]['NOBBY_REJECTED_COUNT'], '6'); self.assertNotIn('NOBBY_REJECTED_NAME', got[-1])
         self.proxy.reject(MAIL, 'y' * 5000); e, = self.proxy.tell_rejected(); self.assertEqual(e['NOBBY_REJECTED_NAME'], 'y' * tp.SHOWN)
 
+    def test_a_body_another_reader_may_read_differently_is_rejected_and_nothing_of_it_is_stored_or_forwarded(self):
+        # Each of these was checked as one thing and forwarded, byte for byte, as another (an outside review of f2be888):
+        # the checks read the first gzip member, the last of two equal keys, and the lowerCamelCase names only.
+        b = Backend(); self.addCleanup(b.close)
+        sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)
+        self.proxy.sender = sender
+        forged = pb.traces(span=[pb.name('harness', 'nobby.source')])
+        two = gzip.compress(b'') + gzip.compress(forged)
+        self.assertEqual(gzip.decompress(two), forged)                              # what a reader of every member gets
+        status, _, said = self.post(two, kind=self.PROTOBUF, **{'Content-Encoding': 'gzip'})
+        self.assertEqual((status, json.loads(said)['message']), (400, 'the gzip body is not one complete gzip member: it ends early, or has bytes after its end'))
+        whole = gzip.compress(json.dumps(body(span())).encode())
+        self.assertEqual(self.post(whole[:-10], **{'Content-Encoding': 'gzip'})[0], 400)        # a member that ends early
+        self.assertEqual(self.post(whole + b'x', **{'Content-Encoding': 'gzip'})[0], 400)       # bytes after its end
+        mine = json.dumps(body(span(gen_ai__agent__name='news')))                   # the name of another installed agent
+        twice = ('{"resourceSpans":' + mine[len('{"resourceSpans": '):-1] + ',"resourceSpans":[]}').encode()
+        self.assertEqual(json.loads(twice), {'resourceSpans': []})                  # json.loads keeps the last
+        status, _, said = self.post(twice)
+        self.assertEqual((status, json.loads(said)['message']), (400, 'the key "resourceSpans" is in one object twice'))
+        snake = {'resource_spans': [{'scope_spans': [{'spans': [{'trace_id': '0af7651916cd43dd8448eb211c80319c', 'span_id': 'b7ad6b7169203331', 'name': 'x',
+                                                                   'attributes': [{'key': 'gen_ai.agent.name', 'value': {'string_value': 'news'}}]}]}]}]}
+        status, _, said = self.post(snake)
+        self.assertEqual(status, 400); self.assertIn('"string_value" is not a field name of OTLP/JSON: the keys are in lowerCamelCase', json.loads(said)['message'])   # the innermost object is read first
+        doc = body(span()); doc['resourceSpans'][0]['scopeSpans'][0]['spans'][0]['parent_span_id'] = 'x'                  # at any depth
+        self.assertEqual(self.post(doc)[0], 400)
+        doc = body(span()); doc['resourceSpans'][0]['resource']['attributes'].append(named('v', 'an_attribute_key.with_underscores'))
+        self.assertEqual(self.post(doc)[0], 200); self.entry()                      # an attribute's key is a value, not an object key
+        until(lambda: len(b.got) == 1); time.sleep(0.3)
+        self.assertEqual(len(b.got), 1); self.nothing_written()                     # of the seven requests, the last alone was forwarded and stored
+
+    def test_the_name_of_another_agent_with_spaces_around_its_key_is_rejected_as_the_key_is(self):
+        # add_json() compares keys without surrounding whitespace, so it added no gen_ai.agent.name beside " gen_ai.agent.name ".
+        for key in (' gen_ai.agent.name ', '\tgen_ai.agent.name', 'gen_ai.agent.name\n'):
+            doc = body(span()); doc['resourceSpans'][0]['resource']['attributes'].append(named('news', key))
+            self.assertEqual(self.post(doc)[0], 400, repr(key))
+            self.assertEqual(tp.names(doc), ['news'])
+        self.nothing_written()
+
+    def test_unpack_takes_one_complete_gzip_member_and_no_more(self):
+        self.assertEqual(tp._unpack(gzip.compress(b'abc'), 100), b'abc')
+        for bad in (gzip.compress(b'') + gzip.compress(b'abc'), gzip.compress(b'abc') + b'\0', gzip.compress(b'abc')[:-4]):
+            with self.assertRaises(tp.NotOneMember): tp._unpack(bad, 100)
+        with self.assertRaises(OverflowError): tp._unpack(gzip.compress(b'a' * 101), 100)
+
     def test_a_request_that_is_rejected_is_not_forwarded_and_one_that_is_accepted_is_forwarded_with_the_units_attributes(self):
         b = Backend(); self.addCleanup(b.close)
         sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)

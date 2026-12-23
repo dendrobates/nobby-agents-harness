@@ -191,6 +191,25 @@ def marked(doc):
         elif isinstance(x, list): todo += x
     return False
 
+class NotOtlpJson(ValueError):
+    """A JSON document that another reader of OTLP/JSON may read differently than this module does."""
+
+def _object(pairs):
+    """json.loads's object_pairs_hook: the object as a dict, or NotOtlpJson.
+    - A key that is in one object twice. json.loads keeps the last of them, and a reader that takes
+      each as it comes takes both: what was checked would be one, and what was forwarded both.
+    - A key with an underscore. The keys of OTLP/JSON are field names in lowerCamelCase, and the
+      specification states that the names of the .proto files, such as resource_spans and trace_id,
+      are not valid. This module reads the lowerCamelCase names only, while some backends read both:
+      a span under resource_spans would be forwarded and never checked. An attribute's own key is
+      the value of a member "key", not an object key, and may have any character."""
+    out = {}
+    for k, v in pairs:
+        if k in out: raise NotOtlpJson(f'the key "{k[:NAME]}" is in one object twice')
+        if '_' in k: raise NotOtlpJson(f'"{k[:NAME]}" is not a field name of OTLP/JSON: the keys are in lowerCamelCase, such as resourceSpans and traceId')
+        out[k] = v
+    return out
+
 def names(doc):
     """The value, as text, of every attribute in an OTLP/JSON document whose key is written to the
     journal field of gen_ai.agent.name: any object with a "key" member that field() converts to
@@ -200,7 +219,7 @@ def names(doc):
         x = todo.pop()
         if isinstance(x, dict):
             k = x.get('key')
-            if isinstance(k, str) and field('', k) == AGENT_NAME: out.append(_text(_plain(x.get('value'))))
+            if isinstance(k, str) and field('', k.strip()) == AGENT_NAME: out.append(_text(_plain(x.get('value'))))
             todo += x.values()
         elif isinstance(x, list): todo += x
     return out
@@ -429,11 +448,19 @@ class Journal:
 
     def close(self): self.sock.close()
 
+class NotOneMember(ValueError):
+    """A gzip body that is not exactly one complete gzip member."""
+
 def _unpack(body, most):
-    """A gzip body decompressed, to no more than `most` bytes. OverflowError when it holds more."""
+    """A gzip body decompressed, to no more than `most` bytes. OverflowError when it holds more.
+    NotOneMember when the body is not one complete gzip member: it ends before the member does, or
+    has bytes after it. A gzip file may hold several members (RFC 1952), and a backend's reader
+    decompresses each of them; this one stops at the end of the first, so the members after it
+    would be forwarded and never checked."""
     d = zlib.decompressobj(16 + zlib.MAX_WBITS)
     out = d.decompress(body, most + 1)
     if len(out) > most or d.unconsumed_tail: raise OverflowError
+    if not d.eof or d.unused_data: raise NotOneMember
     return out
 
 def shipped(): return os.environ.get('NOBBY_HARNESS_TELEMETRY_BACKENDS') or '/usr/share/nobby-agents-harness/telemetry-backends'
@@ -721,7 +748,7 @@ def _handler(proxy, harness=False):
             try:
                 if packed == 'gzip': body = _unpack(body, proxy.most)
                 if json_:
-                    doc = json.loads(body)
+                    doc = json.loads(body, object_pairs_hook=_object)
                     if not isinstance(doc, dict): raise ValueError
                     source, stated = marked(doc), None if harness else names(doc)
                 else:
@@ -729,6 +756,8 @@ def _handler(proxy, harness=False):
                     source = any(k == otlp_protobuf.SOURCE for k, v in found)
                     stated = sorted(v or '' for k, v in found if k == otlp_protobuf.AGENT)
             except OverflowError: return self.refuse(413, f'a request is at most {proxy.most} bytes after decompression')
+            except NotOneMember: return self.refuse(400, 'the gzip body is not one complete gzip member: it ends early, or has bytes after its end')
+            except NotOtlpJson as e: return self.refuse(400, str(e))
             except (ValueError, RecursionError, zlib.error): return self.refuse(400, 'the body cannot be parsed as OTLP in ' + ('JSON' if json_ else 'protobuf'))
             if harness and not from_harness(doc): return self.refuse(400, f'a span sent here must have {SOURCE} = {HARNESS}')
             # Each span of an OTLP/JSON request is one journal entry. A request with more than proxy.spans spans is

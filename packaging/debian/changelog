@@ -184,6 +184,14 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     docs/threat-model.md states that an agent can read the approval
     decisions of other agents (#100).
   * docs/releases/0.8.6.md and docs/direction.md state 0.8.6 as a release.
+  * Security: the telemetry proxy answers 400 to a gzip body of more than
+    one member or of an incomplete one, to an OTLP/JSON body with a key
+    twice in one object, and to one with an object key that has an
+    underscore, such as resource_spans. Each was checked as one request
+    and forwarded to the backend as another, so an agent could send a
+    backend spans with nobby.source or another agent's name. A key
+    " gen_ai.agent.name " with spaces around it is checked as that key.
+    Found by an outside review.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 

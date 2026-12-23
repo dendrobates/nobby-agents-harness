@@ -98,6 +98,8 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 | The bytes of the request do not fit in the bytes held at one time, for 10 s | 503 |
 | Other `Content-Type` or `Content-Encoding` | 415 |
 | A JSON body that does not parse, or is not an object; a protobuf body that `otlp_protobuf.py` cannot read | 400 |
+| A gzip body that is not one complete gzip member: it ends early, or has bytes after the member's end | 400 |
+| A JSON body with a key twice in one object, or with an object key that has an underscore, such as `resource_spans` | 400 |
 | A body with attribute key `nobby.source` on any attribute list, or a key that is written to the same journal field, such as `nobby_source` | 400 |
 | A check of the request fails with an error in the telemetry proxy | 503. Nothing is stored or forwarded. Counted with the rejected requests, `NOBBY_REJECTED_KEY=check` |
 | The sender's unit cannot be determined | 503 |
@@ -153,6 +155,31 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 - Stored: OTLP/JSON traces. Not stored: protobuf traces, and logs and metrics in either
   encoding. Those are counted per signal and encoding, reported in one entry at most every
   60 s (`NOBBY_TELEMETRY=not-stored`), and forwarded when a backend is set.
+- What is checked is what is forwarded. The body of a request is forwarded as received, or
+  with attributes added, and a backend reads it with its own parser. Three forms were checked
+  here as one thing and read by another parser as another, found by an outside review of
+  commit `f2be888`; each is now answered 400, and nothing of the request is stored or
+  forwarded.
+  - A gzip body of several members (RFC 1952). `zlib.decompressobj` stops at the end of the
+    first, and a reader of the whole file decompresses each: `gzip(b"") + gzip(REQUEST)` was
+    checked as an empty request and forwarded with REQUEST in it.
+  - An object with one key twice. `json.loads` keeps the last value, and a parser that takes
+    each member as it reads it takes both: `{"resourceSpans": [SPANS], "resourceSpans": []}`
+    was checked as no span.
+  - An object key with an underscore. The OTLP specification gives the keys of OTLP/JSON in
+    lowerCamelCase and states that the names of the `.proto` files, such as
+    `resource_spans`, are not valid; this module reads the lowerCamelCase names, and some
+    backends read both. An attribute's key is the value of a member `key` and may have any
+    character.
+  - A key such as `" gen_ai.agent.name "`, with whitespace around it, is the key
+    `gen_ai.agent.name`: `span_context.add_json()` compared keys without it and added no
+    name beside it, while the check of the name compared them with it.
+  - Cost, measured with `json.loads` on the functions of this change: 4 MiB of empty spans
+    0.88 s before and 1.75 s after; 10,000 spans in 2.9 MB 0.23 s before and 0.36 s after;
+    the same peak allocation.
+  - Not enforced: any other difference between Python's `json` module or `otlp_protobuf.py`
+    and a backend's parser. A number that Python reads as infinity and a protobuf field
+    number above 32 bits are two that were not examined.
 - Every body is read for `nobby.source` and `gen_ai.agent.name`: JSON with the standard
   library's `json`, protobuf with `nobby_harness/otlp_protobuf.py`
   (`design/agent-identity.md`, decision 10). A gzip body is decompressed for that, to at most
