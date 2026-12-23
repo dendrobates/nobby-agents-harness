@@ -609,6 +609,21 @@ class WhoseName(Base):
         s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-protobuf\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data) + data)
         self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 415'))
 
+    def test_a_gzip_body_on_the_socket_of_the_harness_is_decompressed_to_that_sockets_limit_and_no_more(self):
+        # It was decompressed to the port's limit, 4 MiB, on the socket whose limit and bytes held are 1 MiB (an outside review of f2be888).
+        path = os.path.join(TOP, f'z-{time.monotonic_ns()}.sock')
+        self.proxy.trusted = (os.getuid(),); self.proxy.listen(path)
+        threading.Thread(target=self.proxy.local.serve_forever, kwargs={'poll_interval': 0.1}, daemon=True).start()
+        self.proxy.harness_most = 2000; self.assertGreater(self.proxy.most, 6000)
+        def send(doc):
+            data = gzip.compress(json.dumps(doc).encode())
+            s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(path); self.addCleanup(s.close)
+            s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data) + data)
+            return s.recv(4096)[:12]
+        self.assertEqual(send(body(span(gen_ai__agent__name='news', nobby__source='harness'))), b'HTTP/1.1 200'); self.entry()
+        self.assertEqual(send(body(span('x' * 5000, gen_ai__agent__name='news', nobby__source='harness'))), b'HTTP/1.1 413')
+        self.nothing_written()
+
     def test_a_span_the_harness_sends_on_its_socket_is_forwarded_with_host_name_and_none_of_the_units_attributes(self):
         b = Backend(); self.addCleanup(b.close)
         sender = tp.Sender({'name': 'mock', 'address': f'http://127.0.0.1:{b.port}', 'header': None, 'key': None, 'through': None, 'host': '127.0.0.1'}); self.addCleanup(sender.close)
@@ -1125,6 +1140,19 @@ class Limits(Base):
         line = self.proxy.tell()
         self.assertEqual(line['NOBBY_NOT_STORED_BUSY'], '1'); self.assertIn('1 requests answered 503 because the bytes of requests held at one time were in use', line['MESSAGE'])
         self.assertIsNone(self.proxy.tell())
+
+    def test_a_request_that_waited_for_its_bytes_has_the_whole_wait_to_send_its_body(self):
+        # The time by which the body has arrived was set before the wait for the bytes, so a request that had
+        # waited was closed with part of that time, or none of it, left (an outside review of f2be888).
+        self.proxy.budget = tp.Budget(1000); self.proxy.wait = 1.0
+        self.assertTrue(self.proxy.budget.take(900, 0))                                 # another request is being handled
+        data = json.dumps(body(span())).encode(); self.assertGreater(len(data), 100)
+        s = socket.create_connection(self.proxy.address, timeout=5); self.addCleanup(s.close)
+        s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % len(data))
+        time.sleep(0.7); self.proxy.budget.give(900)                                    # its bytes are free 0.7 s after it arrived
+        time.sleep(0.6); s.sendall(data)                                                # the body, 1.3 s after it arrived and 0.6 s after its turn
+        self.assertEqual(s.recv(4096)[:12], b'HTTP/1.1 200'); self.entry()
+        self.assertEqual(self.unused(), 0)
 
     def unused(self, budget=None):
         """budget.used, once the handler of the last request has given its bytes back: it does so after it answers."""

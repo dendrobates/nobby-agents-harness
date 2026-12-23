@@ -128,7 +128,7 @@ class Applies(Runs):
         was = client.PKEXEC, client.GRACE
         def back(): client.PKEXEC, client.GRACE = was
         self.addCleanup(back)
-        client.PKEXEC = self.script('pkexec', 'exec "$@"')
+        client.PKEXEC = self.script('pkexec', '[ "$1" = --disable-internal-agent ] || exit 99; shift; exec "$@"')     # as pkexec: its option, then the program
 
     def write(self, body, pkexec=None):
         client.NOBBY = self.script('nobby', body)
@@ -140,7 +140,7 @@ class Applies(Runs):
         self.assertTrue(self.runner.apply(req, self.got.append))
         r, = self.wait()
         self.assertEqual((r.failure, r.document, r.stderr), (None, RESULT, 'from the agent\n'))
-        self.assertEqual(r.request.argv[:4], [client.PKEXEC, client.NOBBY, 'adopt', 'bot'])
+        self.assertEqual(r.request.argv[:5], [client.PKEXEC, '--disable-internal-agent', client.NOBBY, 'adopt', 'bot'])
         self.assertIsNone(self.runner.applying)
 
     def test_one_runs_at_a_time_and_neither_a_timeout_nor_cancel_ends_it(self):

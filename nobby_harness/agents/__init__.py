@@ -49,8 +49,10 @@ def remember(agent, kind, units=None, reload=None):
     under the line that names the agent. True when the unit now has it; False when there is no
     unit, or none with that line, and then nothing is changed. reload: called once the line is
     written, to run daemon-reload; a caller that does that itself passes none.
-    The agent sees the variable from its next start."""
+    The agent sees the variable from its next start. KeyError for a kind that is not one of names():
+    the kind is written as a line of the unit, so no other text is written there."""
     from .. import unit_file
+    if kind not in names(): raise KeyError(kind)
     path = unit_file.path(agent, units or UNITS)      # the file nobby writes; a package's unit is not changed
     try:
         with open(path) as f: lines = f.read().split('\n')

@@ -203,6 +203,11 @@ class Kind(unittest.TestCase):
         self.write('User=someone'); before = self.read()
         self.assertFalse(agents.remember('bot', 'hermes', self.tmp.name)); self.assertEqual(self.read(), before)
         self.assertFalse(agents.remember('nobody', 'hermes', self.tmp.name)); self.assertEqual(os.listdir(self.tmp.name), ['agent-bot.service'])
+        # The kind is written as a line of the unit: one that is not a kind of the harness, a newline in it or not, is never written.
+        before = self.read()
+        for kind in ('other', 'hermes\nExecStartPre=/bin/true', ''):
+            with self.assertRaises(KeyError): agents.remember('bot', kind, self.tmp.name)
+        self.assertEqual(self.read(), before)
 
 class AgentsOwn(Base):
     def test_each_command_reaches_its_part(self):

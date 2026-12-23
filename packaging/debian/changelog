@@ -206,6 +206,13 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     became one of the copy's owner, root for a command in root's shell.
   * Security: nobby exec sets no_new_privs for the command, as the agent's
     unit has it, and closes the namespace descriptors before the command.
+  * Telemetry proxy: the time to receive a request's body starts when the
+    request has its bytes, not before it waits for them; a gzip body on
+    harness.sock is decompressed to that socket's 1 MiB, not to 4 MiB.
+  * nobby-desktop: pkexec is run with --disable-internal-agent; a text
+    row of Advanced that is typed in and not applied turns Adopt off.
+  * Security: nobby keys grant --kind and nobby network limit --kind
+    refuse a kind the harness does not know before the unit is written.
 
  -- Rick Clark <dendrocloud@gmail.com>  Sun, 20 Dec 2026 22:11:19 -0500
 

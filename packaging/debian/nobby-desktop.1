@@ -62,7 +62,7 @@ as the user, which writes nothing. It shows what adopting does, the unit the age
 have, and under Advanced each value
 .B nobby
 resolved, to change. Adopt runs
-.B pkexec /usr/bin/nobby adopt
+.B pkexec \-\-disable\-internal\-agent /usr/bin/nobby adopt
 with
 .B \-\-yes \-\-expect
 .I SHA256
@@ -76,7 +76,7 @@ PREVIEW AND APPLY.
 .TP
 .B Agent menu
 The menu button of an agent's page, or F10. Run once now runs
-.B pkexec /usr/bin/nobby run
+.B pkexec \-\-disable\-internal\-agent /usr/bin/nobby run
 .IR AGENT .
 The start, stop, restart, enable and disable controls run
 .B systemctl

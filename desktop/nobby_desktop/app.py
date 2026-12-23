@@ -389,6 +389,7 @@ class Window(Adw.ApplicationWindow):
         return row
 
 NAME_FORM = 'A name is lower-case letters, digits and "-", and begins with a letter or a digit.'
+UNAPPLIED = 'A value in Advanced is typed and not applied. Apply it with the button in its row, or choose "Use nobby\'s values again".'
 DELAY = 400                        # milliseconds after the last key before the preview is read
 PRINTED = 60                       # the lines shown of what an apply printed on standard error
 
@@ -407,6 +408,7 @@ class AdoptDialog(Adw.Dialog):
         self.window, self.runner = window, window.runner
         self.edited, self.rows, self.keys, self.filling = {}, {}, (), False     # the values changed; the Advanced rows by key
         self.current, self.pending, self.done = None, 0, None                   # (name, words, edited, sha256) of the preview shown
+        self.unapplied = set()               # the keys of the Advanced text rows that hold typed text not applied
         self.revisions = client.Revisions()
         self.changed = None                  # the sentence to show with the next preview, after an apply that found another unit
         self.timer = False                   # whether the preview shown has a timer
@@ -510,10 +512,11 @@ class AdoptDialog(Adw.Dialog):
             return self.say(problem or missing, True)
         self.fill(fields)
         self.draw(plan)
+        self.timer = bool(plan.timer_text)
+        if self.unapplied: return self.say(UNAPPLIED)          # another row holds text that this preview does not have
         self.say(self.changed or '', bool(self.changed))
         self.changed = None
         self.current = (*asked, plan.sha256)
-        self.timer = bool(plan.timer_text)
         self.adopt.set_sensitive(True)
 
     def fill(self, fields):
@@ -537,7 +540,7 @@ class AdoptDialog(Adw.Dialog):
                 row.set_model(Gtk.StringList.new(row.words)); row.set_selected(row.words.index(f.value))
             else:
                 text = ' '.join(shlex.quote(p) for p in f.value) if f.kind == 'paths' else f.value
-                if row.get_text() != text: row.set_text(text)
+                if row.get_text() != text and f.key not in self.unapplied: row.set_text(text)     # what the owner is typing is kept
         changed = [f.title for f in fields if f.key in self.edited]
         self.reset.set_sensitive(bool(self.edited))
         self.advanced.set_subtitle(f'Changed: {", ".join(changed)}' if changed else '')
@@ -555,8 +558,19 @@ class AdoptDialog(Adw.Dialog):
             row.connect('notify::selected', chosen)
         else:
             row = Adw.EntryRow(title=f.title, show_apply_button=True, tooltip_text=f.about)
+            row.connect('changed', lambda r: self.typing(f.key))
             row.connect('apply', lambda r: self.edit(f.key, r.get_text()))
         return row
+
+    def typing(self, key):
+        """The owner typed in a text row of Advanced and has not applied it. The preview shown is of the
+        value before, so it is no longer what Adopt would do: Adopt is off until the row is applied or
+        the values are reset. No preview is read for a value that is half typed."""
+        if self.filling: return
+        self.unapplied.add(key)
+        self.current = None; self.adopt.set_sensitive(False); self.revisions.changed()
+        if self.pending: GLib.source_remove(self.pending); self.pending = 0
+        self.say(UNAPPLIED)
 
     def edit(self, key, value):
         """The owner changed a value in Advanced: it is sent as its option from the next preview on."""
@@ -566,13 +580,14 @@ class AdoptDialog(Adw.Dialog):
             try: value = client.words(value)
             except ValueError: return self.say('A quote in the paths is not closed.', True)
         elif kind == 'text': value = value.strip()
+        self.unapplied.discard(key)
         if key == 'model' and value == documents.NONE: value = None
         if value == '' or (key == 'kind' and value == documents.NONE): self.edited.pop(key, None)       # empty: nobby's value again
         else: self.edited[key] = value
         self.schedule(0)
 
     def forget(self):
-        self.edited = {}
+        self.edited = {}; self.unapplied.clear()
         self.schedule(0)
 
     def draw(self, plan):

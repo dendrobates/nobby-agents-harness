@@ -708,12 +708,13 @@ def _handler(proxy, harness=False):
             # decompression. A request that cannot have them within proxy.wait seconds is answered 503, which
             # an OTLP sender sends again.
             held = most if packed == 'gzip' else int(length)
-            until = time.monotonic() + proxy.wait               # the body has arrived by then, however it is sent
             if not budget.take(held, proxy.wait):
                 proxy.was_busy()
                 return self.refuse(503, f'the telemetry proxy holds {budget.most} bytes of requests at one time and has them now; send the request again')
             try:
-                body = self.body(int(length), until)
+                # The body has arrived proxy.wait seconds from here, however it is sent. The time starts once the
+                # bytes are taken: a request that waited for them has as long to send its body as one that did not.
+                body = self.body(int(length), time.monotonic() + proxy.wait)
                 if body is None: self.close_connection = True; return     # not whole by then: the bytes are given back and the connection is closed
                 return self.received(signal, body, kind, packed)
             finally: budget.give(held)
@@ -746,7 +747,7 @@ def _handler(proxy, harness=False):
             # otlp_protobuf, which reads attribute keys and builds no message.
             doc = None
             try:
-                if packed == 'gzip': body = _unpack(body, proxy.most)
+                if packed == 'gzip': body = _unpack(body, proxy.harness_most if harness else proxy.most)     # the limit of the listener it arrived on
                 if json_:
                     doc = json.loads(body, object_pairs_hook=_object)
                     if not isinstance(doc, dict): raise ValueError

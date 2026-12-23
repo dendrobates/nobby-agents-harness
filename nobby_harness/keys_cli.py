@@ -347,6 +347,7 @@ def main(argv, out=None, err=None):
         if show: return grant_show(rest[0], rest[1], like, out) if len(rest) == 2 and (port, cap) == (None, None) else usage()
         if cmd == 'grant' and len(rest) == 2 and kind is None: kind = agents.kind_of(rest[0], DROPINS) or None
         if cmd == 'grant' and len(rest) == 2 and kind and (port, cap, like) == (None, None, None):
+            if kind not in agents.names(): raise Refused(f'the harness does not support the agent kind "{kind[:40]}". It supports: {", ".join(agents.names())}. Nothing was written')
             agents.remember(rest[0], kind, DROPINS, reload=lambda: _systemctl('daemon-reload'))   # grant restarts the agent: systemd must have loaded the line
             return grant(rest[0], rest[1], kind, program, provider, out)
         if cmd == 'revoke' and len(rest) == 1 and (port, cap, like) == (None, None, None): return revoke(rest[0], out)

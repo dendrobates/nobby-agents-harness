@@ -411,6 +411,11 @@ class AKind(Base):
 
     def test_the_kind_said_once_is_written_into_the_unit_of_an_agent_adopted_before_it_was_stored_there(self):
         unit = os.path.join(self.units, 'agent-bot.service'); self.write(unit, self.UNIT % '')
+        # A kind the harness does not know was written into the unit before it was refused, a newline in it included
+        # (an outside review of f2be888).
+        for kind in ('other', 'openclaw\nExecStartPre=/bin/true'):
+            self.assertIn('does not support the agent kind', self.no('limit', 'bot', '--kind', kind))
+            self.assertEqual(self.read(unit), self.UNIT % '')
         self.ok('limit', 'bot', '--kind', 'openclaw')
         self.assertEqual(self.read(unit), self.UNIT % 'Environment=NOBBY_AGENT_KIND=openclaw\n')
 

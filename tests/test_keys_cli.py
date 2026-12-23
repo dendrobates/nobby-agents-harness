@@ -263,6 +263,13 @@ class Give(Base):
         with open(unit, 'w') as f: f.write('[Service]\nEnvironment=NOBBY_AGENT=bot\nExecStart=/bin/true\n')
         self.assertEqual(self.keys('grant', 'bot', 'anthropic')[0], 2)                     # no kind anywhere: the command line is wrong
         self.assertEqual(self.ran, [])
+        # A kind the harness does not know was written into the unit before it was refused (an outside review of f2be888).
+        calls = list(self.calls)
+        for kind in ('other', 'openclaw\nExecStartPre=/bin/true'):
+            status, out, err = self.keys('grant', 'bot', 'anthropic', '--kind', kind)
+            self.assertEqual(status, 1); self.assertIn('does not support the agent kind', err)
+            with open(unit) as f: self.assertEqual(f.read(), '[Service]\nEnvironment=NOBBY_AGENT=bot\nExecStart=/bin/true\n')
+        self.assertEqual((self.ran, self.calls), ([], calls))
         self.assertEqual(self.keys('grant', 'bot', 'anthropic', '--kind', 'openclaw')[0], 0)
         with open(unit) as f: self.assertIn('Environment=NOBBY_AGENT=bot\nEnvironment=NOBBY_AGENT_KIND=openclaw\n', f.read())
         self.assertIn(('daemon-reload',), self.calls, 'systemd reads the line before the agent is restarted')

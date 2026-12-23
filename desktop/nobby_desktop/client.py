@@ -7,7 +7,8 @@ nothing else: it does not import nobby_harness, reads no file of the harness, an
 socket. Every command it runs is one of COMMANDS, with an argument vector and no shell.
 
 It changes an agent with the same command (docs/design/desktop-operations.md): a preview as
-the signed-in user, then the apply as "pkexec /usr/bin/nobby ... --yes --expect SHA256 --json",
+the signed-in user, then the apply as "pkexec --disable-internal-agent /usr/bin/nobby ... --yes
+--expect SHA256 --json",
 which polkit authorizes. A Request with privileged set is such an apply.
 
     request('show', 'mail')            what to run: Request(command, argv)
@@ -46,6 +47,9 @@ import collections, json, os, re, shlex, signal
 
 NOBBY = '/usr/bin/nobby'
 PKEXEC = '/usr/bin/pkexec'
+# --disable-internal-agent: with no authentication agent in the session, pkexec starts its own, which asks for the
+# password as text on the terminal the window was started from. The window shows the failure no_authorization instead.
+OWN_AGENT_OFF = '--disable-internal-agent'
 SYSTEMCTL = '/usr/bin/systemctl'
 SCHEMA = 1                         # the schema of nobby --json this version reads
 LIMIT = 8 * 1024 * 1024            # the bytes read of standard output
@@ -150,7 +154,7 @@ def adopt(name, command, edited=None, expect=None):
         return Request('adopt', [NOBBY, 'adopt', name, *options, '--preview', '--json', '--', *command],
                        shlex.join(['nobby', 'adopt', name, *options, '--preview', '--', *command]))
     if not isinstance(expect, str) or not SHA.match(expect): raise ValueError(f'not a SHA-256: {expect!r}')
-    return Request('adopt', [PKEXEC, NOBBY, 'adopt', name, *options, '--yes', '--expect', expect, '--json', '--', *command],
+    return Request('adopt', [PKEXEC, OWN_AGENT_OFF, NOBBY, 'adopt', name, *options, '--yes', '--expect', expect, '--json', '--', *command],
                    shlex.join(['sudo', 'nobby', 'adopt', name, *options, '--', *command]), True)
 
 def _agent(name):
@@ -162,7 +166,7 @@ def _change(command, words, sudo, expect):
     words: the command's words after "nobby". sudo: its text form at a terminal."""
     if expect is None: return Request(command, [NOBBY, *words, '--preview', '--json'], shlex.join(['nobby', *words, '--preview']))
     if not isinstance(expect, str) or not SHA.match(expect): raise ValueError(f'not a SHA-256: {expect!r}')
-    return Request(command, [PKEXEC, NOBBY, *words, '--yes', '--expect', expect, '--json'], shlex.join(['sudo', 'nobby', *sudo]), True)
+    return Request(command, [PKEXEC, OWN_AGENT_OFF, NOBBY, *words, '--yes', '--expect', expect, '--json'], shlex.join(['sudo', 'nobby', *sudo]), True)
 
 def paths_add(agent, ro=(), rw=(), expect=None):
     """nobby paths add AGENT [--ro PATH]... [--rw PATH]... -> Request: its preview, or with expect its apply."""
@@ -187,7 +191,7 @@ def remove(agent, purge=False, expect=None):
 def run_once(agent):
     """pkexec /usr/bin/nobby run AGENT -> Request. nobby run prints no JSON document: the Result has
     its exit status and what it printed."""
-    return Request('run', [PKEXEC, NOBBY, 'run', _agent(agent)], shlex.join(['sudo', 'nobby', 'run', agent]), True, True)
+    return Request('run', [PKEXEC, OWN_AGENT_OFF, NOBBY, 'run', _agent(agent)], shlex.join(['sudo', 'nobby', 'run', agent]), True, True)
 
 def systemctl(verb, unit):
     """systemctl VERB UNIT as the signed-in user -> Request. systemd asks polkit for the
@@ -248,7 +252,7 @@ def interpret(req, outcome):
 
 def _programs(req):
     """The programs a privileged request needs installed."""
-    return req.argv[:2] if req.argv[0] == PKEXEC else req.argv[:1]
+    return [PKEXEC, req.argv[2]] if req.argv[0] == PKEXEC else req.argv[:1]
 
 class Revisions:
     """Which values of a form a preview is of. The form counts a revision at each change of a value.

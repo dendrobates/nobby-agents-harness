@@ -24,7 +24,8 @@ Start it from the desktop launcher, where its name is Nobby, or with `nobby-desk
 - It runs `/usr/bin/nobby` with `--json` and displays the result. It imports no module of
   the harness and reads no file of it.
 - It changes an agent only by running a command that polkit authorizes with its own dialog:
-  `pkexec /usr/bin/nobby adopt`, `paths add`, `paths remove`, `remove` or `run`, which run as
+  `pkexec --disable-internal-agent /usr/bin/nobby adopt`, `paths add`, `paths remove`,
+  `remove` or `run`, which run as
   `root`, or `systemctl` for the agent's unit, for which systemd asks polkit ("Adopt an
   agent", "Change an agent"). It changes no other unit, setting or credential.
 - It installs no unit and opens no socket. No process of it remains after the window
@@ -56,7 +57,7 @@ The + button of the Agents view, or Ctrl+N, opens the dialog "Adopt an agent". I
 | What adopting does | From the preview: each thing the apply does, in order; the network sentence; the directories of another user that get an ID-mapped mount |
 | The unit it will have | The text of the unit file, and of the timer, as `nobby` would write them |
 | Advanced | One row for each value `nobby` resolved, prefilled with it. A row that is changed is sent as its option from the next preview on; a row that is not changed is not sent. "Use nobby's values again" drops every change |
-| Adopt | Ctrl+Enter, or Enter in Name or Command. Runs `pkexec /usr/bin/nobby adopt NAME [OPTIONS] --yes --expect SHA256 --json -- COMMAND`, with the SHA-256 of the preview shown. The password dialog is polkit's, for the action `dev.nobbyagents.nobby.adopt` |
+| Adopt | Ctrl+Enter, or Enter in Name or Command. Runs `pkexec --disable-internal-agent /usr/bin/nobby adopt NAME [OPTIONS] --yes --expect SHA256 --json -- COMMAND`, with the SHA-256 of the preview shown. The password dialog is polkit's, for the action `dev.nobbyagents.nobby.adopt` |
 | Result | Each step with `done` or `failed`, the sentence of a failed step, and the last 60 lines the command printed on standard error, which include the output of the agent's first run. Close opens the agent's page |
 
 - The window computes no default. It checks that the name has the form of a name and that
@@ -80,7 +81,7 @@ command at a time.
 
 | Control | Shown for | Command the window runs | Before the password |
 |---|---|---|---|
-| Run once now | A scheduled agent | `pkexec /usr/bin/nobby run AGENT` | Nothing. polkit's dialog is the confirmation |
+| Run once now | A scheduled agent | `pkexec --disable-internal-agent /usr/bin/nobby run AGENT` | Nothing. polkit's dialog is the confirmation |
 | Enable its timer, Disable its timer | A scheduled agent | `systemctl enable --now agent-AGENT.timer`, `systemctl disable --now agent-AGENT.timer` | Nothing. systemd asks polkit |
 | Start, Stop, Restart, Enable and start, Disable and stop | A daemon agent | `systemctl start`, `stop`, `restart`, `enable --now`, `disable --now` with `agent-AGENT.service` | Nothing. systemd asks polkit |
 | Add a path… | Every agent | `nobby paths add AGENT --ro PATH` or `--rw PATH` | The dialog "Add a path": the path, Read or Read and write, and what `nobby paths add --preview` says the change does |

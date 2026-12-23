@@ -281,7 +281,11 @@ command's error document.
 | `pkexec` exits with 126 and prints no document | The form, with "The authentication was dismissed or did not succeed. Nothing was changed." |
 | `pkexec` exits with 127 and prints no document, or `/usr/bin/pkexec` does not exist | The form, with one sentence that has the `sudo nobby adopt` command |
 
-A text or path row of the advanced form is sent when its apply button or Enter is used. A
+A text or path row of the advanced form is sent when its apply button or Enter is used.
+While such a row holds text that was typed and not applied, the preview shown is not of
+that text: Adopt is not available, a preview that arrives is not accepted, and one sentence
+says to apply the row or to use nobby's values. Through 2026-12-22 Adopt stayed available
+with the earlier preview, which did not have the typed value (an outside review). A
 switch or a choice is sent when it is changed. An emptied text row, and the choice `none`
 of Kind, drop the change: `nobby adopt` has no option that states them.
 
@@ -388,7 +392,9 @@ the window in a GNOME session.
 2026-12-20, by the maintainer:
 
 1. The window runs a changing `nobby` command as `pkexec /usr/bin/nobby`, with a polkit
-   policy file the package `nobby-desktop` installs. It adds no service and no listener, and the
+   policy file the package `nobby-desktop` installs. It gives `pkexec` the option
+   `--disable-internal-agent`: with no authentication agent in the session, `pkexec`
+   otherwise asks for the password as text on the terminal the window was started from. It adds no service and no listener, and the
    owner changes who is authorized with a polkit rule. `pkexec` is packaged on Debian,
    Ubuntu and Fedora; a D-Bus helper is the later form ("Not implemented").
 2. A changing command has `--preview`, which runs without root and writes nothing, and

@@ -112,9 +112,9 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 | Spans in one traces request | 10,000: every element of every `spans` array. An OpenTelemetry SDK sends at most 512 by default |
 | Request bodies read, parsed and handled at one time, all connections of port 4318 together | 4 MiB. A gzip body counts as 4 MiB |
 | Time to receive the headers of a request, between two reads; idle connection | 10 s |
-| Time to receive the body of a request, in total | 10 s. Then the request is ended and the connection closed |
+| Time to receive the body of a request, in total | 10 s, from when the request has its bytes of the row above. Then the request is ended and the connection closed |
 | Concurrent connections on port 4318 | 256. Further connections are closed without a response |
-| On `harness.sock`: request body; bodies at one time; concurrent connections | 1 MiB; 1 MiB; 64. Counted apart from port 4318 |
+| On `harness.sock`: request body, as sent and after gzip decompression; bodies at one time; concurrent connections | 1 MiB; 1 MiB; 64. Counted apart from port 4318 |
 | `listen()` backlog | 128 |
 
 - The 200 is written before the journald write and before the request is queued for export.

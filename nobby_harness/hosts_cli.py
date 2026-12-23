@@ -294,7 +294,9 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     if enforced is False: raise Refused('this machine does not enforce systemd IP address filtering: a unit with IPAddressDeny=any reached an address. An agent cannot be limited here. Nothing was written')
     if enforced is None: raise Refused('whether this machine enforces systemd IP address filtering could not be tested (systemd-run), so an agent is not limited here. Nothing was written')
     was = state(agent)
-    if kind: agents.remember(agent, kind, _units())       # an agent adopted before its kind was stored in its unit
+    if kind:
+        _recipe(kind)                                     # Refused for a kind the harness does not know, before anything is written
+        agents.remember(agent, kind, _units())            # an agent adopted before its kind was stored in its unit
     kind = kind or (was or {}).get('kind') or agents.kind_of(agent, _units()) or None
     recipe = _recipe(kind) if kind else None
     resolver = resolver or bool(getattr(recipe, 'RESOLVER', False))

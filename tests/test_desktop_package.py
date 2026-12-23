@@ -95,7 +95,7 @@ class Data(unittest.TestCase):
             self.assertTrue(action.find('message').text.startswith('Authentication is required to '))
             first[notes['org.freedesktop.policykit.exec.argv1']] = action.get('id')
         self.assertEqual(sorted(first), ['adopt', 'paths', 'remove', 'run'])
-        self.assertEqual(client.adopt('bot', ['/usr/bin/true'], {}, 'c' * 64).argv[:3], [client.PKEXEC, client.NOBBY, 'adopt'])      # argv1 of the apply is the action's
+        self.assertEqual(client.adopt('bot', ['/usr/bin/true'], {}, 'c' * 64).argv[:4], [client.PKEXEC, '--disable-internal-agent', client.NOBBY, 'adopt'])      # argv1 of the apply is the action's
 
     def test_the_guide_and_the_man_page_name_no_view_or_command_the_program_does_not_have(self):
         sys.path.insert(0, os.path.join(REPO, 'desktop'))

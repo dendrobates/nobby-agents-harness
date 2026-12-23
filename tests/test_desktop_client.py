@@ -410,7 +410,7 @@ class AdoptRequests(unittest.TestCase):
 
     def test_the_apply_runs_through_pkexec_with_yes_expect_and_json_and_its_text_form_is_the_sudo_command(self):
         req = client.adopt('bot', CMD, {'copy': True}, 'c' * 64)
-        self.assertEqual(req.argv, ['/usr/bin/pkexec', '/usr/bin/nobby', 'adopt', 'bot', '--copy', '--yes', '--expect', 'c' * 64, '--json', '--', *CMD])
+        self.assertEqual(req.argv, ['/usr/bin/pkexec', '--disable-internal-agent', '/usr/bin/nobby', 'adopt', 'bot', '--copy', '--yes', '--expect', 'c' * 64, '--json', '--', *CMD])
         self.assertEqual((req.privileged, client.text_form(req)), (True, 'sudo nobby adopt bot --copy -- /usr/bin/python3 /home/me/bot/run.py'))
         for sha in ('', 'c' * 63, 'C' * 64, '--yes', 5): self.assertRaises(ValueError, client.adopt, 'bot', CMD, {}, sha)
 
@@ -539,22 +539,22 @@ class ChangeRequests(unittest.TestCase):
     def test_paths_add_and_remove_have_a_preview_as_this_user_and_an_apply_through_pkexec(self):
         self.assertEqual(client.paths_add('bot', ['/srv/a'], ['/srv/b c']).argv, ['/usr/bin/nobby', 'paths', 'add', 'bot', '--ro', '/srv/a', '--rw', '/srv/b c', '--preview', '--json'])
         req = client.paths_add('bot', [], ['/srv/b c'], 'd' * 64)
-        self.assertEqual(req.argv, ['/usr/bin/pkexec', '/usr/bin/nobby', 'paths', 'add', 'bot', '--rw', '/srv/b c', '--yes', '--expect', 'd' * 64, '--json'])
+        self.assertEqual(req.argv, ['/usr/bin/pkexec', '--disable-internal-agent', '/usr/bin/nobby', 'paths', 'add', 'bot', '--rw', '/srv/b c', '--yes', '--expect', 'd' * 64, '--json'])
         self.assertEqual((req.command, req.privileged, req.plain, client.text_form(req)), ('paths add', True, False, "sudo nobby paths add bot --rw '/srv/b c'"))
         self.assertEqual(client.paths_remove('bot', ['/srv/a']).argv, ['/usr/bin/nobby', 'paths', 'remove', 'bot', '/srv/a', '--preview', '--json'])
         req = client.paths_remove('bot', ['/srv/a'], 'd' * 64)
-        self.assertEqual((req.argv[:5], client.text_form(req)), (['/usr/bin/pkexec', '/usr/bin/nobby', 'paths', 'remove', 'bot'], 'sudo nobby paths remove bot /srv/a'))
+        self.assertEqual((req.argv[:6], client.text_form(req)), (['/usr/bin/pkexec', '--disable-internal-agent', '/usr/bin/nobby', 'paths', 'remove', 'bot'], 'sudo nobby paths remove bot /srv/a'))
         self.assertEqual(client.text_form(client.paths_remove('bot', ['/srv/a'])), 'nobby paths remove bot /srv/a --preview')
 
     def test_remove_has_purge_only_when_asked(self):
         self.assertEqual(client.remove('bot').argv, ['/usr/bin/nobby', 'remove', 'bot', '--preview', '--json'])
         req = client.remove('bot', True, 'e' * 64)
-        self.assertEqual(req.argv, ['/usr/bin/pkexec', '/usr/bin/nobby', 'remove', 'bot', '--purge', '--yes', '--expect', 'e' * 64, '--json'])
+        self.assertEqual(req.argv, ['/usr/bin/pkexec', '--disable-internal-agent', '/usr/bin/nobby', 'remove', 'bot', '--purge', '--yes', '--expect', 'e' * 64, '--json'])
         self.assertEqual(client.text_form(req), 'sudo nobby remove bot --purge')
 
     def test_run_once_and_systemctl_are_privileged_and_plain(self):
         req = client.run_once('bot')
-        self.assertEqual((req.argv, req.privileged, req.plain, client.text_form(req)), (['/usr/bin/pkexec', '/usr/bin/nobby', 'run', 'bot'], True, True, 'sudo nobby run bot'))
+        self.assertEqual((req.argv, req.privileged, req.plain, client.text_form(req)), (['/usr/bin/pkexec', '--disable-internal-agent', '/usr/bin/nobby', 'run', 'bot'], True, True, 'sudo nobby run bot'))
         for verb, words in (('start', ['start']), ('stop', ['stop']), ('restart', ['restart']), ('enable', ['enable', '--now']), ('disable', ['disable', '--now'])):
             req = client.systemctl(verb, 'agent-bot.timer')
             self.assertEqual((req.argv, req.privileged, req.plain), (['/usr/bin/systemctl', *words, 'agent-bot.timer'], True, True))
@@ -605,7 +605,13 @@ class FormRevisions(unittest.TestCase):
     def test_both_dialogs_count_a_revision_when_a_value_changes_and_discard_a_result_of_another(self):
         with open(os.path.join(REPO, 'desktop', 'nobby_desktop', 'app.py')) as f: text = f.read()
         self.assertEqual(text.count('self.revisions = client.Revisions()'), 2)
-        self.assertEqual(text.count('self.revisions.changed()'), 2)
+        self.assertEqual(text.count('self.revisions.changed()'), 3)        # and a text row of Advanced that is typed in
+        # An Advanced text row sends its value at "apply". Typed and not applied, it left the preview shown, and
+        # Adopt, valid for values the form no longer showed (an outside review of f2be888).
+        self.assertIn("row.connect('changed', lambda r: self.typing(f.key))", text)
+        typing = text[text.index('    def typing(self, key):'):text.index('    def edit(self, key, value):')]
+        for line in ('self.unapplied.add(key)', 'self.current = None; self.adopt.set_sensitive(False); self.revisions.changed()'): self.assertIn(line, typing)
+        self.assertIn('if self.unapplied: return self.say(UNAPPLIED)', text[text.index('    def previewed(self, revision, asked, result):'):text.index('    def fill(self, fields):')])
         self.assertEqual(text.count('if not self.revisions.current(revision) or'), 2)
         self.assertEqual(text.count('revision=self.revisions.now: self.previewed(revision, '), 2)
 
