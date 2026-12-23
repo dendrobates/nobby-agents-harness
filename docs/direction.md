@@ -180,32 +180,9 @@ Still open inside the sandbox:
 
 ## The next release
 
-Release 0.8.6.1 has corrections and no feature. Listed by the maintainer, 2026-12-23. None is
-built.
+Release 0.8.7. Listed by the maintainer, 2026-12-23. None is built.
 
-- Secrets ([#110](https://github.com/dendrobates/nobby-agents-harness/issues/110)): the Hermes
-  Agent token is given to Hermes Agent's own program on standard input, not as an argument; a
-  secret is replaced in an error text before the text is cut to its limit; `post.py` follows no
-  redirect and catches `http.client.HTTPException`; `nobby model add` reads a response up to a
-  limit.
-- `nobby-host-proxy.service` ([#108](https://github.com/dendrobates/nobby-agents-harness/issues/108)):
-  an IPv4 literal that is not in dotted-decimal form is refused; a port that is not ASCII
-  digits, or is outside 1 to 65535, is refused.
-- `nobby-telemetry-proxy.service` ([#115](https://github.com/dendrobates/nobby-agents-harness/issues/115)):
-  a `Content-Length` that is not ASCII digits is refused; its unit allows `AF_INET6`, for an
-  export to `[::1]`. `nobby telemetry list` passes over a span whose time is out of range.
-- `nobby-key-proxy.service` ([#112](https://github.com/dendrobates/nobby-agents-harness/issues/112)):
-  the tokens file is written under another name with its owner set, then renamed.
-- `nobby run AGENT` reports a run that did not start, and `nobby remove --preview --json`
-  without root reports the token count as unavailable
-  ([#116](https://github.com/dendrobates/nobby-agents-harness/issues/116)).
-- A path with `%`, `$` or a backslash at its end is refused by every command that writes a
-  path into a unit, and `nobby telemetry on` refuses a packaged agent wherever its name is on
-  the command line ([#113](https://github.com/dendrobates/nobby-agents-harness/issues/113)).
-- The test files run in parallel ([#117](https://github.com/dendrobates/nobby-agents-harness/issues/117)).
-
-Release 0.8.7 follows it. Its features, in the order they are built. Listed by the maintainer,
-2026-12-23. None is built.
+Its features, in the order they are built:
 
 - Authority ends when an agent is removed
   ([#118](https://github.com/dendrobates/nobby-agents-harness/issues/118), `design/agent-removal.md`).
@@ -218,12 +195,41 @@ Release 0.8.7 follows it. Its features, in the order they are built. Listed by t
   unit grants. A prototype on Ubuntu 26.04 and Ubuntu 26.10, with OpenClaw and Hermes Agent,
   precedes its design note.
 
+Its corrections:
+
+- With the removal feature: `nobby remove --purge` leaves no approval directory of the agent,
+  and a request filed again within 14 days is posted
+  ([#111](https://github.com/dendrobates/nobby-agents-harness/issues/111)); a name that is
+  refused after a package purge
+  ([#106](https://github.com/dendrobates/nobby-agents-harness/issues/106), which needs one
+  decision of the maintainer).
+- `nobby-key-proxy.service` and `nobby-host-proxy.service`: a refused connection holds no
+  connection slot of all agents while it is closed
+  ([#109](https://github.com/dendrobates/nobby-agents-harness/issues/109)).
+- `nobby-host-proxy.service`: bytes after a plain request are not relayed
+  ([#108](https://github.com/dendrobates/nobby-agents-harness/issues/108)).
+
+Corrections that wait for a feature:
+
+- For the reader of an agent's configuration: the namespaces and the environment of
+  `nobby exec` ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)), and
+  an ID-mapped mount that follows a symbolic link
+  ([#107](https://github.com/dendrobates/nobby-agents-harness/issues/107)), whose design note
+  is not written.
+- For approvals that a shared service enforces: `nobby-approval-service` blocked by one
+  request ([#102](https://github.com/dendrobates/nobby-agents-harness/issues/102)).
+- For a check of `hermes auth add` on an install of Hermes Agent: the key proxy token given
+  to Hermes Agent as an argument
+  ([#110](https://github.com/dendrobates/nobby-agents-harness/issues/110)).
+
 Not started before the network segregation of 0.8.7 is decided, because each depends on how an
 agent reaches a service of the harness: the removal of the socket for each agent, the key
 proxy's token and the loopback address for each agent
 ([#73](https://github.com/dendrobates/nobby-agents-harness/issues/73)); model access through
 `nobby-key-proxy.service` by default; capacity reserved for the harness's own spans; and
 approvals that a shared service enforces.
+
+Release 0.8.6.1, 2026-12-23, had corrections and no feature (`releases/0.8.6.1.md`).
 
 Moved out of 0.8.6 by the maintainer on 2026-12-22, and not built: storing a span
 received as OTLP/protobuf ([#66](https://github.com/dendrobates/nobby-agents-harness/issues/66)), and the copy of a packaged unit before a change, the
