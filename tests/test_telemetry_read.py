@@ -160,6 +160,16 @@ class List(Base):
         self.assertEqual(rows[2][:5], ['mail', '1', '0', '1,200', '80'])
         self.assertIn('Today.', self.lines()[3]); self.assertEqual(self.asked, ['today'])
 
+    def test_a_span_whose_time_is_out_of_range_has_no_time_in_its_agents_row_and_every_agent_is_listed(self):
+        for far in (10**30, -10**30, 10**400):                       # datetime.fromtimestamp() raises for the first two; the third is more than a float holds
+            self.out = io.StringIO()
+            odd = span('odd', 'd' * 32, 'r1', 'invoke_agent odd', operation='invoke_agent'); odd['NOBBY_START_NS'] = str(far); odd['NOBBY_END_NS'] = str(far)
+            self.entries = run_of('digest', 'a' * 32, 0) + [odd] + run_of('mail', 'c' * 32, 30)
+            self.assertEqual(self.nobby('list'), 0, far)
+            rows = [l.split() for l in self.lines()]
+            self.assertEqual([r[:5] for r in rows[1:4]], [['digest', '1', '0', '1,200', '80'], ['mail', '1', '0', '1,200', '80'], ['odd', '1', '0', '0', '0']])
+            self.assertEqual(rows[3][5:], ['?']); self.assertNotEqual(rows[1][5:], ['?']); self.assertNotEqual(rows[2][5:], ['?'])
+
     def test_a_run_whose_spans_name_no_agent_is_listed_under_a_dash_and_last(self):
         self.entries = [span('', 'd' * 32, 'x1', 'invoke_agent', operation='invoke_agent')] + run_of('mail', 'c' * 32)
         self.assertEqual(self.nobby('list'), 0)
@@ -266,6 +276,18 @@ class Show(Base):
         self.entries = [span('mail', 'c' * 32, f's{i}', f'step{i}', f's{i - 1}' if i else '') for i in range(5000)]
         self.assertEqual(self.nobby('show', 'mail'), 0); self.assertEqual(self.nobby('list'), 0)
         self.assertIn('step4999', self.out.getvalue())
+
+    def test_a_span_whose_time_is_out_of_range_is_shown_with_no_time_and_no_duration_and_the_other_spans_with_theirs(self):
+        for far in (10**30, -10**30, 10**400):
+            self.out = io.StringIO()
+            odd = span('digest', 'a' * 32, 'x1', 'far', 'r1'); odd['NOBBY_START_NS'] = str(far); odd['NOBBY_END_NS'] = str(far * 2)
+            alone = span('digest', 'e' * 32, 'r1', 'invoke_agent digest', operation='invoke_agent'); alone['NOBBY_START_NS'] = alone['NOBBY_END_NS'] = str(far)
+            self.entries = run_of('digest', 'a' * 32, 0) + [odd, alone]
+            self.assertEqual(self.nobby('show', 'digest'), 0, far)
+            text = self.out.getvalue()
+            self.assertRegex(text, r'(?m)^\?  ok\s+(\?|0 ms)\s+trace e{32}$')              # a trace of that one span: no time
+            self.assertRegex(text, r'(?m)^    chat small-model\s+400 ms\s+1,200 in, 80 out$'); self.assertRegex(text, r'(?m)^    far(    |$)')
+            self.assertEqual(self.nobby('show', 'digest', '--json'), 0, far)
 
 class NotRead(Base):
     def test_a_user_who_cannot_read_the_system_journal_is_told_and_no_table_is_printed(self):

@@ -227,7 +227,7 @@ what is forwarded to a backend ([#43](https://github.com/dendrobates/nobby-agent
 | `TRACES` | Distinct trace IDs. One run of a scheduled agent's unit is one trace. A daemon agent sends one trace per conversation or task |
 | `FAILED` | Traces whose root span has status `error` |
 | `TOKENS IN`, `TOKENS OUT` | Sums of `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` over spans other than `invoke_agent` spans. Two `chat` spans of one agent with the same `gen_ai.response.id` are counted once |
-| `LAST` | Latest span end time |
+| `LAST` | Latest span end time. `?` when no span of the agent has a time, or when that time is outside the range `datetime.fromtimestamp()` accepts; `show` prints `?` for such a time |
 
 - `show` prints the agent's traces, latest first, each as a span tree with duration, token
   counts, `failed: MESSAGE` and, on a span the harness sent, its sender: `sent by the

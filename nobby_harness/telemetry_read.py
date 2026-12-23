@@ -311,12 +311,14 @@ def runs(spans):
 def _clock(ns, now=None):
     """A time as the owner reads it: the hour and minute today, the date with it on another day."""
     if ns is None: return '?'
-    at, now = datetime.datetime.fromtimestamp(ns / 1e9), now or datetime.datetime.now()
+    try: at, now = datetime.datetime.fromtimestamp(ns / 1e9), now or datetime.datetime.now()
+    except (OverflowError, ValueError, OSError): return '?'     # a time datetime cannot represent is printed as a span with no time is
     return at.strftime('%H:%M') if at.date() == now.date() else at.strftime('%Y-%m-%d %H:%M')
 
 def _long(start, end):
     if start is None or end is None: return ''
-    ms = max(0, end - start) / 1e6
+    try: ms = max(0, end - start) / 1e6
+    except OverflowError: return ''                             # a difference no float holds: no duration, as for a span with no time
     return f'{ms:.0f} ms' if ms < 1000 else f'{ms / 1000:.1f} s' if ms < 60000 else f'{ms / 60000:.1f} min' if ms < 3600000 else f'{ms / 3600000:.1f} h'
 
 def _since(since): return 'Today.' if since == 'today' else f'Since {plain(since, 40)}.'
