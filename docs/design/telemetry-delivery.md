@@ -92,7 +92,7 @@ HTTP/1.1. `POST /v1/traces`, `/v1/logs`, `/v1/metrics`. `Content-Type: applicati
 |---|---|
 | Other path | 404 |
 | Other method | 405 |
-| No `Content-Length`, two different `Content-Length` values, or a `Transfer-Encoding` header with any value or none | 411 |
+| No `Content-Length`, two different `Content-Length` values, a `Content-Length` that is not ASCII digits, or a `Transfer-Encoding` header with any value or none | 411 |
 | Body over 4 MiB, compressed or decompressed | 413 |
 | A traces body with more than 10,000 spans, in either encoding | 413 |
 | The bytes of the request do not fit in the bytes held at one time, for 10 s | 503 |

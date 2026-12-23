@@ -696,7 +696,7 @@ def _handler(proxy, harness=False):
             # Content-Length values are refused. headers.get() returns the first header of a name only.
             lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
             length = lengths.pop() if len(lengths) == 1 else ''
-            if 'Transfer-Encoding' in self.headers or not length.isdigit(): return self.refuse(411, 'a request needs one Content-Length and no Transfer-Encoding')
+            if 'Transfer-Encoding' in self.headers or not (length.isascii() and length.isdigit()): return self.refuse(411, 'a request needs one Content-Length and no Transfer-Encoding')
             # SOCKET has its own limit of one request and its own bytes held at one time (HARNESS_MOST, HARNESS_HELD).
             most, budget = (proxy.harness_most, proxy.harness_budget) if harness else (proxy.most, proxy.budget)
             if int(length) > most: return self.refuse(413, f'a request is at most {most} bytes')

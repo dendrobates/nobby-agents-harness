@@ -180,6 +180,15 @@ class NotKept(Base):
         self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 200 ')); s.close()
         self.nothing_written()
 
+    def test_a_content_length_of_digits_that_are_not_ascii_is_answered_411_and_nothing_is_written(self):
+        # str.isdigit() is true for each of these and int() raises ValueError for the first: U+00B2, and U+0663 as UTF-8, which http.server decodes as ISO-8859-1.
+        for length in (b'\xb2', b'1\xb2', '\u0663'.encode()):
+            s = socket.create_connection(self.proxy.address, timeout=5)
+            s.sendall(b'POST /v1/traces HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: ' + length + b'\r\nConnection: close\r\n\r\n{}')
+            self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 411 '), length); s.close()
+        self.assertEqual(self.post(b'{}')[0], 200)                                           # and it serves the next request
+        self.nothing_written()
+
     def test_a_body_in_no_form_it_recognizes_is_answered_and_never_raises(self):
         for odd in ({}, {'resourceSpans': 'no'}, {'resourceSpans': [1, None, {'scopeSpans': {}}, {'resource': 7, 'scopeSpans': [{'spans': [3, 'x']}]}]},
                     {'resourceSpans': [{'scopeSpans': [{'spans': [{'attributes': 'no', 'status': 4, 'kind': [], 'startTimeUnixNano': 'soon', 'name': {'a': 1}}]}]}]}):
