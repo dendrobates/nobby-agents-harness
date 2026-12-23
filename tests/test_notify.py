@@ -295,5 +295,43 @@ class Ntfy(Base):
             post.post(f'http://127.0.0.1:{quiet.getsockname()[1]}/hunter2', b'x', timeout=0.3)
         self.assertEqual(str(e.exception), 'no answer in 0.3 seconds')
 
+    def test_a_redirect_is_a_failure_without_the_url_and_nothing_is_sent_to_the_host_it_names(self):
+        other = self.serve()
+        for status in (301, 302, 303, 307, 308):
+            first = Raw(f'HTTP/1.1 {status} Moved\r\nLocation: {other.url}\r\nContent-Length: 0\r\n\r\n'.encode()); self.addCleanup(first.close)
+            with self.assertRaises(notify.Failed) as e:
+                post.read(first.url, b'x', {'Authorization': 'Bearer hunter2-token'}, timeout=5)
+            self.assertEqual(str(e.exception), f'the service answered with a redirect (HTTP {status}), which is not followed')
+            self.assertIn(b'Bearer hunter2-token', first.got[0])       # the request did reach the first server
+        self.assertEqual(other.got, [])                                 # no POST, and no GET, which Server would answer 501 and not record
+
+    def test_a_response_that_is_not_valid_http_is_a_failure_and_not_another_exception(self):
+        for answer, kind in ((b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n64\r\nabc', 'IncompleteRead'), (b'hunter2 is not a status line\r\n\r\n', 'BadStatusLine')):
+            s = Raw(answer); self.addCleanup(s.close)
+            with self.assertRaises(notify.Failed) as e: post.read(s.url, b'x', timeout=5)
+            self.assertEqual(str(e.exception), f'the request or the response was not valid HTTP ({kind})')
+            self.assertIsNone(e.exception.__cause__); self.assertTrue(e.exception.__suppress_context__)
+
+    def test_a_url_that_http_client_refuses_is_a_failure_without_the_url_in_the_message_or_the_traceback(self):
+        import traceback
+        with self.assertRaises(notify.Failed) as e: post.post('http://127.0.0.1:9/hunter2 topic', b'x', timeout=5)
+        self.assertEqual(str(e.exception), 'the request or the response was not valid HTTP (InvalidURL)')
+        self.assertNotIn('hunter2', ''.join(traceback.format_exception(e.exception)))
+
+class Raw:
+    """A listener on 127.0.0.1 that answers one connection with the given bytes and closes it."""
+    def __init__(self, answer):
+        import socket
+        self.listener, self.got = socket.socket(), []
+        self.listener.bind(('127.0.0.1', 0)); self.listener.listen(1)
+        self.url = f'http://127.0.0.1:{self.listener.getsockname()[1]}/hunter2-topic'
+        def run():
+            try:
+                c, _ = self.listener.accept(); c.settimeout(5)
+                self.got.append(c.recv(65536)); c.sendall(answer); c.close()
+            except OSError: pass
+        threading.Thread(target=run, daemon=True).start()
+    def close(self): self.listener.close()
+
 if __name__ == '__main__':
     unittest.main()

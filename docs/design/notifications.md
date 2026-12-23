@@ -93,7 +93,10 @@ A channel is one Python file named `<channel>.py`:
 | Any other exception | Counts as a failure. Only the exception's type is logged |
 
 `nobby_harness.post.post(url, body, headers)` performs one HTTP `POST` with a 20 s timeout
-and raises `notify.Failed` with a reason that does not contain the URL.
+and raises `notify.Failed` with a reason that does not contain the URL. A redirect (HTTP 3xx)
+is not followed and raises `notify.Failed`, so the request's headers and body are sent only to
+the host in `url`. An `http.client.HTTPException` (an invalid URL, an incomplete response
+body, an invalid status line) raises `notify.Failed` with the exception's type only.
 
 Search order for `<channel>.py`:
 
