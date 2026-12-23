@@ -238,13 +238,26 @@ class WhatSystemdReports(Base):
         self.assertEqual((who.user, who.file_user, who.reload), ('old', 'new', True))
         self.assertIn('systemd has not read the unit file since it changed: sudo systemctl daemon-reload', users.differs('mail', who))
 
-    def test_a_pending_reload_gives_the_sentence_that_refuses_a_command_and_only_when_systemd_answered(self):
+    def test_with_a_reload_pending_a_command_that_changes_the_agent_reloads_systemd_before_it_reads_the_answer(self):
+        # systemd reports NeedDaemonReload=yes for every unit after any unit was enabled without a reload, as snapd does at a
+        # refresh: a refusal for it stopped commands for agents nobody had touched (found in the release checks of 0.8.6).
         self.unit('mail', 'User=new'); self.loaded('mail', 'old', 'old', reload='yes')
-        said = users.stale('mail', users.identity('mail'))
-        self.assertEqual(said, 'systemd has not read the files of agent-mail.service since they changed, so the user and group it reports for the agent '
-                               '"mail" are those of the earlier files. Nothing was changed. Run sudo systemctl daemon-reload, then run this command again.')
-        self.loaded('mail', 'new', 'new'); self.assertIsNone(users.stale('mail', users.identity('mail')))
-        self.shown = None; self.assertIsNone(users.stale('mail', users.identity('mail')))     # no answer: the files are what is read, and nothing is pending
+        reloads = []
+        def reload(): reloads.append(1); self.loaded('mail', 'new', 'new'); return True
+        self.addCleanup(setattr, users, '_reload', users._reload); users._reload = reload
+        self.assertEqual((users.current('mail').user, reloads), ('old', []))              # a preview: as reported, and nothing is reloaded
+        who = users.current('mail', reload=True)
+        self.assertEqual((who.user, who.group, who.reload, reloads), ('new', 'new', False, [1]))
+        self.assertEqual((users.current('mail', reload=True).user, reloads), ('new', [1]))   # nothing pending: no second reload
+        self.shown = None; self.assertEqual((users.current('mail', reload=True).source, reloads), ('unit_files', [1]))   # no answer: the files, and no reload
+
+    def test_a_reload_that_fails_or_changes_nothing_is_refused(self):
+        self.unit('mail', 'User=new'); self.loaded('mail', 'old', 'old', reload='yes')
+        self.addCleanup(setattr, users, '_reload', users._reload)
+        for worked, said in ((False, 'systemctl daemon-reload failed'), (True, 'systemctl daemon-reload did not change that')):
+            users._reload = lambda: worked
+            with self.assertRaises(users.Refused) as e: users.current('mail', reload=True)
+            self.assertIn(said, str(e.exception)); self.assertIn('Nothing was changed. Run sudo systemctl daemon-reload, then run this command again.', str(e.exception))
 
     def test_the_group_is_the_one_the_unit_assigns_by_name_or_number_and_otherwise_the_users_own(self):
         real = users.resolve; self.addCleanup(setattr, users, 'resolve', real); users.resolve = lambda user: (1700, 1701, 'own')

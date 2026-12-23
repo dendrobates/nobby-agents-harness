@@ -156,12 +156,12 @@ nobby-agents-harness (0.8.6-0ppa1) UNRELEASED; urgency=medium
     there was run outside the sandbox at the agent's next start. Releases
     through 0.8.5 have the defect. Found by an outside security review.
   * nobby paths add, nobby paths remove, nobby user set and nobby approvals
-    on refuse an agent whose unit files changed since systemd read them,
-    and print the command: sudo systemctl daemon-reload. They act for the
-    user systemd reports, which was then the one of the earlier file,
-    while the agent ran as the changed file's after the command's own
-    reload. nobby paths uses the group a unit assigns with Group=. Found
-    by an outside review (docs/design/agent-identity.md, decision 36).
+    on run systemctl daemon-reload first when systemd has a reload pending,
+    and act for the user it reports after that. They acted for the user
+    of the unit file systemd had last read, while the agent ran as the
+    changed file's after the command's own reload. nobby paths uses the
+    group a unit assigns with Group=. Found by an outside review
+    (docs/design/agent-identity.md, decision 36).
   * Security: the egress proxy does not reach 100.64.0.0/10 (RFC 6598)
     for a listed name that resolves there. Such a host is listed by its
     address.

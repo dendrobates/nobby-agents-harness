@@ -247,16 +247,21 @@ class Checking(Cli):
         self.assertEqual(approval.policy(), {'effects': {}, 'standing': {}, 'longest': None}, 'the rules file it makes holds no rules')
         self.assertEqual(stat.S_IMODE(os.stat(paths.etc('approvals.conf')).st_mode), 0o644)
 
-    def test_on_is_refused_while_systemd_has_not_read_the_units_files_since_they_changed(self):
+    def test_on_reloads_systemd_first_when_a_reload_is_pending_and_is_refused_when_that_fails(self):
         u = approve_cli.users
         shown = {'newcomer': {'Id': 'agent-newcomer.service', 'LoadState': 'loaded', 'User': 'old-user', 'Group': 'old-user', 'DropInPaths': '', 'NeedDaemonReload': 'yes'}}
-        old = (os.geteuid, os.chown, u._asks_systemd, u._shown)
+        reloads = []
+        def reload(): reloads.append(1); shown['newcomer']['NeedDaemonReload'] = 'no'; return True
+        old = (os.geteuid, os.chown, u._asks_systemd, u._shown, u._reload)
         os.geteuid = lambda: 0; os.chown = lambda *a: None; u._asks_systemd = lambda units: True; u._shown = lambda names: shown
-        try: code = self.run_cli('on', 'newcomer')
-        finally: os.geteuid, os.chown, u._asks_systemd, u._shown = old
-        self.assertEqual(code, 1)
-        self.assertIn('systemd has not read the files of agent-newcomer.service since they changed', self.err.getvalue())
-        self.assertFalse(os.path.exists(paths.approvals('newcomer')))
+        try:
+            u._reload = lambda: False
+            failed = self.run_cli('on', 'newcomer'); made = os.path.exists(paths.approvals('newcomer')); said = self.err.getvalue()
+            u._reload = reload
+            code = self.run_cli('on', 'newcomer')
+        finally: os.geteuid, os.chown, u._asks_systemd, u._shown, u._reload = old
+        self.assertEqual((failed, made), (1, False)); self.assertIn('systemctl daemon-reload failed', said)
+        self.assertEqual((code, reloads), (0, [1])); self.assertTrue(os.path.isdir(paths.approvals('newcomer', 'requests')))
 
     def test_setup_never_overwrites_the_rules(self):
         self.rules('[effects]\nspends = deny\n')

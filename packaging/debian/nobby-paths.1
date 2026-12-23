@@ -90,11 +90,11 @@ Neither command changes a unit that does not have the form the harness writes;
 it prints the line to add or to take out. Neither changes the unit of an agent
 that a package installed.
 .PP
-Both commands refuse an agent while systemd has not read its unit files since
-they changed, and print the command to run first,
-.BR "sudo systemctl daemon-reload" .
 The mounts and the test of what the agent's user can reach are made for the
-user and group systemd reports, which are then those of the earlier files.
+user and group systemd reports. When systemd has a reload pending, both
+commands run
+.B systemctl daemon-reload
+first, before their question, and read what systemd reports after it. A preview reloads nothing.
 .SH PREVIEW AND APPLY
 .TP
 .B \-\-preview

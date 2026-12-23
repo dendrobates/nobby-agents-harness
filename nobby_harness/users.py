@@ -221,14 +221,28 @@ def identities(names, units=None):
 def identity(agent, units=None): return identities([agent], units)[agent]
 
 
-def stale(agent, who):
-    """The sentence that refuses a command when systemd has not read the files of an agent's unit since they
-    changed (NeedDaemonReload=yes), else None. The user and group it reports are then those of the earlier
-    files. A command that changes the unit reloads systemd, and the agent then runs as the files state:
-    what the command did for the reported user, mounts and owners of directories, would be for another."""
-    if who.source != 'systemd' or not who.reload: return None
-    return (f'systemd has not read the files of agent-{agent}.service since they changed, so the user and group it reports for the agent '
-            f'"{agent}" are those of the earlier files. Nothing was changed. Run sudo systemctl daemon-reload, then run this command again.')
+def _reload():
+    """systemctl daemon-reload -> whether it succeeded."""
+    try: return subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=120).returncode == 0
+    except (OSError, subprocess.SubprocessError): return False
+
+
+def current(agent, units=None, reload=False):
+    """The Identity of an agent for a command that changes it. When systemd reports NeedDaemonReload=yes for
+    the unit and `reload` is given, systemd is reloaded first and its answer is read after that: the user and group it reported
+    were those it last read, and a command that makes mounts or gives directories for them, and then reloads
+    systemd as each such command does, would leave the agent running as another user than it acted for.
+    systemd reports NeedDaemonReload=yes for every unit when any unit was enabled without a reload, as snapd
+    does when it refreshes a snap, so that answer is not a reason to refuse. Refused when the reload fails
+    or systemd still reports it afterwards. Without `reload`, for a preview, the Identity as reported."""
+    who = identity(agent, units)
+    if not reload or who.source != 'systemd' or not who.reload: return who
+    failed = (f'systemd has unit files it has not read, and systemctl daemon-reload {{}}, so the user and group it reports for the agent "{agent}" '
+              f'may be those of earlier files. Nothing was changed. Run sudo systemctl daemon-reload, then run this command again.')
+    if not _reload(): raise Refused(failed.format('failed'))
+    who = identity(agent, units)
+    if who.source == 'systemd' and who.reload: raise Refused(failed.format('did not change that'))
+    return who
 
 
 def resolve_as(who):

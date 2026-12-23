@@ -155,7 +155,10 @@ def run(agent, asked, sure, out, stdin):
         from . import agent_cli
         raise Refused(agent_cli.PACKAGED.format(name=agent, unit=unit_file.packaged(agent, UNITS)))
     if not os.path.isfile(unit): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, UNITS)}.')
-    who = users.identity(agent, UNITS)
+    # With a reload pending, systemd is reloaded before its answer is read and anything is decided for the user it reports
+    # (users.current): the directories would otherwise be taken from a user the agent no longer runs as after this command's reload.
+    try: who = users.current(agent, UNITS, reload=_root())
+    except users.Refused as e: raise Refused(str(e)) from None
     now = who.user
     if who.set_in:
         # The command writes User= and Group= in the unit file. A drop-in that assigns either is applied after it, so the
@@ -163,7 +166,6 @@ def run(agent, asked, sure, out, stdin):
         raise Refused(f'{", ".join(who.set_in)} sets User= or Group= for the agent "{agent}", and systemd applies a drop-in after the unit file. '
                       f'nobby user set writes the unit file, so the agent would still run as {now or "root"}. Nothing was changed. '
                       f'Remove those lines from the drop-in, run sudo systemctl daemon-reload, then run this command again.')
-    if users.stale(agent, who): raise Refused(users.stale(agent, who))
     if unit_file.grants(agent, UNITS) is None or now is None:
         raise Refused(f'{unit} does not have the form the harness writes, so it is not changed. To change its user, set these lines in it:\n'
                       f'    User={asked or users.default(agent)}\n    Group=GROUP\nthen: sudo systemctl daemon-reload')

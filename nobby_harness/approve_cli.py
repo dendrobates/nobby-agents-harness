@@ -134,9 +134,9 @@ def on(agent, out):
     approval._names(agent, 'x', 'x')
     if os.geteuid() != 0: raise approval.NotAllowed('on creates directories owned by root: run it with sudo')
     # The requests directory is given to the user the agent runs as, and the reload below makes systemd read
-    # the unit's files: when it has not read them since they changed, that user is not the one reported.
-    late = users.stale(agent, users.identity(agent))
-    if late: raise approval.Refused(late)
+    # the unit's files: with a reload pending, systemd is reloaded first, so that the user is the one it reports then.
+    try: users.current(agent, reload=True)           # _user_of() below then reads what systemd reports after that reload
+    except users.Refused as e: raise approval.Refused(str(e)) from None
     (user, uid), group = _user_of(agent), _group()
     if uid is None: raise approval.Refused(f'this machine has no user {user}, which the unit of {agent} names')
     if group is None: raise approval.Refused(f'this machine has no group {GROUP}; is nobby-agents-harness installed?')

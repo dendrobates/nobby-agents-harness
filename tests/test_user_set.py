@@ -110,18 +110,21 @@ class Refusals(Base):
     def nothing(self, before):
         self.assertEqual((self.unit(), self.lines(self.asked), self.lines(self.made_users), self.given), (before, [], [], []))
 
-    def test_it_is_refused_while_systemd_has_not_read_the_units_files_since_they_changed(self):
-        # The user systemd reports is then the one of the earlier files: the directories would be taken from a user the agent
+    def test_with_a_reload_pending_systemd_is_reloaded_before_the_user_is_read_and_a_failed_reload_is_refused(self):
+        # The user systemd reported was the one of the earlier files: the directories would be taken from a user the agent
         # no longer runs as after the reload this command makes (the review of 0.8.6 at 082294b).
         self.agent('mail'); before = self.unit()
         shown = {'mail': {'Id': 'agent-mail.service', 'LoadState': 'loaded', 'User': 'old-user', 'Group': 'old-user', 'DropInPaths': '', 'NeedDaemonReload': 'yes'}}
-        for name, value in (('_asks_systemd', lambda units: True), ('_shown', lambda names: shown)):
+        for name, value in (('_asks_systemd', lambda units: True), ('_shown', lambda names: shown), ('_reload', lambda: False)):
             self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, value)
         status, out, err = self.set('mail', '--yes')
         self.assertEqual(status, 1)
-        self.assertIn('systemd has not read the files of agent-mail.service since they changed', err)
-        self.assertIn('Nothing was changed. Run sudo systemctl daemon-reload, then run this command again.', err)
+        self.assertIn('systemctl daemon-reload failed', err); self.assertIn('Nothing was changed.', err)
         self.nothing(before)
+        def reload(): shown['mail'].update(User='nobby-agents', Group='nobby-agents', NeedDaemonReload='no'); return True
+        users._reload = reload
+        status, out, err = self.set('mail', '--yes')
+        self.assertEqual(status, 0, err); self.assertIn('nobby-agents', out)          # it acted for the user systemd reports after the reload
 
     def test_a_drop_in_that_sets_the_user_or_group_is_refused_because_the_unit_file_would_not_decide(self):
         # Through release 0.8.5 the unit file was changed and the agent's files given to the new user, while systemd went on running it as the drop-in's (issue 95).

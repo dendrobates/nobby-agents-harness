@@ -40,10 +40,10 @@ printed. It changes nothing and needs no root.
 .TP
 .BI set " AGENT"
 It is refused for an agent whose user or group a drop-in sets, because it
-writes the unit file, which a drop-in overrides. It is refused while systemd
-has not read the agent's unit files since they changed: run
-.B sudo systemctl daemon-reload
-first.
+writes the unit file, which a drop-in overrides. When systemd has a reload
+pending, the command runs
+.B systemctl daemon-reload
+first, before its question, and acts for the user systemd reports after that.
 Gives an installed agent the user
 .BI _nobby-agent- AGENT\fR,\fP
 which it creates, or with

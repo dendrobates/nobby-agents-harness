@@ -375,20 +375,29 @@ class WhatSystemdReports(Base):
         with open(unit) as f: text = f.read()
         return text, sorted(os.listdir(self.units)), dict(self.state)
 
-    def test_a_change_is_refused_while_systemd_has_not_read_the_units_files_and_nothing_is_changed(self):
-        more, had = self.place('more'), self.place('had'); self.mapped += [more, had]
-        unit, code = self.in_place(extra=[('--rw', had)])
-        self.state['agent-bot.service'] = 'active'
-        self.loaded('bot', 'old-user', 'old-user', reload='yes')       # the file names _nobby-agent-bot; systemd still has old-user
+    def test_with_a_reload_pending_systemd_is_reloaded_first_and_the_mounts_are_made_for_the_user_it_then_reports(self):
+        more = self.place('more'); self.mapped.append(more)
+        unit, code = self.in_place()
+        self.loaded('bot', 'old-user', 'old-user', reload='yes')       # what systemd last read; the file names another user
+        reloads = []
+        def reload(): reloads.append(len(self.planned)); self.loaded('bot', 'new-user', 'new-user'); return True
+        self.addCleanup(setattr, users, '_reload', users._reload); users._reload = reload
+        status, out, err = self.run_it('add', 'bot', '--rw', more, '--preview')
+        self.assertEqual((status, reloads), (0, []))                   # a preview reloads nothing, and shows the plan for what systemd reports now
+        self.assertEqual(set(self.planned), {(4000, 4001)}); self.planned.clear()
+        status, out, err = self.run_it('add', 'bot', '--rw', more, '--yes')
+        self.assertEqual((status, reloads), (0, [0]), err)             # reloaded once, before any mount was planned
+        self.assertEqual(set(self.planned), {(5000, 5001)})            # for new-user, which the agent runs as from here on
+
+    def test_a_reload_that_fails_is_refused_and_nothing_is_changed(self):
+        more = self.place('more'); self.mapped.append(more)
+        unit, code = self.in_place(); self.state['agent-bot.service'] = 'active'
+        self.loaded('bot', 'old-user', 'old-user', reload='yes')
+        self.addCleanup(setattr, users, '_reload', users._reload); users._reload = lambda: False
         before = self.everything(unit)
-        for argv in (('add', 'bot', '--rw', more, '--yes'), ('add', 'bot', '--rw', more, '--preview'), ('remove', 'bot', had, '--yes')):
-            status, out, err = self.run_it(*argv)
-            self.assertEqual(status, 1, argv)
-            self.assertIn('systemd has not read the files of agent-bot.service since they changed', err)
-            self.assertIn('Run sudo systemctl daemon-reload, then run this command again.', err)
-        self.assertEqual((self.everything(unit), self.asked, self.planned), (before, [], []))     # the unit, the mount units, the running agent: as they were
-        self.loaded('bot', '_nobby-agent-bot', '_nobby-agent-bot')     # after the reload systemd reports what the file names
-        self.assertEqual(self.run_it('add', 'bot', '--rw', more, '--yes')[0], 0)
+        status, out, err = self.run_it('add', 'bot', '--rw', more, '--yes')
+        self.assertEqual(status, 1); self.assertIn('systemctl daemon-reload failed', err); self.assertIn('Nothing was changed.', err)
+        self.assertEqual((self.everything(unit), self.asked, self.planned), (before, [], []))
 
     def test_the_mounts_are_made_for_the_group_the_unit_assigns_and_not_for_the_users_own_group(self):
         unit, code = self.in_place(); more = self.place('more'); self.mapped.append(more)
