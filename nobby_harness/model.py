@@ -62,6 +62,8 @@ ACCEPTS = {'service': {'api': 'required', 'url': 'required', 'key': 'optional', 
            'request': {'*': 'optional'}, 'headers': {'*': 'optional'}, 'env': {'*': 'optional'}}
 API = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*\Z')
 DETAIL = 300        # the most characters of a service's own error message that are shown
+LIMIT = 16 << 20    # the most bytes of a response that send() reads: 16 MiB. A model's answer and a service's model list are
+                    # smaller; without a limit a service could make the caller, `nobby model add` as root among them, allocate memory until the OOM kill
 
 class Error(Exception):
     """A call that failed. `type` is an error code; the message says what to do."""
@@ -254,7 +256,8 @@ def _detail(e, secret):
     return f' The service returned: {text}' if text else ''
 
 def send(svc, address, body=None, timeout=300, secret=None):
-    """One request to a service -> the reply, parsed. A GET when there is no body. Raises Error."""
+    """One request to a service -> the reply, parsed. A GET when there is no body. Raises Error.
+    At most LIMIT bytes of the response are read; a longer response is the error bad_reply."""
     name = svc['name']
     secret = key(svc) if secret is None else secret
     headers = {k.lower(): v for k, v in svc['module'].headers(secret).items()}
@@ -264,7 +267,7 @@ def send(svc, address, body=None, timeout=300, secret=None):
         data, headers['content-type'] = json.dumps(body).encode(), 'application/json'
     try:
         with _open(urllib.request.Request(address, data=data, headers=headers), timeout=timeout) as r:
-            raw = r.read()
+            raw = r.read(LIMIT + 1)
     except urllib.error.HTTPError as e:
         with e:
             if e.code in (401, 403):
@@ -280,6 +283,8 @@ def send(svc, address, body=None, timeout=300, secret=None):
             raise Error('timeout', f'The model service "{name}" did not respond within {timeout} seconds.')
         raise Error('no_answer', f'The model service "{name}" did not respond at {svc["url"]} ({type(reason).__name__}). '
                                  f'Is it running, and is "url" in {svc["source"]} right?')
+    if len(raw) > LIMIT:
+        raise Error('bad_reply', f'The model service "{name}" returned a response longer than {LIMIT >> 20} MiB, which is not read. Check "url" and "api" in {svc["source"]}.')
     try: return json.loads(raw)
     except ValueError: raise Error('bad_reply', f'The model service "{name}" returned a response that is not JSON. Check "url" and "api" in {svc["source"]}.')
 

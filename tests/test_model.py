@@ -246,6 +246,30 @@ class Failures(Base):
         self.openai(reply={'choices': [{'message': {'content': None, 'tool_calls': []}}]})
         self.fails('bad_reply', 'hello')
 
+    def test_a_response_longer_than_the_limit_is_a_bad_reply_and_is_not_read_to_its_end(self):
+        import socket
+        old, model.LIMIT = model.LIMIT, 1 << 20; self.addCleanup(setattr, model, 'LIMIT', old)
+        listener = socket.socket(); listener.bind(('127.0.0.1', 0)); listener.listen(1); self.addCleanup(listener.close)
+        sent = []
+        def respond():                          # a response with no Content-Length, 64 MiB unless the caller closes the connection first
+            c, _ = listener.accept(); c.settimeout(10); n = 0
+            try:
+                c.recv(65536); c.sendall(b'HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n"')
+                while n < 64 << 20: c.sendall(b'x' * 65536); n += 65536
+            except OSError: pass
+            c.close(); sent.append(n)
+        t = threading.Thread(target=respond, daemon=True); t.start()
+        self.write('hosted', f'[service]\napi = openai-chat\nurl = http://127.0.0.1:{listener.getsockname()[1]}/v1\nkey = model-hosted\nmodel = some-model\n')
+        self.assertIn('longer than 1 MiB', self.fails('bad_reply', 'hello'))
+        t.join(20)
+        self.assertLess(sent[0], 32 << 20)      # the rest was not read: the connection was closed before the 64 MiB were sent
+
+    def test_a_response_of_exactly_the_limit_is_read_and_one_byte_more_is_a_bad_reply(self):
+        old = model.LIMIT; self.addCleanup(setattr, model, 'LIMIT', old)
+        self.openai()
+        model.LIMIT = len(json.dumps(OPENAI).encode()); self.assertEqual(model.ask('hello'), 'four')
+        model.LIMIT -= 1; self.fails('bad_reply', 'hello')
+
 class Settings(Base):
     def wrong(self, text, *words):
         self.write('hosted', text)

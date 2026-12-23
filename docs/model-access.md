@@ -79,6 +79,8 @@ A failed call raises `model.Error` with one error type:
 The exception message never contains the API key. HTTP redirects are not followed, so the
 key is sent only to the URL in the service file.
 
+At most 16 MiB of a response are read. A longer response raises `bad_reply`.
+
 ## Environment variables set by `libexec/sandbox`
 
 | Variable | Value |
