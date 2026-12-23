@@ -1,0 +1,289 @@
+# Removal of an agent: revocation of authority, and the approval records
+
+Status: proposal, 2026-12-22, for release 0.8.7. Not built. Decisions 1 to 9 are final; none
+is unresolved. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
+`writing-a-service.md`, `private-network.md`.
+
+Terms. The owner is the person who administers the host. An agent unit is
+`agent-NAME.service`. Authority is a setting or a file that a service of the harness reads
+to decide whether it answers an agent. A record is a file that states what was asked or
+answered and that no service reads to decide anything.
+
+## Defect in 0.8.6: `nobby remove` leaves authority that names the agent
+
+`nobby remove AGENT` revokes the agent's key proxy tokens and deletes its unit, timer,
+drop-ins, mount units, `/etc/nobby-agents/hosts/AGENT.conf` and code. It does not change:
+
+| Left in place | Read by | Effect for a later agent of the same name |
+|---|---|---|
+| `AGENT` in `agents =` of a section of `/etc/nobby-agents/services.conf` | `service.served()`, at the start of `nobby-service@NAME.service` | The service creates the socket for `AGENT` and answers a caller in `agent-AGENT.service`. The agent reaches the socket once its unit has the `--ro-try` line for it |
+| The socket directory `/run/nobby-agents-harness/services/NAME/AGENT` of a running service | `service.serve()` | As above, until the service is restarted |
+| `AGENT.ACTION = approve` in `[standing]` of `/etc/nobby-agents/approvals.conf` | `approval.settle()` | The action is approved by the rule |
+| `/var/lib/nobby-agents-harness/approvals/AGENT/decisions/ID.json` | `approval._stands()` | An approved decision that was not used counts for a request with the same agent, action, key, effects, summary and detail |
+| A record in `/var/lib/nobby-agents-harness/approval-service/shown.json` whose request is gone | `approval_service.Service.step()` and `clicked()` | The message stays as posted. A later request with the same ID and hash is matched to it, no new message is posted, and a click on the earlier message is written as the decision of the later request |
+
+`nobby new AGENT` and `nobby adopt AGENT` give a later agent of that name the same Unix user
+(`design/agent-identity.md`, decision 17). No command reports any of the five.
+
+A retained name in `services.conf` is not access by itself: the sandbox hides `/run`, and the
+unit of the later agent has no line for the socket until its owner adds one. A unit that does
+not run `libexec/sandbox` reaches the socket with no such line.
+
+## Behavior of `nobby remove AGENT`
+
+Unchanged: what it deletes, what `--purge` adds (`/etc/nobby-agents/AGENT`,
+`/var/lib/nobby-agents/AGENT`), and the Unix user, which is never deleted.
+
+### Checks before anything is changed
+
+All of these are made before the agent is stopped. When one fails, `nobby remove` states it,
+changes nothing, and exits with status 1.
+
+- `services.conf` and `approvals.conf`, where they exist, parse with `nobby_harness.config`.
+- Each of the two that will be rewritten, and the key proxy's tokens file, can be replaced.
+- The retired location can be created, and is on the filesystem of
+  `/var/lib/nobby-agents-harness/approvals`.
+- With `--expect SHA256`: the hash of the plan, which includes the new text of each file.
+
+### Steps, in order
+
+| Step | Effect name | What it does | Without `--purge` / with |
+|---|---|---|---|
+| 1 | `telemetry_off` | As in 0.8.6 | Same |
+| 2 | `stop` | Stops the timer and the agent unit. As in 0.8.6 | Same |
+| 3 | `revoke_tokens` | As in 0.8.6 | Same |
+| 4 | `revoke_services` | Removes `AGENT` from `agents =` in every section of `services.conf` that names it. A section left with no agent is removed: its heading and its `agents =` line | Same |
+| 5 | `stop_serving` | Ends the socket of `AGENT` at each affected shared service | Same |
+| 6 | `revoke_standing` | Removes every line `AGENT.ACTION = WORD` from `[standing]` of `approvals.conf`, whatever `WORD` is | Same |
+| 7 | `retire_approvals` | The directory `/var/lib/nobby-agents-harness/approvals/AGENT` | Retired / deleted |
+| 8 | `stop_mounts` | As in 0.8.6 | Same |
+| 9 | `delete` | As in 0.8.6 | Same |
+| 10 | `daemon_reload` | As in 0.8.6 | Same |
+
+A step that finds nothing to do is done. Each step is reported as done, failed or not
+attempted, in the output and in the result document.
+
+When step 4, 5, 6 or 7 fails, the steps after it are not attempted, the agent stays stopped,
+its unit stays, and the exit status is 1. No completed step is reverted. The command can be
+repeated: the unit is deleted in step 9, so a repeat finds the agent.
+
+### Rewriting `services.conf` and `approvals.conf`
+
+One function in `nobby_harness/config.py` writes both. It removes the affected lines, or the
+one word of an `agents =` value, and changes no other byte: comments, blank lines, order and
+spacing stay. It parses the new text and compares the result with the earlier settings less
+what was removed. It writes a new file with the owner and mode of the existing one and
+replaces the existing one with `os.replace()`.
+
+### Step 5: the affected shared services
+
+A shared service is affected when its section named `AGENT` before step 4, or when
+`/run/nobby-agents-harness/services/NAME/AGENT` exists. The second condition finds a service
+that an earlier, interrupted removal took the name from and did not restart.
+
+| `nobby-service@NAME.service` | Action |
+|---|---|
+| Active | `systemctl try-restart`. At its start `service.serve()` unlinks the socket and removes the directory of every agent it no longer serves |
+| Not active, before or after the restart | `nobby remove` unlinks the socket and removes the directory itself. No process listens there |
+
+The step is done when the path does not exist, and failed when it exists 30 s after the
+restart. The exit status of `systemctl` does not decide it. A service that is not active
+after its restart is stated, the removal continues, and the exit status is 1.
+
+The list `nobby remove` prints before it asks names each affected service and states: a call
+of another agent that is in progress at that service is ended.
+
+### Step 7: retiring the approval records
+
+The retired location is
+`/var/lib/nobby-agents-harness/approvals-removed/AGENT.YYYYMMDDTHHMMSSZ`, with the UTC time
+of the removal. `approvals-removed` is owned by root with mode 0700.
+
+- The directory is created with `mkdir`. When that name exists, `-2`, `-3` and so on are
+  appended. An existing directory is never written into.
+- `requests` and `decisions` are moved into it with `rename()`. Nothing is copied, no link
+  inside them is followed, and their contents, owners and modes stay.
+- When a `rename()` fails, the step is failed and what was not moved stays where it was.
+
+No command and no library function reads the retired location. A directory retired by an
+earlier removal is not deleted by a later `nobby remove --purge` of an agent of the same
+name: it is the record of another agent.
+
+With `--purge` the directory `approvals/AGENT` is deleted, and it is in the list of what is
+deleted before `nobby remove` asks.
+
+### A name with authority and no agent unit
+
+`nobby remove NAME` for a name that has no unit, no timer and no code, and that
+`services.conf`, `[standing]`, the approvals directory, a socket directory or the tokens
+file names, runs steps 3 to 7. Release 0.8.6 refuses it with "there is no agent". This is
+the command for what release 0.8.6 or earlier left on a host.
+
+### `--preview`, `--expect` and `--json`
+
+`design/desktop-operations.md` applies. The new text of each rewritten file is a file of the
+plan, so the hash covers it, and a file changed between the preview and the apply gives
+`preview_changed`. Steps 4 to 7 are effects of the plan. The detail of `stop_serving` is the
+units restarted. A file that the user running a preview cannot read is reported as
+`unavailable` with `permission_denied`, as the token count is.
+
+## `nobby new NAME` and `nobby adopt NAME`
+
+Both refuse, before anything is written and in a preview, when any of these names `NAME`:
+`agents =` of a section of `services.conf`; a line of `[standing]`; the directory
+`approvals/NAME`; a socket directory of a shared service. The message names each one found
+and the command that clears them, `sudo nobby remove NAME`.
+
+A name the owner lists before the agent exists has no effect in release 0.8.6: the unit also
+needs the `--ro-try` line of the socket, or `nobby approvals on NAME`. The owner lists the
+agent after it is created.
+
+## `nobby-approval-service.service`: a record whose request is gone
+
+`shown.json` holds, for each request shown on the frontend, its ID, hash, message reference
+and the request as shown, with its `asked_at`.
+
+| Case | Release 0.8.6 | Release 0.8.7 |
+|---|---|---|
+| A record that is not settled, and no request with its ID exists | Not visited. The message keeps its buttons | `step()` replaces the message with its settled form, "The request no longer exists", and marks the record settled |
+| A request with the ID and hash of a record and another `asked_at` | Matched to the record. No message is posted | `step()` handles it as a request with another hash: the earlier message is settled as replaced, the record deleted, and the request shown |
+| A click on a message whose record has another `asked_at` than the request | Written as the decision of the request | Refused, with the message a click on an outdated request gets |
+
+The third row does not depend on the frontend being reachable. A decision that
+`approval.decide()` writes while step 7 runs is either moved with `decisions`, or fails with
+`NotAllowed` because the directory is gone. Neither is read for a later agent. The service
+is not restarted.
+
+## `nobby check`
+
+One `note` line, not counted in the exit status, for each of:
+
+- a name in `agents =` of `services.conf` with no agent unit;
+- a line of `[standing]` in `approvals.conf` whose agent has no agent unit;
+- a directory under `/var/lib/nobby-agents-harness/approvals` whose name has no agent unit;
+- a code directory under `/usr/local/share/nobby-agents` that other users can read.
+
+Each of the first three names `sudo nobby remove NAME`. An upgrade changes none of the four.
+
+## Amendment to `design/private-network.md`: `nobby network open` for an agent that is not running
+
+Release 0.8.6: for an agent whose kind has `network()` in `nobby_harness/agents` (OpenClaw),
+`nobby network open AGENT` runs the agent's own commands inside the running agent to revert
+its settings that name the egress proxy, and refuses when the agent unit is not active. An
+agent that cannot start with its egress allowlist cannot be opened.
+
+| `ActiveState` systemd reports | Command | Behavior |
+|---|---|---|
+| `active` | `nobby network open AGENT`, with or without `--stopped` | As in 0.8.6 |
+| `inactive` or `failed` | `nobby network open AGENT` | Refused, as in 0.8.6. The message names `--stopped` |
+| `inactive` or `failed` | `nobby network open AGENT --stopped` | Deletes `20-hosts.conf` and `hosts/AGENT.conf` and runs `daemon-reload`. States that the agent's own settings still name the egress proxy, and prints each command that reverts one, the commands `hosts_cli._own()` runs, as a `sudo nobby exec AGENT -- ...` line to run once the agent is active |
+| No answer, or any other state | Either | Refused. No answer from systemd is not "stopped" |
+
+On every path, after `daemon-reload`, the `IPAddressDeny` property of the agent unit is
+read. When it still holds `0.0.0.0/0` and `::/0`, or systemd gives no answer, the command
+says the limit is still loaded and exits with status 1. Release 0.8.6 does not read the
+result of `daemon-reload` and reports the agent as not limited.
+
+Until the printed commands are run, the agent's component that was configured for the
+egress proxy (OpenClaw's browser) sends its requests to an address where
+`nobby-host-proxy.service` refuses them.
+
+## Amendment to `design/agent-identity.md`: mode of the code directory `nobby new` creates
+
+Release 0.8.6: `nobby new` creates `/usr/local/share/nobby-agents/AGENT` and the program in
+it with mode 0755, and `nobby adopt --copy` removes the access of other users from what it
+copies. Since release 0.8.4 each agent has a Unix user of its own, so every agent reads the
+code of every agent `nobby new` created.
+
+Release 0.8.7: `nobby new` creates the directory and the program with mode 0750, owner as in
+0.8.6 (the person who ran `sudo`, else root), group the group of the agent's user. The
+comment in the unit, "Its code is under /usr/local, which every agent can read and none can
+write", is replaced. A directory an earlier release created is not changed.
+
+## Not enforced
+
+- A unit that does not run `libexec/sandbox` reaches the socket of any agent a shared
+  service lists. `serve()` answers it only when its unit is that agent's.
+- An agent writes its own request file, `asked_at` included. The match by `asked_at`
+  separates the requests of two agents of one name. It does not bind an agent that writes a
+  chosen value. Approvals remain cooperative (`threat-model.md`).
+- A decision file is read by every user while its agent exists
+  ([#100](https://github.com/dendrobates/nobby-agents-harness/issues/100)).
+- Two commands that rewrite `services.conf` or `approvals.conf` at the same time can lose
+  one change ([#8](https://github.com/dendrobates/nobby-agents-harness/issues/8)).
+
+## Not implemented
+
+- A command that lists, shows or deletes a retired approvals directory.
+- Removal of the agent's own settings that name the key proxy
+  ([#11](https://github.com/dendrobates/nobby-agents-harness/issues/11)).
+- An option of `nobby new` or `nobby adopt` that accepts authority found for the name.
+
+## Design decisions
+
+2026-12-22:
+
+1. `nobby remove` revokes every authority that names the agent, with or without `--purge`:
+   an agent created later under the same name is given none of it, as with key proxy tokens.
+2. `nobby remove` retires the approval records, and `nobby remove --purge` deletes them and
+   lists them before it asks: a record is deleted only when the owner asks for it.
+3. `nobby network open` for an agent that is not active stays refused unless an option is
+   given: the path that reverts the agent's own settings stays the default.
+4. `nobby remove` rewrites `services.conf` and `approvals.conf`, and removes a section left
+   with no agent: the owner does not have to find each line, and an empty `agents =` is not
+   valid.
+5. An affected shared service is restarted with `systemctl try-restart`, and the socket
+   path decides whether the step is done: the service's own start removes the socket, and a
+   command's exit status is not the state.
+6. Retired records go to `approvals-removed/AGENT.YYYYMMDDTHHMMSSZ`, created exclusively:
+   outside `approvals/`, where `approval._files()` reads every entry as an agent, and never
+   over an earlier one.
+7. The option of `nobby network open` is `--stopped`: it names the condition it is for.
+8. A code directory an earlier release created is not changed, and `nobby check` reports
+   it: an upgrade changes no working installation.
+9. `nobby new` and `nobby adopt` refuse a name that authority already names: a `note` in
+   `nobby check` does not keep a later agent from it on a host that release 0.8.6 or
+   earlier left it on.
+
+## Unresolved design decisions
+
+None.
+
+## Implementation steps
+
+1. `config.py`: the function that rewrites a settings file.
+2. `nobby remove`: the checks before the stop, steps 4 to 6, the per-step report, the plan.
+3. `nobby remove`: step 7, with and without `--purge`.
+4. `nobby remove NAME` for a name with no unit.
+5. `nobby new` and `nobby adopt`: the refusal.
+6. `approval_service.py`: the two changes.
+7. `nobby check`: the four `note` lines.
+8. `nobby network open --stopped`, and the read of `IPAddressDeny` on every path.
+9. `nobby new`: mode 0750.
+10. Guides, `threat-model.md`, release notes, the changelog entry.
+
+## Test coverage
+
+None. To write.
+
+Offline, against temporary directories and mocks:
+
+- the last agent of a section; comments, order, owner and mode of a rewritten file;
+- a failure at each of steps 4 to 7, and the repeat of the removal after each;
+- a restart that fails, then a repeat that finds the leftover socket directory;
+- a file changed between `--preview` and `--expect`;
+- a retired directory whose name exists;
+- a click on an earlier message after an agent of the same name files the same request, and
+  a click handled while step 7 runs;
+- `nobby network open --stopped` with no answer from systemd, and with `IPAddressDeny`
+  still set after the reload.
+
+In one virtual machine each of Ubuntu 26.04 and 26.10:
+
+- removal of an agent listed for a shared service and for a standing rule, then an agent of
+  the same name that calls the service;
+- removal while another agent's call to the affected service is in progress;
+- an agent removed with release 0.8.6, the upgrade, then `nobby new` and `nobby adopt` of
+  that name, and `nobby remove NAME`;
+- `nobby user set` on an agent `nobby new` created with mode 0750;
+- OpenClaw: `nobby network open --stopped`, then the printed commands.
