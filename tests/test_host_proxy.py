@@ -428,6 +428,30 @@ class OneAgentAndTheOthers(Base):
             self.assertTrue(s.recv(4096).startswith(b'HTTP/1.1 400 '), head); s.close()
         self.assertEqual(self.looked_up, []); self.assertTrue(all(l == 'agent=bot host=site.test:80 refused=framing' for l in self.said(5)))
 
+class DigitsThatAreNotAscii(Base):
+    """str.isdigit() is true for superscript digits, which int() rejects, and for the digits of other scripts, which int() reads."""
+    def test_a_connect_port_or_a_content_length_of_superscript_digits_is_refused_and_no_host_is_resolved_or_connected(self):
+        made = []
+        def connect(address, port): made.append(address); return socket.create_connection(self.there.server_address, timeout=10)
+        self.out.connect = connect
+        for request, status in ((b'CONNECT site.test:\xb2\xb3 HTTP/1.1\r\nHost: site.test\r\n\r\n', b'HTTP/1.1 403 '),
+                                (b'POST http://site.test/put HTTP/1.1\r\nHost: site.test\r\nContent-Length: \xb9\r\n\r\nb', b'HTTP/1.1 400 ')):
+            s = socket.create_connection(self.at('bot'), timeout=5); s.sendall(request)
+            self.assertTrue(s.recv(4096).startswith(status), request); s.close()
+        self.assertEqual((self.looked_up, made), ([], []))
+        self.assertEqual(self.said(2), ['agent=bot host=site.test:\xb2\xb3 refused=not-a-host', 'agent=bot host=site.test:80 refused=framing'])
+
+    def test_a_port_of_an_entry_a_watch_time_and_a_setting_of_digits_that_are_not_ascii_are_not_numbers(self):
+        for bad in ('example.com:\xb2', 'example.com:\u0664\u0664\u0663'):          # superscript two; 443 in Arabic-Indic digits
+            with self.assertRaisesRegex(ValueError, 'a port is a number from 1 to 65535', msg=bad): host_proxy.name(bad)
+        for watch in ('\xb2', '\u0663'):
+            with open(host_proxy.file_of('odd'), 'w') as f: f.write(f'[hosts]\naddress = 127.0.1.9\nwatch = {watch}\n')
+            with self.assertRaises(config.ConfigError, msg=watch): host_proxy.read('odd')
+        source = os.path.join(os.environ['NOBBY_AGENTS_ETC'], 'host-proxy.conf'); self.addCleanup(lambda: os.path.exists(source) and os.unlink(source))
+        for line in ('port = \xb2\xb3\xb2\xb3', 'connections = \u0663'):
+            with open(source, 'w') as f: f.write(f'[host-proxy]\n{line}\n')
+            with self.assertRaises(config.ConfigError, msg=line): host_proxy._settings()
+
 def until(what, seconds=5):
     end = time.monotonic() + seconds
     while time.monotonic() < end:

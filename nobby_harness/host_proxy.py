@@ -123,7 +123,7 @@ def name(text):
     port = None
     if text.count(':') == 1:
         text, _, p = text.partition(':')
-        if not p.isdigit() or not 1 <= int(p) <= 65535: raise ValueError(f'"{text}:{p}": a port is a number from 1 to 65535')
+        if not (p.isascii() and p.isdigit()) or not 1 <= int(p) <= 65535: raise ValueError(f'"{text}:{p}": a port is a number from 1 to 65535')
         port = int(p)
     if text == '*' or text in ('*.', ''): raise ValueError('"*" would allow every host, and no entry can: remove an agent\'s limit with nobby network open')
     if _address(text): return text, port
@@ -164,7 +164,7 @@ def read(agent, source=None):
     try: rules = Rules((got.get('names') or '').split())
     except ValueError as e: raise config.ConfigError(f'{source} [hosts]: "names": {e}')
     watch = got.get('watch') or '0'
-    if not watch.isdigit(): raise config.ConfigError(f'{source} [hosts]: "watch" is a time in seconds')
+    if not (watch.isascii() and watch.isdigit()): raise config.ConfigError(f'{source} [hosts]: "watch" is a time in seconds')
     if got.get('resolver') not in (None, '', 'open'): raise config.ConfigError(f'{source} [hosts]: "resolver" is "open" or is left out')
     return {'address': str(at), 'rules': rules, 'watch': int(watch), 'resolver': got.get('resolver') == 'open', 'kind': got.get('kind') or None}
 
@@ -314,7 +314,7 @@ class Out:
             if off: return
             trace, parent = hs.context(None, who.unit, who.invocation_id, mode)
             host, _, port = where.rpartition(':')
-            known = bool(host) and port.isdigit()
+            known = bool(host) and port.isascii() and port.isdigit()
             attrs = {'http.request.method': method, 'server.address': host if known else None, 'server.port': int(port) if known else None,
                      'nobby.network.verdict': verdict, 'nobby.network.bytes_sent': tally[0] if tally else None,
                      'nobby.network.bytes_received': tally[1] if tally else None, 'nobby.end': end,
@@ -448,7 +448,7 @@ def _handler(out, agent):
 
         def do_CONNECT(self):
             host, _, port = self.path.rpartition(':')
-            if not host or not port.isdigit(): return self.refuse('not-a-host', self.path[:80].split('/')[0])
+            if not host or not (port.isascii() and port.isdigit()): return self.refuse('not-a-host', self.path[:80].split('/')[0])
             got = self.reach(host.strip('[]'), int(port))
             if not got: return
             verdict, up, where = got
@@ -461,7 +461,7 @@ def _handler(out, agent):
             # The request's length has to be given once and unambiguously: the proxy forwards that many
             # bytes and no more. One with Transfer-Encoding, or with two lengths, is refused, not interpreted.
             lengths = {v.strip() for v in self.headers.get_all('Content-Length') or []}
-            if 'Transfer-Encoding' in self.headers or len(lengths) > 1 or any(not v.isdigit() for v in lengths):
+            if 'Transfer-Encoding' in self.headers or len(lengths) > 1 or any(not (v.isascii() and v.isdigit()) for v in lengths):
                 return self.refuse('framing', f'{url.hostname.lower()}:{url.port or 80}', 400,
                                    'nobby: the egress proxy accepts a plain request with one Content-Length and no Transfer-Encoding\n')
             # RFC 9112 section 5.2: a proxy that receives a header line folded over more than one line
@@ -552,7 +552,7 @@ def _settings():
     got = config.check(sections.get(SETTINGS, {}), {'port': 'optional', 'connections': 'optional', 'total': 'optional'}, source, SETTINGS)
     def number(key, unset, least, most):
         text = got.get(key) or str(unset)
-        if not text.isdigit() or not least <= int(text) <= most: raise config.ConfigError(f'{source} [{SETTINGS}]: "{key}" is a whole number from {least} to {most}')
+        if not (text.isascii() and text.isdigit()) or not least <= int(text) <= most: raise config.ConfigError(f'{source} [{SETTINGS}]: "{key}" is a whole number from {least} to {most}')
         return int(text)
     return {'port': number('port', PORT, 1024, 65535), 'connections': number('connections', CONNECTIONS, 1, 4096), 'total': number('total', TOTAL, 1, 65536)}
 
