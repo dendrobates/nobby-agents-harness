@@ -6,12 +6,14 @@ The probe is run as it is, outside any sandbox, against directories made for the
 prove what the probe prints. They prove nothing about the sandbox. The listeners the probe
 connects to are ones a test opened on a loopback address, and what the kernel lists is a file
 the test wrote; one test reads the kernel's own list, and then the probe connects to whatever
-listens on this machine. A table that cannot be read is a directory put where the file would be.
+listens on this machine. Each listener accepts every connection made to it: tests/test_sandbox.py,
+run at the same time, runs the probe on the kernel's own list, and that probe connects to these
+listeners too. A table that cannot be read is a directory put where the file would be.
 No "no-answer" result is produced here: nothing offline drops a connection without answering.
 Nothing leaves this machine.
 Run: python3 tests/test_sandbox_probe.py
 """
-import glob, os, re, socket, stat, subprocess, tempfile, threading, unittest
+import glob, os, re, socket, stat, subprocess, tempfile, threading, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..'))
@@ -173,8 +175,27 @@ class Net(Base):
         """A directory where the table would be: opening it fails, whoever runs the test."""
         os.unlink(os.path.join(self.net, table)); os.mkdir(os.path.join(self.net, table))
 
-    def listener(self, address='127.0.0.1', family=socket.AF_INET):
-        s = socket.socket(family); s.bind((address, 0)); s.listen(4); self.addCleanup(s.close)
+    def listener(self, address='127.0.0.1', family=socket.AF_INET, got=None):
+        """A listener that accepts every connection and closes it. One that never calls accept()
+        holds 5 connections in its accept queue (listen(4)); the kernel then drops each SYN, and
+        the probe reports no-answer after its 1 s. A probe that another test file runs on the
+        kernel's own list connects to this listener too, so the queue fills when test files run
+        at the same time. With got, what each connection sent before it closed is appended."""
+        s = socket.socket(family); s.bind((address, 0)); s.listen(4)
+        def accept():
+            while True:
+                try: conn, _ = s.accept()
+                except OSError: return                 # the listener was closed
+                try:
+                    if got is not None: conn.settimeout(30); got.append(conn.recv(100))
+                except OSError: pass
+                finally: conn.close()
+        t = threading.Thread(target=accept, daemon=True); t.start()
+        def close():
+            try: s.shutdown(socket.SHUT_RDWR)          # ends the accept() the thread is blocked in
+            except OSError: pass
+            s.close(); t.join(30)
+        self.addCleanup(close)
         return s, s.getsockname()[1]
 
     def closed_port(self):
@@ -232,12 +253,12 @@ class Listeners(Net):
         self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable'])
 
     def test_the_probe_sends_nothing_to_a_listener(self):
-        s, port = self.listener(); self.listed(kernel_line('127.0.0.1', port)); got = []
-        def accept():
-            s.settimeout(30); conn, _ = s.accept(); conn.settimeout(30); got.append(conn.recv(100)); conn.close()
-        t = threading.Thread(target=accept, daemon=True); t.start()
+        got = []; _, port = self.listener(got=got); self.listed(kernel_line('127.0.0.1', port))
         self.assertEqual(self.lines('listen'), [f'listen 127.0.0.1 {port} reachable'])
-        t.join(30); self.assertEqual(got, [b''], 'the connection was opened and closed with nothing in it')
+        end = time.monotonic() + 30
+        while not got and time.monotonic() < end: time.sleep(0.01)
+        # Run alone, got is [b'']. A probe another test file runs may have connected as well.
+        self.assertEqual(set(got), {b''}, 'each connection was opened and closed with nothing in it')
 
     def test_lines_it_cannot_read_are_passed_over(self):
         _, port = self.listener(); self.listed('nonsense', '   1: XYZ:12 0:0 0A', kernel_line('127.0.0.1', port), '')
