@@ -217,6 +217,13 @@ class Failures(Base):
         self.assertIn('The service returned: max_tokens is too large for ***', m)
         self.assertLess(len(m), 500)
 
+    def test_a_key_at_the_length_limit_of_the_services_error_message_is_removed_whole_and_no_part_of_it_is_shown(self):
+        for before in range(model.DETAIL - len(KEY), model.DETAIL + 1):      # every position at which the truncation divides the key
+            self.openai(reply={'error': {'message': 'x' * before + KEY + ' is not valid'}}, status=400)
+            m = self.fails('http_400', 'hello')
+            self.assertNotIn(KEY[:4], m, before)
+            self.assertLessEqual(len(m.split('The service returned: ')[1]), model.DETAIL)
+
     def test_an_address_nothing_listens_on_is_no_answer(self):
         s = self.openai(); s.close(); self.stand_ins.remove(s)
         self.assertIn('Is it running', self.fails('no_answer', 'hello'))

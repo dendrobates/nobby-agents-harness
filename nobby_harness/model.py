@@ -247,9 +247,10 @@ def _detail(e, secret):
         j = json.loads(e.read(65536))
         err = j.get('error') if isinstance(j, dict) else None
         text = err.get('message') if isinstance(err, dict) else err if isinstance(err, str) else None
-        text = ' '.join(str(text or '').split())[:DETAIL]
+        text = ' '.join(str(text or '').split())
     except Exception: return ''
-    if secret: text = text.replace(secret, '***')
+    if secret: text = text.replace(secret, '***')       # before the truncation: a key that the truncation divides would not match
+    text = text[:DETAIL]
     return f' The service returned: {text}' if text else ''
 
 def send(svc, address, body=None, timeout=300, secret=None):
