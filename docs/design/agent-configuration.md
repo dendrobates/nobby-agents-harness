@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
-Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 14
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 and 5
+Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 and 5, and the first part of step 6
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -216,6 +216,33 @@ keys `loaded`, `started`, `in_force`, and section `declared` for the unit's file
 invocation ID it was paired with. A fact has `"agree": false` when two kinds that both observed it differ, with
 the pair that differs.
 
+When a fact agrees (decision 15):
+
+| Fact | Loaded and started with | With what is in force |
+|---|---|---|
+| Command | The argument lists are equal | Not compared |
+| How it runs | The mode, the triggering units and `Restart=` are equal | Not compared |
+| User and group | Equal | Each process of the unit has that user's and that group's ID as all four of its IDs |
+| No new privileges | Equal | Set for every process |
+| Memory limit | Equal | The cgroup's limit is that number, as the kernel rounds it to a page |
+| Network | The address lists are equal | For each direction the filter allows the allow list and denies the deny list, as sets of networks, "every address" included. A filter that is not understood is compared with nothing |
+| Paths | The sandbox's path options and the bind paths are equal | In the processes inside the sandbox each `--rw` path is a writable mount, each `--ro` path a read-only mount, each `--tmp` path a writable tmpfs. Other writable mounts are listed and not judged |
+| Namespaces | The sandbox's options are equal | The processes inside the sandbox have their own cgroup, ipc, mnt, pid, user and uts namespaces; not pid with `--host-pids` or `--systemd` |
+| Environment, credentials | The names are equal | Not compared |
+| Every other setting | The two digests are equal | Not compared |
+
+The processes inside the sandbox are those whose mount table is not PID 1's. What was started with
+is compared with what is in force by the same rules. A fact whose loaded value differs from the
+started one and is the one in force has `applied`: systemd applied the change to the running unit.
+A comparison that cannot be made, such as a user this machine does not have, is reported with its
+reason and is not a difference.
+
+A user who is not root reads loaded, and in force except the namespaces and the filter. The start
+record is readable by root alone: `started` is then `absent` with that reason.
+
+`nobby show AGENT` and `nobby check` read the three kinds. `nobby list` reads loaded and started,
+8 ms for an agent, and not what is in force, about 260 ms for an agent with a filter.
+
 | The kinds that differ | What it states |
 |---|---|
 | The files and the loaded unit (`NeedDaemonReload=yes`) | The files changed and systemd has not read them |
@@ -303,6 +330,7 @@ COMMAND` keeps the check of [#116](https://github.com/dendrobates/nobby-agents-h
 | 12 | Release 0.8.7 holds this note whole. Network segregation is release 0.8.8 | 2026-12-24 |
 | 13 | Declared is the unit's files and whether systemd has read them, with no value for each fact. `systemd-analyze security --offline` was tested as a source of declared values and is not one | 2026-12-24 |
 | 14 | Two digests: one over the properties of the service that systemd marks constant, and one over the resource control settings by a list in the harness. Not one over every property | 2026-12-24 |
+| 15 | When a fact agrees between two kinds is a rule for each fact, stated under "The reader's output". The paths and namespaces of the sandbox are judged by what the unit grants; other writable mounts are listed and not judged. `nobby show` and `nobby check` read every kind; `nobby list` reads loaded and started | 2026-12-24 |
 
 ## Unresolved design decisions
 
@@ -447,6 +475,26 @@ same on both:
 Not tested in step 5: a filter set with `IPIngressFilterPath=` or `IPEgressFilterPath=`; a unit
 with `Delegate=` and cgroups of its own; a seccomp filter; a default install of Ubuntu Server, for
 `bpftool`.
+
+Step 6, first part, offline: `tests/test_evidence.py`, 25 tests (one runs only as a user who is
+not root). They cover a running sandboxed agent whose kinds agree, each fact differing between
+each pair of kinds, a change systemd applied, the pairing of a start record by time, each kind
+missing with its reason, and the files. Fourteen changes to the module each failed a test.
+
+Step 6, first part, on both test targets with a test build (`0.8.7-0ppa1~test202612241404`),
+2026-12-24, the same on both: for an agent from `nobby new` with `nobby network limit`, running,
+all 11 facts agreed as root, in 259 ms; as a user who is not root the user, the privileges, the
+memory limit and the paths agreed and the other facts had one kind, each with its reason. After
+`MemoryMax=` and one more address in a drop-in and `daemon-reload`: the memory limit and the
+network differed between loaded and started and had `applied`, and the digest of the resource
+control settings differed. After the command and `User=` were changed and loaded: the command
+differed between loaded and started, the user also between loaded and in force. With the file
+changed and not loaded: `read_by_systemd` false. After a restart: 11 facts agreed. A daemon with
+no sandbox: 11 facts agreed, the paths and namespaces with the reason they were not compared. A
+unit started by a timer: `started_by` named the timer.
+
+Not tested in the first part of step 6: a unit of a package; an agent started before the release
+was installed; `--host-pids`, `--systemd`, `--tmp` and `--hide` on a machine.
 
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a
