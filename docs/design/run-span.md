@@ -208,6 +208,7 @@ Decision 5 adds what the harness and systemd know about the run
 | `nobby.network.limited` | `true` or `false` | Whether the unit's `IPAddressDeny` property is set |
 | `nobby.network.allowed_hosts` | The number of entries in the agent's egress allowlist. Omitted when `nobby.network.limited` is `false`, when the file cannot be parsed, and while its `watch` allows every host | `names` in `/etc/nobby-agents/hosts/AGENT.conf` |
 | `nobby.memory.max` | Bytes. Omitted when the unit has no `MemoryMax=` | `MemoryMax` of the agent unit |
+| `nobby.settings.kind` | `started` or `loaded_after_run`: whether the unit's settings on this span are those of the start record of the invocation or were read after the run (`agent-configuration.md`, step 7) | The start record, when there is one |
 | `nobby.memory.peak` | Bytes | `MemoryPeak` of `$MONITOR_UNIT` |
 | `nobby.cpu.time` | Seconds of CPU time | `CPUUsageNSec` of `$MONITOR_UNIT` |
 | `nobby.restarts` | The unit's count of automatic restarts when this run ended | `NRestarts` of `$MONITOR_UNIT` |

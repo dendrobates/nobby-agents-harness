@@ -233,6 +233,7 @@ class Programs(Base):
         rs.SYSTEMCTL, rs.JOURNALCTL, tp.SOCKET = os.path.join(self.dir, 'systemctl'), os.path.join(self.dir, 'journalctl'), self.path
         unused = socket.socket(); unused.bind(('127.0.0.1', 0)); port = unused.getsockname()[1]; unused.close()
         self.addCleanup(setattr, rs, 'TCP', rs.TCP); rs.TCP = ('127.0.0.1', port)   # a port nothing listens on, never the machine's port 4318
+        self.runs = os.path.join(self.dir, 'runs'); self.addCleanup(setattr, rs, 'RUNS', rs.RUNS); rs.RUNS = self.runs      # the start records: none unless the test writes one
 
     def other_program(self, status=200):
         """A program on the TCP address run-span falls back to -> the list of (path, request) it receives."""
@@ -530,7 +531,7 @@ class Decision5(Programs):
         self.assertEqual({k: e[k] for k in e if k.startswith('SPAN_NOBBY_') and k != 'SPAN_NOBBY_SOURCE' or k == 'SPAN_PROCESS_OWNER'},
                          {'SPAN_NOBBY_RUN_ID': e['NOBBY_TRACE_ID'], 'SPAN_NOBBY_VERSION': rs.__version__, 'SPAN_NOBBY_UNIT': 'agent-mail.service', 'SPAN_NOBBY_AGENT_KIND': 'hermes', 'SPAN_NOBBY_AGENT_MODE': 'daemon',
                           'SPAN_NOBBY_MODEL_SERVICE': 'local', 'SPAN_NOBBY_NETWORK_LIMITED': 'true', 'SPAN_NOBBY_NETWORK_ALLOWED_HOSTS': '1', 'SPAN_NOBBY_MEMORY_MAX': '2147483648',
-                          'SPAN_PROCESS_OWNER': 'nobby-agents'})
+                          'SPAN_PROCESS_OWNER': 'nobby-agents', 'SPAN_NOBBY_SETTINGS_KIND': 'loaded_after_run'})
         self.assertEqual(e['NOBBY_SOURCE'], 'harness')
 
     def test_the_values_are_otlp_bool_int_double_and_string(self):
@@ -551,6 +552,100 @@ class Decision5(Programs):
         self.assertEqual(self.run_it(), (0, ''))
         e = self.entry()
         self.assertEqual(e['NOBBY_AGENT'], 'mail'); self.assertNotIn('SPAN_NOBBY_VERSION', e)
+
+class TheStartRecord(Programs):
+    """Step 7 of docs/design/agent-configuration.md: the settings on the run span are those of the start record of
+    the invocation, when there is one."""
+    BEGAN = 5_000_000
+
+    def setUp(self):
+        super().setUp()
+        was = rs.HOSTS; self.addCleanup(setattr, rs, 'HOSTS', was); rs.HOSTS = tempfile.mkdtemp(dir=TOP)
+
+    def record(self, unit='agent-mail.service', at=None, realtime=1800000000.0, **rec):
+        from nobby_harness import start_record
+        given = {'version': 1, 'unit': unit, 'at': {'monotonic_usec': self.BEGAN - 6000 if at is None else at, 'realtime': realtime},
+                 'command': [['/usr/libexec/nobby-agents-harness/sandbox', '--model', 'early', '--', '/usr/bin/agent']], 'triggered_by': ['agent-mail.timer'], 'restart': 'no',
+                 'user': 'at-start', 'memory_max': 1073741824, 'ip_address_deny': ['0.0.0.0/0', '::/0'], **rec}
+        return start_record.write(self.runs, unit, given)
+
+    def now(self, **more):
+        """What systemd holds after the run: other settings than those of the start."""
+        self.unit('agent-mail.service', InvocationID=RUN, InactiveExitTimestampMonotonic=str(self.BEGAN), Environment='NOBBY_AGENT=mail NOBBY_AGENT_KIND=hermes', User='after-run',
+                  MemoryMax='2147483648', IPAddressDeny='', ExecStart=execstart('--daemon', '--model', 'late', '--', '/usr/bin/agent'), **more)
+
+    def settings(self):
+        e = self.entry()
+        return {k: e[k] for k in ('SPAN_NOBBY_SETTINGS_KIND', 'SPAN_NOBBY_AGENT_MODE', 'SPAN_NOBBY_MODEL_SERVICE', 'SPAN_NOBBY_NETWORK_LIMITED', 'SPAN_NOBBY_MEMORY_MAX', 'SPAN_PROCESS_OWNER', 'SPAN_NOBBY_AGENT_KIND') if k in e}
+
+    def test_the_settings_are_those_the_invocation_started_with_and_not_those_loaded_after_the_run(self):
+        self.record(); self.now()
+        self.assertEqual(self.run_it(), (0, ''))
+        self.assertEqual(self.settings(), {'SPAN_NOBBY_SETTINGS_KIND': 'started', 'SPAN_NOBBY_AGENT_MODE': 'scheduled', 'SPAN_NOBBY_MODEL_SERVICE': 'early', 'SPAN_NOBBY_NETWORK_LIMITED': 'true',
+                                           'SPAN_NOBBY_MEMORY_MAX': '1073741824', 'SPAN_PROCESS_OWNER': 'at-start', 'SPAN_NOBBY_AGENT_KIND': 'hermes'})
+        self.assertFalse([l for l in self.ran() if l.startswith('journalctl')])
+
+    def test_with_no_start_record_they_are_read_after_the_run_and_the_span_says_so(self):
+        self.now()
+        self.assertEqual(self.run_it(), (0, ''))
+        self.assertEqual(self.settings(), {'SPAN_NOBBY_SETTINGS_KIND': 'loaded_after_run', 'SPAN_NOBBY_AGENT_MODE': 'daemon', 'SPAN_NOBBY_MODEL_SERVICE': 'late', 'SPAN_NOBBY_NETWORK_LIMITED': 'false',
+                                           'SPAN_NOBBY_MEMORY_MAX': '2147483648', 'SPAN_PROCESS_OWNER': 'after-run', 'SPAN_NOBBY_AGENT_KIND': 'hermes'})
+
+    def test_the_record_is_the_newest_written_before_the_invocation_began(self):
+        self.record(at=self.BEGAN - 9000, user='first'); self.record(at=self.BEGAN - 6000, user='second'); self.record(at=self.BEGAN + 4000, user='of-a-later-start')
+        self.now(); self.run_it()
+        self.assertEqual(self.settings()['SPAN_PROCESS_OWNER'], 'second')
+
+    def test_a_record_written_after_the_invocation_began_is_not_its_record(self):
+        self.record(at=self.BEGAN + 1); self.now(); self.run_it()
+        self.assertEqual(self.settings()['SPAN_NOBBY_SETTINGS_KIND'], 'loaded_after_run')
+
+    def test_for_a_unit_that_no_longer_holds_the_invocation_the_record_is_found_by_the_time_of_its_first_journal_entry(self):
+        self.record(at=100, realtime=1799999990.0, user='earlier-run'); self.record(at=200, realtime=1800000000.0, user='this-run'); self.record(at=300, realtime=1800000020.0, user='later-run')
+        self.now(); self.unit('agent-mail.service', InvocationID='f' * 32, Environment='NOBBY_AGENT=mail', User='after-run')      # it has restarted
+        self.journal_has(1800000001_000000, 1800000009_000000)
+        self.assertEqual(self.run_it(), (0, ''))
+        got = self.settings()
+        self.assertEqual((got['SPAN_NOBBY_SETTINGS_KIND'], got['SPAN_PROCESS_OWNER']), ('started', 'this-run'))
+        self.assertIsNone(rs.started_with('agent-mail.service', {'NRestarts': 2}, RUN))          # the unit holds the invocation and gave no time for its start: the journal is not asked
+        self.assertEqual(rs.started_with('agent-mail.service', {}, RUN)['user'], 'this-run')
+        self.journal_has()                                                                       # no journal entry of the invocation: no time to pair by
+        self.assertIsNone(rs.started_with('agent-mail.service', {}, RUN))
+
+    def test_a_record_that_cannot_be_read_or_is_of_another_unit_is_not_used(self):
+        for text in ('not json', '{"unit": "agent-other.service", "user": "other"}', '[]'):
+            os.makedirs(os.path.join(self.runs, 'agent-mail.service'), exist_ok=True)
+            with open(os.path.join(self.runs, 'agent-mail.service', f'{1:020d}.json'), 'w') as f: f.write(text)
+            self.assertIsNone(rs.started_with('agent-mail.service', {'InactiveExitTimestampMonotonic': self.BEGAN}, RUN), text)
+        self.now(); self.assertEqual(self.run_it(), (0, ''))
+        self.assertEqual(self.settings()['SPAN_PROCESS_OWNER'], 'after-run')
+
+    def test_a_record_with_no_limit_no_filter_and_no_sandbox(self):
+        self.record(command=[['/usr/bin/some-program']], triggered_by=[], restart='always', user='', memory_max='infinity', ip_address_deny=[]); self.now(); self.run_it()
+        self.assertEqual(self.settings(), {'SPAN_NOBBY_SETTINGS_KIND': 'started', 'SPAN_NOBBY_AGENT_MODE': 'daemon', 'SPAN_NOBBY_NETWORK_LIMITED': 'false', 'SPAN_PROCESS_OWNER': 'root',
+                                           'SPAN_NOBBY_AGENT_KIND': 'hermes'})
+
+    def test_a_run_by_nobby_run_has_the_settings_read_after_the_run_and_its_transient_units_records_are_deleted(self):
+        run = 'agent-mail.run-0123456789abcdef.service'
+        self.record(unit=run, user='of-the-transient-unit'); self.record(user='of-the-agents-unit'); self.now(); self.unit(run, InvocationID=RUN)
+        self.assertEqual(self.run_it(run, monitor(unit=run)), (0, ''))
+        got = self.settings()
+        self.assertEqual((got['SPAN_NOBBY_SETTINGS_KIND'], got['SPAN_PROCESS_OWNER']), ('loaded_after_run', 'after-run'))
+        self.assertEqual(os.listdir(self.runs), ['agent-mail.service'])
+
+    def test_the_records_of_the_transient_unit_of_a_command_are_deleted_and_nothing_is_sent(self):
+        command = 'agent-mail.cmd-0123456789abcdef.service'
+        self.record(unit=command); self.record()
+        self.assertEqual(self.run_it(command, monitor(unit=command)), (0, '')); self.nothing_written()
+        self.assertEqual(os.listdir(self.runs), ['agent-mail.service'])
+
+    def test_the_records_of_an_agents_own_unit_are_never_deleted(self):
+        self.record(); self.unit('agent-mail.service', InvocationID=RUN, Environment='NOBBY_OTEL=off')
+        self.assertEqual(self.run_it(), (0, ''))
+        self.assertEqual(len(os.listdir(os.path.join(self.runs, 'agent-mail.service'))), 1)
+        self.now(); self.run_it(); self.entry()
+        self.assertEqual(len(os.listdir(os.path.join(self.runs, 'agent-mail.service'))), 1)
+
 
 class Issue47(Programs):
     """Issue #47: run-span must not take a program or a setting from the environment it is started with."""
@@ -634,8 +729,10 @@ class ThePackage(unittest.TestCase):
         self.assertIn('ExecStart=/usr/libexec/nobby-agents-harness/run-span %i', ok)
         self.assertFalse([l for l in ok if l.startswith(('Environment', 'PassEnvironment', 'User=', 'ExecStartPre', 'ExecStopPost'))])
         for need in ('Type=oneshot', 'StartLimitIntervalSec=0', 'CollectMode=inactive-or-failed', 'NoNewPrivileges=yes', 'ProtectSystem=strict',
-                     'CapabilityBoundingSet=CAP_DAC_OVERRIDE', 'RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=localhost'):
+                     'CapabilityBoundingSet=CAP_DAC_OVERRIDE', 'RestrictAddressFamilies=AF_UNIX AF_INET', 'IPAddressDeny=any', 'IPAddressAllow=localhost',
+                     'ReadWritePaths=-/run/nobby-agents-harness/runs'):
             self.assertIn(need, ok)
+        self.assertEqual(len([l for l in ok if l.startswith('ReadWritePaths')]), 1); self.assertEqual(rs.RUNS, '/run/nobby-agents-harness/runs')
         self.assertLess(ok.index('CollectMode=inactive-or-failed'), ok.index('[Service]'))  # a [Unit] setting
 
     def test_the_package_installs_the_drop_in_the_two_template_units_and_run_span(self):

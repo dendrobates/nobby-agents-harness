@@ -69,7 +69,9 @@ loaded.
 What started the invocation is not here. systemd publishes it in the unit's property
 ActivationDetails once the unit has started.
 
-It keeps the KEEP newest records of a unit. Exit status: 0 when the record is written, 1 when
+It keeps the KEEP newest records of a unit. find() is the pairing of a record with an invocation,
+for nobby_harness/evidence.py and for the run span; forget() deletes the records of a transient
+unit when its run has ended (nobby_harness/run_span.py). Exit status: 0 when the record is written, 1 when
 it is not, with one line on standard error. The agent starts either way (Wants=).
 
 Python standard library only.
@@ -212,6 +214,43 @@ def write(runs, unit, rec):
     for old in sorted(n for n in os.listdir(directory) if re.fullmatch(r'\d{20}\.json', n))[:-KEEP]:
         os.unlink(os.path.join(directory, old))
     return path
+
+
+ROOT_READS = 'only root reads the start record'
+RECORD = re.compile(r'\d{20}\.json\Z')
+
+
+def find(unit, began=None, realtime=None, runs=RUNS):
+    """The start record of one invocation of a unit: the newest record written before the invocation began
+    -> (record, path), or (None, why). began: when it began on CLOCK_MONOTONIC, in microseconds, which is
+    systemd's InactiveExitTimestampMonotonic. realtime: when it began as seconds since the epoch, for an
+    invocation whose unit systemd no longer holds, from its first journal entry. One of the two is given."""
+    directory = os.path.join(runs, unit)
+    try: names = sorted(n for n in os.listdir(directory) if RECORD.match(n))
+    except PermissionError: return None, ROOT_READS
+    except OSError: return None, 'no start record was written for this unit'
+    for name in reversed(names):
+        if began is not None and int(name[:20]) > began: continue
+        path = os.path.join(directory, name)
+        try:
+            with open(path) as f: rec = json.load(f)
+        except PermissionError: return None, ROOT_READS
+        except (OSError, ValueError): return None, 'the start record could not be read'
+        if not isinstance(rec, dict) or rec.get('unit') != unit: return None, 'the start record is not of this unit'
+        if began is None:
+            at = (rec.get('at') or {}).get('realtime')
+            if not isinstance(at, (int, float)) or realtime is None or at > realtime: continue
+        return rec, path
+    return None, 'no start record was written before this invocation began'
+
+
+def forget(unit, runs=RUNS):
+    """Delete the records of a unit and its directory. For a transient unit, whose name no later unit has."""
+    directory = os.path.join(runs, unit)
+    try:
+        for name in os.listdir(directory): os.unlink(os.path.join(directory, name))
+        os.rmdir(directory)
+    except OSError: pass
 
 
 def main(argv, err=None, runs=RUNS, ask=ask):

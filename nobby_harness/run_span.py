@@ -85,9 +85,21 @@ And what the harness and systemd know about the run (decision 5 of the design no
     nobby.restarts                NRestarts                  } restarted or is unloaded reports another run's values
     process.owner                 the unit's User=, or `root` when it has none
 
-The unit's settings are read after the run. They are the settings at that time, not at the
-run's start. An attribute whose value systemd does not report is omitted. A failure to read
+    nobby.settings.kind           `started` when the mode, the model services, the network, the memory limit and
+                                  the owner above are those of the start record of this invocation
+                                  (nobby_harness/start_record.py): what the run was given. `loaded_after_run` when
+                                  no record was found and they were read from systemd after the run, which is also
+                                  the case for a run by `nobby run AGENT`
+
+The start record of an invocation is the newest record of $MONITOR_UNIT written before the
+invocation began: by InactiveExitTimestampMonotonic when the unit still holds the invocation,
+else by the time of its first journal entry. NOBBY_AGENT, NOBBY_OTEL, NOBBY_OTEL_SERVICE and
+NOBBY_AGENT_KIND are read after the run in both cases: a start record holds the name of a
+variable and no value. An attribute whose value is not known is omitted. A failure to read
 any of these leaves the run span with the attributes above them.
+
+When $1 names a transient unit of `nobby run`, its start records are deleted: no later unit
+has that name.
 
 Transport: HTTP/1.1 over the Unix domain socket telemetry_proxy.SOCKET, not TCP port 4318.
 The telemetry proxy accepts only UID 0 there (SO_PEERCRED), writes NOBBY_SOURCE=harness to the
@@ -119,6 +131,7 @@ SETTINGS = ('NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_SERVICE', 'NOBBY_AGENT_KIND
 DESCRIBED = ('TriggeredBy', 'Restart', 'User', 'MemoryMax', 'IPAddressDeny')   # properties of the agent's unit: its settings when run-span reads them
 USED = ('MemoryPeak', 'CPUUsageNSec', 'NRestarts')                # properties of $MONITOR_UNIT, valid for the invocation it holds
 UNSET = 2 ** 64 - 1                # the value systemd reports for a counter it has no value for
+RUNS = '/run/nobby-agents-harness/runs'    # the start records (nobby_harness/start_record.py)
 HOSTS = '/etc/nobby-agents/hosts'  # the egress allowlists, one file for each limited agent (nobby_harness/host_proxy.py)
 KIND = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}\Z')
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
@@ -198,6 +211,23 @@ def about(unit, given, described, held, manual=False, found=None):
     if 'NRestarts' in held: out.append(('nobby.restarts', held['NRestarts']))
     if 'User' in described: out.append(('process.owner', (described['User'] or 'root')[:TEXT]))
     return out
+
+def from_record(rec):
+    """A start record -> (described, found): the same two values about() takes from systemd after a run."""
+    memory = rec.get('memory_max')
+    described = {'TriggeredBy': ' '.join(rec.get('triggered_by') or ()), 'Restart': rec.get('restart') or '', 'User': rec.get('user') or '',
+                 'MemoryMax': str(memory) if isinstance(memory, int) else '', 'IPAddressDeny': ' '.join(rec.get('ip_address_deny') or ())}
+    found = rec.get('command')
+    return described, found if isinstance(found, list) else None
+
+def started_with(ran_as, held, invocation):
+    """The start record of the invocation of $MONITOR_UNIT, or None."""
+    from . import start_record
+    began = held.get('InactiveExitTimestampMonotonic') or held.get('ExecMainStartTimestampMonotonic')     # the record is written before both
+    if began: return start_record.find(ran_as, began=began, runs=RUNS)[0]
+    if held: return None                                        # the unit holds the invocation and gave no time for its start
+    at = logged(invocation)
+    return start_record.find(ran_as, realtime=at[0] / 1e9, runs=RUNS)[0] if at else None
 
 def logged(invocation):
     """(start, end) of an invocation in nanoseconds since the epoch, from the journal: the first and
@@ -282,6 +312,8 @@ def main(argv, environ=None, err=None):
         unit = argv[0] if len(argv) == 1 else ''
         named, manual = peer.manual(unit), False
         if named:                                               # the transient unit of a manual run
+            from . import start_record
+            start_record.forget(unit, RUNS)                     # no later unit has this name
             if named[1] != 'run': return 0                      # `nobby run AGENT -- COMMAND`: not a run of the agent
             unit, manual = named[0], True                       # `nobby run AGENT`
         monitor = {k: environ.get(k) or '' for k in MONITOR}    # the only variables read from the process environment
@@ -294,7 +326,9 @@ def main(argv, environ=None, err=None):
         start, end = times(stamps) if stamps else (logged(invocation) or times({}))
         try:
             from . import agent_config
-            more = about(unit, given, _show(unit, *DESCRIBED), held, manual, agent_config.commands(unit, SEND))
+            rec = None if manual else started_with(ran_as, held, invocation)
+            described, found = from_record(rec) if rec else (_show(unit, *DESCRIBED), agent_config.commands(unit, SEND))
+            more = about(unit, given, described, held, manual, found) + [('nobby.settings.kind', 'started' if rec else 'loaded_after_run')]
         except Exception: more = []                             # the run span is sent without them
         doc = span(unit, monitor, given, start, end, more)
         if doc is not None:

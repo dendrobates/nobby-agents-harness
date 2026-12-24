@@ -76,7 +76,6 @@ WITH_ARGUMENT = PATH_OPTIONS + ('--model',)
 OWN = ('cgroup', 'ipc', 'mnt', 'pid', 'user', 'uts')          # the namespaces of a process inside libexec/sandbox
 HOST_PIDS = ('--host-pids', '--systemd')
 RUNNING = ('active', 'activating', 'reloading', 'deactivating')
-RECORD = re.compile(r'\d{20}\.json\Z')
 PAGE = os.sysconf('SC_PAGE_SIZE') if hasattr(os, 'sysconf') else 4096
 NOT_OBSERVABLE = {'status': 'not_observable'}
 
@@ -132,19 +131,7 @@ def view(rec):
 def start_of(unit, began, runs=start_record.RUNS):
     """The start record of the invocation that began at `began` (InactiveExitTimestampMonotonic) -> (record, path),
     or (None, why)."""
-    directory = os.path.join(runs, unit)
-    try: names = sorted(n for n in os.listdir(directory) if RECORD.match(n))
-    except PermissionError: return None, ROOT_READS
-    except OSError: return None, 'no start record was written for this unit'
-    earlier = [n for n in names if int(n[:20]) <= began]
-    if not earlier: return None, 'no start record was written before this invocation began'
-    path = os.path.join(directory, earlier[-1])
-    try:
-        with open(path) as f: rec = json.load(f)
-    except PermissionError: return None, ROOT_READS
-    except (OSError, ValueError): return None, 'the start record could not be read'
-    if not isinstance(rec, dict) or rec.get('unit') != unit: return None, 'the start record is not of this unit'
-    return rec, path
+    return start_record.find(unit, began=began, runs=runs)
 
 
 def _networks(addresses, every=False):
@@ -323,7 +310,7 @@ def differing(result):
 
 LABELS = {'command': 'command', 'how': 'how it runs', 'user': 'user', 'no_new_privileges': 'privileges', 'memory_max': 'memory', 'network': 'network',
           'paths': 'paths', 'namespaces': 'namespaces', 'environment': 'variables', 'credentials': 'secrets', 'settings': 'settings'}
-ROOT_READS = 'only root reads the start record'
+ROOT_READS = start_record.ROOT_READS
 NOT_READ_BY_SYSTEMD = ('systemd reports unit files it has not read, so what it has loaded may be of earlier files. '
                        'To read them:  sudo systemctl daemon-reload')
 SHOWN = 100                        # the characters printed of one value

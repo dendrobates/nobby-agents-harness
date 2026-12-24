@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 to 6
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 to 7
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -301,8 +301,21 @@ no `LD_*` variable and a fixed `PATH` ([#114](https://github.com/dendrobates/nob
 
 ## The run span
 
-Its attributes that describe the unit's settings are taken from the start record of the
-invocation the span is for. Through 0.8.6.1 they were read after the run.
+Its attributes that describe the unit's settings (the mode, the model services, the network, the
+memory limit, the owner) are taken from the start record of the invocation the span is for, and
+the span has `nobby.settings.kind` = `started`. Through 0.8.6.1 they were read after the run; they
+still are when no record is found, and the span then has `loaded_after_run`. The record is paired
+by `InactiveExitTimestampMonotonic` when the unit still holds the invocation, else by the time of
+the invocation's first journal entry. `NOBBY_AGENT`, `NOBBY_OTEL`, `NOBBY_OTEL_SERVICE` and
+`NOBBY_AGENT_KIND` are read after the run: a start record holds no value of a variable.
+
+For a run by `nobby run AGENT`, through step 7, the settings are read after the run from the
+agent's unit, as before. The run span's program deletes the start records of a transient unit of
+`nobby run` when that unit ends.
+
+Not changed: the settings the telemetry proxy adds to the spans of an agent's own process, and
+those on the spans of the key proxy and the egress proxy, are read from systemd during the run.
+Those services do not run as root and cannot read a start record.
 
 ## Defects of systemd found
 
@@ -528,6 +541,27 @@ check` with an agent whose filter is not understood.
 
 Not tested in the first part of step 6: a unit of a package; an agent started before the release
 was installed; `--host-pids`, `--systemd`, `--tmp` and `--hide` on a machine.
+
+Step 7, offline: 10 tests in `tests/test_run_span.py` (class `TheStartRecord`) and 3 in
+`tests/test_start_record.py` (class `Found`): the settings of the start record and not those
+loaded after the run, the pairing on both clocks, a record that cannot be read or is of another
+unit, a run by `nobby run`, and the deletion of a transient unit's records and of no other. Seven
+changes to the two modules each failed a test, one of them after a test was made stricter; an
+eighth, the record of the transient unit used for a run by `nobby run`, changes nothing, because
+those records are deleted first.
+
+Step 7, on both test targets with a test build of 2026-12-24, the same on both. A oneshot unit
+with `User=nobody`, `MemoryMax=256M` and an address filter, whose file was replaced with
+`User=daemon`, `MemoryMax=128M` and no filter and loaded while it ran: its run span had
+`nobby.settings.kind` `started`, `process.owner` `nobody`, `nobby.memory.max` 268435456 and
+`nobby.network.limited` true. A unit that fails and restarts every 300 ms: 6 run spans, each
+`started`, paired through the journal. A unit with an empty drop-in of the start record's name:
+`loaded_after_run`. `nobby run AGENT`: `loaded_after_run` and `nobby.run.trigger` `manual`; after
+it and after `nobby run AGENT -- /bin/true` no directory of a transient unit was left. No unit was
+left failed. `systemd-analyze security` gave the run span unit 4.0.
+
+Not tested in step 7: a run that ends while systemd is being reloaded; the run span of a unit of a
+package.
 
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a

@@ -208,6 +208,32 @@ class TheFiles(Base):
         with open(os.path.join(d, self.records()[0])) as f: self.assertEqual(json.load(f), {'at': {'monotonic_usec': 5}})
 
 
+class Found(Base):
+    def put(self, at, realtime, unit=UNIT, **more): return sr.write(self.runs, unit, {'unit': unit, 'at': {'monotonic_usec': at, 'realtime': realtime}, **more})
+
+    def test_the_record_of_an_invocation_is_the_newest_written_before_it_began_on_either_clock(self):
+        paths = [self.put(100, 1000.0, n=1), self.put(200, 2000.0, n=2), self.put(300, 3000.0, n=3)]
+        for began, n in ((100, 1), (199, 1), (200, 2), (250, 2), (10**9, 3)):
+            rec, path = sr.find(UNIT, began=began, runs=self.runs); self.assertEqual((rec['n'], path), (n, paths[n - 1]), began)
+        for realtime, n in ((1000.0, 1), (2500.5, 2), (9e9, 3)):
+            self.assertEqual(sr.find(UNIT, realtime=realtime, runs=self.runs)[0]['n'], n, realtime)
+        for given in (dict(began=99), dict(realtime=999.9), dict()):
+            self.assertEqual(sr.find(UNIT, runs=self.runs, **given), (None, 'no start record was written before this invocation began'), given)
+
+    def test_a_unit_with_no_record_and_a_record_that_is_not_one(self):
+        self.assertEqual(sr.find(UNIT, began=5, runs=self.runs), (None, 'no start record was written for this unit'))
+        self.put(1, 1.0, unit='agent-other.service'); os.rename(os.path.join(self.runs, 'agent-other.service'), os.path.join(self.runs, UNIT))
+        self.assertEqual(sr.find(UNIT, began=5, runs=self.runs), (None, 'the start record is not of this unit'))
+        with open(os.path.join(self.runs, UNIT, f'{2:020d}.json'), 'w') as f: f.write('{')
+        self.assertEqual(sr.find(UNIT, began=5, runs=self.runs), (None, 'the start record could not be read'))
+
+    def test_forget_deletes_the_records_of_one_unit_and_its_directory(self):
+        self.put(1, 1.0); self.put(2, 2.0); self.put(1, 1.0, unit='agent-other.service')
+        sr.forget(UNIT, self.runs)
+        self.assertEqual(os.listdir(self.runs), ['agent-other.service'])
+        sr.forget(UNIT, self.runs); sr.forget('agent-absent.service', os.path.join(self.runs, 'absent'))     # nothing to delete: no error
+
+
 class Refused(Base):
     def test_a_name_that_is_not_an_agent_units_writes_nothing_and_asks_systemd_nothing(self):
         asked = []

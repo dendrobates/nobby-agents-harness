@@ -443,12 +443,18 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
 | `nobby.cpu.time` | `CPUUsageNSec` in seconds |
 | `nobby.restarts` | `NRestarts` |
 | `process.owner` | `User=` of the unit; `root` when unset |
+| `nobby.settings.kind` | `started` when the mode, the model services, the network, the memory limit and the owner are those of the start record of the invocation: what the run was given. `loaded_after_run` when no start record was found and they were read from systemd after the run, and for a run by `sudo nobby run AGENT` |
 
 - Span status is `ERROR` when the service result is not `success`. The status message is the
   result with the exit status or signal name: `oom-kill: signal KILL`.
 - `nobby.memory.peak`, `nobby.cpu.time` and `nobby.restarts` are omitted when the unit no
   longer holds the invocation that ended, because it restarted or was unloaded.
-- The unit's settings are read after the run ends, not at its start.
+- The unit's settings are those of the start record of the invocation, which the harness writes
+  before each start of an agent's unit (`design/agent-configuration.md`). Without one they are
+  read after the run ends, and `nobby.settings.kind` says which. `nobby.agent.kind` and the
+  agent's name are read after the run in both cases.
+- The settings the telemetry proxy adds to the spans of an agent's own process are read from
+  systemd during the run, not from the start record, which only root reads.
 - `nobby.source` is accepted only on the Unix domain socket
   `/run/nobby-telemetry/harness.sock`, from a peer with UID 0 or in the unit
   `nobby-key-proxy.service` or `nobby-host-proxy.service`. On TCP port 4318 an OTLP/JSON
