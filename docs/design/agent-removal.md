@@ -1,8 +1,8 @@
 # Removal of an agent: revocation of authority, and the approval records
 
 Status: proposal, 2026-12-22, for release 0.8.7. Decisions 1 to 9 are final; none is
-unresolved. Built, 2026-12-23: implementation steps 1 to 9 ("Test coverage" states where each
-was run). Not built: step 10, the guides, `threat-model.md`, the release notes and the changelog entry. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
+unresolved. Built, 2026-12-23: implementation steps 1 to 10 ("Test coverage" states where
+each was run). Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
 `writing-a-service.md`, `private-network.md`.
 
 Terms. The owner is the person who administers the host. An agent unit is

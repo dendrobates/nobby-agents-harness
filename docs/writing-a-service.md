@@ -120,6 +120,11 @@ The interface is the socket and the declaration. A service in any language:
 
 - Reads the agents it serves from `/etc/nobby-agents/services.conf`, section `[<name>]`, key
   `agents = a b c`.
+- `sudo nobby remove AGENT` removes the agent from `agents =` and restarts the service with
+  `systemctl try-restart`, so that it stops listening on that agent's socket. A service that
+  is not written with `nobby_harness.service` has to remove, when it starts, the socket and
+  the directory of every agent its section no longer names: `nobby remove` waits 30 seconds
+  for the directory to be gone and reports the step as failed when it is still there.
 - For each agent, creates `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0755
   and listens on a Unix domain socket named `socket` in it, mode 0666.
 - For each accepted connection, reads the peer's PID (`SO_PEERPIDFD`, or `SO_PEERCRED`) and

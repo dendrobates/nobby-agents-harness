@@ -1,3 +1,47 @@
+nobby-agents-harness (0.8.7-0ppa1) UNRELEASED; urgency=medium
+
+  * nobby remove ends what names the agent outside its unit, with or
+    without --purge (#118, docs/design/agent-removal.md): its name is
+    removed from every section of services.conf and its lines from
+    [standing] of approvals.conf, with every other byte of both files
+    unchanged; each shared service that has a socket of the agent is
+    restarted, and the list before the question names it; its approval
+    requests and decisions are moved to
+    /var/lib/nobby-agents-harness/approvals-removed/AGENT.TIME, or
+    deleted with --purge. Both files are parsed before the agent is
+    stopped. Each step is reported as done, failed or not_attempted; a
+    step that fails leaves the agent stopped with its unit, and the
+    command can be repeated. Through 0.8.6.1 an agent made later with the
+    same name was served, decided and answered by what the removed one
+    left (#111).
+  * nobby remove NAME for a name with no unit that a shared service, a
+    rule of [standing], the approval records or a key proxy token still
+    names removes them; it was refused with "there is no agent".
+  * nobby new and nobby adopt refuse a name that one of these still
+    names, and name sudo nobby remove NAME.
+  * nobby check has a note for each such name, and for an agent's code
+    directory that other users read.
+  * nobby new creates the code directory and the program with mode 0750
+    and the group of the agent's user; they had mode 0755, so every agent
+    read the code of every other. A directory that exists is not changed.
+  * nobby network open --stopped removes the limit of an agent with
+    settings of its own (OpenClaw) that is inactive or failed, and prints
+    the commands that revert those settings. After every open the
+    IPAddressDeny systemd has for the unit is read: a limit that is still
+    loaded is exit status 1, where the agent was reported as not limited.
+  * nobby-approval-service: a message whose request is gone is replaced
+    with "The request no longer exists"; a request is matched to its
+    record by asked_at too, so a click on the message of a removed
+    agent's request does not decide the same request of a later agent;
+    a request filed again with other content after it was settled is
+    posted, where it was not for 14 days (#111).
+  * A user the harness created is recognized after a purge of the
+    package removed its file in /etc/sysusers.d: nobby user list gave
+    "the owner" for it, and nobby new and nobby adopt refused its
+    agent's name (#106).
+
+ -- Rick Clark <dendrocloud@gmail.com>  Wed, 23 Dec 2026 22:30:00 -0500
+
 nobby-agents-harness (0.8.6.1-0ppa1) resolute; urgency=medium
 
   * Corrections to release 0.8.6. No new feature, no new command and no

@@ -174,9 +174,36 @@ The timer is `OnCalendar=hourly`. Comments in the timer unit list other forms.
 
     sudo nobby remove my-agent
 
-Lists what it deletes and prompts. Deletes the unit, the timer and the code, and revokes the
-agent's key proxy tokens. Keeps settings and state unless given `--purge`. `--yes` skips the
-prompt.
+Lists what it removes and prompts; `--yes` skips the prompt.
+
+- Deletes the unit, the timer and the code. Keeps settings and state unless given `--purge`.
+- Revokes the agent's key proxy tokens.
+- Removes the agent's name from every section of `/etc/nobby-agents/services.conf` and its
+  lines from `[standing]` of `/etc/nobby-agents/approvals.conf`. A section left with no agent
+  is removed. Comments and the other lines of both files are unchanged.
+- Restarts each shared service that has a socket of the agent. The list before the prompt
+  names each one: a call of another agent that is in progress at that service is ended.
+- Moves the agent's approval requests and decisions to
+  `/var/lib/nobby-agents-harness/approvals-removed/NAME.YYYYMMDDTHHMMSSZ`, which no command
+  and no service reads. `--purge` deletes them.
+
+An agent made later with the same name is served by no shared service, decided by no rule and
+answered from no decision of the removed one. `nobby new NAME` and `nobby adopt NAME` refuse
+a name that one of these still names, and print the command that removes them:
+
+    sudo nobby remove NAME
+
+That command works for a name with no agent: it removes what a release through 0.8.6.1
+left. `sudo nobby check` prints a note for each such name.
+
+Each step is reported as done, failed or not attempted. When a step fails, the steps after
+it are not attempted, the agent stays stopped with its unit, and `sudo nobby remove NAME`
+again continues.
+
+The code directory and the program have mode 0750 and the group of the agent's user: the
+person who ran `sudo` edits them, and no other agent reads them. `nobby check` prints a note
+for a directory of mode 0755 that a release through 0.8.6.1 created, with the two commands
+that set it.
 
 `remove` never deletes the agent's Unix user or its file in `/etc/sysusers.d`, with or
 without `--purge`. `systemd-sysusers` gives a deleted UID to the next user it creates, and

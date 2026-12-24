@@ -206,6 +206,10 @@ options. `nobby-desktop` is their intended caller (`design/desktop-operations.md
 not deleted. `--purge` also deletes the settings and the state. The agent's Unix user is
 never deleted (`new-agent.md`, "Remove").
 
+`remove` also ends what names the agent outside its unit: its name in `services.conf`, its
+lines of `[standing]`, its socket at each shared service and its approval records
+(`new-agent.md`, "Remove").
+
 `remove` is refused, and changes nothing, when a unit of the agent's name is in another
 directory systemd reads, such as `/usr/lib/systemd/system`: that unit would be in effect
 once the agent's own is deleted, without the agent's limits. The sentence names the file.

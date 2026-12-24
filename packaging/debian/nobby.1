@@ -133,7 +133,8 @@ creates, in the sandbox, with
 its settings read-only and its state directory writable; it records telemetry;
 and it calls a model when a model service is configured. The code belongs to the
 person who ran the command through sudo, so editing it needs no root, and the
-agent cannot write it. Every grant in the unit is one line, and the unit has
+agent cannot write it. The directory and the program have mode 0750 and the group
+of the agent's user, so no other agent reads them. Every grant in the unit is one line, and the unit has
 the lines for adding a directory, a secret or a model service, to copy.
 .IP
 .B \-\-shell
@@ -154,6 +155,13 @@ starts nothing.
 .IP
 Nothing that exists is replaced: a name already used, by code or by
 a unit, is refused.
+.IP
+Refused when a shared service, a rule of [standing], an approvals directory or a socket
+directory still names
+.IR AGENT :
+.B sudo nobby remove
+.I AGENT
+removes them.
 .TP
 .BI adopt " AGENT " "\-\- " COMMAND
 Puts an existing agent under the harness.
@@ -164,6 +172,13 @@ setting, shows the unit, and
 asks before writing it. Each setting can be given as an option; see
 .B OPTIONS OF ADOPT
 below. Whatever started the agent before is not removed.
+.IP
+Refused when a shared service, a rule of [standing], an approvals directory or a socket
+directory still names
+.IR AGENT :
+.B sudo nobby remove
+.I AGENT
+removes them.
 .TP
 .BI run " AGENT"
 Runs a scheduled agent now, as its unit does, with its output on the
@@ -266,6 +281,24 @@ is removed from the agent's own directory and settings first. The rest of the
 agent's own directory is not touched.
 .B \-\-yes
 skips the confirmation.
+.IP
+.IP
+What names the agent outside its unit is ended, with or without
+.BR \-\-purge :
+its name is removed from every section of
+.I /etc/nobby-agents/services.conf
+and its lines from [standing] of
+.IR /etc/nobby-agents/approvals.conf ;
+each shared service that has a socket of the agent is restarted, which ends a call
+of another agent in progress there; and its approval requests and decisions are
+moved to
+.IR /var/lib/nobby-agents-harness/approvals-removed ,
+or deleted with
+.BR \-\-purge .
+For a name that has no agent and that one of these still names,
+.B remove
+ends them and stops and deletes nothing else. Each step is reported as done,
+failed or not attempted.
 .IP
 It is refused, and nothing is changed, when a unit or a timer of the agent's
 name is in another directory systemd reads units from, such as
