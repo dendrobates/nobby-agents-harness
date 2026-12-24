@@ -223,6 +223,26 @@ class Add(Base):
         self.assertIn('which a package installed', err)
 
 
+class NoSandbox(Base):
+    """docs/design/agent-configuration.md, "A unit that runs no sandbox": nobby paths changes nothing and says so."""
+    def test_for_a_unit_that_runs_no_sandbox_nothing_is_changed_and_one_sentence_says_why(self):
+        import systemd_mock
+        systemd_mock.install(self, self.units)
+        unit = os.path.join(self.units, 'agent-gw.service')
+        with open(unit, 'w') as f: f.write('[Service]\nUser=someone\nExecStart=/usr/bin/some-program --serve\nRestart=always\n')
+        before = self.lines(unit)
+        for argv in (('add', 'gw', '--ro', self.place('docs')), ('remove', 'gw', self.place('other'))):
+            status, out, err = self.run_it(*argv)
+            self.assertEqual((status, out), (1, ''), argv)
+            self.assertIn('the unit of the agent "gw" runs no libexec/sandbox, so there is no sandbox path to grant or to remove. '
+                          'Its access to files is what its unit and its user allow. Nothing was changed.', err)
+        self.assertEqual((self.lines(unit), self.asked), (before, []))
+
+    def test_when_systemd_does_not_answer_the_unit_is_read_as_before(self):
+        unit, docs = self.copied(), self.place('docs')                                           # no answer of systemd in this test: not known is not "no sandbox"
+        self.assertEqual(self.run_it('add', 'mail', '--ro', docs)[0], 0)
+
+
 class Remove(Base):
     def test_remove_takes_the_line_out_and_leaves_every_other_line(self):
         docs = self.place('docs'); unit = self.copied(extra=[('--ro', docs)]); before = self.lines(unit)

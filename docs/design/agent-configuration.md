@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 to 8
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and the first part of step 9
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -267,9 +267,15 @@ compared the modification time of the unit's files with the start of the process
 
 ## A unit that runs no sandbox
 
-It is an agent. Commands that work through systemd apply to it. `nobby paths` and `nobby exec`
-change nothing and print one sentence: the unit runs no sandbox. Its paths and namespaces in
-force are what the kernel reports, as for any agent.
+It is an agent. Commands that work through systemd apply to it. `nobby paths add`, `nobby paths
+remove` and `nobby exec` change and run nothing and print one sentence: the unit runs no
+`libexec/sandbox`, and its access to files is what its unit and its user allow. Its paths and
+namespaces in force are what the kernel reports, as for any agent. When systemd does not answer,
+whether the unit runs the sandbox is not known, and these commands read the unit file as before.
+
+Whether an agent is a daemon is read in one place, `agent_config.stays()`, from what systemd has
+loaded. `nobby run`, `nobby remove`, `nobby paths` and `nobby user set` read it there; none reads
+the text of a unit file for it.
 
 ## Commands that change a unit
 
@@ -607,13 +613,32 @@ as a run by its timer does; before, the transient unit was collected. Not tested
 during a run; a daemon agent; `nobby adopt`'s first run; a unit with `Restart=`. As a user who is
 not root `nobby run` of a system agent prints `no unit`, which is the behaviour before this step.
 
+Step 9, first part, offline: tests in `tests/test_paths_cli.py` (class `NoSandbox`),
+`tests/test_user_set.py` and `tests/test_agent_state.py`: `nobby paths add` and `remove` for a
+unit that runs no sandbox write nothing, ask systemd for nothing and print the sentence; `nobby
+exec` prints it; `nobby run` restarts and follows a unit that systemd has loaded as a daemon;
+`nobby user set` restarts a daemon that is starting, and does not when the unit file has
+`--daemon` and systemd gives no answer.
+
+Step 9, first part, on both test targets with a test build of 2026-12-24, the same on both. For a
+running unit with `Restart=always` and no sandbox: `nobby paths add`, `nobby paths remove` and
+`nobby exec` each printed the sentence and exited 1, the unit file's SHA-256 was unchanged and the
+unit kept running; `nobby run` restarted it and followed its log, though its file has no
+`--daemon`. For an agent from `nobby new`: `nobby paths add` and `nobby run` as before. Not
+tested: `nobby user set` and `nobby paths` for a daemon that is starting, on a machine.
+
+`tests/run-all` on the development machine: one run of 19 on 2026-12-24 reported one failed test
+file of 57; its output was not kept, so the file is not known. The 18 other runs passed, 12 of
+them in a row after it. A test of `tests/test_run_unit.py` that depended on how fast a script of
+the test ran was made independent of it; that test passed 12 of 12 times under load before the
+change, so it is not shown to be the one that failed.
+
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a
 request through one); Nobby Desktop's window.
 
-Not changed through step 3: `nobby remove`, `nobby run`, `nobby paths` and `nobby user set`
-still read whether an agent is a daemon from the unit file's text (`_stays()`), until steps
-8 and 9.
+Through step 3, `nobby remove`, `nobby run`, `nobby paths` and `nobby user set` read whether an
+agent is a daemon from the unit file's text (`_stays()`). The first part of step 9 removed that.
 
 Prototypes for this amendment, on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10
 (systemd 261.3), 2026-12-24, in virtual machines, with the same output on both. None uses

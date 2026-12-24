@@ -39,7 +39,7 @@ directory, which is listed with its owner.
 """
 import glob, grp, os, pwd, subprocess
 
-from . import idmap, paths, unit_file, users
+from . import agent_config, idmap, paths, unit_file, users
 
 
 class Refused(Exception):
@@ -203,7 +203,7 @@ def run(agent, asked, sure, out, stdin):
     was = {what: _state(what) for what in (service, timer)}
     # Whether the service is restarted after the change: the lines printed before the question,
     # start() and the last lines all read this. A run in progress of a scheduled agent is not.
-    restart = was[service] in ('active', 'reloading') or (was[service] == 'activating' and _stays(unit))
+    restart = was[service] in ('active', 'reloading') or (was[service] == 'activating' and bool(agent_config.stays(agent, UNITS)))
     etc, code, requests = paths.etc(agent), os.path.join(CODE, agent), approval.directory(agent, 'requests')
     rest, served = outside(agent), services(agent)
     rest = [(path, o) for path, o in rest if not any(path == m or path.startswith(m.rstrip('/') + '/') for m, _, _ in mounts)]
@@ -377,10 +377,3 @@ def _text(path):
     try:
         with open(path) as f: return f.read()
     except OSError: return None
-
-
-def _stays(unit):
-    """Whether a unit file is that of a daemon agent: its ExecStart= line says so."""
-    try:
-        with open(unit) as f: return any(line.strip().rstrip('\\').strip() in ('--daemon', '--long-running', '--stays-up') for line in f)      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
-    except OSError: return False

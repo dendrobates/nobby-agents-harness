@@ -227,6 +227,20 @@ class Change(Base):
         self.assertEqual((status, self.lines(self.asked)), (0, ['stop agent-mail.service', 'daemon-reload']))
         self.assertIn('its run in progress is stopped and is not restarted', out)
 
+    def test_a_daemon_agent_that_is_starting_is_restarted_and_that_it_is_a_daemon_is_what_systemd_has_loaded(self):
+        import systemd_mock
+        systemd_mock.install(self, self.units)
+        self.agent('mail', stays=True); self.state('agent-mail.service', 'activating')
+        status, out, _ = self.set('mail', '--yes')
+        self.assertEqual((status, self.lines(self.asked)), (0, ['stop agent-mail.service', 'daemon-reload', 'start agent-mail.service']))
+        self.assertIn('  agent-mail.service    stopped, then started\n', out)
+
+    def test_the_text_of_the_unit_file_is_not_what_makes_an_agent_a_daemon(self):
+        self.agent('mail', stays=True); self.state('agent-mail.service', 'activating')           # systemd gives no answer in this test
+        status, out, _ = self.set('mail', '--yes')
+        self.assertEqual((status, self.lines(self.asked)), (0, ['stop agent-mail.service', 'daemon-reload']))
+        self.assertIn('its run in progress is stopped and is not restarted', out)
+
     def test_an_agent_that_is_reloading_is_stopped_first_started_last_and_reported_as_restarted(self):
         self.agent('mail', stays=True); self.state('agent-mail.service', 'reloading')
         status, out, _ = self.set('mail', '--yes')

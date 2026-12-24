@@ -1011,6 +1011,9 @@ def inside(name, command, input=None, capture=False):
     NOBBY_EXEC_PROGRAM). A journal that cannot be written does not stop the command."""
     unit = f'agent-{name}.service'
     if not unit_file.find(name, _dirs()): raise Refused(f'there is no agent "{name}"')
+    from . import agent_config
+    if agent_config.sandboxed(name, _dirs()) is False:
+        raise Refused(agent_config.NO_SANDBOX.format(name=name, what='there is no sandbox to run a command in').replace(' Nothing was changed.', ' Nothing was run.'))
     main = subprocess.run(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], capture_output=True, text=True).stdout.strip()
     pid = agent_process(main) if main.isdigit() and main != '0' else None
     if pid is None: raise Refused(f'the agent "{name}" is not running: there is no sandbox to run a command in')
@@ -1056,12 +1059,6 @@ def inside(name, command, input=None, capture=False):
     finally:
         for fd in opened: os.close(fd)
     return (r.returncode, (r.stdout or '') + (r.stderr or '')) if capture else r.returncode
-
-def _stays(unit):
-    """Whether a unit file is that of a daemon agent: its ExecStart= line says so."""
-    try:
-        with open(unit) as f: return any(line.strip().rstrip('\\').strip() in ('--daemon', '--long-running', '--stays-up') for line in f)      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
-    except OSError: return False
 
 def follow(name, out):
     """run, for a daemon agent: restart it in its own unit and follow its journal
@@ -1226,7 +1223,8 @@ def _remove(name, purge, sure, todo, stdin):
     if not todo.preview:
         for p, _ in going:
             if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove deletes from {os.path.dirname(p)}. Run it as root.')
-    stays = _stays(unit)
+    from . import agent_config
+    stays = bool(agent_config.stays(name, _dirs()))
     # Its tokens of the key proxy. The count is for the list a person reads; what is revoked
     # is decided below, from the file as it is then.
     from . import key_proxy
@@ -1556,7 +1554,8 @@ def main(argv, out=None, err=None, stdin=None):
             return remove(rest[0], '--purge' in flags, '--yes' in flags, out, stdin, err, how)
         if cmd == 'run':
             if len(rest) != 1 or not NAME.match(rest[0]): return usage()
-            if _stays(unit_file.source(rest[0], _dirs())): return follow(rest[0], out)
+            from . import agent_config
+            if agent_config.stays(rest[0], _dirs()): return follow(rest[0], out)
             status, seconds = _run_agent(rest[0])
             print(f'status {status}, {seconds:.1f} seconds', file=out)
             return status

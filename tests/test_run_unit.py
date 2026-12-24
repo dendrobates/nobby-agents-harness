@@ -25,7 +25,10 @@ class Base(unittest.TestCase):
         with open(os.path.join(d, 'journalctl'), 'w') as f:
             f.write(f'#!/bin/sh\necho "journalctl $*" >> "{d}/ran"\ncase " $* " in\n'
                     f'  *" --show-cursor "*) [ -f "{d}/no-journal" ] || echo "-- cursor: s=before";;\n  *" --sync "*) ;;\n'
-                    f'  *" -f "*) /bin/cat "{d}/follow" 2>/dev/null; exec /bin/sleep 30;;\n  *) /bin/cat "{d}/rest" 2>/dev/null;;\nesac\n')
+                    f'  *" -f "*) /bin/cat "{d}/follow" 2>/dev/null; exec /bin/sleep 30;;\n'
+                    # every other read: the entries of the journal, `follow` then `rest`, after the cursor it is given
+                    f'  *) c=$(echo " $* " | /bin/sed -n "s/.* --after-cursor \\([^ ]*\\) .*/\\1/p")\n'
+                    f'     /bin/cat "{d}/follow" "{d}/rest" 2>/dev/null | /usr/bin/awk -v c="$c" \'BEGIN {{ p = (c == "s=before") }} p {{ print }} index($0, "\\"__CURSOR\\": \\"" c "\\"") {{ p = 1 }}\';;\nesac\n')
         with open(os.path.join(d, 'systemctl'), 'w') as f:
             f.write(f'#!/bin/sh\necho "systemctl $*" >> "{d}/ran"\ncase "$1" in show) /bin/cat "{d}/show" 2>/dev/null;;\n'
                     f'  start) /bin/sleep 0.2; /bin/cat "{d}/start-says" >&2 2>/dev/null; exit "$(/bin/cat "{d}/start-exit" 2>/dev/null || echo 0)";;\nesac\n')
@@ -56,7 +59,17 @@ class Run(Base):
         self.assertEqual(ran[:3], ['journalctl --sync', 'journalctl -n 0 --show-cursor', f'systemctl show {UNIT} -p ActiveState -p InvocationID'])
         self.assertIn(f'journalctl -q -o json --output-fields={ru.FIELDS} -f --after-cursor s=before -u {UNIT}', ran)
         self.assertIn(f'systemctl start --wait {UNIT}', ran)
-        self.assertEqual(ran[-2:], ['journalctl --sync', f'journalctl -q -o json --output-fields={ru.FIELDS} --after-cursor c4 -u {UNIT}'])      # after the last entry it has
+        self.assertEqual(ran[-2], 'journalctl --sync')
+        last = ran[-1].split()                                                                   # the rest: after the last entry the follower gave, which the load of the machine decides
+        self.assertEqual((last[:4], last[5:7], last[7:]), (['journalctl', '-q', '-o', 'json'], ['--after-cursor', last[6]], ['-u', UNIT]))
+        self.assertIn(last[6], ('s=before', 'c1', 'c2', 'c3', 'c4'))
+
+    def test_the_rest_is_read_after_the_last_entry_the_follower_gave_so_no_line_is_printed_twice_or_left_out(self):
+        self.put('follow', pid1('c1'), wrote('c2', 'first'), wrote('c3', 'second')); self.put('rest', wrote('c4', 'third'), pid1('c5', **SUCCESS))
+        for _ in range(5): self.assertEqual(self.run_it(), (0, 'first\nsecond\nthird\n', ''))
+        seen = ru.Invocation(io.StringIO())
+        for line in (pid1('c1'), wrote('c2', 'first')): seen.feed(line)
+        self.assertEqual(seen.cursor, 'c2')
 
     def test_the_exit_status_is_the_main_processes(self):
         self.put('start-exit', '1'); self.put('start-says', 'Job for agent-mail.service failed.')

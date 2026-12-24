@@ -219,3 +219,19 @@ def notes(c):
     if c.sandboxed is False:
         found.append(('no_sandbox', 'its unit runs no libexec/sandbox, so its access to files is what its unit and its user allow'))
     return found
+
+
+def stays(agent, units=None):
+    """Whether the agent keeps running, a daemon, by what systemd has loaded -> True, False, or None when that is
+    not known. The one test of it for the commands: none reads the text of a unit file for it."""
+    return read(agent, units).stays
+
+
+NO_SANDBOX = ('the unit of the agent "{name}" runs no libexec/sandbox, so {what}. Its access to files is what its unit and its '
+              'user allow. Nothing was changed.')
+
+
+def sandboxed(agent, units=None):
+    """Whether the agent's unit runs libexec/sandbox, by what systemd has loaded -> True, False, or None when that
+    is not known."""
+    return read(agent, units).sandboxed

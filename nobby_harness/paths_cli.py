@@ -46,7 +46,7 @@ Exit status: 0 done or nothing to do, 1 not done, 2 a wrong command line.
 """
 import os, pwd, subprocess, sys
 
-from . import idmap, paths, unit_file, user_set, users
+from . import agent_config, idmap, paths, unit_file, user_set, users
 
 USAGE = __doc__.split('\n\n')[1]
 UNITS = unit_file.UNITS
@@ -171,6 +171,8 @@ def _run(agent, add, remove, sure, todo, stdin):
         from . import agent_cli
         raise Refused(agent_cli.PACKAGED.format(name=agent, unit=unit_file.packaged(agent, UNITS)))
     if not os.path.isfile(unit): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, UNITS)}.')
+    if agent_config.sandboxed(agent, UNITS) is False:
+        raise Refused(agent_config.NO_SANDBOX.format(name=agent, what='there is no sandbox path to grant or to remove'))
     if unit_file.grants(agent, UNITS) is None:
         lines = [f'    {o} {p} \\' for o, p in add] or [f'    --ro {p} \\    or    --rw {p} \\' for p in remove]
         raise Refused(f'{unit} does not have the form the harness writes, so it is not changed. '
@@ -239,7 +241,7 @@ def _run(agent, add, remove, sure, todo, stdin):
     now = _mapped_now(agent) if in_place else []
     remount = in_place and [p for p, _, _ in mounts] != now
     was = {what: user_set._state(what) for what in (service, timer)}
-    restart = was[service] in ('active', 'reloading') or (was[service] == 'activating' and user_set._stays(unit))
+    restart = was[service] in ('active', 'reloading') or (was[service] == 'activating' and bool(agent_config.stays(agent, UNITS)))
     if remount:
         running = user_set._transient(agent)
         if running: raise Refused(f'{", ".join(running)} is running: a command of nobby run {agent}. Wait until it has ended, then run this again.')

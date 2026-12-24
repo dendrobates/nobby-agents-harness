@@ -394,6 +394,17 @@ class Runs(Base):
         d = self.nobby('show', 'mail', '--json')[1]
         self.assertEqual(d['facts']['facts']['command']['loaded'], {'status': 'absent', 'why': 'systemd did not answer'}); self.assertIsNone(d['facts']['running'])
 
+    def test_nobby_run_follows_a_daemon_by_what_systemd_has_loaded_and_nobby_exec_names_a_unit_with_no_sandbox(self):
+        self.unit('gateway', self.PROGRAM)
+        followed = []
+        self.addCleanup(setattr, agent_cli, 'follow', agent_cli.follow); agent_cli.follow = lambda name, out: followed.append(name) or 0
+        self.assertEqual(agent_cli.main(['run', 'gateway'], io.StringIO(), io.StringIO()), 0); self.assertEqual(followed, ['gateway'])
+        err = io.StringIO()
+        status = agent_cli.main(['exec', 'gateway', '--', '/bin/true'], io.StringIO(), err)
+        self.assertEqual(status, 1)
+        self.assertIn('the unit of the agent "gateway" runs no libexec/sandbox, so there is no sandbox to run a command in. '
+                      'Its access to files is what its unit and its user allow. Nothing was run.', err.getvalue())
+
     def test_check_has_one_ok_line_when_nothing_is_noted_and_names_an_agent_with_no_sandbox(self):
         from nobby_harness import evidence
         out = io.StringIO(); evidence.check(out, ['mail'], self.units)
