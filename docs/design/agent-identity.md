@@ -507,6 +507,14 @@ and the run's trace id from the same lookup that authorizes the request.
     the home the user has. The purge keeps removing every file: a purged package leaves
     none in `/etc`, and a user that exists with no file is the state after any package's
     removal. Creating a user with that name, comment and shell requires root.
+    Run as root in one virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10
+    (systemd 261.3), with a test build of commit a5ec024: after `apt-get purge` of the
+    packages the user exists and `/etc/sysusers.d` has no file of the harness;
+    `systemd-sysusers` exits 0 and leaves the user as it was; after a new installation
+    `nobby user list` gives `the harness` for that user and for five more of removed agents;
+    `nobby remove AGENT --purge` and `nobby new AGENT` then exit 0, the user's entry is
+    unchanged, its file is written again, and the agent runs. Not run: an agent adopted in
+    place, and a user whose comment or shell differs.
 18. `harness.sock` accepts UID 0 or the units of the key proxy and the egress proxy. Their
     spans keep `nobby.source=harness`. Amended 2026-12-12: this is built with
     [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) and not as a step

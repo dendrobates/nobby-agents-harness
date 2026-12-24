@@ -270,7 +270,7 @@ None.
 ## Test coverage
 
 Implementation steps 1 to 4, 2026-12-23. The runs in a virtual machine used a test build of
-commit e5be456 for steps 1 to 3 and of commit f1ca5f0 for step 4:
+commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4 and of commit a5ec024 for step 5:
 
 | What | Where |
 |---|---|
@@ -280,6 +280,7 @@ commit e5be456 for steps 1 to 3 and of commit f1ca5f0 for step 4:
 | Step 4: `nobby remove NAME` for a name with no unit: `tests/test_agent_cli.py` (`RemoveNameOnly`) | Offline, with `systemctl` a mock |
 | Step 4: a name with no unit that a section of `services.conf`, a line of `[standing]`, the approvals directory and a socket of the running shared service name. `nobby remove NAME --preview` as a user who is not root lists them; `sudo nobby remove NAME --yes` takes the name out of both files, restarts the unit, which then has the socket of the other agent only, and retires the records; the same command again is refused with "there is no agent" | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3) |
 | Step 5: `nobby new` and `nobby adopt`, also with `--preview`, refuse a name that `services.conf`, `[standing]`, the approvals directory or a socket directory names, each alone, and name `sudo nobby remove NAME`; after that command the name is accepted: `tests/test_agent_cli.py` (`NameStillNamed`) | Offline, with `systemctl` a mock |
+| Step 5: `sudo nobby new NAME` for a name that a section of `services.conf` and the approvals directory name is refused, names both and `sudo nobby remove NAME`, and writes no unit; after that command `nobby new NAME` exits 0 | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), as root |
 | An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
 
 Not tested on a machine: a step that fails; a shared service that is not active after its
