@@ -358,10 +358,10 @@ digest2.send = approve
 mail.send = approve
 """
 
-class RemoveAuthority(Base):
-    """nobby remove and what names the agent outside its unit (docs/design/agent-removal.md, steps 4 to 6): services.conf,
-    [standing] of approvals.conf and its socket at each shared service. systemd is a mock: `units` is what it reports for
-    a shared service's unit, and `restart` is what a restart of one does to the directory of sockets."""
+class Authority(Base):
+    """What names an agent outside its unit, for the tests of nobby remove: services.conf, [standing] of approvals.conf and
+    its socket at each shared service. systemd is a mock: `units` is what it reports for a shared service's unit, and
+    `restart` is what a restart of one does to the directory of sockets. It has no test of its own."""
     STEPS = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals', 'stop_mounts', 'delete', 'daemon_reload')
 
     def setUp(self):
@@ -399,6 +399,8 @@ class RemoveAuthority(Base):
         return status, json.loads(out)
     def steps(self, doc): return [(s['step'], s['status']) for s in doc['result']['steps']]
 
+class RemoveAuthority(Authority):
+    """nobby remove and what names the agent outside its unit (docs/design/agent-removal.md, steps 4 to 6)."""
     def test_its_name_leaves_services_conf_its_lines_leave_standing_and_each_shared_service_is_restarted_and_no_other_byte_changes(self):
         status, doc = self.doc('--yes')
         self.assertEqual((status, self.steps(doc)), (0, [(s, 'done') for s in self.STEPS]))
@@ -513,6 +515,68 @@ class RemoveAuthority(Base):
         self.assertEqual((status, self.steps(doc), self.restarted, os.path.lexists(self.unit)), (0, [(s, 'done') for s in self.STEPS], [], False))
         self.assertEqual([e['effect'] for e in json.loads(self.agent('new', 'digest', '--no-run') and self.agent('remove', 'digest', '--preview', '--json')[1])['effects']['effects']],
                          ['stop', 'stop', 'revoke_tokens', 'delete', 'daemon_reload'])
+
+class RemoveNameOnly(Authority):
+    """nobby remove NAME for a name with no unit, no timer and no code that something still names (docs/design/agent-removal.md,
+    "A name with authority and no agent unit"): what release 0.8.6.1 or earlier left on a host."""
+    ONLY = ('revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals')
+
+    def setUp(self):
+        super().setUp()
+        from nobby_harness import key_proxy, paths
+        self.assertFalse(os.path.lexists(os.path.join(TOP, 'units', 'agent-mail.service')))        # no agent "mail" was ever made here
+        self.addCleanup(setattr, paths, 'APPROVALS', paths.APPROVALS); paths.APPROVALS = os.path.join(TOP, 'harness', 'approvals')
+        self.records = os.path.join(paths.APPROVALS, 'mail'); os.makedirs(os.path.join(self.records, 'decisions'))
+        self.tokens = key_proxy.tokens_file(); os.makedirs(os.path.dirname(self.tokens), exist_ok=True)
+        key_proxy.issue(self.tokens, 'mail'); key_proxy.issue(self.tokens, 'digest')
+        self.known = lambda: sorted(key_proxy.known(self.tokens).values())
+        self.restart = lambda name: shutil.rmtree(os.path.join(self.run, name, 'mail'))
+        with open(self.asked, 'w'): pass
+    def named(self, *argv):
+        status, out, _ = self.agent('remove', 'mail', *argv, '--json')
+        return status, json.loads(out)
+
+    def test_what_names_it_is_removed_each_step_is_reported_and_nothing_is_stopped_deleted_or_reloaded(self):
+        status, doc = self.named('--yes')
+        self.assertEqual((status, self.steps(doc)), (0, [(s, 'done') for s in self.ONLY]))
+        self.assertEqual((self.read(self.services), self.read(self.approvals)), (SERVICES_CONF.replace('mail digest', 'digest'), APPROVALS_CONF.replace('mail.send = approve\n', '')))
+        self.assertEqual((self.restarted, self.has('index', 'mail'), self.has('index'), self.known(), os.path.lexists(self.records)), (['nobby-service@index.service'], False, True, ['digest'], False))
+        self.assertEqual(self.lines(self.asked), [])                                    # no stop, no daemon-reload, no reset-failed
+        r = doc['result']
+        self.assertEqual((r['tokens_revoked'], r['services_revoked'], r['standing_revoked'], os.path.basename(r['approvals_retired']).split('.')[0]), (1, ['index'], ['mail.send'], 'mail'))
+        self.assertIn('Removed what named "mail".', r['output']); self.assertTrue(os.path.lexists(self.unit))             # the agent digest is not touched
+
+    def test_the_list_says_there_is_no_agent_of_that_name_and_a_no_changes_nothing(self):
+        status, out, _ = self.agent('remove', 'mail', typed='n\n')
+        self.assertEqual(status, 1)
+        self.assertIn('There is no agent "mail"', out); self.assertIn('This removes what still names it:', out)
+        self.assertIn('  its 1 token of the key proxy', out); self.assertIn(f'its name in [index] of {self.services}', out)
+        self.assertEqual((self.read(self.services), self.known(), os.path.lexists(self.records), self.restarted), (SERVICES_CONF, ['digest', 'mail'], True, []))
+
+    def test_the_plan_has_no_stop_and_no_delete_and_expect_applies_it(self):
+        status, doc = self.named('--preview')
+        self.assertEqual((status, [e['effect'] for e in doc['effects']['effects']], doc['deletes']['paths'], doc['unit']['path']),
+                         (0, ['revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals'], [], None))
+        a = doc['authority']
+        self.assertEqual(doc['deletes']['sha256'], change.plan('remove', files=[(a['services_path'], a['services_text']), (a['standing_path'], a['standing_text'])], deletes=[],
+                                                               effects=doc['effects']['effects'], purge=False, no_unit=True))
+        status, done = self.named('--yes', '--expect', doc['deletes']['sha256'])
+        self.assertEqual((status, self.steps(done), self.known()), (0, [(s, 'done') for s in self.ONLY], ['digest']))
+
+    def test_a_step_that_fails_leaves_the_later_ones_not_attempted_and_a_repeat_finishes(self):
+        works = self.restart; self.restart = lambda name: None
+        status, doc = self.named('--yes')
+        self.assertEqual((status, self.steps(doc)), (1, [('revoke_tokens', 'done'), ('revoke_services', 'done'), ('stop_serving', 'failed'), ('revoke_standing', 'not_attempted'), ('retire_approvals', 'not_attempted')]))
+        self.assertEqual((self.read(self.approvals), os.path.lexists(self.records)), (APPROVALS_CONF, True))
+        self.restart = works
+        status, doc = self.named('--yes')                                               # found by its socket directory: no section names it now
+        self.assertEqual((status, self.steps(doc), self.has('index', 'mail'), os.path.lexists(self.records)), (0, [(s, 'done') for s in self.ONLY], False, False))
+
+    def test_purge_deletes_its_approval_records_and_a_name_that_nothing_names_is_refused_as_before(self):
+        status, doc = self.named('--purge', '--yes')
+        self.assertEqual((status, doc['result']['approvals_retired'], os.path.lexists(self.records)), (0, None, False))
+        status, out, err = self.agent('remove', 'mail', '--yes')
+        self.assertEqual((status, out), (1, '')); self.assertIn('there is no agent "mail"', err); self.assertIn('no shared service, rule of [standing], approval record or key proxy token of that name', err)
 
 class RemoveApprovals(Base):
     """nobby remove and the agent's approval requests and decisions (docs/design/agent-removal.md, step 7): retired, or

@@ -1,8 +1,8 @@
 # Removal of an agent: revocation of authority, and the approval records
 
 Status: proposal, 2026-12-22, for release 0.8.7. Decisions 1 to 9 are final; none is
-unresolved. Built, 2026-12-23: implementation steps 1 to 3, tested offline with `systemctl` a
-mock. Not built: steps 4 to 10. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
+unresolved. Built, 2026-12-23: implementation steps 1 to 4 ("Test coverage" states where each
+was run). Not built: steps 5 to 10. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
 `writing-a-service.md`, `private-network.md`.
 
 Terms. The owner is the person who administers the host. An agent unit is

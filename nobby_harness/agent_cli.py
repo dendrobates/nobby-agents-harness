@@ -1186,7 +1186,9 @@ def _remove(name, purge, sure, todo, stdin):
     # (docs/design/agent-identity.md, decision 17).
     user = users.of(name, _dirs()) if os.path.lexists(unit) else None
     stays_user = user if user and users.created(user) else None
-    if not going: raise Refused(f'there is no agent "{name}": no {unit} and no {code}.')
+    # A name with no unit, no timer and no code can still be named by what gives an agent something: bare is that
+    # case, decided below once those are read (docs/design/agent-removal.md, "A name with authority and no agent unit").
+    bare = not going
     if not todo.preview:
         for p, _ in going:
             if not os.access(os.path.dirname(p), os.W_OK): raise Refused(f'remove deletes from {os.path.dirname(p)}. Run it as root.')
@@ -1228,15 +1230,21 @@ def _remove(name, purge, sure, todo, stdin):
             if not os.access(os.path.dirname(path), os.W_OK): raise Refused(f'remove rewrites {path}. Run it as root.')
         if has and not os.access(os.path.dirname(tokens), os.W_OK): raise Refused(f'remove rewrites {tokens}. Run it as root.')
     restarted = removal.restarts(name, serving, _state)
+    records = removal.records(name)
+    if bare and not (has or serves[3] or stands[3] or serving or records):
+        unread = '' if named and has is not None else ' The key proxy\'s tokens file, services.conf or approvals.conf is not readable by this user: as root, remove reads them for this name.'
+        raise Refused(f'there is no agent "{name}": no {unit} and no {code}, and no shared service, rule of [standing], approval record or key proxy token of that name.{unread}')
     # Its approval requests and decisions: retired, or deleted with --purge (step 7). approval.ask() answers a request
     # of an agent of this name from them, so they do not stay where it reads.
-    records = removal.records(name)
     if records and purge: going.append((records, 'its approval requests and decisions'))
     if records and not purge and not todo.preview:
         why = removal.retirable(name)
         if why: raise Refused(f'{why}. Nothing was changed.')
 
-    say(f'This removes the agent "{name}":')
+    if bare:
+        say(f'There is no agent "{name}": no {unit} and no {code}. An agent of that name was removed by an earlier release, or')
+        say('its unit was deleted. This removes what still names it:')
+    else: say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
     if plugin: say(f'  {plugin}/    the harness\'s telemetry plugin, in the agent\'s own directory')
     if has: say(f'  its {has} token{"" if has == 1 else "s"} of the key proxy    the proxy then refuses {"it" if has == 1 else "them"}')
@@ -1258,7 +1266,7 @@ def _remove(name, purge, sure, todo, stdin):
         say(f'It leaves the user {stays_user}, with or without --purge. The harness never deletes a user: the next user')
         say('created would be given its UID, and would own every file it left.')
     # What remove does, in order, and the hash of the whole plan: the paths it deletes and each effect (nobby_harness/change.py).
-    effects = ([{'effect': 'telemetry_off', 'detail': plugin}] if plugin else []) + [{'effect': 'stop', 'detail': f'agent-{name}.service'}]
+    effects = ([{'effect': 'telemetry_off', 'detail': plugin}] if plugin else []) + ([] if bare else [{'effect': 'stop', 'detail': f'agent-{name}.service'}])
     if os.path.lexists(timer): effects.append({'effect': 'stop', 'detail': f'agent-{name}.timer'})
     effects.append({'effect': 'revoke_tokens', 'detail': None})
     # Steps 4 to 6 of docs/design/agent-removal.md are effects when they change something. The new text of each
@@ -1269,7 +1277,7 @@ def _remove(name, purge, sure, todo, stdin):
     if serving: effects.append({'effect': 'stop_serving', 'detail': restarted})
     if stands[3]: effects.append({'effect': 'revoke_standing', 'detail': {'path': stands[0], 'lines': stands[3]}})
     if records: effects.append({'effect': 'retire_approvals', 'detail': records})
-    effects += [{'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
+    if not bare or going: effects += [{'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
     # The text of the unit and the timer is part of the plan: an agent whose unit changed since the preview is another
     # agent than the one whose removal was previewed, though the same paths are deleted.
     def read(file):
@@ -1277,7 +1285,7 @@ def _remove(name, purge, sure, todo, stdin):
             with open(file) as f: return f.read()
         except OSError: return None
     defined = [(file, read(file)) for file in (unit, timer) if os.path.lexists(file)]
-    sha = change.plan('remove', files=defined + [(path, new) for path, new, _ in rewrites], deletes=[p for p, _ in going], effects=effects, purge=bool(purge))
+    sha = change.plan('remove', files=defined + [(path, new) for path, new, _ in rewrites], deletes=[p for p, _ in going], effects=effects, purge=bool(purge), **({'no_unit': True} if bare else {}))
     todo.check(sha)
     if todo.preview:
         texts = dict(defined)
@@ -1296,6 +1304,7 @@ def _remove(name, purge, sure, todo, stdin):
         if not stdin.readline().strip().lower().startswith('y'):
             say(); say('Nothing was removed.')
             return 1
+    if bare: return _named_only(name, todo, say, tokens, serves, stands, serving, restarted, records, purge, going)
     # Each step is reported as done, failed or not_attempted, in this order (docs/design/agent-removal.md, "Steps, in order").
     # A step that finds nothing to do is done.
     order = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals', 'stop_mounts', 'delete', 'daemon_reload')
@@ -1394,6 +1403,49 @@ def _remove(name, purge, sure, todo, stdin):
     if retired: say(f'Its approval requests and decisions are retired: {retired}. No command and no service reads them there.')
     if held: say(f'Its unit was granted these secrets, which are left in {paths.etc("private")}: {", ".join(held)}.')
     return todo.result(1 if kept or down else 0, tokens_revoked=taken, mounts_left=kept, approvals_retired=retired, services_revoked=serves[3], standing_revoked=stands[3], services_restarted=restarted, services_not_active=down)
+
+def _named_only(name, todo, say, tokens, serves, stands, serving, restarted, records, purge, going):
+    """nobby remove NAME for a name with no unit, no timer and no code that something still names: steps 3 to 7 of
+    docs/design/agent-removal.md, revoke_tokens to retire_approvals, each reported. Nothing is stopped, no unit is
+    deleted and systemd is not reloaded: there is no agent. -> the exit status."""
+    from . import config, key_proxy, removal
+    order = ('revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals')
+    again = f'Once that is fixed:  sudo nobby remove {name}'
+    def failed(step, said):
+        say(); say(said); say(again)
+        todo.step(step, 'failed', said)
+        for later in order[order.index(step) + 1:]: todo.step(later, 'not_attempted')
+        return todo.result(1)
+    try: taken = key_proxy.revoke(tokens, name)
+    except (OSError, ValueError) as e: return failed('revoke_tokens', f'The key proxy tokens of that name could not be revoked: {tokens}: {getattr(e, "strerror", None) or "it cannot be parsed"}.')
+    todo.step('revoke_tokens')
+    down = []
+    for step, at in (('revoke_services', serves), ('stop_serving', None), ('revoke_standing', stands)):
+        if at is None:
+            _, down, left = removal.stop_serving(name, serving, _state, _systemctl)
+            if left: return failed(step, f'The socket of that name at a shared service is still there: {", ".join(left)}.')
+            todo.step(step, 'done', f'Not active after the restart: {", ".join(down)}.' if down else None)
+            continue
+        path, was, new, found = at
+        if found:
+            try: config.rewrite(path, new, was)
+            except config.ConfigError as e: return failed(step, f'The name was not taken out of the file: {e}.')
+        todo.step(step)
+    retired = None
+    if records and os.path.lexists(records):
+        try:
+            if purge: shutil.rmtree(records)
+            else: retired = removal.retire(name)
+        except OSError as e: return failed('retire_approvals', f'The approval records of that name were not {"deleted" if purge else "retired"}: {e.filename or records}: {e.strerror}.')
+    todo.step('retire_approvals')
+    say(f'Removed what named "{name}".')
+    if taken: say(f'{taken} token{"" if taken == 1 else "s"} of the key proxy {"was" if taken == 1 else "were"} revoked. The proxy refuses {"it" if taken == 1 else "them"} from the next request.')
+    if serves[3]: say(f'The name was taken out of {", ".join(f"[{s}]" for s in serves[3])} in {serves[0]}.')
+    if stands[3]: say(f'{len(stands[3])} line{"" if len(stands[3]) == 1 else "s"} of [standing] in {stands[0]} {"was" if len(stands[3]) == 1 else "were"} removed: {", ".join(stands[3])}.')
+    if restarted: say(f'Restarted, so that {"it stops" if len(restarted) == 1 else "they stop"} serving that name: {", ".join(restarted)}.')
+    if down: say(f'Not active after {"its" if len(down) == 1 else "their"} restart: {", ".join(down)}. The socket of that name there is removed. See: systemctl status {down[0]}')
+    if retired: say(f'The approval requests and decisions of that name are retired: {retired}. No command and no service reads them there.')
+    return todo.result(1 if down else 0, tokens_revoked=taken, mounts_left=[], approvals_retired=retired, services_revoked=serves[3], standing_revoked=stands[3], services_restarted=restarted, services_not_active=down)
 
 def main(argv, out=None, err=None, stdin=None):
     out, err, stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin
