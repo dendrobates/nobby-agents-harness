@@ -269,13 +269,17 @@ None.
 
 ## Test coverage
 
-Implementation steps 1 to 3, a test build of commit e5be456, 2026-12-23:
+Implementation steps 1 to 4, 2026-12-23. The runs in a virtual machine used a test build of
+commit e5be456 for steps 1 to 3 and of commit f1ca5f0 for step 4:
 
 | What | Where |
 |---|---|
 | `config.without()` and `config.rewrite()`; `nobby remove` steps 4 to 7 with a failure at each, the repeat after it, a file changed between `--preview` and `--expect`, a retired directory whose name exists: `tests/test_config.py`, `tests/test_agent_cli.py` (`RemoveAuthority`, `RemoveApprovals`), `tests/test_desktop_client.py` | Offline, in temporary directories, with `systemctl` a mock |
 | A shared service declared by the owner and run by `nobby-service@NAME.service`, three agents in its section, `nobby approvals on` for one with two lines of `[standing]`. `sudo nobby remove AGENT --yes`: the name is out of `services.conf` with the comments and the other agents as they were, the two lines are out of `[standing]`, the unit was restarted and has the sockets of the other two agents only, and `approvals/AGENT` is in `approvals-removed/AGENT.TIME` with the owners, groups and modes of `requests` and `decisions` unchanged; `approvals-removed` is `root`, 0700. An agent made again with that name: no file names it | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), as root |
 | With the unit of the shared service stopped: `nobby remove` removes the agent's socket directory and does not start the unit. The last agent of the section, with `--purge --yes --json`: the heading of the section is removed, every step is `done`, and the unit is active with no socket | The same two virtual machines, as root |
+| Step 4: `nobby remove NAME` for a name with no unit: `tests/test_agent_cli.py` (`RemoveNameOnly`) | Offline, with `systemctl` a mock |
+| Step 4: a name with no unit that a section of `services.conf`, a line of `[standing]`, the approvals directory and a socket of the running shared service name. `nobby remove NAME --preview` as a user who is not root lists them; `sudo nobby remove NAME --yes` takes the name out of both files, restarts the unit, which then has the socket of the other agent only, and retires the records; the same command again is refused with "there is no agent" | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3) |
+| An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
 
 Not tested on a machine: a step that fails; a shared service that is not active after its
 restart; `--preview` and `--expect`; records that cannot be retired.
