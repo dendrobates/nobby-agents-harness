@@ -13,10 +13,11 @@ Sources:
                                           `systemctl show` prints an argument that holds a space
                                           as two words; this property keeps it one.
     systemctl show                        what starts the unit, Restart=, the user, the limits,
-                                          the NOBBY_ settings of Environment=, IPAddressDeny=,
-                                          and whether the unit's files changed since it was loaded
-    unit_file.find(), dropins()           the unit file, whether a package installed it, and the
-                                          modification time of the file and of each drop-in
+                                          the NOBBY_ settings of Environment= and IPAddressDeny=
+    unit_file.find()                      the unit file, and whether a package installed it
+
+Whether what is loaded is what the agent started with and what is in force is not read here:
+nobby_harness/evidence.py reads the three kinds of evidence and compares them.
 
 When systemd does not answer, each fact from it is None: not known. No fact is guessed. A user
 who is not root reads all of it.
@@ -30,9 +31,7 @@ SYSTEMCTL, BUSCTL = '/usr/bin/systemctl', '/usr/bin/busctl'
 TIMEOUT = 10                       # seconds, for each of the two programs
 DAEMON = ('--daemon', '--long-running', '--stays-up')      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
 MODES = ('daemon', 'scheduled', 'triggered', 'manual')
-NOT_LOADED, STARTED_BEFORE_CHANGE = 'not_loaded', 'started_before_change'
-DIFFERENCES = (NOT_LOADED, STARTED_BEFORE_CHANGE)
-SHOWN = ('LoadState', 'ActiveState', 'TriggeredBy', 'Restart', 'NeedDaemonReload', 'ExecMainStartTimestamp', 'User', 'Group',
+SHOWN = ('LoadState', 'ActiveState', 'TriggeredBy', 'Restart', 'User', 'Group',
          'MemoryMax', 'IPAddressDeny', 'Environment')
 SETTINGS = ('NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_SERVICE', 'NOBBY_AGENT_KIND')    # the names returned of Environment=; no other name and no other value is
 RUNNING = ('active', 'reloading')
@@ -120,14 +119,6 @@ def how(shown, found):
     return mode_of(options, shown['TriggeredBy'].split(), shown['Restart']), options
 
 
-def _seconds(value):
-    value = (value or '').strip()
-    if not value.startswith('@'): return None
-    try: n = int(value[1:])
-    except ValueError: return None
-    return n if n > 0 else None
-
-
 def _settings(environment):
     """The NOBBY_ settings of the Environment= property -> {name: value}, for the names of SETTINGS only."""
     try: words = shlex.split(environment or '')
@@ -159,27 +150,15 @@ class Config:
     user, group, memory_max, ip_address_deny    as `systemctl show` prints them; '' when not set
     settings          {name: value} of the names of SETTINGS in Environment=
     active            whether the unit is running (ActiveState active or reloading)
-    differences       a list of DIFFERENCES that hold
     """
     __slots__ = ('agent', 'unit', 'file', 'packaged', 'loaded', 'state', 'commands', 'sandboxed', 'options', 'command', 'mode',
-                 'stays', 'triggers', 'timer_not_started', 'user', 'group', 'memory_max', 'ip_address_deny', 'settings', 'active',
-                 'differences')
+                 'stays', 'triggers', 'timer_not_started', 'user', 'group', 'memory_max', 'ip_address_deny', 'settings', 'active')
 
     def __init__(self, agent):
         for name in self.__slots__: setattr(self, name, None)
         self.agent, self.unit = agent, unit_of(agent)
 
     def as_dict(self): return {name: getattr(self, name) for name in self.__slots__}
-
-
-def _changed_since(agent, units, started):
-    """Whether the unit file or a drop-in was modified in a later second than `started`. A change in the same
-    second as the start is not reported. Read: the directories of unit_file.dirs(), and no other."""
-    for file in [unit_file.find(agent, units), *unit_file.dropins(agent, units)]:
-        try:
-            if file and int(os.stat(file).st_mtime) > started: return True
-        except OSError: continue
-    return False
 
 
 def asks_systemd(units=None):
@@ -219,13 +198,6 @@ def read(agent, units=None, show=None, commands=None):
         c.command = own if c.sandboxed else (c.commands[-1] if c.commands else [])
         c.mode = how(shown, c.commands)[0]
         if c.mode is not None: c.stays = c.mode == 'daemon'
-    reload = shown.get('NeedDaemonReload')
-    if reload in ('yes', 'no'):
-        c.differences = []
-        if reload == 'yes': c.differences.append(NOT_LOADED)
-        elif c.active:
-            started = _seconds(shown.get('ExecMainStartTimestamp'))
-            if started is not None and _changed_since(agent, units, started): c.differences.append(STARTED_BEFORE_CHANGE)
     return c
 
 
@@ -237,33 +209,13 @@ def read_all(names, units=None):
 _SHOW, _COMMANDS = show, commands
 
 
-NOTES = {NOT_LOADED: 'the files of its unit changed and systemd has not loaded them, so what is reported here is the unit as it was. To load them:  sudo systemctl daemon-reload',
-         STARTED_BEFORE_CHANGE: 'it was started before a file of its unit was last changed, so it may run with earlier settings. A changed limit is applied without a restart; a changed '
-                                'command, user or path is not. To restart it:  sudo systemctl restart {unit}'}
-
-
 def notes(c):
     """What nobby show, nobby list and nobby check state of one agent beyond its values -> [(key, sentence)].
     Each sentence is what was tested and the command that resolves it. None is a refusal."""
-    found = [(d, NOTES[d].format(unit=c.unit)) for d in c.differences or ()]
+    found = []
     if c.timer_not_started:
         timer = os.path.basename(c.timer_not_started)
         found.append(('timer_not_started', f'{c.timer_not_started} exists and is not started, so no timer starts this agent. To start it:  sudo systemctl enable --now {timer}'))
     if c.sandboxed is False:
         found.append(('no_sandbox', 'its unit runs no libexec/sandbox, so its access to files is what its unit and its user allow'))
     return found
-
-
-def check(out, names, units=None):
-    """nobby check: what notes() states of each agent, and an agent of which systemd gave no answer -> 0.
-    Every line is a note or ok; none counts in the exit status (decision 3)."""
-    def say(kind, text): print(f'{kind:<6} {text}', file=out)
-    noted = False
-    for n in names:
-        c = read(n, units)
-        if c.loaded is None: say('note', f'{n}: systemd gave no answer about {c.unit}, so how the agent runs is not known'); noted = True; continue
-        if c.loaded is False: say('note', f'{n}: systemd has not loaded {c.unit} ({c.state}), so how the agent runs is not known'); noted = True; continue
-        if c.mode is None: say('note', f'{n}: systemd did not give the commands of {c.unit}, so how the agent runs is not known'); noted = True
-        for _, text in notes(c): say('note', f'{n}: {text}'); noted = True
-    if not noted: say('ok', 'every agent\'s unit is loaded as its files are, and each runs the sandbox')
-    return 0

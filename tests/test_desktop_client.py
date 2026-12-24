@@ -240,10 +240,18 @@ class ActivityView(unittest.TestCase):
         never = shown(systemd=jd.ok(active_state='inactive', sub_state='dead', result=None, exit_status=None, invocation_id=None, started=None, exited=None, restarts=0, memory_max=None, timer=None))
         self.assertEqual([(c.title, c.value) for c in documents.activity(never, spans(), reached()).last.rows], [('State', 'inactive, dead'), ('Result', 'no run recorded')])
         noted = shown(agent=jd.ok(name='mail', unit='agent-mail.service', kind=None, mode='triggered', triggers=['agent-mail.path', 5], timer_not_started=None,
-                                  notes=[{'key': 'not_loaded', 'text': 'the files of its unit changed\x1b[2J'}, {'key': 'x'}, 'y']))
+                                  notes=[{'key': 'no_sandbox', 'text': 'its unit runs no libexec/sandbox\x1b[2J'}, {'key': 'x'}, 'y']))
         self.assertEqual([(c.title, c.value) for c in documents.activity(noted, spans(), reached()).last.rows][-2:],
-                         [('Started by', 'agent-mail.path'), ('Note', documents.clean('the files of its unit changed\x1b[2J', 400))])
+                         [('Started by', 'agent-mail.path'), ('Note', documents.clean('its unit runs no libexec/sandbox\x1b[2J', 400))])
         self.assertNotIn('\x1b', documents.activity(noted, spans(), reached()).last.rows[-1].value)
+        stated = shown(facts=jd.ok(running=True, invocation='ab', started_by={}, facts={}, said=[{'key': 'memory_max', 'text': 'memory: 128M. changed since this start\x1b[2J'}, {'key': 'x'}, 7,
+                                                                                               {'key': 'summary', 'text': 'evidence: 10 of 11 facts agree, 1 does not'}]))
+        self.assertEqual([(c.title, c.value, c.tone) for c in documents.activity(stated, spans(), reached()).last.rows][-2:],
+                         [('Evidence', documents.clean('memory: 128M. changed since this start\x1b[2J', 600), None), ('Evidence', 'evidence: 10 of 11 facts agree, 1 does not', None)])
+        for facts in (jd.unavailable('command_failed', 'said'), {'status': 'ok', 'said': 'text'}, {'status': 'ok'}):
+            self.assertFalse([c for c in documents.activity(shown(facts=facts), spans(), reached()).last.rows if c.title == 'Evidence'])
+        for facts in ('text', None, 7):                                                          # a document of another program
+            self.assertFalse([c for c in documents.activity(dict(shown(), facts=facts), spans(), reached()).last.rows if c.title == 'Evidence'])
 
     def test_the_tokens_are_the_documents_total_once_and_a_trace_states_what_its_own_spans_state(self):
         a = documents.activity(shown(), spans([self.trace()], tin=412, tout=96), reached())

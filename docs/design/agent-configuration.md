@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 and 5, and the first part of step 6
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 to 6
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -105,7 +105,7 @@ both owned by root. TIME is `CLOCK_MONOTONIC` in microseconds, the clock of syst
   with its type: an argument that holds a space is one argument.
 - The names of the environment variables and of the credentials, and the paths of
   `EnvironmentFile=`. No value of either, and no content of a file.
-- Two digests (decision 14). `settings`: one SHA-256 over every property of the interface
+- Two digests (decision 14). Neither is over a property the record states whole (`LISTED` in `nobby_harness/start_record.py`: the user, the group, the limits and addresses, the bind paths), so a digest that differs states that something the record does not list differs. `settings`: one SHA-256 over every property of the interface
   `org.freedesktop.systemd1.Service` that systemd marks constant, name, type and value. The
   marking is `org.freedesktop.DBus.Property.EmitsChangedSignal` = `const` in the unit's
   introspection data, read at that moment, so a setting a later systemd adds is in the digest with
@@ -249,9 +249,18 @@ record is readable by root alone: `started` is then `absent` with that reason.
 | Loaded and started with | The running invocation was given an earlier setting. For a setting systemd applies without a restart this is not a defect: see the next row |
 | Started with and in force, or loaded and in force | A setting is not what constrains the agent. For the network filter and the memory limit, in force follows loaded after a reload |
 
-`nobby show AGENT` prints each fact once, with the loaded value, and a line under it only
-where the kinds differ or one is absent. `nobby list` names the agents with such a fact.
-`nobby check` lists each. No command refuses because of one, and none reloads or restarts.
+`nobby show AGENT` prints, for each fact that does not agree, the loaded value and one sentence
+under it, then one line `evidence` that states how many facts agree, how many could not be
+compared and why, and once the command that makes the running agent use what is loaded. When every
+fact agrees it prints that one line. `nobby list` prints a line under its table for each agent
+with a fact whose loaded value is not the started one. `nobby check` prints a note for each fact
+that does not agree, with every kind read. No command refuses because of one, and none reloads or
+restarts. `nobby show AGENT --json` has the same sentences as `said` in the section `facts`, which
+Nobby Desktop shows in the Activity view.
+
+`read_by_systemd` of `declared` is systemd's `NeedDaemonReload`, negated. systemd also reports
+that a reload is needed when the file of another unit changed, so the sentence states what systemd
+reports and not that this unit's files changed.
 
 This replaces `differences` and `notes` of step 2, and the test `started_before_change`, which
 compared the modification time of the unit's files with the start of the process.
@@ -492,6 +501,30 @@ differed between loaded and started, the user also between loaded and in force. 
 changed and not loaded: `read_by_systemd` false. After a restart: 11 facts agreed. A daemon with
 no sandbox: 11 facts agreed, the paths and namespaces with the reason they were not compared. A
 unit started by a timer: `started_by` named the timer.
+
+Step 6, second part, offline: `tests/test_evidence.py` has 35 tests with what the commands print,
+and `tests/test_agent_state.py`, `tests/test_desktop_client.py` and `tests/test_start_record.py`
+cover `nobby list`, `nobby show`, `nobby check`, the two JSON sections, the Desktop's rows and the
+digests without the listed properties. `differences`, the notes `not_loaded` and
+`started_before_change`, and the comparison of file modification times are removed from
+`agent_config.py`.
+
+Step 6, second part, on both test targets with a test build (`0.8.7-0ppa1~test202612241429` and a
+later one of the same day), 2026-12-24, the same on both. For a running sandboxed agent, as root,
+`nobby show` printed `evidence   11 facts: loaded, started with and in force agree` before the
+probe; as a user who is not root, `4 of 11 facts agree. 7 could not be compared` with the three
+reasons. After a drop-in with `MemoryMax=`, one more address and `ProtectHome=`, and the command
+and `User=` changed in the unit file, all loaded and the agent not restarted: `nobby show` printed
+the command and the user as differing from the start, the memory limit and the network as changed
+and in force, a setting that is not listed, and `6 of 11 facts agree, 5 do not` with the restart
+command once; `sudo nobby list` named the five under its table; `nobby list` as a user who is not
+root said that root reads this; `sudo nobby check` had one note for each; `nobby show --json` had
+the two sections with status `ok` and the same sentences in `said`. With the file changed and not
+loaded: the line `unit files`. After a restart: 11 facts agreed. `nobby list` for three agents
+took 116 ms as a user. `nobby check` exited 1 on these machines; which section set that was not looked at. A note of this section does not count in the exit status (offline test).
+
+Not tested in the second part of step 6: Nobby Desktop's window; a unit of a package; `nobby
+check` with an agent whose filter is not understood.
 
 Not tested in the first part of step 6: a unit of a package; an agent started before the release
 was installed; `--host-pids`, `--systemd`, `--tmp` and `--hide` on a machine.

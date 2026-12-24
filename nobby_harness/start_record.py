@@ -58,7 +58,9 @@ after this process has ended, so the record holds the ID the unit had before: `p
 
 digests.settings is over every property of org.freedesktop.systemd1.Service whose
 introspection data has org.freedesktop.DBus.Property.EmitsChangedSignal = const: name, type
-and value. systemd's marking decides what is in it, so a setting a later systemd adds is in it.
+and value. The properties of LISTED are in neither digest: the record states each of them
+whole, so a digest that differs states that something the record does not list differs, such
+as a setting with no field here, the value of a variable or the source of a credential. systemd's marking decides what is in it, so a setting a later systemd adds is in it.
 digests.resource_control is over the properties named in RESOURCE_CONTROL that the unit has;
 systemd applies those to a running unit and does not mark them. The properties of
 org.freedesktop.systemd1.Unit are in neither: its dependency lists change when other units are
@@ -100,6 +102,11 @@ RESOURCE_CONTROL = (
     'DefaultStartupMemoryLow', 'Slice')
 
 
+# The properties a field of the record states whole. They are in no digest.
+LISTED = ('User', 'Group', 'NoNewPrivileges', 'BindPaths', 'BindReadOnlyPaths', 'Restart', 'PassEnvironment', 'EnvironmentFiles',
+          'MemoryMax', 'IPAddressAllow', 'IPAddressDeny')
+
+
 class NotRecorded(Exception):
     """The record is not written. Its text is the one line on standard error."""
 
@@ -135,9 +142,9 @@ def constant(unit, ask=ask):
 
 
 def digest(found, names):
-    """One SHA-256 over the name, type and value of each property of `names` that the unit has, in the order
-    of the names -> {"sha256", "properties": how many}."""
-    rows = [[n, found[n]['type'], found[n]['data']] for n in sorted(names) if n in found]
+    """One SHA-256 over the name, type and value of each property of `names` that the unit has and that is not
+    in LISTED, in the order of the names -> {"sha256", "properties": how many}."""
+    rows = [[n, found[n]['type'], found[n]['data']] for n in sorted(names) if n in found and n not in LISTED]
     text = json.dumps(rows, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
     return {'sha256': hashlib.sha256(text.encode()).hexdigest(), 'properties': len(rows)}
 

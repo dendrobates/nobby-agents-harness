@@ -11,6 +11,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from nobby_harness import evidence as ev, start_record as sr
 from test_start_record import found as base_found, introspection, SANDBOX
+READ = ev.read                    # the module's own, for a test of another file that replaces evidence.read
 
 AGENT, UNIT = 'mail', 'agent-mail.service'
 STATE = '/var/lib/nobby-agents/mail'
@@ -73,7 +74,7 @@ class Base(unittest.TestCase):
             if method == 'GetAll': return found() if loaded is None else loaded
             return introspection() if xml else None
         def in_force(unit): self.asked_kernel.append(unit); return kernel() if force is None else force
-        return ev.read(AGENT, kinds=kinds, units=self.units, ask=ask, runs=self.runs, in_force=in_force, ids=ids, machine=MACHINE, now=lambda: 1800000001.0)
+        return READ(AGENT, kinds=kinds, units=self.units, ask=ask, runs=self.runs, in_force=in_force, ids=ids, machine=MACHINE, now=lambda: 1800000001.0)
 
     def fact(self, name, **given): return self.read(**given)['facts'][name]
 
@@ -215,6 +216,111 @@ class Agreement(Base):
         me = os.getuid(); import pwd
         self.assertEqual(ev.ids(pwd.getpwuid(me).pw_name, ''), (me, pwd.getpwuid(me).pw_gid))
         self.assertIsNone(ev.ids('no-such-user-of-this-test', '')); self.assertIsNone(ev.ids('root', 'no-such-group-of-this-test'))
+
+
+class Stated(Base):
+    """What nobby show, nobby list and nobby check print, and the sections of nobby show --json."""
+    def test_one_line_when_every_fact_agrees(self):
+        self.started()
+        self.assertEqual(ev.lines(self.read()), ['evidence   11 facts: loaded, started with and in force agree'])
+        self.assertEqual(ev.lines(self.read(kinds=('loaded', 'started'))), ['evidence   11 facts: loaded and started with agree'])
+        self.assertEqual(ev.summary(self.read()), {'differ': [], 'compared': 11, 'not_compared': None, 'files_read_by_systemd': True})
+
+    def test_each_fact_that_differs_has_its_value_and_one_sentence_under_it(self):
+        self.started()
+        earlier = 'the running agent has the earlier one'
+        loaded = found(ExecStart=command(program=('/usr/bin/python3', 'other.py')), MemoryMax=('t', 134217728), User=('s', 'other'), ProtectHome=('s', 'no'),
+                       Environment=('as', ['NOBBY_AGENT=mail']), LoadCredential=('a(ss)', [['smtp', '/x']]))
+        got = self.read(loaded=loaded, force=kernel(memory=134217728), ids=lambda u, g: (5000, 972) if u == 'other' else (972, 972))
+        self.assertEqual(ev.lines(got), [
+            'command    /usr/bin/python3 other.py', f'           differs from this start (was /usr/bin/python3 agent.py): {earlier}',
+            'user       other, group nobby-mail',
+            f'           differs from this start (was nobby-mail, group nobby-mail) and from what is in force (user ID 972, group ID 972): {earlier}',
+            'memory     128M', '           changed since this start (was 512M) and in force',
+            'variables  NOBBY_AGENT, /etc/nobby-agents/mail.env, LANG', f'           differs from this start: removed API_KEY: {earlier}',
+            'secrets    mail.*, smtp, token', f'           differs from this start: added smtp; removed imap: {earlier}',
+            'settings   not listed here',
+            f'           a setting that is not listed here, the value of a variable or the source of a credential differs from this start: {earlier}',
+            'evidence   5 of 11 facts agree, 6 do not. To make the running agent use what is loaded:  sudo systemctl restart agent-mail.service'])
+        self.assertEqual(ev.summary(got)['differ'], ['command', 'user', 'memory_max', 'environment', 'credentials', 'settings'])
+
+    def test_a_change_systemd_applied_names_no_restart_and_a_command_that_differs_past_what_is_printed_says_so(self):
+        self.started()
+        got = self.read(loaded=found(MemoryMax=('t', 134217728), IPAddressAllow=('a(iayu)', [[2, [127, 0, 0, 1], 32], [10, [0] * 15 + [1], 128], [2, [192, 0, 2, 9], 32]])),
+                        force=kernel(memory=134217728, network={'status': 'read', 'programs': [program(d, allow=('127.0.0.1/32', '192.0.2.9/32', '::1/128')) for d in ('ingress', 'egress')]}))
+        self.assertEqual(ev.lines(got), ['memory     128M', '           changed since this start (was 512M) and in force',
+                                         'network    allows 127.0.0.1/32, 192.0.2.9/32, ::1/128; denies every other address',
+                                         '           changed since this start (was allows 127.0.0.1/32, ::1/128; denies every other address) and in force',
+                                         'evidence   9 of 11 facts agree, 2 do not'])
+        long = ['x' * 120, 'tail']
+        self.started(at=BEGAN - 5, ExecStart=command(program=long))
+        got = self.read(loaded=found(ExecStart=command(program=long[:1] + ['other'])))
+        self.assertEqual(ev.lines(got)[1], '           differs from this start (in a part that is not printed here: nobby show AGENT --json): the running agent has the earlier one')
+
+    def test_a_filter_in_force_is_stated_once_when_both_directions_are_the_same(self):
+        both = {'directions': {d: {'allow': ['::1/128'], 'deny': [], 'allow_any': False, 'deny_any': True} for d in ('egress', 'ingress')}, 'understood': True}
+        self.assertEqual(ev.in_force_stated('network', both), 'allows ::1/128; denies every other address')
+        both['directions']['egress'] = {'allow': [], 'deny': ['10.0.0.0/8'], 'allow_any': True, 'deny_any': False}
+        self.assertEqual(ev.in_force_stated('network', both), 'egress: allows every address; denies 10.0.0.0/8; ingress: allows ::1/128; denies every other address')
+        self.assertEqual(ev.in_force_stated('network', {'directions': {}, 'understood': True}), 'no filter')
+        self.assertEqual(ev.in_force_stated('network', {'directions': {}, 'understood': False}), 'a filter that is not in the form this release reads')
+
+    def test_what_is_in_force_and_not_what_the_unit_states(self):
+        self.started()
+        got = self.read(force=kernel(memory='max', processes=[process(10, MACHINE, ()), process(11, [m for m in INSIDE if m['path'] != STATE], own=('mnt',)), process(12, nnp=False)]))
+        said = dict((key, text) for key, _, _, text in ev.said(got))
+        self.assertEqual(said['memory_max'], 'what is in force is not what the unit states: no limit')
+        self.assertEqual(said['no_new_privileges'], 'what is in force is not what the unit states: not set for process 12')
+        self.assertEqual(said['paths'], f'what is in force is not what the unit states: --rw {STATE}: no mount')
+        self.assertTrue(said['namespaces'].startswith('what is in force is not what the unit states: process 11 has its own mnt; process 12 has its own cgroup, ipc'), said['namespaces'])
+
+    def test_a_resource_control_setting_that_is_not_listed(self):
+        self.started()
+        got = self.read(loaded=found(TasksMax=('t', 9)))
+        self.assertEqual(ev.lines(got), ['settings   not listed here', '           a resource control setting that is not listed here differs from this start. systemd applies such a setting to the running unit',
+                                         'evidence   10 of 11 facts agree, 1 does not'])
+
+    def test_unit_files_not_read_an_agent_that_is_not_running_and_one_systemd_does_not_answer_for(self):
+        self.started()
+        self.assertEqual(ev.lines(self.read(loaded=found(NeedDaemonReload=('b', True))))[0], 'unit files ' + ev.NOT_READ_BY_SYSTEMD)
+        self.assertEqual(ev.lines(self.read(loaded=found(ActiveState=('s', 'inactive')))), ['evidence   the agent is not running, so there is nothing it started with and nothing in force'])
+        self.assertEqual(ev.lines(self.read(answers=False)), []); self.assertEqual(ev.said(self.read(answers=False)), [])
+        self.assertEqual(ev.summary(self.read(answers=False)), {'differ': [], 'compared': 0, 'not_compared': None, 'files_read_by_systemd': None})
+
+    def test_the_summary_of_a_running_agent_of_which_nothing_was_compared_has_the_reason(self):
+        got = self.read(kinds=('loaded', 'started'))                                             # no start record in this test's directory
+        self.assertEqual(ev.summary(got), {'differ': [], 'compared': 0, 'not_compared': 'no start record was written for this unit', 'files_read_by_systemd': True})
+        self.assertIsNone(ev.summary(self.read(kinds=('loaded', 'started'), loaded=found(ActiveState=('s', 'inactive'))))['not_compared'])
+
+    def test_what_could_not_be_compared_is_stated_with_its_reasons(self):
+        blind = lambda p: {**p, 'namespaces': {k: None for k in p['namespaces']}}
+        force = kernel(processes=[blind(process(11))], network={'status': 'absent', 'why': 'only root reads the programs of a cgroup'})
+        got = self.read(force=force)                                                             # no start record in this test's directory
+        self.assertEqual(ev.lines(got), ['evidence   4 of 11 facts agree. 7 could not be compared: no start record was written for this unit; '
+                                         'only root reads the namespaces of a process; only root reads the programs of a cgroup'])
+
+    def test_a_value_is_printed_on_one_line_with_no_control_character(self):
+        self.started()
+        got = self.read(loaded=found(ExecStart=command(program=('/bin/echo', 'a\x1b[2Jb\nc'))))
+        self.assertNotIn('\x1b', '\n'.join(ev.lines(got))); self.assertEqual(len(ev.lines(got)), 3)
+        self.assertEqual([ev._size(n) for n in (536870912, 1073741824, 4096, 5, 'infinity', 'max', None)], ['512M', '1G', '4K', '5 bytes', 'no limit', 'no limit', 'None'])
+
+    def test_the_sections_of_show_json_have_times_as_text_and_what_show_prints(self):
+        from nobby_harness import json_document as jd
+        self.started()
+        mounts = INSIDE + [{'path': '/mnt/a\x1b[2J', 'writable': True, 'type': 'tmpfs'}]
+        got = self.read(loaded=found(MemoryMax=('t', 134217728)), force=kernel(memory=134217728, processes=[process(11, mounts)]))
+        facts, declared = ev.document(got, jd.when, jd.plain)
+        self.assertEqual(sorted(facts), ['facts', 'invocation', 'running', 'said', 'started_by'])
+        memory = facts['facts']['memory_max']
+        self.assertEqual(memory['loaded'], {'value': 134217728, 'source': 'systemd', 'at': '2027-01-15T08:00:01Z'}); self.assertEqual(memory['in_force']['at'], '2027-01-15T08:00:00Z')
+        self.assertEqual(facts['facts']['command']['in_force'], {'status': 'not_observable'})
+        self.assertEqual(facts['said'], [{'key': 'memory_max', 'text': 'memory: 128M. changed since this start (was 512M) and in force'},
+                                         {'key': 'summary', 'text': 'evidence: 10 of 11 facts agree, 1 does not'}])
+        self.assertIn('/mnt/a?[2J', facts['facts']['paths']['in_force']['value']['writable']); self.assertIn('/mnt/a?[2J', facts['facts']['paths']['other_writable'])
+        self.assertRegex(declared['files'][0]['changed'], r'^20\d\d-'); self.assertEqual(sorted(declared), ['drop_ins', 'files', 'packaged', 'read_by_systemd', 'unit'])
+        import json; json.dumps(jd.ok(**facts)); json.dumps(jd.ok(**declared))
+        self.assertEqual(got['facts']['memory_max']['loaded']['at'], 1800000001.0)              # the result itself is not changed
 
 
 class Missing(Base):

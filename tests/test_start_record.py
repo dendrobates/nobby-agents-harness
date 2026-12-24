@@ -139,9 +139,9 @@ class TheDigests(Base):
 
     def test_settings_is_over_the_properties_of_the_service_that_systemd_marks_constant(self):
         base = self.digests()
-        self.assertEqual(base[0]['properties'], len([n for n in CONST if n in found()])); self.assertRegex(base[0]['sha256'], r'\A[0-9a-f]{64}\Z')
-        for change in (dict(ProtectHome=('s', 'read-only')), dict(User=('s', 'root')), dict(Environment=('as', ['NOBBY_AGENT=mail', 'API_KEY=other'])),
-                       dict(SetCredential=('a(say)', [['token', [1]]])), dict(NoNewPrivileges=('b', False)), dict(ProtectHome=None)):
+        self.assertEqual(base[0]['properties'], len([n for n in CONST if n in found() and n not in sr.LISTED])); self.assertRegex(base[0]['sha256'], r'\A[0-9a-f]{64}\Z')
+        for change in (dict(ProtectHome=('s', 'read-only')), dict(Environment=('as', ['NOBBY_AGENT=mail', 'API_KEY=other'])),
+                       dict(SetCredential=('a(say)', [['token', [1]]])), dict(LoadCredential=('a(ss)', [['imap', '/etc/credstore/other']])), dict(ProtectHome=None)):
             got = self.digests(**change)
             self.assertNotEqual(got[0]['sha256'], base[0]['sha256'], change); self.assertEqual(got[1], base[1], change)
 
@@ -154,8 +154,8 @@ class TheDigests(Base):
 
     def test_resource_control_is_over_the_listed_settings_the_unit_has(self):
         base = self.digests()
-        self.assertEqual(base[1]['properties'], 4)                       # IPAddressAllow, IPAddressDeny, MemoryMax, TasksMax
-        for change in (dict(TasksMax=('t', 64)), dict(MemoryMax=('t', 1)), dict(IPAddressAllow=('a(iayu)', [])), dict(CPUWeight=('t', 50)), dict(Slice=('s', 'a.slice'))):
+        self.assertEqual(base[1]['properties'], 1)                       # TasksMax
+        for change in (dict(TasksMax=('t', 64)), dict(CPUWeight=('t', 50)), dict(Slice=('s', 'a.slice'))):
             got = self.digests(**change)
             self.assertNotEqual(got[1]['sha256'], base[1]['sha256'], change); self.assertEqual(got[0], base[0], change)
 
@@ -165,6 +165,13 @@ class TheDigests(Base):
         again = self.digests(xml=introspection(service=CONST + ('SettingOfALaterSystemd',)), SettingOfALaterSystemd=('s', 'y'))
         self.assertNotEqual(again[0]['sha256'], later[0]['sha256'])
         self.assertEqual(self.digests(SettingOfALaterSystemd=('s', 'x')), base)        # not marked: in neither
+
+    def test_a_property_the_record_states_whole_is_in_neither_digest(self):
+        base = self.digests()
+        for change in (dict(User=('s', 'root')), dict(Group=('s', 'root')), dict(NoNewPrivileges=('b', False)), dict(Restart=('s', 'always')), dict(PassEnvironment=('as', [])),
+                       dict(BindPaths=('a(ssbt)', [])), dict(EnvironmentFiles=('a(sb)', [])), dict(MemoryMax=('t', 1)), dict(IPAddressAllow=('a(iayu)', [])), dict(IPAddressDeny=('a(iayu)', []))):
+            self.assertEqual(self.digests(**change), base, change)
+        for name in sr.LISTED: self.assertTrue(name in CONST or name in sr.RESOURCE_CONTROL, name)
 
     def test_the_same_unit_gives_the_same_digests(self):
         self.assertEqual(self.digests(), self.digests())

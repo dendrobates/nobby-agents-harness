@@ -250,8 +250,12 @@ def activity(show, telemetry, network):
             if timer.get('next') is not None: rows.append(Cell('Next run', when(timer['next']), None))
         triggers = [clean(u, 80) for u in agent.get('triggers') if isinstance(u, str) and u] if isinstance(agent.get('triggers'), list) else []
         if triggers: rows.append(Cell('Started by', ', '.join(triggers), None))
-        for said in agent.get('notes') if isinstance(agent.get('notes'), list) else []:      # what nobby show prints as `note`: files not loaded, started before a change, a timer not started, no sandbox
+        for said in agent.get('notes') if isinstance(agent.get('notes'), list) else []:      # what nobby show prints as `note`: a timer not started, no sandbox
             if isinstance(said, dict) and isinstance(said.get('text'), str) and said['text']: rows.append(Cell('Note', clean(said['text'], 400), None))
+        evidence = show.get('facts') if isinstance(show, dict) and isinstance(show.get('facts'), dict) and show['facts'].get('status') == 'ok' else None
+        for said in evidence.get('said') if isinstance(evidence, dict) and isinstance(evidence.get('said'), list) else []:      # what nobby show prints of the evidence: each fact that does not agree, and one summary
+            if isinstance(said, dict) and isinstance(said.get('text'), str) and said['text']:
+                rows.append(Cell('Evidence', clean(said['text'], 600), None))
         last = Group(title, rows, None, 'From systemd. A run made with "nobby run" is not this unit and is among the traces.')
 
     # Whether a span sent now is stored. Without this sentence "Traces: None" under an agent that just ran

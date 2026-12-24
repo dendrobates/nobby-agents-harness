@@ -22,6 +22,8 @@ The result:
     started_by      what systemd states started that invocation (ActivationDetails): {"unit", ...}, {} when
                     it names none, None when the unit is not running
     declared        {"unit", "drop_ins", "files": [{"path", "changed"}], "packaged", "read_by_systemd"}
+                    read_by_systemd is systemd's NeedDaemonReload, negated. systemd also reports that a
+                    reload is needed when the file of another unit changed
     facts           {name: {"loaded", "started", "in_force", "agree", "differ", ...}}, the names of FACTS
 
 Each of loaded, started and in_force is {"value", "source", "at"}, or {"status": "not_observable"}
@@ -132,14 +134,14 @@ def start_of(unit, began, runs=start_record.RUNS):
     or (None, why)."""
     directory = os.path.join(runs, unit)
     try: names = sorted(n for n in os.listdir(directory) if RECORD.match(n))
-    except PermissionError: return None, 'only root reads the start record'
+    except PermissionError: return None, ROOT_READS
     except OSError: return None, 'no start record was written for this unit'
     earlier = [n for n in names if int(n[:20]) <= began]
     if not earlier: return None, 'no start record was written before this invocation began'
     path = os.path.join(directory, earlier[-1])
     try:
         with open(path) as f: rec = json.load(f)
-    except PermissionError: return None, 'only root reads the start record'
+    except PermissionError: return None, ROOT_READS
     except (OSError, ValueError): return None, 'the start record could not be read'
     if not isinstance(rec, dict) or rec.get('unit') != unit: return None, 'the start record is not of this unit'
     return rec, path
@@ -314,3 +316,186 @@ def read(agent, kinds=('loaded', 'started', 'in_force'), units=None, ask=None, r
 def differing(result):
     """The names of the facts of a result that do not agree."""
     return [name for name in FACTS if result['facts'][name]['agree'] is False]
+
+
+# What the commands print (nobby show, nobby list, nobby check). Each sentence states what was compared and, where
+# a command resolves it, that command. None is a refusal (decision 3).
+
+LABELS = {'command': 'command', 'how': 'how it runs', 'user': 'user', 'no_new_privileges': 'privileges', 'memory_max': 'memory', 'network': 'network',
+          'paths': 'paths', 'namespaces': 'namespaces', 'environment': 'variables', 'credentials': 'secrets', 'settings': 'settings'}
+ROOT_READS = 'only root reads the start record'
+NOT_READ_BY_SYSTEMD = ('systemd reports unit files it has not read, so what it has loaded may be of earlier files. '
+                       'To read them:  sudo systemctl daemon-reload')
+SHOWN = 100                        # the characters printed of one value
+
+
+def _size(n):
+    if n in ('infinity', 'max'): return 'no limit'
+    if not isinstance(n, int): return str(n)
+    for unit, by in (('G', 2**30), ('M', 2**20), ('K', 2**10)):
+        if n >= by and n % by == 0: return f'{n // by}{unit}'
+    return f'{n} bytes'
+
+
+def _short(text):
+    text = ''.join(c if c.isprintable() else '?' for c in str(text))
+    return text if len(text) <= SHOWN else text[:SHOWN - 3] + '...'
+
+
+def stated(name, value):
+    """A value of loaded or started with, as one phrase."""
+    if value is None: return 'not set'
+    if name == 'command':                                      # the agent's own command: what follows `--` of the sandbox. Its options are the facts paths and namespaces
+        own = [argv[argv.index('--') + 1:] if argv and os.path.basename(argv[0]) == 'sandbox' and '--' in argv else argv for argv in value]
+        return _short('; '.join(' '.join(argv) for argv in own) or 'no command')
+    if name == 'how': return _short(f'{value["mode"]}, started by {", ".join(value["triggered_by"]) or "no unit"}, Restart={value["restart"]}')
+    if name == 'user': return _short(f'{value["user"] or "root"}' + (f', group {value["group"]}' if value['group'] else ''))
+    if name == 'no_new_privileges': return 'set' if value else 'not set'
+    if name == 'memory_max': return _size(value)
+    if name == 'network':
+        if not value['allow'] and not value['deny']: return 'no filter'
+        every = {'0.0.0.0/0', '::/0'} <= set(value['deny'])
+        denied = 'every other address' if every else ', '.join(value['deny']) or 'none'
+        return _short(f'allows {", ".join(value["allow"]) or "none"}; denies {denied}')
+    if name == 'paths': return _short(' '.join(f'{o} {p}' for o, p in value['sandbox']) if value['sandbox'] is not None else 'no sandbox')
+    if name == 'namespaces': return _short(' '.join(value['sandbox']) or 'the sandbox, with no option') if value['sandbox'] is not None else 'no sandbox'
+    if name == 'environment': return _short(', '.join([*value['names'], *value['files'], *value['passed']]) or 'none')
+    if name == 'credentials': return _short(', '.join(value) or 'none')
+    if name == 'settings': return 'not listed here'
+    return _short(value)
+
+
+def in_force_stated(name, value, fact=None):
+    """A value in force, as one phrase."""
+    if name == 'user':
+        return _short('user ID ' + ', '.join(sorted({str(u) for p in value for u in p['uid']})) + ', group ID ' + ', '.join(sorted({str(g) for p in value for g in p['gid']})))
+    if name == 'no_new_privileges': return 'set for every process' if all(p['no_new_privs'] for p in value) else 'not set for ' + ', '.join(f'process {p["pid"]}' for p in value if not p['no_new_privs'])
+    if name == 'memory_max': return _size(value)
+    if name == 'network':
+        if not value['understood']: return 'a filter that is not in the form this release reads'
+        if not value['directions']: return 'no filter'
+        one = lambda v: f'allows {", ".join(v["allow"]) or ("every address" if v["allow_any"] else "none")}; denies {"every other address" if v["deny_any"] else ", ".join(v["deny"]) or "none"}'
+        each = {d: one(v) for d, v in sorted(value['directions'].items())}
+        return _short(next(iter(each.values())) if len(set(each.values())) == 1 and len(each) == 2 else '; '.join(f'{d}: {said_}' for d, said_ in each.items()))
+    if name == 'paths':
+        wrong = (fact or {}).get('not_as_granted')
+        return _short('; '.join(f'{o} {p}: {how}' for o, p, how in wrong)) if wrong else f'{len(value["writable"])} writable mounts'
+    if name == 'namespaces': return _short('; '.join(f'process {p["pid"]} has its own {", ".join(p["own"]) or "none"}' for p in value) or 'no process inside a sandbox')
+    return _short(value)
+
+
+def _names(value):
+    return set(value) if isinstance(value, list) else {*value['names'], *value['files'], *value['passed']}
+
+
+def sentence(name, fact):
+    """What is stated of one fact that does not agree. The command that makes a running agent use what is loaded is
+    in the summary, once."""
+    differ = [tuple(pair) for pair in fact['differ']]
+    earlier = 'the running agent has the earlier one'
+    loaded = stated(name, fact['loaded']['value']) if observed(fact['loaded']) else None
+    started = stated(name, fact['started']['value']) if observed(fact['started']) else None
+    force = in_force_stated(name, fact['in_force']['value'], fact) if observed(fact['in_force']) else None
+    if ('loaded', 'started') in differ:
+        if name == 'settings':
+            if fact['loaded']['value']['settings'] == fact['started']['value']['settings']:
+                return 'a resource control setting that is not listed here differs from this start. systemd applies such a setting to the running unit'
+            return f'a setting that is not listed here, the value of a variable or the source of a credential differs from this start: {earlier}'
+        if name in ('environment', 'credentials'):
+            now, then = _names(fact['loaded']['value']), _names(fact['started']['value'])
+            changed = '; '.join(f'{what} {", ".join(sorted(those))}' for what, those in (('added', now - then), ('removed', then - now)) if those)
+            return _short(f'differs from this start: {changed}') + f': {earlier}'
+        was = f'was {started}' if started != loaded else 'in a part that is not printed here: nobby show AGENT --json'
+        if fact.get('applied'): return f'changed since this start ({was}) and in force'
+        if differ == [('loaded', 'started')]: return f'differs from this start ({was}): {earlier}'
+        if differ == [('loaded', 'started'), ('loaded', 'in_force')]: return f'differs from this start ({was}) and from what is in force ({force}): {earlier}'
+        return f'loaded, started with ({started}) and in force ({force}) differ'
+    return f'what is in force is not what the unit states: {force}'
+
+
+def said(result):
+    """What is stated of the evidence of one agent -> [(key, label, value, sentence or None)]: one entry for each
+    fact that does not agree, one for unit files systemd has not read, and the last one a summary with the key
+    `summary`. Empty when systemd gave no answer about the unit."""
+    facts, unit = result['facts'], result['unit']
+    if not any(observed(f['loaded']) for f in facts.values()): return []
+    out = []
+    for name in FACTS:
+        fact = facts[name]
+        if fact['agree'] is False: out.append((name, LABELS[name], stated(name, fact['loaded']['value']) if observed(fact['loaded']) else '', sentence(name, fact)))
+    if result['declared']['read_by_systemd'] is False: out.append(('unit_files', 'unit files', NOT_READ_BY_SYSTEMD, None))
+    agree = [n for n in FACTS if facts[n]['agree'] is True]
+    names = {'loaded': 'loaded', 'started': 'started with', 'in_force': 'in force'}
+    kinds = [names[k] for k in names if any(observed(f[k]) for f in facts.values())]
+    if not result['running']: text = 'the agent is not running, so there is nothing it started with and nothing in force'
+    elif len(agree) == len(FACTS): text = f'{len(FACTS)} facts: {", ".join(kinds[:-1])} and {kinds[-1]} agree'
+    else:
+        differ, rest = differing(result), [n for n in FACTS if facts[n]['agree'] is None]
+        parts = [f'{len(agree)} of {len(FACTS)} facts agree']
+        if differ: parts.append(f'{len(differ)} {"do" if len(differ) > 1 else "does"} not')
+        text = ', '.join(parts)
+        if any(['loaded', 'started'] in facts[n]['differ'] and not facts[n].get('applied') for n in differ if n != 'settings' or facts[n]['loaded']['value']['settings'] != facts[n]['started']['value']['settings']):
+            text += f'. To make the running agent use what is loaded:  sudo systemctl restart {unit}'
+        if rest:
+            why = sorted({f[k]['why'] for f in facts.values() for k in ('started', 'in_force') if f[k].get('status') == 'absent'})
+            text += f'. {len(rest)} could not be compared' + (': ' + '; '.join(why) if why else '')
+    out.append(('summary', 'evidence', text, None))
+    return out
+
+
+def lines(result):
+    """What nobby show AGENT prints of the evidence -> text lines: the value on one line and the sentence under it."""
+    out = []
+    for _, label, value, text in said(result):
+        out.append(f'{label:<11}{value}'.rstrip())
+        if text: out.append(f'{"":<11}{text}')
+    return out
+
+
+def summary(result):
+    """The keys of one agent in nobby list --json: the names of the facts that differ, how many were compared,
+    why none was when the agent runs and none was, and whether systemd has read the unit's files."""
+    compared = len([n for n in FACTS if result['facts'][n]['agree'] is not None])
+    why = result['facts'][FACTS[0]]['started'].get('why') if result['running'] and not compared else None
+    return {'differ': differing(result), 'compared': compared, 'not_compared': why, 'files_read_by_systemd': result['declared']['read_by_systemd']}
+
+
+def check(out, names, units=None):
+    """nobby check: for each agent, the notes of agent_config.notes(), an agent of which systemd gave no answer, and
+    each fact that does not agree, with every kind read -> 0. Every line is a note or ok; none counts in the exit
+    status (decision 3)."""
+    def say(kind, text): print(f'{kind:<6} {text}', file=out)
+    noted, absent_kinds = False, set()
+    for n in names:
+        c = agent_config.read(n, units)
+        if c.loaded is None: say('note', f'{n}: systemd gave no answer about {c.unit}, so how the agent runs is not known'); noted = True; continue
+        if c.loaded is False: say('note', f'{n}: systemd has not loaded {c.unit} ({c.state}), so how the agent runs is not known'); noted = True; continue
+        if c.mode is None: say('note', f'{n}: systemd did not give the commands of {c.unit}, so how the agent runs is not known'); noted = True
+        for _, text in agent_config.notes(c): say('note', f'{n}: {text}'); noted = True
+        found = globals()['read'](n, units=units)             # as it is when check() is called
+        for key, label, value, text in said(found)[:-1]: say('note', f'{n}: {label}: ' + (f'{value}: {text}' if text else value)); noted = True
+        if found['running']:
+            absent_kinds.update(f[k]['why'] for f in found['facts'].values() for k in ('started', 'in_force') if f[k].get('status') == 'absent')
+    for why in sorted(absent_kinds): say('note', f'not compared for at least one running agent: {why}'); noted = True
+    if not noted: say('ok', 'for every agent what systemd has loaded, what it started with and what is in force agree, and each runs the sandbox')
+    return 0
+
+
+def document(result, when, plain):
+    """The sections `facts` and `declared` of nobby show AGENT --json -> (facts, declared), as keys for
+    json_document.ok(). `said` of facts is what nobby show AGENT prints of the evidence, [{key, text}]. when: json_document.when. plain: json_document.plain, applied to the path of a mount,
+    which a process of the agent can make."""
+    def kind(o):
+        if not observed(o): return dict(o)
+        return {'value': o['value'], 'source': o['source'], 'at': when(o['at'])}
+    facts = {}
+    for name in FACTS:
+        fact = dict(result['facts'][name])
+        for k in ('loaded', 'started', 'in_force'): fact[k] = kind(fact[k])
+        if name == 'paths':
+            if observed(fact['in_force']): fact['in_force']['value'] = dict(fact['in_force']['value'], writable=[plain(p) for p in fact['in_force']['value']['writable']])
+            if 'other_writable' in fact: fact['other_writable'] = [plain(p) for p in fact['other_writable']]
+        facts[name] = fact
+    declared = dict(result['declared'], files=[{'path': f['path'], 'changed': when(f['changed'])} for f in result['declared']['files']])
+    stated_ = [{'key': key, 'text': f'{label}: {value}' + (f'. {text}' if text else '')} for key, label, value, text in said(result)]
+    return dict(running=result['running'], invocation=result['invocation'], started_by=result['started_by'], facts=facts, said=stated_), declared

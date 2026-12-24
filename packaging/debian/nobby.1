@@ -227,8 +227,11 @@ and the time of the last invocation of its unit.
 One agent. First what is enabled for it: its kind and the state systemd
 reports, its
 network, telemetry and approvals, and the commands for its log and its state.
-Then what its sandbox allows it to see and reach: the probe, started the way the
-unit starts the agent. The local listeners and the abstract sockets, which a
+Then, for a running agent, each fact that differs between what systemd has
+loaded, what the agent started with and what is in force, and one line that
+states how many agree.
+Then what its sandbox allows a new run to see and reach: the probe, started the
+way the unit starts the agent, in a new unit and not in the running agent. The local listeners and the abstract sockets, which a
 machine can have a hundred of, are counted on one line each.
 .B \-\-all
 prints every line of the probe and nothing else.

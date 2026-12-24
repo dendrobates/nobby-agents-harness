@@ -124,7 +124,7 @@ class Answers(Reader):
     def test_a_unit_systemd_has_not_loaded_has_its_state_and_nothing_else(self):
         for state in ('not-found', 'masked', 'error', 'bad-setting'):
             c = ac.read('mail', self.units, show=lambda unit, properties: shown(LoadState=state), commands=lambda unit: self.fail('asked for the commands'))
-            self.assertEqual((c.loaded, c.state, c.mode, c.commands, c.differences), (False, state, None, None, None))
+            self.assertEqual((c.loaded, c.state, c.mode, c.commands), (False, state, None, None))
 
     def test_the_unit_asked_for_is_the_agents_and_commands_that_raise_are_not_known(self):
         c = ac.read('mail', self.units, show=lambda unit, properties: shown(TriggeredBy='agent-mail.timer'), commands=lambda unit: 1 / 0)
@@ -151,32 +151,6 @@ class Answers(Reader):
         c = self.read(ActiveState='active', MemoryMax='1073741824', IPAddressDeny='::/0 0.0.0.0/0')
         self.assertEqual((c.user, c.group, c.memory_max, c.ip_address_deny, c.active), ('_nobby-agent-mail', '_nobby-agent-mail', '1073741824', '::/0 0.0.0.0/0', True))
         self.assertEqual([self.read(ActiveState=s).active for s in ('reloading', 'inactive', 'failed', 'activating', None)], [True, False, False, False, None])
-
-
-class Differences(Reader):
-    def test_files_that_changed_and_were_not_loaded(self):
-        self.assertEqual(self.read(NeedDaemonReload='yes').differences, [ac.NOT_LOADED])
-        self.assertEqual(self.read(NeedDaemonReload='yes', ActiveState='active', ExecMainStartTimestamp='@1000').differences, [ac.NOT_LOADED])
-        self.assertEqual(self.read().differences, [])
-
-    def test_a_running_unit_whose_file_or_drop_in_changed_after_it_started(self):
-        running = {'ActiveState': 'active', 'ExecMainStartTimestamp': '@1000'}
-        file = self.put('agent-mail.service', at=900)
-        self.assertEqual(self.read(**running).differences, [])
-        os.utime(file, (1000.9, 1000.9))
-        self.assertEqual(self.read(**running).differences, [])                                  # the same second as the start
-        os.utime(file, (1001, 1001))
-        self.assertEqual(self.read(**running).differences, [ac.STARTED_BEFORE_CHANGE])
-        os.utime(file, (900, 900)); dropin = self.put('agent-mail.service.d/20-hosts.conf', at=2000)
-        self.assertEqual(self.read(**running).differences, [ac.STARTED_BEFORE_CHANGE])
-        self.assertEqual(self.read(ActiveState='inactive', ExecMainStartTimestamp='@1000').differences, [])     # nothing runs with earlier settings
-        self.assertEqual(self.read(ActiveState='active', ExecMainStartTimestamp='').differences, [])            # no start time: not tested
-        os.utime(dropin, (900, 900))
-        self.assertEqual(self.read(**running).differences, [])
-
-    def test_without_the_property_the_differences_are_not_known(self):
-        for value in (None, '', 'maybe'):
-            with self.subTest(value=value): self.assertIsNone(self.read(NeedDaemonReload=value).differences)
 
 
 class Programs(unittest.TestCase):

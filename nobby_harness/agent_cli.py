@@ -1103,10 +1103,14 @@ def listing(out, err=None, as_json=False):
     for state, value in (('none', 'off'), ('harness', 'harness')):
         those = [r['name'] for r in found if r['spans'] == state]
         if those: print(f'NOBBY_OTEL={value} in the unit of {", ".join(those)}: {telemetry_read.SPANS_SAID[state].replace("this agent", "such an agent")}.', file=out)
-    from . import agent_config
-    for key in agent_config.DIFFERENCES:
-        those = [r['name'] for r in found if key in (r['differences'] or ())]
-        if those: print(f'{", ".join(those)}: {agent_config.NOTES[key].format(unit="agent-AGENT.service")}', file=out)
+    from . import evidence
+    for r in found:
+        if r['evidence']['differ']:
+            print(f'{r["name"]}: {", ".join(evidence.LABELS[n] for n in r["evidence"]["differ"])}: what systemd has loaded differs from what the running agent started with: nobby show {r["name"]}', file=out)
+    those = [r['name'] for r in found if r['evidence']['not_compared'] == evidence.ROOT_READS]
+    if those: print(f'{", ".join(those)}: whether what systemd has loaded is what the running agent started with is read by root: sudo nobby list', file=out)
+    those = [r['name'] for r in found if r['evidence']['files_read_by_systemd'] is False]
+    if those: print(f'{", ".join(those)}: {evidence.NOT_READ_BY_SYSTEMD}', file=out)
     if any(r['network'] == 'limited_not_loaded' for r in found):
         print('limited, not loaded: the agent has a list of hosts and its unit has no IPAddressDeny=, so it reaches any host: sudo nobby network limit AGENT', file=out)
     return 0
@@ -1142,7 +1146,8 @@ def about(name):
     if c.triggers: rows.append(('started by', ', '.join(c.triggers), ''))
     for _, text in agent_config.notes(c): rows.append(('note', '', text))
     wide = max(len(r[1]) for r in rows)
-    return [f'{what:<11}{value:<{wide}}  {more}'.rstrip() for what, value, more in rows]
+    from . import evidence
+    return [f'{what:<11}{value:<{wide}}  {more}'.rstrip() for what, value, more in rows] + evidence.lines(evidence.read(name, units=_dirs()))
 
 def _root(): return os.geteuid() == 0
 
@@ -1490,14 +1495,14 @@ def main(argv, out=None, err=None, stdin=None):
                 if not head:
                     print(f'nobby show: there is no agent "{rest[0]}": {unit_file.absent(rest[0], _dirs())}', file=err); return 1
                 out.write('\n'.join(head) + '\n'); out.flush()
-                print(f'nobby show: what its sandbox allows it to see and reach is measured in a transient unit, which requires root. Run: sudo nobby show {rest[0]}\n'
+                print(f'nobby show: what its sandbox allows a new run to see and reach is measured in a transient unit, which requires root. Run: sudo nobby show {rest[0]}\n'
                       f'What its unit configures, without root: nobby show {rest[0]} --json', file=err)
                 return 1
             probe = os.path.join(LIBEXEC, 'sandbox-probe')
             if whole: return _run_agent(rest[0], probe)[0]
             status, text = _run_agent(rest[0], probe, capture=True)
             head = about(rest[0])
-            if head: out.write('\n'.join(head) + '\n\nWhat its sandbox allows it to see and reach:\n')
+            if head: out.write('\n'.join(head) + '\n\nWhat its sandbox allows a new run to see and reach, measured in a new unit and not in the running agent:\n')
             out.write(summary(text, rest[0])); out.flush()
             return status
         if cmd == 'adopt':

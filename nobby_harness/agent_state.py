@@ -24,7 +24,7 @@ LoadCredential= line, the name before the colon only.
 Python standard library only.
 """
 import os, pwd, subprocess
-from . import agent_config, approve_cli, agents, hosts_cli, host_proxy, json_document as jd, telemetry_cli, telemetry_read, unit_file, users
+from . import agent_config, evidence, approve_cli, agents, hosts_cli, host_proxy, json_document as jd, telemetry_cli, telemetry_read, unit_file, users
 
 SERVICE = ('ActiveState', 'SubState', 'Result', 'ExecMainStatus', 'InvocationID', 'ExecMainStartTimestamp', 'ExecMainExitTimestamp',
            'NRestarts', 'MemoryMax', 'IPAddressDeny')
@@ -101,8 +101,8 @@ def result(shown):
 def runs(c):
     """The keys of nobby list --json and of the agent section of nobby show --json that agent_config.read()
     gives (docs/design/agent-configuration.md): how the agent runs, what starts it, whether a run of it ends,
-    whether its unit runs the sandbox, and the differences. None: not known."""
-    return {'mode': c.mode, 'stays': c.stays, 'triggers': c.triggers, 'sandboxed': c.sandboxed, 'differences': c.differences}
+    and whether its unit runs the sandbox. None: not known."""
+    return {'mode': c.mode, 'stays': c.stays, 'triggers': c.triggers, 'sandboxed': c.sandboxed}
 
 
 def _value(text, key):
@@ -144,6 +144,7 @@ def row(agent, units=None):
     telemetry = telemetry_cli.status(agent, _units(units))
     return {'name': agent, 'unit': unit, 'kind': agents.kind_of(agent, _units(units)) or None,
             **runs(agent_config.read(agent, units)),
+            'evidence': evidence.summary(evidence.read(agent, kinds=('loaded', 'started'), units=units)),
             'active_state': (shown or {}).get('ActiveState') or None,
             'last_result': result(shown),
             'last_exit': jd.when(_time((shown or {}).get('ExecMainExitTimestamp'))),
@@ -217,6 +218,7 @@ def sections(agent, units=None):
     systemd, shown = _systemd(agent, c)
     telemetry = telemetry_cli.status(agent, _units(units))
     sent, set_in = telemetry_read.spans_of(agent, _units(units))          # which spans NOBBY_OTEL in the unit leaves: all, harness or none
+    facts, declared = evidence.document(evidence.read(agent, units=units), jd.when, jd.plain)
     return {
         'agent': jd.ok(name=agent, unit=f'agent-{agent}.service', unit_file=unit_file.find(agent, units), other_unit_files=unit_file.others(agent, units),
                        kind=agents.kind_of(agent, _units(units)) or None, **runs(c), timer_not_started=c.timer_not_started,
@@ -227,5 +229,7 @@ def sections(agent, units=None):
         'network': _network(agent, shown),
         'telemetry': jd.ok(state={'-': 'none', 'not known': 'unknown'}.get(telemetry, telemetry), spans=sent, spans_set_in=set_in),
         'approvals': jd.ok(state={'not known': 'unknown'}.get(approve_cli.status(agent, _units(units)), approve_cli.status(agent, _units(units))), enforced=False),
+        'facts': jd.ok(**facts),
+        'declared': jd.ok(**declared),
         'sandbox_view': jd.not_collected('requires_root'),
     }

@@ -1674,7 +1674,7 @@ class Telemetry(Adopt):
         self.assertEqual(rows[0], ['agent', 'bot', 'hermes,', 'daemon,', 'active'])
         self.assertEqual([r[:2] for r in rows[1:4]], [['network', 'open'], ['telemetry', 'off'], ['approvals', 'off']])
         self.assertEqual((rows[4], rows[5]), (['log', 'journalctl', '-u', 'agent-bot.service'], ['systemd', 'systemctl', 'status', 'agent-bot.service']))
-        self.assertEqual(out.splitlines()[6:8], ['', 'What its sandbox allows it to see and reach:'])
+        self.assertEqual(out.splitlines()[6:8], ['', 'What its sandbox allows a new run to see and reach, measured in a new unit and not in the running agent:'])
         for option, path in (('--rw', approval.directory('bot', 'requests')), ('--ro', paths.etc(approve_cli.RULES))): unit_file.add('bot', option, path, self.units)
         os.makedirs(self.plugin)
         out = self.agent('show', 'bot')[1]
