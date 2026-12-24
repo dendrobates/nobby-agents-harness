@@ -362,11 +362,11 @@ _STEP = {'create_user': 'Create the Unix user', 'copy_code': 'Copy the code', 's
          'stop': 'Stop the agent', 'replace_mounts': 'Replace the mount units', 'revoke_tokens': 'Revoke its key proxy tokens', 'delete': 'Delete its files',
          'telemetry_off': 'Turn off telemetry from inside it', 'stop_mounts': 'Stop its mounts',
          'revoke_services': 'Take its name out of services.conf', 'stop_serving': 'End its socket at each shared service',
-         'revoke_standing': 'Remove its lines of [standing] in approvals.conf'}
+         'revoke_standing': 'Remove its lines of [standing] in approvals.conf', 'retire_approvals': 'Retire or delete its approval records'}
 _EFFECT.update({'stop': 'Stops {}', 'replace_mounts': 'Replaces its mount units: {}', 'daemon_reload': 'Reloads systemd', 'revoke_tokens': 'Revokes its key proxy tokens',
                 'delete': 'Deletes the files listed', 'telemetry_off': 'Turns off telemetry from inside it',
                 'revoke_services': 'Takes its name out of services.conf', 'stop_serving': 'Ends its socket at each shared service',
-                'revoke_standing': 'Removes its lines of [standing] in approvals.conf'})
+                'revoke_standing': 'Removes its lines of [standing] in approvals.conf', 'retire_approvals': 'Retires its approval records, or deletes them with --purge'})
 
 def adopt_form(preview):
     """The rows of the Advanced form -> (the Fields, in the order shown; a sentence when there is none).
@@ -522,6 +522,10 @@ def remove_plan(preview):
         lines += [f'{w} is restarted: a call of another agent that is in progress at that service is ended' for w in words('restarts')]
         if words('standing'): lines.append(f'These lines of [standing] in {clean(named.get("standing_path"))} are removed: {", ".join(words("standing"))}')
         if lines: parts.append(Part('Shared services and approval rules', lines))
+    held = preview.get('approvals') if isinstance(preview.get('approvals'), dict) and preview['approvals'].get('status') == 'ok' else {}
+    if isinstance(held.get('path'), str) and held['path']:
+        parts.append(Part('Its approval requests and decisions', [f'{clean(held["path"])} is moved to {clean(held["retired_to"])}, where no command and no service reads it'
+                                                                   if isinstance(held.get('retired_to'), str) and held['retired_to'] else f'{clean(held["path"])} is deleted']))
     effects = _effects(preview)
     if effects: parts.append(Part('What removing it does, in order', effects))
     return Change(deletes['sha256'], True, parts), None

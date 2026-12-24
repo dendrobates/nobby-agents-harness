@@ -14,8 +14,13 @@ later with the same name starts with none of it.
 services() and standing() read a file and compute its new text; they write nothing, so a
 preview can state the text and its hash. config.rewrite() puts the text in place.
 stop_serving() ends the sockets.
+
+The agent's approval requests and decisions, /var/lib/nobby-agents-harness/approvals/AGENT, are
+read by approval.ask() to answer a request with the same action and key, so they are authority
+too. retire() moves them to /var/lib/nobby-agents-harness/approvals-removed/AGENT.TIME, which no
+command and no library function reads; `nobby remove --purge` deletes them instead.
 """
-import os, time
+import os, stat, time
 from . import approval, config, paths, service, service_cli
 
 WAIT = 30                      # seconds a restarted shared service has to remove the agent's socket directory
@@ -85,3 +90,51 @@ def stop_serving(agent, names, state, systemctl, wait=None, sleep=time.sleep, cl
             except OSError: pass
         if os.path.lexists(path): left.append(path)
     return restarted, inactive, left
+
+def records(agent):
+    """The directory of the agent's approval requests and decisions; None when there is none."""
+    path = paths.approvals(agent)
+    return path if os.path.lexists(path) else None
+
+def retired_root():
+    """Where retired approval records are: approvals-removed beside the approvals directory, so that a move is a
+    rename() on one filesystem. Root owns it, mode 0700."""
+    return paths.approvals() + '-removed'
+
+def retirable(agent):
+    """Why the agent's approval records cannot be retired -> a sentence with no period; None when they can be, or
+    there are none. Asked before the agent is stopped, so that nothing is changed when they cannot."""
+    source, root = records(agent), retired_root()
+    if source is None: return None
+    try:
+        here = os.lstat(source)
+        if not stat.S_ISDIR(here.st_mode): return f'{source} is not a directory, so the approval records of the agent cannot be retired'
+        if os.path.lexists(root):
+            there = os.lstat(root)
+            if not stat.S_ISDIR(there.st_mode): return f'{root} is not a directory, so the approval records of the agent cannot be retired there'
+        else: there = os.stat(os.path.dirname(root))
+        if there.st_dev != here.st_dev: return f'{root} is on another filesystem than {source}, so the approval records cannot be moved there with rename()'
+        if not os.access(root if os.path.lexists(root) else os.path.dirname(root), os.W_OK) or not os.access(os.path.dirname(source), os.W_OK):
+            return f'retiring the approval records writes in {os.path.dirname(root)}. Run it as root'
+    except OSError as e: return f'{e.filename}: {e.strerror}, so the approval records of the agent cannot be retired'
+    return None
+
+def retire(agent, now=None):
+    """Move the agent's approval records to the retired location -> its path. Raises OSError.
+    The location is retired_root()/AGENT.YYYYMMDDTHHMMSSZ, the UTC time; it is created with mkdir, and when that name
+    exists -2, -3 and so on are appended, so a directory that exists is never written into. Every entry of the
+    agent's directory, `requests` and `decisions`, is moved with rename(): nothing is copied, no link is followed,
+    and contents, owners and modes stay. The agent's directory, then empty, is removed. When a rename() fails, what
+    was moved stays moved and what was not stays where it was."""
+    source, root = paths.approvals(agent), retired_root()
+    if os.path.islink(source): raise NotADirectoryError(20, 'Not a directory', source)
+    try: os.mkdir(root, 0o700)
+    except FileExistsError: pass
+    base, n = os.path.join(root, f'{agent}.{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))}'), 1
+    while True:
+        to = base if n == 1 else f'{base}-{n}'
+        try: os.mkdir(to, 0o700); break
+        except FileExistsError: n += 1
+    for entry in sorted(os.listdir(source)): os.rename(os.path.join(source, entry), os.path.join(to, entry))
+    os.rmdir(source)
+    return to

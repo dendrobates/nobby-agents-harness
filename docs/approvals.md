@@ -21,6 +21,7 @@ Design decisions: `design/approvals.md`, `design/approval-service.md`. Test reco
 |---|---|
 | `approvals on AGENT` | Creates the agent's requests directory and decisions directory. Creates the rules file if none exists. Adds two grants to the agent unit. Restarts the agent if it is running. For a unit that `nobby` did not write, prints the two lines to add |
 | `approvals off AGENT` | Removes the grants. Keeps the agent's requests |
+| `nobby remove AGENT` | Moves the agent's `requests` and `decisions` to `/var/lib/nobby-agents-harness/approvals-removed/AGENT.YYYYMMDDTHHMMSSZ`, the UTC time, which no command and no service reads, and removes its lines from `[standing]`. An agent created later with the same name gets no decision of the removed one. `nobby remove AGENT --purge` deletes the two directories. Through release 0.8.6.1 both commands left them, and a later agent of the same name was answered from them ([#111](https://github.com/dendrobates/nobby-agents-harness/issues/111)) |
 
 Members of `nobby-approvers` answer requests without root. The user the harness creates for
 an agent, `_nobby-agent-NAME`, and `nobby-agents` are never members, so such an agent cannot

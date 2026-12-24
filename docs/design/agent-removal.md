@@ -1,7 +1,8 @@
 # Removal of an agent: revocation of authority, and the approval records
 
-Status: proposal, 2026-12-22, for release 0.8.7. Not built. Decisions 1 to 9 are final; none
-is unresolved. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
+Status: proposal, 2026-12-22, for release 0.8.7. Decisions 1 to 9 are final; none is
+unresolved. Built, 2026-12-23: implementation steps 1 to 3, tested offline with `systemctl` a
+mock. Not built: steps 4 to 10. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
 `writing-a-service.md`, `private-network.md`.
 
 Terms. The owner is the person who administers the host. An agent unit is
@@ -83,7 +84,8 @@ that an earlier, interrupted removal took the name from and did not restart.
 
 | `nobby-service@NAME.service` | Action |
 |---|---|
-| Active | `systemctl try-restart`. At its start `service.serve()` unlinks the socket and removes the directory of every agent it no longer serves |
+| Active, with the directory of `AGENT` | `systemctl try-restart`. At its start `service.serve()` unlinks the socket and removes the directory of every agent it no longer serves |
+| Active, with no directory of `AGENT`, amended 2026-12-23 | Nothing: the service has no socket of `AGENT`, and a restart would end a call of another agent |
 | Not active, before or after the restart | `nobby remove` unlinks the socket and removes the directory itself. No process listens there |
 
 The step is done when the path does not exist, and failed when it exists 30 s after the
@@ -103,6 +105,9 @@ of the removal. `approvals-removed` is owned by root with mode 0700.
   appended. An existing directory is never written into.
 - `requests` and `decisions` are moved into it with `rename()`. Nothing is copied, no link
   inside them is followed, and their contents, owners and modes stay.
+- Amended 2026-12-23: every entry of `approvals/AGENT` is moved, and the directory, then
+  empty, is removed. `nobby approvals on` creates `requests` and `decisions` and nothing
+  else there.
 - When a `rename()` fails, the step is failed and what was not moved stays where it was.
 
 No command and no library function reads the retired location. A directory retired by an

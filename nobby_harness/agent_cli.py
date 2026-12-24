@@ -1228,6 +1228,13 @@ def _remove(name, purge, sure, todo, stdin):
             if not os.access(os.path.dirname(path), os.W_OK): raise Refused(f'remove rewrites {path}. Run it as root.')
         if has and not os.access(os.path.dirname(tokens), os.W_OK): raise Refused(f'remove rewrites {tokens}. Run it as root.')
     restarted = removal.restarts(name, serving, _state)
+    # Its approval requests and decisions: retired, or deleted with --purge (step 7). approval.ask() answers a request
+    # of an agent of this name from them, so they do not stay where it reads.
+    records = removal.records(name)
+    if records and purge: going.append((records, 'its approval requests and decisions'))
+    if records and not purge and not todo.preview:
+        why = removal.retirable(name)
+        if why: raise Refused(f'{why}. Nothing was changed.')
 
     say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
@@ -1240,6 +1247,9 @@ def _remove(name, purge, sure, todo, stdin):
         elif os.path.lexists(paths.service('run', s, name)): say(f'  its socket at the shared service {s}    {service_cli.unit(s)} is not running')
     if stands[3]: say(f'  its {len(stands[3])} line{"" if len(stands[3]) == 1 else "s"} in [standing] of {stands[0]}: {", ".join(stands[3])}    no rule decides an action of an agent of this name again')
     if not named: say('  its name in the owner\'s services.conf and approvals.conf, when they have it    they are not readable without root')
+    if records and not purge:
+        say(f'It retires its approval requests and decisions, which --purge deletes: {records}/ is moved to')
+        say(f'{removal.retired_root()}/{name}.<UTC time>, where no command and no service reads it.')
     left = [(p, what) for p, what in kept if not purge and os.path.lexists(p)]
     if left:
         say('and leaves, unless --purge is given:')
@@ -1258,6 +1268,7 @@ def _remove(name, purge, sure, todo, stdin):
     if serves[3]: effects.append({'effect': 'revoke_services', 'detail': {'path': serves[0], 'sections': serves[3]}})
     if serving: effects.append({'effect': 'stop_serving', 'detail': restarted})
     if stands[3]: effects.append({'effect': 'revoke_standing', 'detail': {'path': stands[0], 'lines': stands[3]}})
+    if records: effects.append({'effect': 'retire_approvals', 'detail': records})
     effects += [{'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
     # The text of the unit and the timer is part of the plan: an agent whose unit changed since the preview is another
     # agent than the one whose removal was previewed, though the same paths are deleted.
@@ -1278,6 +1289,7 @@ def _remove(name, purge, sure, todo, stdin):
                                                  sockets=serving, restarts=restarted,
                                                  standing=stands[3], standing_path=stands[0] if stands[3] else None, standing_text=stands[2] if stands[3] else None) if named
                                            else jd.unavailable('permission_denied', 'services', 'services_path', 'services_text', 'sockets', 'restarts', 'standing', 'standing_path', 'standing_text'),
+                              'approvals': jd.ok(path=records, retired_to=removal.retired_root() if records and not purge else None),
                               'effects': jd.ok(effects=effects)})
     if not sure:
         out.write('Remove it? [y/N]: '); out.flush()
@@ -1286,7 +1298,7 @@ def _remove(name, purge, sure, todo, stdin):
             return 1
     # Each step is reported as done, failed or not_attempted, in this order (docs/design/agent-removal.md, "Steps, in order").
     # A step that finds nothing to do is done.
-    order = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'stop_mounts', 'delete', 'daemon_reload')
+    order = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals', 'stop_mounts', 'delete', 'daemon_reload')
     def failed(step, said, *more):
         """The step failed and the steps after it are not attempted -> exit status 1. Nothing done is reverted."""
         say(); say(said)
@@ -1338,6 +1350,15 @@ def _remove(name, purge, sure, todo, stdin):
     todo.step('stop_serving', 'done', f'Not active after the restart: {", ".join(down)}.' if down else None)
     status = rewritten('revoke_standing', stands)
     if status is not None: return status
+    # Step 7: its approval records leave the directory approval.ask() reads.
+    retired = None
+    if records and os.path.lexists(records):
+        try:
+            if purge: shutil.rmtree(records)
+            else: retired = removal.retire(name)
+        except OSError as e:
+            return failed('retire_approvals', f'Its approval records were not {"deleted" if purge else "retired"}: {e.filename or records}: {e.strerror}. The unit, the code and the state of the agent were not removed.', again)
+    todo.step('retire_approvals')
     # Its mounts, now that it is stopped: stopping a mount stops a unit that requires it. A mount that is
     # still there keeps its unit, so that systemd has a unit of every mount it has; the rest of the agent
     # is removed, and the exit status is 1 (docs/design/agent-identity.md, decision 34).
@@ -1370,8 +1391,9 @@ def _remove(name, purge, sure, todo, stdin):
     if restarted: say(f'Restarted, so that {"it stops" if len(restarted) == 1 else "they stop"} serving the agent: {", ".join(restarted)}.')
     if down:
         say(f'Not active after {"its" if len(down) == 1 else "their"} restart: {", ".join(down)}. The socket of the agent there is removed. See: systemctl status {down[0]}')
+    if retired: say(f'Its approval requests and decisions are retired: {retired}. No command and no service reads them there.')
     if held: say(f'Its unit was granted these secrets, which are left in {paths.etc("private")}: {", ".join(held)}.')
-    return todo.result(1 if kept or down else 0, tokens_revoked=taken, mounts_left=kept, services_revoked=serves[3], standing_revoked=stands[3], services_restarted=restarted, services_not_active=down)
+    return todo.result(1 if kept or down else 0, tokens_revoked=taken, mounts_left=kept, approvals_retired=retired, services_revoked=serves[3], standing_revoked=stands[3], services_restarted=restarted, services_not_active=down)
 
 def main(argv, out=None, err=None, stdin=None):
     out, err, stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin

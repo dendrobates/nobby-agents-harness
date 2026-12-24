@@ -665,6 +665,15 @@ class ChangeView(unittest.TestCase):
         self.assertIn('not readable without root', {p.title: p.lines for p in documents.remove_plan(doc)[0].parts}[title][0])
         doc['authority'] = {'status': 'ok', 'services': [], 'sockets': [], 'restarts': [], 'standing': []}
         self.assertNotIn(title, {p.title for p in documents.remove_plan(doc)[0].parts})
+        records = 'Its approval requests and decisions'
+        self.assertNotIn(records, {p.title for p in documents.remove_plan(doc)[0].parts})
+        doc['approvals'] = {'status': 'ok', 'path': '/var/lib/nobby-agents-harness/approvals/bot', 'retired_to': '/var/lib/nobby-agents-harness/approvals-removed'}
+        self.assertEqual({p.title: p.lines for p in documents.remove_plan(doc)[0].parts}[records],
+                         ['/var/lib/nobby-agents-harness/approvals/bot is moved to /var/lib/nobby-agents-harness/approvals-removed, where no command and no service reads it'])
+        doc['approvals']['retired_to'] = None
+        self.assertEqual({p.title: p.lines for p in documents.remove_plan(doc)[0].parts}[records], ['/var/lib/nobby-agents-harness/approvals/bot is deleted'])
+        doc['approvals']['path'] = None
+        self.assertNotIn(records, {p.title for p in documents.remove_plan(doc)[0].parts})
 
     def test_the_result_of_a_removal_states_the_number_of_tokens_revoked(self):
         doc = applied(0, ('stop', 'done', None), ('revoke_tokens', 'done', None), ('delete', 'done', None)); doc['command'] = 'remove'; doc['result']['tokens_revoked'] = 2

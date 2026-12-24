@@ -362,7 +362,7 @@ class RemoveAuthority(Base):
     """nobby remove and what names the agent outside its unit (docs/design/agent-removal.md, steps 4 to 6): services.conf,
     [standing] of approvals.conf and its socket at each shared service. systemd is a mock: `units` is what it reports for
     a shared service's unit, and `restart` is what a restart of one does to the directory of sockets."""
-    STEPS = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'stop_mounts', 'delete', 'daemon_reload')
+    STEPS = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals', 'stop_mounts', 'delete', 'daemon_reload')
 
     def setUp(self):
         super().setUp()
@@ -465,7 +465,7 @@ class RemoveAuthority(Base):
         status, doc = self.doc('--yes')
         self.assertEqual(status, 1)
         self.assertEqual(self.steps(doc), [('telemetry_off', 'done'), ('stop', 'done'), ('revoke_tokens', 'done'), ('revoke_services', 'done'), ('stop_serving', 'failed'),
-                                           ('revoke_standing', 'not_attempted'), ('stop_mounts', 'not_attempted'), ('delete', 'not_attempted'), ('daemon_reload', 'not_attempted')])
+                                           ('revoke_standing', 'not_attempted'), ('retire_approvals', 'not_attempted'), ('stop_mounts', 'not_attempted'), ('delete', 'not_attempted'), ('daemon_reload', 'not_attempted')])
         message = [s['message'] for s in doc['result']['steps'] if s['status'] == 'failed'][0]
         self.assertIn(os.path.join(self.run, 'calendar', 'digest'), message)
         self.assertEqual((os.path.lexists(self.unit), self.read(self.approvals)), (True, APPROVALS_CONF))          # no later step ran
@@ -493,7 +493,7 @@ class RemoveAuthority(Base):
             return kept(path, new, was)
         config.rewrite = fails
         status, doc = self.doc('--yes')
-        self.assertEqual((status, [s for s in self.steps(doc) if s[1] != 'done']), (1, [('revoke_standing', 'failed'), ('stop_mounts', 'not_attempted'), ('delete', 'not_attempted'), ('daemon_reload', 'not_attempted')]))
+        self.assertEqual((status, [s for s in self.steps(doc) if s[1] != 'done']), (1, [('revoke_standing', 'failed'), ('retire_approvals', 'not_attempted'), ('stop_mounts', 'not_attempted'), ('delete', 'not_attempted'), ('daemon_reload', 'not_attempted')]))
         self.assertEqual((os.path.lexists(self.unit), self.read(self.approvals), self.has('index')), (True, APPROVALS_CONF, False))
 
     def test_a_file_this_user_cannot_read_makes_the_section_unavailable_in_a_preview_and_is_refused_in_an_apply(self):
@@ -513,6 +513,98 @@ class RemoveAuthority(Base):
         self.assertEqual((status, self.steps(doc), self.restarted, os.path.lexists(self.unit)), (0, [(s, 'done') for s in self.STEPS], [], False))
         self.assertEqual([e['effect'] for e in json.loads(self.agent('new', 'digest', '--no-run') and self.agent('remove', 'digest', '--preview', '--json')[1])['effects']['effects']],
                          ['stop', 'stop', 'revoke_tokens', 'delete', 'daemon_reload'])
+
+class RemoveApprovals(Base):
+    """nobby remove and the agent's approval requests and decisions (docs/design/agent-removal.md, step 7): retired, or
+    deleted with --purge. The directories are in a temporary directory."""
+    def setUp(self):
+        super().setUp()
+        from nobby_harness import paths, removal
+        self.removal = removal
+        self.addCleanup(setattr, paths, 'APPROVALS', paths.APPROVALS); paths.APPROVALS = os.path.join(TOP, 'harness', 'approvals')
+        self.agent('new', 'digest', '--no-run')
+        with open(self.asked, 'w'): pass
+        self.records, self.retired = os.path.join(paths.APPROVALS, 'digest'), paths.APPROVALS + '-removed'
+        for kind, file in (('requests', 'a1.json'), ('decisions', 'a1.json')):
+            os.makedirs(os.path.join(self.records, kind))
+            with open(os.path.join(self.records, kind, file), 'w') as f: f.write(kind)
+        os.chmod(os.path.join(self.records, 'requests'), 0o2750)
+        os.makedirs(os.path.join(paths.APPROVALS, 'mail', 'decisions'))                 # another agent's
+        self.unit = os.path.join(TOP, 'units', 'agent-digest.service')
+        self.addCleanup(setattr, removal.time, 'gmtime', removal.time.gmtime); removal.time.gmtime = lambda now=None: time.struct_time((2026, 12, 23, 20, 5, 9, 2, 357, 0))
+    def doc(self, *argv):
+        status, out, _ = self.agent('remove', 'digest', *argv, '--json')
+        return status, json.loads(out)
+
+    def test_its_records_are_moved_whole_to_a_directory_named_with_the_agent_and_the_utc_time_and_its_directory_is_gone(self):
+        inode = os.stat(os.path.join(self.records, 'requests')).st_ino
+        status, doc = self.doc('--yes')
+        to = os.path.join(self.retired, 'digest.20261223T200509Z')
+        self.assertEqual((status, doc['result']['approvals_retired'], os.path.lexists(self.records), os.path.lexists(self.unit)), (0, to, False, False))
+        self.assertEqual(sorted(os.listdir(to)), ['decisions', 'requests'])
+        moved = os.stat(os.path.join(to, 'requests'))
+        self.assertEqual((moved.st_ino, stat.S_IMODE(moved.st_mode), self.read(to, 'requests', 'a1.json')), (inode, 0o2750, 'requests'))      # renamed, not copied
+        self.assertEqual((stat.S_IMODE(os.stat(self.retired).st_mode), stat.S_IMODE(os.stat(to).st_mode)), (0o700, 0o700))
+        self.assertTrue(os.path.isdir(os.path.join(os.path.dirname(self.records), 'mail', 'decisions')))
+        self.assertIn(('retire_approvals', 'done'), [(s['step'], s['status']) for s in doc['result']['steps']])
+        self.assertIn(f'Its approval requests and decisions are retired: {to}.', '\n'.join(doc['result']['output']))
+
+    def test_a_retired_directory_of_that_name_and_time_is_never_written_into(self):
+        for name in ('digest.20261223T200509Z', 'digest.20261223T200509Z-2'):
+            os.makedirs(os.path.join(self.retired, name, 'requests'))
+            with open(os.path.join(self.retired, name, 'requests', 'earlier.json'), 'w') as f: f.write('of an earlier agent')
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, doc['result']['approvals_retired']), (0, os.path.join(self.retired, 'digest.20261223T200509Z-3')))
+        self.assertEqual(os.listdir(os.path.join(self.retired, 'digest.20261223T200509Z', 'requests')), ['earlier.json'])
+        self.assertEqual(os.listdir(os.path.join(self.retired, 'digest.20261223T200509Z-2', 'requests')), ['earlier.json'])
+
+    def test_purge_deletes_its_records_lists_them_before_the_question_and_leaves_what_an_earlier_removal_retired(self):
+        earlier = os.path.join(self.retired, 'digest.20260101T000000Z'); os.makedirs(earlier)
+        status, out, _ = self.agent('remove', 'digest', '--purge', typed='n\n')
+        self.assertEqual((status, os.path.isdir(self.records)), (1, True))
+        self.assertIn(f'  {self.records}/    its approval requests and decisions', out); self.assertNotIn('It retires', out)
+        status, doc = self.doc('--purge', '--yes')
+        self.assertEqual((status, doc['result']['approvals_retired'], os.path.lexists(self.records), os.listdir(self.retired)), (0, None, False, ['digest.20260101T000000Z']))
+
+    def test_the_list_and_the_preview_state_the_retirement_and_the_effect_is_in_the_plan(self):
+        status, out, _ = self.agent('remove', 'digest', typed='n\n')
+        self.assertIn(f'It retires its approval requests and decisions, which --purge deletes: {self.records}/ is moved to', out)
+        self.assertIn(f'{self.retired}/digest.<UTC time>, where no command and no service reads it.', out)
+        status, doc = self.doc('--preview')
+        self.assertEqual((doc['approvals'], {'effect': 'retire_approvals', 'detail': self.records} in doc['effects']['effects'], os.path.lexists(self.retired)),
+                         ({'status': 'ok', 'path': self.records, 'retired_to': self.retired}, True, False))
+        purged = self.doc('--purge', '--preview')[1]
+        self.assertEqual(purged['approvals']['retired_to'], None); self.assertIn(self.records, [d['path'] for d in purged['deletes']['paths']])
+        shutil.rmtree(self.records)
+        self.assertEqual((self.doc('--preview')[1]['approvals']['path'], [e['effect'] for e in self.doc('--preview')[1]['effects']['effects']]), (None, ['stop', 'stop', 'revoke_tokens', 'delete', 'daemon_reload']))
+
+    def test_records_that_cannot_be_retired_are_refused_before_the_agent_is_stopped(self):
+        with open(self.retired, 'w'): pass                                           # a file where the retired location is
+        status, out, err = self.agent('remove', 'digest', '--yes')
+        self.assertEqual((status, self.lines(self.asked), os.path.lexists(self.unit), os.path.isdir(self.records)), (1, [], True, True))
+        self.assertIn(f'{self.retired} is not a directory', err); self.assertIn('Nothing was changed.', err)
+        os.unlink(self.retired)
+        kept = os.stat; self.addCleanup(setattr, os, 'stat', kept)
+        class Other:
+            def __init__(self, st): self.st = st
+            def __getattr__(self, name): return self.st.st_dev + 1 if name == 'st_dev' else getattr(self.st, name)
+        os.stat = lambda path, *a, **k: Other(kept(path, *a, **k)) if path == os.path.dirname(self.retired) else kept(path, *a, **k)
+        status, out, err = self.agent('remove', 'digest', '--yes')
+        self.assertEqual((status, self.lines(self.asked), os.path.isdir(self.records)), (1, [], True)); self.assertIn('is on another filesystem', err)
+
+    def test_a_rename_that_fails_fails_the_step_what_was_not_moved_stays_and_the_agent_keeps_its_unit(self):
+        kept = os.rename; self.addCleanup(setattr, os, 'rename', kept)
+        def fails(a, b):
+            if a.endswith('/requests'): raise PermissionError(1, 'Operation not permitted', a)
+            return kept(a, b)
+        os.rename = fails
+        status, doc = self.doc('--yes')
+        not_done = [(s['step'], s['status']) for s in doc['result']['steps'] if s['status'] != 'done']
+        self.assertEqual((status, not_done), (1, [('retire_approvals', 'failed'), ('stop_mounts', 'not_attempted'), ('delete', 'not_attempted'), ('daemon_reload', 'not_attempted')]))
+        self.assertEqual((os.listdir(self.records), os.listdir(os.path.join(self.retired, 'digest.20261223T200509Z')), os.path.lexists(self.unit)), (['requests'], ['decisions'], True))
+        os.rename = kept
+        status, doc = self.doc('--yes')                                               # the repeat retires the rest, beside the first
+        self.assertEqual((status, doc['result']['approvals_retired'], os.path.lexists(self.records), os.path.lexists(self.unit)), (0, os.path.join(self.retired, 'digest.20261223T200509Z-2'), False, False))
 
 class Remove(Base):
     def setUp(self):
@@ -565,7 +657,7 @@ class Remove(Base):
         status, out, _ = self.agent('remove', 'digest', '--yes', '--expect', sha, '--json')
         doc = json.loads(out)
         self.assertEqual((status, doc['status'], self.there()), (0, 'ok', [False, False, False, True, True]))
-        self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps']], [(step, 'done') for step in ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'stop_mounts', 'delete', 'daemon_reload')])
+        self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps']], [(step, 'done') for step in ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'retire_approvals', 'stop_mounts', 'delete', 'daemon_reload')])
 
     def test_a_tokens_file_this_user_cannot_read_makes_the_tokens_section_unavailable_and_is_not_reported_as_no_token(self):
         # Issue 116. key_proxy.known() itself is called: only open() is replaced, and fails with EACCES as it does for
