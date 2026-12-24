@@ -331,6 +331,7 @@ def new(name, kind, asked, run, out, user=None):
     if unit_file.packaged(name, _dirs()): raise Refused(f'there is an agent "{name}" already: {unit_file.packaged(name, _dirs())}. Nothing was changed.')
     for path in (unit, timer, code):
         if os.path.lexists(path): raise Refused(f'there is an agent "{name}" already: {path}. Nothing was changed.')
+    _unnamed(name)
     source, file = starter(kind)
     service = None
     if asked: service = model.service(asked)
@@ -512,6 +513,7 @@ def _adopt(name, command, given, todo, stdin):
     if unit_file.packaged(name, _dirs()): raise Refused(f'there is an agent "{name}" already: {unit_file.packaged(name, _dirs())}. Nothing was changed.')
     for path in (unit, timer, dest):
         if os.path.lexists(path): raise Refused(f'there is an agent "{name}" already: {path}. Nothing was changed.')
+    _unnamed(name)
     if not os.path.isabs(command[0]): raise Refused(f'the command begins with a full path, such as /usr/bin/python3: "{command[0]}" does not.')
     try: os.stat(command[0])
     except PermissionError: raise Refused(f'{command[0]} cannot be examined by this user: a directory above it is closed to it. Run the command as root.') from None
@@ -1163,6 +1165,16 @@ def remove(name, purge, sure, out, stdin, err=None, flags=None):
         return todo.refused(str(e))
     except change.Changed as e: return todo.refused(str(e), 'preview_changed')
 
+
+def _unnamed(name):
+    """Refused when something still names `name` outside an agent unit (nobby_harness/removal.py): new and adopt ask
+    this before anything is written, and in a preview (docs/design/agent-removal.md, decision 9)."""
+    from . import config, removal
+    try: found = removal.names(name)
+    except config.ConfigError as e: raise Refused(f'{e}. Whether that file names "{name}" cannot be read until it is corrected. Nothing was changed.') from None
+    if found:
+        raise Refused(f'"{name}" is named by what an earlier agent of that name left: {"; ".join(found)}. An agent made with that name would be served, '
+                      f'decided and answered by them. Remove them first:  sudo nobby remove {name}    Nothing was changed.')
 
 def _remove(name, purge, sure, todo, stdin):
     from . import change, json_document as jd

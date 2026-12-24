@@ -1,8 +1,8 @@
 # Removal of an agent: revocation of authority, and the approval records
 
 Status: proposal, 2026-12-22, for release 0.8.7. Decisions 1 to 9 are final; none is
-unresolved. Built, 2026-12-23: implementation steps 1 to 4 ("Test coverage" states where each
-was run). Not built: steps 5 to 10. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
+unresolved. Built, 2026-12-23: implementation steps 1 to 5 ("Test coverage" states where each
+was run). Not built: steps 6 to 10. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
 `writing-a-service.md`, `private-network.md`.
 
 Terms. The owner is the person who administers the host. An agent unit is
@@ -279,6 +279,7 @@ commit e5be456 for steps 1 to 3 and of commit f1ca5f0 for step 4:
 | With the unit of the shared service stopped: `nobby remove` removes the agent's socket directory and does not start the unit. The last agent of the section, with `--purge --yes --json`: the heading of the section is removed, every step is `done`, and the unit is active with no socket | The same two virtual machines, as root |
 | Step 4: `nobby remove NAME` for a name with no unit: `tests/test_agent_cli.py` (`RemoveNameOnly`) | Offline, with `systemctl` a mock |
 | Step 4: a name with no unit that a section of `services.conf`, a line of `[standing]`, the approvals directory and a socket of the running shared service name. `nobby remove NAME --preview` as a user who is not root lists them; `sudo nobby remove NAME --yes` takes the name out of both files, restarts the unit, which then has the socket of the other agent only, and retires the records; the same command again is refused with "there is no agent" | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3) |
+| Step 5: `nobby new` and `nobby adopt`, also with `--preview`, refuse a name that `services.conf`, `[standing]`, the approvals directory or a socket directory names, each alone, and name `sudo nobby remove NAME`; after that command the name is accepted: `tests/test_agent_cli.py` (`NameStillNamed`) | Offline, with `systemctl` a mock |
 | An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
 
 Not tested on a machine: a step that fails; a shared service that is not active after its

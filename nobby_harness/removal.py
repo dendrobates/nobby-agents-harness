@@ -58,6 +58,22 @@ def sockets(agent):
     except OSError: return []
     return sorted(n for n in names if os.path.lexists(os.path.join(root, n, agent)))
 
+def names(agent):
+    """What names the agent outside its unit -> a phrase for each; [] when nothing does. `nobby new` and
+    `nobby adopt` refuse a name that has any: an agent made with it would be served by the shared services,
+    decided by the rules and answered from the decisions of another agent. Key proxy tokens are not here: the
+    proxy identifies an agent by the token, which an agent made later does not hold. A file this user cannot
+    read is passed over. Raises config.ConfigError for a file that does not parse."""
+    found = []
+    for read, phrase in ((services, lambda path, got: f'{", ".join(f"[{s}]" for s in got)} of {path}'),
+                         (standing, lambda path, got: f'{", ".join(got)} in [standing] of {path}')):
+        try: path, _, _, got = read(agent)
+        except PermissionError: continue
+        if got: found.append(phrase(path, got))
+    if records(agent): found.append(f'the approval records in {records(agent)}')
+    found += [f'the socket directory {paths.service("run", s, agent)}' for s in sockets(agent)]
+    return found
+
 def restarts(agent, names, state):
     """Of those services, the units stop_serving() restarts: the unit is active and has the agent's directory."""
     return [service_cli.unit(n) for n in names if os.path.lexists(paths.service('run', n, agent)) and state(service_cli.unit(n)) == 'active']

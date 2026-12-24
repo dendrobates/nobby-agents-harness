@@ -578,6 +578,53 @@ class RemoveNameOnly(Authority):
         status, out, err = self.agent('remove', 'mail', '--yes')
         self.assertEqual((status, out), (1, '')); self.assertIn('there is no agent "mail"', err); self.assertIn('no shared service, rule of [standing], approval record or key proxy token of that name', err)
 
+class NameStillNamed(Authority):
+    """nobby new and nobby adopt refuse a name that something outside an agent unit still names (docs/design/agent-removal.md,
+    decision 9). `mail` has no unit here; services.conf, [standing] and a socket directory name it."""
+    def setUp(self):
+        super().setUp()
+        from nobby_harness import paths
+        self.addCleanup(setattr, paths, 'APPROVALS', paths.APPROVALS); paths.APPROVALS = os.path.join(TOP, 'harness', 'approvals')
+        self.records_root = paths.APPROVALS; os.makedirs(os.path.join(paths.APPROVALS, 'mail', 'decisions'))
+        self.restart = lambda name: shutil.rmtree(os.path.join(self.run, name, 'mail'))
+        self.mail = os.path.join(TOP, 'units', 'agent-mail.service')
+        self.work = os.path.join(TOP, 'work'); os.makedirs(self.work)
+        with open(os.path.join(self.work, 'run.sh'), 'w') as f: f.write('echo ran\n')
+        with open(self.made_users, 'a'): pass
+        self.before = self.lines(self.made_users)
+
+    def test_new_names_each_thing_found_and_the_command_that_removes_them_and_writes_nothing(self):
+        status, out, err = self.agent('new', 'mail', '--no-run')
+        self.assertEqual((status, out, os.path.lexists(self.mail), os.path.lexists(os.path.join(self.code, 'mail')), self.lines(self.made_users)), (1, '', False, False, self.before))
+        for found in (f'[index] of {self.services}', f'mail.send in [standing] of {self.approvals}', 'the approval records in ', f'the socket directory {os.path.join(self.run, "index", "mail")}', 'sudo nobby remove mail'):
+            self.assertIn(found, err)
+
+    def test_adopt_refuses_it_in_a_preview_too(self):
+        argv = ('adopt', 'mail', '--copy', '--code', self.work, '--no-model', '--yes', '--', '/bin/sh', os.path.join(self.work, 'run.sh'))
+        for more in ((), ('--preview',)):
+            status, out, err = self.agent(*argv, *more)
+            self.assertEqual((status, os.path.lexists(self.mail), self.lines(self.made_users)), (1, False, self.before), more)
+            self.assertIn('sudo nobby remove mail', err)
+
+    def test_each_one_alone_is_enough_and_a_name_that_nothing_names_is_made(self):
+        self.assertEqual(self.agent('remove', 'mail', '--yes')[0], 0)
+        self.assertEqual(self.removal.names('mail'), [])
+        for name, leave in (('one', lambda: open(self.services, 'a').write('[archive]\nagents = one\n')),
+                            ('two', lambda: open(self.approvals, 'a').write('two.read = deny\n')),
+                            ('three', lambda: self.socket('index', 'three')),
+                            ('four', lambda: os.makedirs(os.path.join(self.records_root, 'four')))):
+            leave()
+            status, _, err = self.agent('new', name, '--no-run')
+            self.assertEqual((status, len(self.removal.names(name))), (1, 1), name); self.assertIn(f'sudo nobby remove {name}', err)
+        status, _, err = self.agent('new', 'mail', '--no-run')
+        self.assertEqual((status, err, os.path.lexists(self.mail)), (0, '', True))
+
+    def test_a_file_that_does_not_parse_is_refused_because_whether_it_names_the_agent_is_not_known(self):
+        with open(self.approvals, 'a') as f: f.write('not a line of the format\n')
+        status, out, err = self.agent('new', 'fresh', '--no-run')
+        self.assertEqual((status, os.path.lexists(os.path.join(TOP, 'units', 'agent-fresh.service'))), (1, False))
+        self.assertIn(f'{self.approvals}, line', err); self.assertIn('cannot be read until it is corrected', err)
+
 class RemoveApprovals(Base):
     """nobby remove and the agent's approval requests and decisions (docs/design/agent-removal.md, step 7): retired, or
     deleted with --purge. The directories are in a temporary directory."""
