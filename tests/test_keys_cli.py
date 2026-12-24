@@ -116,25 +116,31 @@ class Tokens(Base):
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
     def test_it_has_the_prefix_of_keys_of_that_kind_and_nothing_else_of_the_key(self):
+        # A token's random characters are fixed here, so that each token is compared whole. With random characters, a test
+        # that a token has no piece of the key fails when those characters are that piece by chance: "R-" after the prefix
+        # was once in 4096 tokens, and this test failed once in about 200 runs.
+        fixed, asked, real = 'Q7' * 32, [], key_proxy.secrets.token_urlsafe
+        self.addCleanup(setattr, key_proxy.secrets, 'token_urlsafe', real)
+        key_proxy.secrets.token_urlsafe = lambda n: (asked.append(n), fixed)[1]
+        def token(*more):
+            out = self.keys('grant', '--show', 'bot', *more)[1]
+            return [l.split()[1] for l in out.splitlines() if l.startswith('  token ')], out
         # The key here has a "-" among its secret characters, right after the known beginning.
-        for _ in range(20):
-            out = self.keys('grant', '--show', 'bot', 'anthropic')[1]
-            made = [l.split()[1] for l in out.splitlines() if l.startswith('  token ')][0]
-            self.assertTrue(made.startswith('sk-ant-api03-'), 'a key of that service whose kind is not listed: an API key\'s beginning')
-            self.assertFalse(made.startswith('sk-ant-api03-R-'))
-            # Seven and eight characters of the key's secret part. A three-character piece, as this tested before, is in a
-            # random token by chance about once in 100 runs of this test.
-            for piece in ('R-E-A-L', 'REALREAL'): self.assertNotIn(piece, out)
-        other = self.keys('grant', '--show', 'bot', 'anthropic', '--like', 'abc-')[1]
-        self.assertIn('  token     abc-', other)
+        made, out = token('anthropic')
+        self.assertEqual(made, ['sk-ant-api03-' + fixed], 'a key of that service whose kind is not listed: an API key\'s beginning, and no other character of the key')
+        self.assertNotIn(REAL, out)
+        self.assertEqual(token('anthropic', '--like', 'abc-')[0], ['abc-' + fixed])
         self.write(os.path.join(ETC, 'private', 'model-anthropic'), 'sk-ant-usr-SECRETSECRETSECRET\n')
-        self.assertIn('  token     sk-ant-usr-', self.keys('grant', '--show', 'bot', 'anthropic')[1])
+        self.assertEqual(token('anthropic')[0], ['sk-ant-usr-' + fixed])
         self.write(os.path.join(ETC, 'private', 'model-anthropic'), 'zz_unlisted_SECRETSECRET\n')
-        unlisted = self.keys('grant', '--show', 'bot', 'anthropic')[1]
-        self.assertIn('has no listed prefix', unlisted); self.assertNotIn('zz_', unlisted)
-        plain = self.keys('grant', '--show', 'bot', 'local')[1]
+        made, unlisted = token('anthropic')
+        self.assertIn('has no listed prefix', unlisted); self.assertEqual(made, [fixed], 'no character of a key whose beginning is not listed')
+        made, plain = token('local')
         self.assertNotIn('no way that is listed', plain, 'a service with no key needs no such word')
-        self.assertRegex(plain, r'  token     [A-Za-z0-9_-]{60,}\n')
+        self.assertEqual(made, [fixed])
+        self.assertEqual(asked, [48] * 5, 'each token has 48 random bytes from the secrets module, which are 64 characters')
+        key_proxy.secrets.token_urlsafe = real
+        self.assertRegex(token('local')[0][0], r'^[A-Za-z0-9_-]{64}$')
 
     def test_a_service_the_proxy_does_not_serve_a_name_that_is_not_one_and_no_setup(self):
         status, out, err = self.keys('grant', '--show', 'bot', 'absent')
