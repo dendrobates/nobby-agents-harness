@@ -270,7 +270,7 @@ None.
 ## Test coverage
 
 Implementation steps 1 to 4, 2026-12-23. The runs in a virtual machine used a test build of
-commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4 and of commit a5ec024 for step 5:
+commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4, of commit a5ec024 for step 5 and of commit 2332e71 for steps 7 and 8:
 
 | What | Where |
 |---|---|
@@ -284,9 +284,11 @@ commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4 and of commit a5ec
 | Step 6: a message whose request is gone, the same request of an agent made later, a click on the earlier message, and a request filed again after it was settled: `tests/test_approval_service.py` (`RecordAndRequest`), with a mock frontend | Offline |
 | Step 7: the notes of `nobby check` for a name of `services.conf`, a line of `[standing]` and an approvals directory with no agent unit, and for an agent's code that other users read: `tests/test_removal.py` | Offline |
 | Step 8: `nobby network open --stopped` for an OpenClaw agent that is `inactive` or `failed`, the refusal with no answer from systemd and in another state, and a limit that systemd still has loaded after `daemon-reload`: `tests/test_hosts_cli.py`, with systemd a mock and no OpenClaw | Offline |
+| Step 8, for an agent of no kind: after `sudo nobby network open AGENT` systemd reports an empty `IPAddressDeny` and the command exits 0; with another drop-in of the unit that sets `IPAddressDeny=any`, the command removes its own drop-in and the list, prints the `IPAddressDeny` systemd still has, and exits 1. systemd 259 prints the two families as `::/0 0.0.0.0/0` and systemd 261 as `0.0.0.0/0 ::/0` | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), as root |
+| Step 7: `sudo nobby check` prints a note for a name of `services.conf` with no agent, with `sudo nobby remove NAME`, and a note for an agent's code directory of mode 0755, with the `chgrp` and `chmod` commands | The same two virtual machines, as root |
 | An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
 
-Not tested on a machine: a step that fails; a shared service that is not active after its
+Not tested on a machine: `nobby network open --stopped`, which needs OpenClaw; a step that fails; a shared service that is not active after its
 restart; `--preview` and `--expect`; records that cannot be retired.
 
 To write, for steps 4 to 10. Offline, against temporary directories and mocks:
