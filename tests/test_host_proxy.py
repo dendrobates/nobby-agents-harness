@@ -482,6 +482,56 @@ class PortOutOfRange(Base):
         lines = self.said(2)
         self.assertEqual(len(lines), 2); self.assertTrue(all(l.endswith(' refused=not-a-host') for l in lines), lines)
 
+class AfterAPlainRequest(Base):
+    """Issue 108: after a plain request the proxy relays the response only. The host here is a listener that records every
+    byte it is sent for a while after the request, then answers and closes."""
+    def setUp(self):
+        super().setUp()
+        self.agent('bot', '127.0.1.31', 'site.test')
+        self.listener = socket.socket(); self.listener.bind(('127.0.0.1', 0)); self.listener.listen(4); self.addCleanup(self.listener.close)
+        self.got = []
+        def host():
+            try: c, _ = self.listener.accept()
+            except OSError: return
+            c.settimeout(0.8); data = b''
+            try:
+                while True:
+                    more = c.recv(65536)
+                    if not more: break
+                    data += more
+            except OSError: pass                                  # nothing more for 0.8 s
+            self.got.append(data)
+            try: c.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'); c.close()
+            except OSError: pass
+        threading.Thread(target=host, daemon=True).start()
+        self.out.connect = lambda address, port: socket.create_connection(self.listener.getsockname(), timeout=10)
+
+    def test_bytes_the_client_sends_after_the_request_do_not_reach_the_host_and_the_client_gets_the_response(self):
+        s = socket.create_connection(self.at('bot'), timeout=5)
+        s.sendall(b'POST http://site.test/a HTTP/1.1\r\nHost: site.test\r\nContent-Length: 1\r\n\r\nb')
+        time.sleep(0.3)                                           # the request is forwarded by now, and the relay runs
+        s.sendall(b'GET /admin HTTP/1.1\r\nHost: other.test\r\n\r\n')
+        answer = b''
+        while True:
+            more = s.recv(4096)
+            if not more: break
+            answer += more
+        s.close()
+        self.assertTrue(answer.startswith(b'HTTP/1.1 200 OK') and answer.endswith(b'ok'), answer)
+        self.assertEqual(len(self.got), 1)
+        self.assertTrue(self.got[0].startswith(b'POST /a HTTP/1.1\r\nHost: site.test\r\n') and self.got[0].endswith(b'\r\n\r\nb'), self.got[0])
+        self.assertNotIn(b'/admin', self.got[0]); self.assertNotIn(b'other.test', self.got[0])
+        self.assertRegex(self.said()[0], r'^agent=bot host=site\.test:80 allowed in=0 out=\d+$')            # in: the bytes relayed after the request, none
+
+    def test_upgrade_te_and_trailer_are_not_forwarded_and_the_other_headers_are(self):
+        s = socket.create_connection(self.at('bot'), timeout=5)
+        s.sendall(b'GET http://site.test/a HTTP/1.1\r\nHost: site.test\r\nUpgrade: websocket\r\nTE: trailers\r\nTrailer: X-Sum\r\nConnection: Upgrade\r\nAccept: text/plain\r\n\r\n')
+        while s.recv(4096): pass
+        s.close()
+        head = self.got[0].lower()
+        for name in (b'upgrade', b'te:', b'trailer', b'websocket'): self.assertNotIn(name, head)
+        self.assertIn(b'accept: text/plain', head); self.assertIn(b'connection: close', head)
+
 def until(what, seconds=5):
     end = time.monotonic() + seconds
     while time.monotonic() < end:

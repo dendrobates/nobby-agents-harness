@@ -56,7 +56,8 @@ the lookup of its caller's unit opens for a moment. So it takes several agents a
 fill it, never one. BACKLOG connections wait to be accepted at each address. A connection that is silent for half a minute while its request arrives is
 dropped; an agent that sends its request slowly occupies one of its own connections and no
 other agent's. The body of a plain request is forwarded in chunks as it arrives and is never
-buffered whole. A plain request gives its length once, with Content-Length: one with
+buffered whole. After the request only the response is relayed: what the client sends after the
+body does not reach the host, and Upgrade, TE and Trailer are not forwarded. A plain request gives its length once, with Content-Length: one with
 Transfer-Encoding, with two different Content-Length values, or with a folded header line is
 refused.
 
@@ -345,18 +346,21 @@ class Out:
         self.listeners = {}
         self.tell(now=True)
 
-def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic, tally=None):
+def _relay(a, b, still=None, again=None, silent=None, now=time.monotonic, tally=None, oneway=False):
     """Relay bytes both ways until either side closes, both are silent too long, or still() says the host
     is no longer allowed; it is called every `again` seconds, also while bytes flow.
     -> (from a, from b, why it was closed here or None). tally: a list [from a, from b] that is
-    added to as bytes are relayed, for a reader in another thread."""
+    added to as bytes are relayed, for a reader in another thread.
+    oneway: relay from b to a only and never read a. That is the relay after a plain request: the request was
+    forwarded with its Content-Length, so whatever the client sends after it, a second request with another
+    Host among it, is not part of what the proxy authorized and does not reach the upstream server."""
     counts = {a: 0, b: 0}
     again, silent = AGAIN if again is None else again, MOST if silent is None else silent
     spoke = asked = now()
     try:
         # poll, not select: select takes no file descriptor of 1024 or more.
         by, waits = {a.fileno(): a, b.fileno(): b}, select.poll()
-        for s in (a, b): waits.register(s, select.POLLIN)
+        for s in ((b,) if oneway else (a, b)): waits.register(s, select.POLLIN)
         while True:
             ready = waits.poll(again * 1000)
             if still is not None and now() - asked >= again:
@@ -418,10 +422,10 @@ def _handler(out, agent):
                 while time.monotonic() < until and self.connection.recv(65536): pass
             except OSError: pass
 
-        def carry(self, verdict, up, where, host, port):
-            """Relay bytes both ways for as long as the host is allowed, and log the line."""
+        def carry(self, verdict, up, where, host, port, oneway=False):
+            """Relay bytes both ways, or with oneway from the host only, for as long as the host is allowed, and log the line."""
             why = None
-            try: sent, back, why = _relay(self.connection, up, lambda: out.still(agent, host, port), tally=self.tally)
+            try: sent, back, why = _relay(self.connection, up, lambda: out.still(agent, host, port), tally=self.tally, oneway=oneway)
             finally: up.close(); self.done(why)
             out.log(f'agent={agent} host={where} {verdict} in={sent} out={back}' + (f' ended={why}' if why else ''))
 
@@ -488,7 +492,10 @@ def _handler(out, agent):
                 # port decide() authorized, so the upstream server cannot be given another name (#48).
                 named = f'[{host}]' if ':' in host else host
                 head += [f'Host: {named}' if port == 80 else f'Host: {named}:{port}']
-                head += [f'{k}: {v}' for k, v in self.headers.items() if k.lower() not in ('host', 'proxy-connection', 'proxy-authorization', 'connection', 'keep-alive')]
+                # Upgrade, TE and Trailer go with Connection: the connection to the host is closed after one response and
+                # carries the response only, so no upgrade to another protocol and no trailer is offered to the host.
+                head += [f'{k}: {v}' for k, v in self.headers.items()
+                         if k.lower() not in ('host', 'proxy-connection', 'proxy-authorization', 'connection', 'keep-alive', 'upgrade', 'te', 'trailer')]
                 up.sendall(('\r\n'.join(head + ['Connection: close', '', ''])).encode('latin-1'))
                 while sent < size:           # the body in chunks as it arrives, never buffered whole
                     # Re-checked every few seconds, as an open connection is: a body is forwarded only while its host is allowed.
@@ -501,7 +508,8 @@ def _handler(out, agent):
             except (OSError, ValueError): why = 'broke-off'
             if why:
                 up.close(); out.log(f'agent={agent} host={where} {verdict} in={sent} out=0 ended={why}'); self.done(why); return
-            self.carry(verdict, up, where, host, port)
+            # The response only: bytes the client sends after the request it gave a length for are not relayed (issue 108).
+            self.carry(verdict, up, where, host, port, oneway=True)
         do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = plain
     return Handler
 

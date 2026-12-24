@@ -35,6 +35,10 @@ nobby-agents-harness (0.8.7-0ppa1) UNRELEASED; urgency=medium
     agent's request does not decide the same request of a later agent;
     a request filed again with other content after it was settled is
     posted, where it was not for 14 days (#111).
+  * nobby-host-proxy.service: after a plain request only the response is
+    relayed, and Upgrade, TE and Trailer are not forwarded. Bytes sent
+    after the body, a second request with another Host among them,
+    reached the host (#108).
   * A user the harness created is recognized after a purge of the
     package removed its file in /etc/sysusers.d: nobby user list gave
     "the owner" for it, and nobby new and nobby adopt refused its
