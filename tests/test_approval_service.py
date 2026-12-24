@@ -112,6 +112,53 @@ class Settling(Svc):
         self.assertEqual(list(self.svc.shown), [second]); self.assertEqual(self.svc.shown[second]['settled'], 'Expired without an answer')
         self.now += 15 * 86400; self.svc.step(); self.assertEqual(self.svc.shown, {})
 
+class RecordAndRequest(Svc):
+    """A record of shown.json and the request it was written for (docs/design/agent-removal.md): a request that is gone, and a
+    request with the same ID that is another one, filed by an agent made later with the same name or filed again."""
+    def gone(self, agent='scheduler'):
+        """What nobby remove does with the agent's requests and decisions."""
+        import shutil
+        shutil.rmtree(paths.approvals(agent)); os.makedirs(approval.directory(agent, 'requests')); os.makedirs(approval.directory(agent, 'decisions'))
+    def decisions(self): return os.listdir(approval.directory('scheduler', 'decisions'))
+
+    def test_a_message_whose_request_is_gone_is_settled_as_no_longer_existing_and_its_record_is_forgotten(self):
+        self.ask(); self.ask(agent='mailer', action='a', key='k'); self.svc.step()
+        mine = str(next(n for n, id, _ in self.frontend.posted if id == self.request()['id']))            # the message of the scheduler's request
+        self.gone(); self.svc.step()
+        self.assertEqual([(s[0], s[2]) for s in self.frontend.settled], [(mine, 'The request no longer exists')])
+        self.assertEqual(list(self.svc.shown), [self.request(agent='mailer', action='a', key='k')['id']])
+        self.svc.step(); self.assertEqual(len(self.frontend.settled), 1)
+
+    def test_that_settling_waits_for_the_frontend(self):
+        self.ask(); self.svc.step(); id = self.request()['id']; self.gone(); self.frontend.down = True; self.svc.step()
+        self.assertEqual((self.frontend.settled, self.svc.shown[id]['settled']), ([], None))
+        self.frontend.down = False; self.now += 61; self.svc.step()
+        self.assertEqual(([s[2] for s in self.frontend.settled], self.svc.shown), (['The request no longer exists'], {}))
+
+    def test_the_same_request_of_an_agent_made_later_retires_the_earlier_message_and_is_shown(self):
+        self.ask(); self.svc.step(); first = self.request()
+        self.gone(); self.now += 3600; self.ask(); second = self.request()
+        self.assertEqual((second['id'], second['hash']), (first['id'], first['hash'])); self.assertNotEqual(second['asked_at'], first['asked_at'])
+        self.svc.step()
+        self.assertEqual([(s[0], s[2]) for s in self.frontend.settled], [('1', 'Replaced: the agent now asks for something different')])
+        self.assertEqual(([p[0] for p in self.frontend.posted], self.svc.shown[first['id']]['req']['asked_at']), ([1, 2], second['asked_at']))
+
+    def test_a_click_on_the_earlier_message_does_not_decide_the_request_of_the_agent_made_later(self):
+        self.ask(); self.svc.step()
+        self.gone(); self.now += 3600; self.ask()                      # no step between: the record is still the earlier one
+        self.assertIsNone(self.click('approved', ts='1'))
+        self.assertEqual((self.decisions(), self.state()), ([], 'pending')); self.assertIn('out of date', self.frontend.told[-1])
+        self.svc.step()
+        self.assertEqual(self.click('approved', ts='2'), 'approved')                 # the message posted for the request that exists
+
+    def test_a_request_filed_again_with_other_content_after_it_was_settled_is_shown(self):
+        # Through release 0.8.6.1 the record stayed settled for 14 days and the new request was not posted (issue 111).
+        self.ask(); self.svc.step(); self.decide('approved'); self.svc.step(); approval.take('scheduler', 'send-reply', 'thread-1'); self.svc.step()
+        self.now += 3600; self.ask(detail='another email'); self.svc.step()
+        self.assertEqual([p[2] for p in self.frontend.posted][1:], ['another email'])
+        self.assertEqual(len(self.frontend.settled), 1)                              # the settled message is not settled a second time
+        self.assertEqual(self.click('denied', ts='2'), 'denied')
+
 class Reminding(Svc):
     def test_one_reminder_six_hours_before_it_closes(self):
         self.ask(); self.svc.step(); self.now += 2 * 86400 - 6 * 3600 - 60; self.svc.step()

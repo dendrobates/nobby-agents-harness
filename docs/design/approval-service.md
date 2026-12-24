@@ -134,6 +134,18 @@ A click is accepted only when all of these hold:
 3. The request is pending and its hash equals the hash on the button. If the agent has filed
    a different request since, the click is rejected and the message is replaced with the new
    request.
+   Amended 2026-12-23 (`agent-removal.md`): the request also has the `asked_at` of the
+   request the message was posted for. A request of an agent made later with the same name
+   has the same ID and, for the same content, the same hash; its `asked_at` is another.
+
+Amended 2026-12-23 (`agent-removal.md`, [#111](https://github.com/dendrobates/nobby-agents-harness/issues/111)), what `step()` does with a record
+of `shown.json` and the requests that exist:
+
+| Case | Through release 0.8.6.1 | Since |
+|---|---|---|
+| A record that is not settled, and no request with its ID | Not visited: the message kept its buttons | The message is replaced with "The request no longer exists", and the record is forgotten |
+| A request with the ID of a record and another hash or another `asked_at`, record not settled | Another hash only: the message is replaced with "Replaced" and the request shown | The same, for another `asked_at` too |
+| The same, record settled | The record stayed for 14 days and the request was not shown | The record is forgotten and the request shown |
 
 The decision is then written by `approval.decide()` with the approver recorded as
 `<login> via slack`. Deny from Slack has no reason (decision 1).

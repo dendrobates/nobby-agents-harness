@@ -12,7 +12,10 @@ A click counts only when all of these hold:
   1. The person who clicked is on the owner's list ([approvers]).
   2. The message that was clicked is the one this service posted for that request. That is
      checked against this service's own record, never against what the click says.
-  3. The request is still open, and what it asks is what the button was created for.
+  3. The request is still open, and what it asks is what the button was created for: the
+     request has the hash and the asked_at of the one the message was posted for. A request
+     of an agent made later with the same name has the same ID and can have the same hash;
+     it has another asked_at (docs/design/agent-removal.md).
 
 A frontend is one file in nobby_harness/frontends: it shows a request to the people who may answer,
 replaces it with its settled form, reminds, reads clicks. This file knows no frontend by name.
@@ -37,6 +40,12 @@ RETRY = 60          # after a frontend failure, do not call the frontend for thi
 KEEP = 14 * 86400   # forget a settled request's record after this long
 SERVICE = {'remind': 'optional'}
 REMIND = '6h'       # the default when the owner's file sets none; 'off' for no reminder
+
+GONE = 'The request no longer exists'
+
+def _same(rec, req):
+    """Whether a request is the one a record of shown.json was written for: its hash and its asked_at."""
+    return rec['hash'] == req['hash'] and (rec.get('req') or {}).get('asked_at') == req.get('asked_at')
 
 def describe(result):
     """One line for how a request ended."""
@@ -89,9 +98,12 @@ class Service:
         requests = {r['id']: r for r in approval.all_requests()}
         for id, req in requests.items():
             result, rec = approval.stands(req), self.shown.get(id)
-            if rec and not rec['settled'] and rec['hash'] != req['hash']:
-                # The agent now asks for something different under the same key: the old message is retired.
-                if not self._frontend('retire a replaced request', self.frontend.settle, rec['ref'], rec['req'], 'Replaced: the agent now asks for something different'): return
+            if rec and not _same(rec, req):
+                # Another request under the same key: the agent now asks for something different, or the request was
+                # filed again, by this agent after it was settled or by an agent made later with the same name. The
+                # message of the earlier one is retired when it is not settled yet, and its record goes either way,
+                # so that the request is shown: a record kept as settled left it unposted for 14 days (issue 111).
+                if not rec['settled'] and not self._frontend('retire a replaced request', self.frontend.settle, rec['ref'], rec['req'], 'Replaced: the agent now asks for something different'): return
                 self.log(f'approval-service: {id[:8]} replaced by a new request'); rec = None; del self.shown[id]; self._save()
             if result.pending:
                 if rec is None:
@@ -107,6 +119,11 @@ class Service:
             elif rec and not rec['settled']:
                 self._settle(id, describe(result))
                 if now < self.quiet_until: return
+        # A record that is not settled and whose request is gone: the agent was removed, or its requests were. The
+        # message would keep its buttons with nothing to answer.
+        for id in [i for i, rec in self.shown.items() if not rec['settled'] and i not in requests]:
+            self._settle(id, GONE)
+            if now < self.quiet_until: return
         for id in [i for i, rec in self.shown.items() if rec['settled'] and (i not in requests or now - (rec['settled_at'] or 0) > KEEP)]:
             del self.shown[id]; self._save()
 
@@ -134,7 +151,7 @@ class Service:
         if rec['settled']:
             self._tell(click, f'This was already settled: {rec["settled"]}. Nothing was done.'); return None
         req = next((r for r in approval.all_requests() if r['id'] == click.request), None)
-        if not req or req['hash'] != click.hash or rec['hash'] != click.hash:
+        if not req or req['hash'] != click.hash or not _same(rec, req):
             self._tell(click, 'The agent has since asked for something different, so this message is out of date. Nothing was done.')
             return None
         try:
