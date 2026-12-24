@@ -132,7 +132,26 @@ class New(Base):
         etc = os.path.join(ETC, 'digest')
         self.assertEqual(os.stat(etc).st_mode & 0o777, 0o750)
         uid, gid, _ = self.users.resolve('_nobby-agent-digest')
-        self.assertEqual(self.owned, [(etc, 0, gid)])
+        self.assertEqual(self.owned[-1], (etc, 0, gid))
+
+    def test_its_code_directory_and_program_have_mode_0750_and_the_group_of_its_user_so_no_other_agent_reads_them(self):
+        # Through release 0.8.6.1 both had mode 0755, and since each agent has a user of its own every agent read the code of every other.
+        self.agent('new', 'digest')
+        code = os.path.join(self.code, 'digest'); program = os.path.join(code, 'agent.py')
+        uid, gid, _ = self.users.resolve('_nobby-agent-digest')
+        self.assertEqual((os.stat(code).st_mode & 0o7777, os.stat(program).st_mode & 0o7777), (0o750, 0o750))
+        self.assertEqual(self.owned[:2], [(code, -1, gid), (program, -1, gid)])                 # the owner is left: root, with no sudo
+        unit = self.read(self.units, 'agent-digest.service')
+        self.assertIn('# Its code is under /usr/local: its owner writes it, and of the agents only this one reads it.', unit); self.assertNotIn('every agent can read', unit)
+
+    def test_the_person_who_ran_sudo_owns_the_code_and_the_group_is_still_the_agents(self):
+        os.environ['SUDO_UID'], os.environ['SUDO_GID'] = '1234', '1235'
+        self.addCleanup(os.environ.pop, 'SUDO_UID', None); self.addCleanup(os.environ.pop, 'SUDO_GID', None)
+        kept = os.geteuid; self.addCleanup(setattr, os, 'geteuid', kept); os.geteuid = lambda: 0
+        self.agent('new', 'digest')
+        uid, gid, _ = self.users.resolve('_nobby-agent-digest')
+        code = os.path.join(self.code, 'digest')
+        self.assertEqual(self.owned[:2], [(code, 1234, gid), (os.path.join(code, 'agent.py'), 1234, gid)])
 
     def test_a_name_whose_user_would_be_longer_than_systemd_sysusers_accepts_is_refused_and_nothing_is_made(self):
         ok, long = 'a' * 18, 'a' * 19
@@ -153,7 +172,7 @@ class New(Base):
         self.assertEqual((status, err), (0, ''))
         self.assertIn('User=svc-mail\nGroup=mailers\n', self.read(self.units, 'agent-digest.service'))
         self.assertEqual((self.lines(self.made_users), os.path.exists(self.sysusers)), ([], False))
-        self.assertEqual(self.owned, [(os.path.join(ETC, 'digest'), 0, 1777)])
+        self.assertEqual(self.owned, [(os.path.join(self.code, 'digest'), -1, 1777), (os.path.join(self.code, 'digest', 'agent.py'), -1, 1777), (os.path.join(ETC, 'digest'), 0, 1777)])
         self.assertIn('  user      svc-mail    yours; the harness does not alter it\n', out)
         self.assertFalse(self.users.created('svc-mail'))
 

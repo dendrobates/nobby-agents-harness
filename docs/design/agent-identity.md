@@ -214,6 +214,12 @@ are and runs the agent as a user of its own.
   first of them before the confirmation (decision 30).
 - `--copy` copies the code under `/usr/local/share/nobby-agents`, as before, and runs it as
   the agent's own user. `--in-place` is accepted and selects the default.
+- Amended 2026-12-23 (`agent-removal.md`, decision 8): `nobby new` creates
+  `/usr/local/share/nobby-agents/AGENT` and the program in it with mode 0750, the owner as
+  before (the person who ran `sudo`, else root) and the group of the agent's user. Through
+  release 0.8.6.1 both had mode 0755, and with a Unix user for each agent every agent read
+  the code of every agent `nobby new` created. A directory an earlier release created is
+  not changed, and `nobby check` prints a note for it with the two commands that set it.
 - POSIX ACLs on the person's directories were tried and rejected: both tested agents perform
   operations that require file ownership (`trials/agent-identity.md`).
 

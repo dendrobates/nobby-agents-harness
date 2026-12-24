@@ -248,7 +248,7 @@ def unit_text(name, command, service, grants=None, user=USER, group=USER, state=
               '#   --rw PATH      one it may write',
               '#   --tmp PATH     an empty directory it may write, discarded when it stops',
               '#   --model NAME   a model service it may call (nobby model list)',
-              code_note or '# Its code is under /usr/local, which every agent can read and none can write.',
+              code_note or '# Its code is under /usr/local: its owner writes it, and of the agents only this one reads it.',
               f'ExecStart={LIBEXEC}/sandbox \\']
     if stays: lines.append('    --daemon \\')
     if groups: lines.append('    --cgroup \\')
@@ -354,12 +354,15 @@ def new(name, kind, asked, run, out, user=None):
         say()
     opened = users.open_state_root() if user != users.SHARED else []
 
+    # Its code: the person who ran sudo writes it, else root; the group of the agent's user reads and runs it; no other
+    # user does, so an agent does not read the code of another (docs/design/agent-removal.md, decision 8). Through
+    # release 0.8.6.1 both had mode 0755. A directory an earlier release made is not changed; nobby check notes it.
     author = _author()
-    os.mkdir(code, 0o755)
-    if author: os.chown(code, *author)
+    owner = author[0] if author else -1
+    os.mkdir(code, 0o750); os.chmod(code, 0o750); _chown(code, owner, gid)
     with open(source) as f: text = f.read().replace('@NAME@', name)
     program = os.path.join(code, file)
-    _write(program, text, 0o755, author)
+    _write(program, text, 0o750); _chown(program, owner, gid)
     # Its settings: root writes them, and of the agents only this one's group reads them.
     os.makedirs(etc, 0o750, exist_ok=True); _chown(etc, 0, gid); os.chmod(etc, 0o750)
     _write(unit, unit_text(name, program, service, user=user, group=group), 0o644)
@@ -661,7 +664,7 @@ def _adopt(name, command, given, todo, stdin):
         grants = [('--ro', etc), ('--rw', paths.state(name))]
         text = unit_text(name, ' '.join(command), service, _ordered(grants + [('--ro', p) for p in ro if p != dest] + [('--rw', p) for p in rw]),
                          user=user, group=group or user, stays=stays, memory=memory, groups=groups, kind=kind, workdir=dest,
-                         code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local, which every agent can read and none can write.')
+                         code_note=f'# Its code was copied from {code}.\n# The copy is under /usr/local: its owner writes it, and of the agents only this one reads it.')
     else:
         # In place. What its user cannot use of what it is granted gets an ID-mapped mount each
         # (idmap.plan). The user may not exist yet: then no path is its own, and its UID and GID
