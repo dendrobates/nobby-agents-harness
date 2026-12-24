@@ -13,6 +13,7 @@ import io, os, re, subprocess, sys, tempfile, unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO)
 import nobby_harness
+import systemd_mock
 from nobby_harness import agent_cli, agent_state, agent_command, approve_cli, cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, user_cli
 
 PARTS = (agent_cli, approve_cli, hosts_cli, keys_cli, model_cli, notify_cli, service_cli, telemetry_cli, user_cli)
@@ -93,8 +94,11 @@ class Owner(Base):
 
     def test_list_is_every_agent_with_its_kind_how_it_runs_its_state_and_its_network(self):
         with tempfile.TemporaryDirectory() as units:
-            for name, lines in (('mail', ''), ('hermes', 'Environment=NOBBY_AGENT_KIND=hermes\n    --stays-up \\\n'), ('Not-An-Agent', '')):
+            for name, lines in (('mail', 'ExecStart=/usr/libexec/nobby-agents-harness/sandbox -- /bin/x\n'),
+                                ('hermes', 'Environment=NOBBY_AGENT_KIND=hermes\nExecStart=/usr/libexec/nobby-agents-harness/sandbox \\\n    --stays-up \\\n    -- /bin/x\n'), ('Not-An-Agent', '')):
                 with open(os.path.join(units, f'agent-{name}.service'), 'w') as f: f.write(f'[Service]\nEnvironment=NOBBY_AGENT={name}\n{lines}')
+            with open(os.path.join(units, 'agent-mail.timer'), 'w') as f: f.write('[Timer]\nOnCalendar=hourly\n')
+            systemd_mock.install(self, units)
             with open(os.path.join(units, 'other.service'), 'w') as f: f.write('[Service]\n')
             for part, name, to in ((agent_cli, 'UNITS', units), (agent_state, 'show', lambda unit, properties: {'ActiveState': {'agent-hermes.service': 'active'}.get(unit, 'inactive')}),
                                    (agent_state, 'network', lambda agent, shown: 'limited' if agent == 'hermes' else 'open')):

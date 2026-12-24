@@ -1,7 +1,8 @@
 # One reader of an agent's configuration
 
 Status: proposal, 2026-12-23, for release 0.8.7. Decisions 1 to 5 are final; none is
-unresolved. Nothing is built. Issues:
+unresolved. Built: implementation steps 1 and 2 ("Test coverage" states where each was run).
+Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
 [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85) (step 2 of
 `unit-location.md`), [#7](https://github.com/dendrobates/nobby-agents-harness/issues/7),
@@ -149,5 +150,20 @@ machines, with the same output on both:
   argument, an escaped space, `%N`, `$WHO` and `${WHO}`: the arguments are separate, the
   specifier is expanded, and the variables are not.
 
+Steps 1 and 2, offline: `tests/test_agent_config.py`, and the class `Runs` of
+`tests/test_agent_state.py`. In tests, `tests/systemd_mock.py` answers for systemd from the
+unit files of the test's directory; with the directories of a test and without that mock,
+`read()` asks no systemd and every fact from it is not known.
+
+Step 1, on a machine with systemd 259.9, 2026-12-23, as a user who is not root, read-only:
+`read()` answered for each of the 9 agents there, with the values `scheduled`, `triggered`
+and `manual`, and a timer that is not started for two.
+
 Not tested: `busctl` from inside `nobby-key-proxy.service`, `nobby-host-proxy.service` and
-`nobby-telemetry-proxy.service`; the second difference; anything built.
+`nobby-telemetry-proxy.service`; the second difference on a machine; a unit that runs no
+sandbox on a machine; `agent_config.py` on systemd 261; `nobby list`, `nobby show` and
+`nobby check` of step 2 on a machine.
+
+Not changed in step 2: Nobby Desktop offers no control for a `triggered` or a `manual` agent
+until step 3; `nobby remove`, `nobby run`, `nobby paths` and `nobby user set` still read
+whether an agent is a daemon from the unit file's text (`_stays()`), until steps 4 and 5.

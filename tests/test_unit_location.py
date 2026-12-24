@@ -8,6 +8,7 @@ import contextlib, io, json, os, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from nobby_harness import agent_cli, agent_state, agents, cli, hosts_cli, unit_file, user_set, users
+import systemd_mock
 
 UNIT = """[Unit]
 Description=Agent {name}
@@ -29,6 +30,7 @@ class Location(unittest.TestCase):
         self.etc, self.run, self.lib = (os.path.join(self.tmp.name, d) for d in ('etc', 'run', 'lib'))
         for d in (self.etc, self.lib): os.mkdir(d)                     # the directory under /run does not exist on every machine
         self.dirs = (self.etc, self.run, self.lib)
+        systemd_mock.install(self, self.dirs)
 
     def as_installed(self):
         """The commands read the three directories and write in the first, as on an installed machine."""
@@ -104,12 +106,14 @@ class Location(unittest.TestCase):
 
     def test_list_json_and_show_json_have_a_packaged_agent_with_its_grants_and_the_file_systemd_uses(self):
         packaged = self.put(self.lib, 'mail'); self.put(self.lib, 'digest'); self.put(self.etc, 'own')
+        with open(os.path.join(self.lib, 'agent-mail.timer'), 'w') as f: f.write('[Timer]\nOnCalendar=hourly\n')         # the package's timer, in the package's directory
         self.assertEqual([agent_state.row(n, self.dirs)['name'] for n in agent_state.names(self.dirs)], ['digest', 'mail', 'own'])
         s = agent_state.sections('mail', self.dirs)
         self.assertEqual((s['agent']['unit_file'], s['agent']['mode'], s['agent']['unit']), (packaged, 'scheduled', 'agent-mail.service'))
         self.assertEqual(s['grants']['paths'], [{'option': '--ro', 'path': '/etc/nobby-agents/mail'}, {'option': '--rw', 'path': '/var/lib/nobby-agents/mail'}])
         self.assertEqual((s['identity']['user'], s['identity']['shared_with']), ('nobby-agents', ['digest', 'own']))
         self.assertEqual(agent_state.sections('own', self.dirs)['agent']['unit_file'], os.path.join(self.etc, 'agent-own.service'))
+        self.assertEqual(agent_state.sections('own', self.dirs)['agent']['mode'], 'manual')                    # no timer and no path unit starts it
         with self.assertRaises(agent_state.NotFound): agent_state.sections('none', self.dirs)
 
     def test_the_kind_and_the_grants_of_a_packaged_agent_are_read(self):

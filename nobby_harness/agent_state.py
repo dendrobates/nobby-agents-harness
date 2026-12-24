@@ -24,12 +24,11 @@ LoadCredential= line, the name before the colon only.
 Python standard library only.
 """
 import os, pwd, subprocess
-from . import approve_cli, agents, hosts_cli, host_proxy, json_document as jd, telemetry_cli, telemetry_read, unit_file, users
+from . import agent_config, approve_cli, agents, hosts_cli, host_proxy, json_document as jd, telemetry_cli, telemetry_read, unit_file, users
 
 SERVICE = ('ActiveState', 'SubState', 'Result', 'ExecMainStatus', 'InvocationID', 'ExecMainStartTimestamp', 'ExecMainExitTimestamp',
            'NRestarts', 'MemoryMax', 'IPAddressDeny')
 TIMER = ('ActiveState', 'LastTriggerUSec', 'NextElapseUSecRealtime')
-DAEMON = ('--daemon', '--long-running', '--stays-up')      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
 NETWORK = ('open', 'limited', 'limited_not_loaded', 'unknown')
 
 
@@ -99,9 +98,11 @@ def result(shown):
     return value
 
 
-def mode(text):
-    """scheduled or a daemon, from the options ExecStart= gives libexec/sandbox."""
-    return 'daemon' if any(l.strip().rstrip('\\').strip() in DAEMON for l in text) else 'scheduled'
+def runs(c):
+    """The keys of nobby list --json and of the agent section of nobby show --json that agent_config.read()
+    gives (docs/design/agent-configuration.md): how the agent runs, what starts it, whether a run of it ends,
+    whether its unit runs the sandbox, and the differences. None: not known."""
+    return {'mode': c.mode, 'stays': c.stays, 'triggers': c.triggers, 'sandboxed': c.sandboxed, 'differences': c.differences}
 
 
 def _value(text, key):
@@ -139,12 +140,10 @@ def network(agent, shown):
 def row(agent, units=None):
     """One agent's keys in nobby list --json."""
     unit = f'agent-{agent}.service'
-    try: text = lines(agent, units)
-    except (NotFound, Unreadable): text = None
     shown = show(unit, SERVICE)
     telemetry = telemetry_cli.status(agent, _units(units))
     return {'name': agent, 'unit': unit, 'kind': agents.kind_of(agent, _units(units)) or None,
-            'mode': mode(text) if text is not None else None,
+            **runs(agent_config.read(agent, units)),
             'active_state': (shown or {}).get('ActiveState') or None,
             'last_result': result(shown),
             'last_exit': jd.when(_time((shown or {}).get('ExecMainExitTimestamp'))),
@@ -153,15 +152,16 @@ def row(agent, units=None):
             'spans': telemetry_read.spans_of(agent, _units(units))[0]}
 
 
-def _systemd(agent, text):
+def _systemd(agent, c):
     unit = f'agent-{agent}.service'
     keys = ('active_state', 'sub_state', 'result', 'exit_status', 'invocation_id', 'started', 'exited', 'restarts', 'memory_max', 'timer')
     shown = show(unit, SERVICE)
     if shown is None: return jd.unavailable('command_failed', *keys), None
     timer = None
-    if mode(text) == 'scheduled':
-        t = show(f'agent-{agent}.timer', TIMER) or {}
-        timer = {'unit': f'agent-{agent}.timer', 'active_state': t.get('ActiveState') or None, 'last': jd.when(_time(t.get('LastTriggerUSec'))),
+    started_by = next((t for t in c.triggers or () if t.endswith('.timer')), None)
+    if started_by:
+        t = show(started_by, TIMER) or {}
+        timer = {'unit': started_by, 'active_state': t.get('ActiveState') or None, 'last': jd.when(_time(t.get('LastTriggerUSec'))),
                  'next': jd.when(_time(t.get('NextElapseUSecRealtime')))}
     return jd.ok(active_state=shown.get('ActiveState') or None, sub_state=shown.get('SubState') or None,
                  result=result(shown),
@@ -213,12 +213,14 @@ def sections(agent, units=None):
     """The sections of nobby show AGENT --json. NotFound when there is no unit of that agent at
     the first read; Unreadable when its unit file cannot be read."""
     text = lines(agent, units)
-    systemd, shown = _systemd(agent, text)
+    c = agent_config.read(agent, units)
+    systemd, shown = _systemd(agent, c)
     telemetry = telemetry_cli.status(agent, _units(units))
     sent, set_in = telemetry_read.spans_of(agent, _units(units))          # which spans NOBBY_OTEL in the unit leaves: all, harness or none
     return {
         'agent': jd.ok(name=agent, unit=f'agent-{agent}.service', unit_file=unit_file.find(agent, units), other_unit_files=unit_file.others(agent, units),
-                       kind=agents.kind_of(agent, _units(units)) or None, mode=mode(text)),
+                       kind=agents.kind_of(agent, _units(units)) or None, **runs(c), timer_not_started=c.timer_not_started,
+                       notes=[{'key': key, 'text': text_} for key, text_ in agent_config.notes(c)]),
         'systemd': systemd,
         'identity': _identity(agent, text, units),
         'grants': _grants(agent, text, units),

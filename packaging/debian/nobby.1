@@ -198,8 +198,21 @@ identified as the agent by the harness services.
 .TP
 .B list
 Every agent on the machine, one line each: its name, its kind when the harness
-knows one, whether it is a daemon or scheduled, the state systemd reports,
+knows one, how it runs, the state systemd reports,
 whether its network is limited, and whether telemetry from inside it is on.
+How it runs is what systemd has loaded for its unit:
+.B daemon
+(it keeps running),
+.B scheduled
+(a timer starts it),
+.B triggered
+(a path unit or a socket unit starts it and no timer does),
+.B manual
+(nothing starts it), or
+.B not known
+when systemd gave no answer. A line under the table names each agent whose
+unit's files changed and were not loaded, and each that was started before a
+file of its unit last changed, with the command for it.
 The network is
 .B limited, not loaded
 when the agent has an egress allowlist and its unit has no

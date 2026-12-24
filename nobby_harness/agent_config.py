@@ -168,10 +168,19 @@ def _changed_since(agent, units, started):
     return False
 
 
-def read(agent, units=None, show=show, commands=commands):
+def asks_systemd(units=None):
+    """Whether read() asks systemd: on an installed machine. With the directories of a test it does not, and
+    every fact from systemd is not known, unless the test replaces show and commands of this module."""
+    return unit_file.dirs(units) == unit_file.UNIT_DIRS
+
+
+def read(agent, units=None, show=None, commands=None):
     """The configuration of an agent -> Config. show: (unit, properties) -> {property: value} or None.
-    commands: (unit) -> [[argument, ...], ...] or None. Neither raises for a unit systemd does not have."""
+    commands: (unit) -> [[argument, ...], ...] or None. Neither raises for a unit systemd does not have.
+    Without them: show() and commands() of this module, as they are when read() is called."""
     c = Config(agent)
+    show, commands = show or globals()['show'], commands or globals()['commands']
+    if (show is _SHOW or commands is _COMMANDS) and not asks_systemd(units): show = lambda unit, properties: None
     c.file, c.packaged = unit_file.find(agent, units), unit_file.packaged(agent, units)
     try: shown = show(c.unit, SHOWN)
     except Exception: shown = None
@@ -205,3 +214,43 @@ def read(agent, units=None, show=show, commands=commands):
             started = _seconds(shown.get('ExecMainStartTimestamp'))
             if started is not None and _changed_since(agent, units, started): c.differences.append(STARTED_BEFORE_CHANGE)
     return c
+
+
+def read_all(names, units=None):
+    """{agent: Config} for agents."""
+    return {n: read(n, units) for n in names}
+
+
+_SHOW, _COMMANDS = show, commands
+
+
+NOTES = {NOT_LOADED: 'the files of its unit changed and systemd has not loaded them, so what is reported here is the unit as it was. To load them:  sudo systemctl daemon-reload',
+         STARTED_BEFORE_CHANGE: 'it was started before a file of its unit was last changed, so it may run with earlier settings. A changed limit is applied without a restart; a changed '
+                                'command, user or path is not. To restart it:  sudo systemctl restart {unit}'}
+
+
+def notes(c):
+    """What nobby show, nobby list and nobby check state of one agent beyond its values -> [(key, sentence)].
+    Each sentence is what was tested and the command that resolves it. None is a refusal."""
+    found = [(d, NOTES[d].format(unit=c.unit)) for d in c.differences or ()]
+    if c.timer_not_started:
+        timer = os.path.basename(c.timer_not_started)
+        found.append(('timer_not_started', f'{c.timer_not_started} exists and is not started, so no timer starts this agent. To start it:  sudo systemctl enable --now {timer}'))
+    if c.sandboxed is False:
+        found.append(('no_sandbox', 'its unit runs no libexec/sandbox, so its access to files is what its unit and its user allow'))
+    return found
+
+
+def check(out, names, units=None):
+    """nobby check: what notes() states of each agent, and an agent of which systemd gave no answer -> 0.
+    Every line is a note or ok; none counts in the exit status (decision 3)."""
+    def say(kind, text): print(f'{kind:<6} {text}', file=out)
+    noted = False
+    for n in names:
+        c = read(n, units)
+        if c.loaded is None: say('note', f'{n}: systemd gave no answer about {c.unit}, so how the agent runs is not known'); noted = True; continue
+        if c.loaded is False: say('note', f'{n}: systemd has not loaded {c.unit} ({c.state}), so how the agent runs is not known'); noted = True; continue
+        if c.mode is None: say('note', f'{n}: systemd did not give the commands of {c.unit}, so how the agent runs is not known'); noted = True
+        for _, text in notes(c): say('note', f'{n}: {text}'); noted = True
+    if not noted: say('ok', 'every agent\'s unit is loaded as its files are, and each runs the sandbox')
+    return 0

@@ -37,7 +37,7 @@ Start it from the desktop launcher, where its name is Nobby, or with `nobby-desk
 
 | View | Commands it runs | Content |
 |---|---|---|
-| Agents | `nobby list --json` | One row for each agent: name, kind, `scheduled` or `daemon`, the unit's state, the result of its last run, network policy, telemetry |
+| Agents | `nobby list --json` | One row for each agent: name, kind, how it runs (`daemon`, `scheduled`, `triggered`, `manual`), the unit's state, the result of its last run, network policy, telemetry |
 | Permissions | `nobby show AGENT --json`, `nobby network show AGENT --json` | Unix user, readable paths, writable paths, other sandbox options, model services, credential names, network policy, allowed hosts |
 | Activity | `nobby show AGENT --json`, `nobby telemetry show AGENT --json`, `nobby network show AGENT --json` | The unit's last invocation; tokens; traces; requests through the key proxy and the egress proxy; connections through the egress proxy |
 

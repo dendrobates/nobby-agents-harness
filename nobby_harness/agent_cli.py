@@ -1103,6 +1103,10 @@ def listing(out, err=None, as_json=False):
     for state, value in (('none', 'off'), ('harness', 'harness')):
         those = [r['name'] for r in found if r['spans'] == state]
         if those: print(f'NOBBY_OTEL={value} in the unit of {", ".join(those)}: {telemetry_read.SPANS_SAID[state].replace("this agent", "such an agent")}.', file=out)
+    from . import agent_config
+    for key in agent_config.DIFFERENCES:
+        those = [r['name'] for r in found if key in (r['differences'] or ())]
+        if those: print(f'{", ".join(those)}: {agent_config.NOTES[key].format(unit="agent-AGENT.service")}', file=out)
     if any(r['network'] == 'limited_not_loaded' for r in found):
         print('limited, not loaded: the agent has a list of hosts and its unit has no IPAddressDeny=, so it reaches any host: sudo nobby network limit AGENT', file=out)
     return 0
@@ -1117,7 +1121,9 @@ def about(name):
     limited = agent_state.network(name, agent_state.show(service, agent_state.SERVICE))
     limited = {'limited_not_loaded': 'limited, not loaded', 'unknown': 'not known'}.get(limited, limited)
     kind, telemetry = agents.kind_of(name, _dirs()), telemetry_cli.status(name, _dirs())
-    rows = [('agent', name, f'{kind or "no supported kind"}, {"daemon" if _stays(unit) else "scheduled"}, {_state(service) or "state not known"}'),
+    from . import agent_config
+    c = agent_config.read(name, _dirs())
+    rows = [('agent', name, f'{kind or "no supported kind"}, {c.mode or "how it runs is not known"}, {_state(service) or "state not known"}'),
             ('network', limited, f'nobby network show {name}'),
             ('telemetry', telemetry, 'the harness has no plugin for this agent' if telemetry == '-' else f'sudo nobby telemetry on {name}    sudo nobby telemetry off {name}'),
             ('approvals', approve_cli.status(name, _dirs()), f'sudo nobby approvals on {name}    sudo nobby approvals off {name}'),
@@ -1133,6 +1139,8 @@ def about(name):
     sent, where = telemetry_read.spans_of(name, _dirs())
     if sent != 'all':                                              # NOBBY_OTEL=off or =harness in the unit: stated, since no other line explains an absent trace
         rows.insert(3, ('spans', sent, f'{where} sets NOBBY_OTEL={"off" if sent == "none" else "harness"}: {telemetry_read.SPANS_SAID[sent]}'))
+    if c.triggers: rows.append(('started by', ', '.join(c.triggers), ''))
+    for _, text in agent_config.notes(c): rows.append(('note', '', text))
     wide = max(len(r[1]) for r in rows)
     return [f'{what:<11}{value:<{wide}}  {more}'.rstrip() for what, value, more in rows]
 

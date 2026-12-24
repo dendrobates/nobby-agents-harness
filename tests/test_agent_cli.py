@@ -18,6 +18,7 @@ os.environ['NOBBY_KEY_PROXY_STATE'] = os.path.join(TOP, 'key-proxy')      # neve
 for v in ('NOBBY_MODEL', 'CREDENTIALS_DIRECTORY', 'SUDO_UID', 'SUDO_GID'): os.environ.pop(v, None)
 sys.path.insert(0, REPO)
 from nobby_harness import agent_cli, change
+import systemd_mock
 agent_cli._root = lambda: True        # nobby show starts the probe as root only; here the helper that starts it is a mock
 
 ETC = os.environ['NOBBY_AGENTS_ETC']
@@ -37,6 +38,7 @@ class Base(unittest.TestCase):
         shutil.rmtree(TOP, ignore_errors=True)
         self.units, self.code, self.bin = (os.path.join(TOP, d) for d in ('units', 'code', 'bin'))
         for d in (self.units, self.code, self.bin, os.path.join(ETC, 'models'), os.path.join(ETC, 'private')): os.makedirs(d)
+        systemd_mock.install(self, self.units)
         self.was = (agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS, os.environ['PATH'])
         agent_cli.UNITS, agent_cli.CODE, agent_cli.STARTERS = self.units, self.code, os.path.join(REPO, 'starters')
         os.environ['PATH'] = self.bin + os.pathsep + self.was[3]

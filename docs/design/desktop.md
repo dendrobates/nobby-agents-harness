@@ -131,7 +131,10 @@ when at least one is `unavailable`, and `error` when the command produced no sec
 ### `nobby list --json`
 
 `agents`: array ordered by `name`. Each element: `name`, `unit`, `kind` (string or `null`),
-`mode` (`scheduled`, `daemon`), `active_state` (systemd's `ActiveState`, or `null`),
+`mode` (`daemon`, `scheduled`, `triggered`, `manual`, or `null` when systemd did not answer),
+`stays` (`true` for `daemon`), `triggers` (array of the units that start it), `sandboxed`,
+`differences` (array of `not_loaded`, `started_before_change`); each of these five is `null`
+when it is not known (`design/agent-configuration.md`), `active_state` (systemd's `ActiveState`, or `null`),
 `last_result` and `last_exit` (as `result` and `exited` of `nobby show AGENT --json`), `network`
 (`open`, `limited`, `limited_not_loaded`, `unknown`), `telemetry` (`on`, `off`, `partly`,
 `none`, `unknown`), `spans` (`all`, `harness`, `none`: as in `nobby show AGENT --json`).
@@ -146,7 +149,7 @@ Starts no process as the agent and does not require root.
 
 | Section | Source | Keys |
 |---|---|---|
-| `agent` | Unit file | `name`, `unit`, `kind`, `mode`. `unit_file`: the file systemd uses. `other_unit_files`: array of the paths of `agent-NAME.service` and `agent-NAME.timer` in other directories of systemd's search path, for an agent whose unit is in `/etc/systemd/system`; `nobby remove` refuses an agent for which it is not empty (`design/unit-location.md`) |
+| `agent` | Unit file, and what systemd has loaded | `name`, `unit`, `kind`. `mode`, `stays`, `triggers`, `sandboxed`, `differences`: as in `nobby list --json`. `timer_not_started`: the path of `agent-NAME.timer` when the file exists and no timer starts the unit, else `null`. `notes`: array of `{key, text}`, the sentences `nobby show AGENT` prints for the differences, a timer that is not started and a unit that runs no sandbox. `unit_file`: the file systemd uses. `other_unit_files`: array of the paths of `agent-NAME.service` and `agent-NAME.timer` in other directories of systemd's search path, for an agent whose unit is in `/etc/systemd/system`; `nobby remove` refuses an agent for which it is not empty (`design/unit-location.md`) |
 | `systemd` | `systemctl show --timestamp=unix` | `active_state`, `sub_state`, `result`, `exit_status`, `invocation_id`, `started`, `exited`, `restarts`, `memory_max`, `timer` (`unit`, `active_state`, `last`, `next`; `null` for a daemon agent) |
 | `identity` | `systemctl show`, else the unit files; NSS | `user` and `group`: the ones the agent runs as. `uid`. `shared_with`: the other agents that run as that user. `source`: `systemd`, its answer for the loaded unit, or `unit_files`, when it gave none. `unit_file_user`: the `User=` of the unit file when it is another, else `null`. `set_in`: the drop-ins that assign `User=` or `Group=`. `needs_reload`: systemd reports that the unit's files changed since it loaded them (`design/agent-identity.md`, decision 35) |
 | `grants` | `unit_file.grants()`, `LoadCredential=` lines | `evidence`: `configured`. `paths`: array in the unit's order of `{option, path}`. `models`: array of model service names. `credentials`: array of credential names; never a path or a value. `recognized`: `false` when the unit does not have the form the harness writes, and then `paths` and `models` are `null` |

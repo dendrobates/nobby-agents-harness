@@ -90,8 +90,11 @@ def check(out, err):
         worst = max(worst, 1 if module.main(argv, out, err) else 0)
     print('== agents\' units', file=out)
     agent_cli.check_units(out)
+    from . import agent_config, removal, unit_file, users
+    print('== agents\' configuration', file=out)
+    try: agent_config.check(out, unit_file.names(agent_cli._dirs()), agent_cli._dirs())
+    except OSError: print('note   the directory of the agents\' units cannot be listed by this user, so this is not checked', file=out)
     print('== what a removed agent left, and agents\' code', file=out)
-    from . import removal, unit_file, users
     def group(agent):
         try: return users.resolve(users.of(agent, agent_cli._dirs()))[2]
         except Exception: return None

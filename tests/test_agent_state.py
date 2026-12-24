@@ -13,6 +13,7 @@ sys.path.insert(0, REPO)
 TOP = tempfile.mkdtemp(prefix='nobby-agent-state-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 from nobby_harness import agent_cli, agent_state, cli, host_proxy, hosts_cli
+import systemd_mock
 
 SECRET = 'SECRET-MARKER-7f3a'       # a value that no output may contain
 UNIT = '''[Unit]
@@ -48,7 +49,9 @@ class Base(unittest.TestCase):
             return dict(self.timer) if unit.endswith('.timer') else dict(self.shown)
         for part, name, to in ((agent_state, 'show', show), (agent_cli, 'UNITS', self.units), (hosts_cli, 'DROPINS', self.units), (hosts_cli, '_now', lambda: 1797000000)):
             self.addCleanup(setattr, part, name, getattr(part, name)); setattr(part, name, to)
+        self.systemd = systemd_mock.install(self, self.units)
         self.unit('mail', UNIT.format(secret=SECRET))
+        with open(os.path.join(self.units, 'agent-mail.timer'), 'w') as f: f.write('[Timer]\nOnCalendar=hourly\n')
         self.out, self.err = io.StringIO(), io.StringIO()
     def unit(self, name, text):
         with open(os.path.join(self.units, f'agent-{name}.service'), 'w') as f: f.write(text)
@@ -91,7 +94,8 @@ class Show(Base):
         self.assertEqual((status, d['status'], d['schema'], d['command'], started), (0, 'ok', 1, 'show', []))
         self.assertEqual(self.out.getvalue().count('\n'), 1); self.assertEqual(self.err.getvalue(), '')
         self.assertEqual(d['agent'], {'status': 'ok', 'name': 'mail', 'unit': 'agent-mail.service', 'unit_file': os.path.join(agent_cli.UNITS, 'agent-mail.service'), 'other_unit_files': [],
-                                      'kind': None, 'mode': 'scheduled'})
+                                      'kind': None, 'mode': 'scheduled', 'stays': False, 'triggers': ['agent-mail.timer'], 'sandboxed': True, 'differences': [],
+                                      'timer_not_started': None, 'notes': []})
         self.assertEqual(d['systemd'], {'status': 'ok', 'active_state': 'failed', 'sub_state': 'failed', 'result': 'exit-code', 'exit_status': 2,
                                         'invocation_id': 'e7cf6a4da8f447b5bc1ce016e42db9af', 'started': '2026-12-11T14:40:00Z', 'exited': '2026-12-11T14:40:04Z',
                                         'restarts': 0, 'memory_max': 536870912,
@@ -217,7 +221,8 @@ class Listing(Base):
         self.allowlist('mail')
         status, d = self.nobby('list', '--json')
         self.assertEqual((status, d['status'], d['command'], [a['name'] for a in d['agents']['agents']]), (0, 'ok', 'list', ['alpha', 'mail']))
-        self.assertEqual(d['agents']['agents'][1], {'name': 'mail', 'unit': 'agent-mail.service', 'kind': None, 'mode': 'scheduled', 'active_state': 'failed',
+        self.assertEqual(d['agents']['agents'][1], {'name': 'mail', 'unit': 'agent-mail.service', 'kind': None, 'mode': 'scheduled', 'stays': False, 'triggers': ['agent-mail.timer'],
+                                                    'sandboxed': True, 'differences': [], 'active_state': 'failed',
                                                     'last_result': 'exit-code', 'last_exit': '2026-12-11T14:40:04Z', 'network': 'limited_not_loaded', 'telemetry': 'none', 'spans': 'all'})
         self.assertEqual(d['agents']['agents'][0]['mode'], 'daemon')
 
@@ -258,6 +263,99 @@ class Properties(unittest.TestCase):
         self.assertEqual(asked[0][:4], ['systemctl', 'show', 'agent-mail.service', '--timestamp=unix'])
         self.assertIsNone(agent_state.show('agent-mail.service', ('ActiveState',)))
         self.assertEqual([agent_state._time(v) for v in ('@1797000004', '@0', '', 'n/a', None)], [1797000004, None, None, None, None])
+
+class Runs(Base):
+    """How an agent runs and the differences, from nobby_harness/agent_config.py (docs/design/agent-configuration.md,
+    step 2), in nobby list, nobby show and nobby check."""
+    PROGRAM = '[Service]\nExecStart=/usr/bin/program --option "two words"\nRestart=always\n'
+
+    def row(self, name): return next(a for a in self.nobby('list', '--json')[1]['agents']['agents'] if a['name'] == name)
+    def text(self, *argv):
+        for part, name, to in ((agent_cli, '_run_agent', lambda *a, **k: (0, '')), (agent_cli, '_root', lambda: False)):
+            self.addCleanup(setattr, part, name, getattr(part, name)); setattr(part, name, to)
+        out = io.StringIO(); cli.main(list(argv), out, io.StringIO())
+        return out.getvalue().splitlines()
+
+    def test_a_unit_that_runs_no_sandbox_and_restarts_is_a_daemon_and_is_not_scheduled(self):          # issue 119
+        self.unit('gateway', self.PROGRAM)
+        row = self.row('gateway')
+        self.assertEqual({k: row[k] for k in ('mode', 'stays', 'triggers', 'sandboxed')}, {'mode': 'daemon', 'stays': True, 'triggers': [], 'sandboxed': False})
+        agent = self.nobby('show', 'gateway', '--json')[1]['agent']
+        self.assertEqual((agent['mode'], [n['key'] for n in agent['notes']]), ('daemon', ['no_sandbox']))
+        self.assertEqual(self.nobby('show', 'gateway', '--json')[1]['systemd']['timer'], None)
+        self.assertIn(['gateway', '-', 'daemon', 'failed', 'open', '-'], [l.split() for l in self.text('list')])
+        shown = self.text('show', 'gateway')
+        self.assertIn('daemon,', shown[0].split())
+        self.assertTrue(any(l.startswith('note') and 'runs no libexec/sandbox' in l for l in shown), shown)
+
+    def test_an_agent_that_nothing_starts_is_manual_and_one_a_path_unit_starts_is_triggered(self):
+        os.remove(os.path.join(self.units, 'agent-mail.timer'))
+        self.assertEqual((self.row('mail')['mode'], self.row('mail')['stays'], self.row('mail')['triggers']), ('manual', False, []))
+        self.assertEqual(self.nobby('show', 'mail', '--json')[1]['systemd']['timer'], None)
+        with open(os.path.join(self.units, 'agent-mail.path'), 'w') as f: f.write('[Path]\nPathChanged=/srv/in\n')
+        self.assertEqual((self.row('mail')['mode'], self.row('mail')['triggers']), ('triggered', ['agent-mail.path']))
+        self.assertIn('started by agent-mail.path', ' '.join(' '.join(self.text('show', 'mail')).split()))
+
+    def test_the_timer_of_show_json_is_the_one_that_starts_the_unit(self):
+        self.assertEqual(self.nobby('show', 'mail', '--json')[1]['systemd']['timer']['unit'], 'agent-mail.timer')
+        self.systemd['TriggeredBy'] = 'other.timer agent-mail.path'
+        d = self.nobby('show', 'mail', '--json')[1]
+        self.assertEqual((d['systemd']['timer']['unit'], d['agent']['triggers']), ('other.timer', ['other.timer', 'agent-mail.path']))
+
+    def test_a_timer_file_that_is_not_started_is_named_with_the_command_that_starts_it(self):
+        self.systemd['TriggeredBy'] = ''
+        agent = self.nobby('show', 'mail', '--json')[1]['agent']
+        timer = os.path.join(self.units, 'agent-mail.timer')
+        self.assertEqual((agent['mode'], agent['timer_not_started'], [n['key'] for n in agent['notes']]), ('manual', timer, ['timer_not_started']))
+        self.assertIn('sudo systemctl enable --now agent-mail.timer', agent['notes'][0]['text'])
+        self.assertTrue(any('sudo systemctl enable --now agent-mail.timer' in l for l in self.text('show', 'mail')))
+
+    def test_files_that_are_not_loaded_are_stated_by_list_show_and_check_and_no_command_refuses(self):
+        self.systemd['NeedDaemonReload'] = 'yes'
+        self.assertEqual(self.row('mail')['differences'], ['not_loaded'])
+        self.assertEqual([n['key'] for n in self.nobby('show', 'mail', '--json')[1]['agent']['notes']], ['not_loaded'])
+        said = 'the files of its unit changed and systemd has not loaded them'
+        listed = self.text('list')
+        self.assertTrue(any(l.startswith('mail: ' + said) and l.endswith('sudo systemctl daemon-reload') for l in listed), listed)
+        self.assertTrue(any(l.startswith('note') and said in l for l in self.text('show', 'mail')))
+        from nobby_harness import agent_config
+        out = io.StringIO()
+        self.assertEqual(agent_config.check(out, ['mail'], self.units), 0)                      # a note never counts in the exit status
+        self.assertEqual(out.getvalue().splitlines(), ['note   mail: ' + agent_config.NOTES['not_loaded']])
+        self.assertEqual(self.nobby('list', '--json')[0], 0)
+
+    def test_a_running_agent_whose_file_changed_after_it_started_is_stated(self):
+        self.systemd.update(ActiveState='active', ExecMainStartTimestamp='@1000')
+        self.assertEqual(self.row('mail')['differences'], ['started_before_change'])
+        listed = self.text('list')
+        self.assertTrue(any(l.startswith('mail: it was started before a file of its unit was last changed') and l.endswith('sudo systemctl restart agent-AGENT.service') for l in listed), listed)
+        note = self.nobby('show', 'mail', '--json')[1]['agent']['notes'][0]
+        self.assertEqual(note['key'], 'started_before_change'); self.assertTrue(note['text'].endswith('sudo systemctl restart agent-mail.service'))
+
+    def test_when_systemd_does_not_answer_how_it_runs_is_not_known_and_is_not_called_scheduled(self):
+        from nobby_harness import agent_config
+        for name in ('show', 'commands'): setattr(agent_config, name, lambda *a: None)      # install() of setUp puts the real ones back
+        row = self.row('mail')
+        self.assertEqual({k: row[k] for k in ('mode', 'stays', 'triggers', 'sandboxed', 'differences')}, dict.fromkeys(('mode', 'stays', 'triggers', 'sandboxed', 'differences')))
+        self.assertIn(['mail', '-', 'not', 'known', 'failed', 'open', '-'], [l.split() for l in self.text('list')])
+        self.assertIn('how it runs is not known', self.text('show', 'mail')[0])
+        out = io.StringIO(); agent_config.check(out, ['mail'], self.units)
+        self.assertEqual(out.getvalue(), 'note   mail: systemd gave no answer about agent-mail.service, so how the agent runs is not known\n')
+
+    def test_check_has_one_ok_line_when_nothing_is_noted_and_names_an_agent_with_no_sandbox(self):
+        from nobby_harness import agent_config
+        out = io.StringIO(); agent_config.check(out, ['mail'], self.units)
+        self.assertEqual(out.getvalue(), "ok     every agent's unit is loaded as its files are, and each runs the sandbox\n")
+        self.unit('gateway', self.PROGRAM)
+        out = io.StringIO(); agent_config.check(out, ['gateway', 'mail', 'gone'], self.units)
+        self.assertEqual(out.getvalue().splitlines(), ['note   gateway: its unit runs no libexec/sandbox, so its access to files is what its unit and its user allow',
+                                                       'note   gone: systemd has not loaded agent-gone.service (not-found), so how the agent runs is not known'])
+
+    def test_a_test_directory_is_never_answered_by_the_systemd_of_this_machine(self):
+        from nobby_harness import agent_config
+        agent_config.show, agent_config.commands = agent_config._SHOW, agent_config._COMMANDS
+        self.assertFalse(agent_config.asks_systemd(self.units))
+        self.assertEqual(agent_config.read('mail', self.units).loaded, None)
 
 
 if __name__ == '__main__':
