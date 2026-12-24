@@ -106,7 +106,9 @@ agent adopted before 0.8.2, pass `--kind openclaw` or `--kind hermes` to `limit`
 
 - The per-agent limit keeps one agent from using the total for all agents. A connection that
   is turned away because its caller is not the address's agent holds none of that agent's
-  connections.
+  connections and none of the total for all agents. At most 16 such connections are read
+  from, for 1 second each, so that the caller receives its answer; one more is answered and
+  closed at once.
 - When the egress proxy cannot determine the unit of a connection of its own at start, it
   exits with status 4, and the unit is `failed` and is not restarted.
 - A package upgrade does not restart the egress proxy. It runs the earlier release's code,

@@ -597,6 +597,40 @@ class Caller(Base):
         s.close(); self.assertTrue(until(lambda: self.out.listeners['bot'].slots._value == 1 and not self.out.listeners['bot']._others))
         self.assertEqual(self.get('bot', 'http://site.test/a')[0], 200)
 
+    def test_a_caller_that_is_turned_away_holds_none_of_the_connections_all_agents_share(self):
+        # Issue 109: it held one of them for the time it has to read its answer, so a process that opened connections kept every agent out.
+        self.out.close(); self.out.room = threading.BoundedSemaphore(1); self.out.scan()         # one connection at once for all agents
+        self.who = None
+        s = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(s.close)       # turned away, and it does not close
+        self.assertTrue(s.recv(100).startswith(b'HTTP/1.1 403 '))
+        self.who = ...; self.assertEqual(self.get('bot', 'http://site.test/a')[0], 200)          # at once, while the first still waits
+        s.close(); self.assertTrue(until(lambda: self.out.room._value == 1 and self.out.closing._value == host_proxy.CLOSING))
+
+    def closed_after(self, s, began, most):
+        """Seconds from `began` until a write to the connection fails, which is when the proxy has closed it; None when it has not in `most`."""
+        while time.monotonic() - began < most:
+            try: s.sendall(b'x')
+            except OSError: return time.monotonic() - began
+            time.sleep(0.02)
+
+    def test_no_more_than_the_limit_wait_to_be_read_from_and_one_more_is_answered_and_closed_at_once(self):
+        self.out.closing = threading.BoundedSemaphore(1); self.who = None
+        first = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(first.close)
+        self.assertTrue(first.recv(100).startswith(b'HTTP/1.1 403 '))                              # it waits, for LINGER seconds
+        second = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(second.close); began = time.monotonic()
+        self.assertTrue(second.recv(100).startswith(b'HTTP/1.1 403 '))                             # answered all the same
+        took = self.closed_after(second, began, 2 * host_proxy.LINGER)
+        self.assertIsNotNone(took); self.assertLess(took, host_proxy.LINGER / 2)                   # and closed with no wait
+
+    def test_the_time_to_read_the_answer_is_one_deadline_and_a_caller_that_sends_until_just_before_it_does_not_get_it_again(self):
+        # Each read had the whole time again, so bytes sent just before the end kept the connection for nearly twice as long.
+        self.who = None
+        s = socket.create_connection(self.at('bot'), timeout=5); self.addCleanup(s.close); began = time.monotonic()
+        self.assertTrue(s.recv(100).startswith(b'HTTP/1.1 403 '))
+        while time.monotonic() - began < 0.85 * host_proxy.LINGER: s.sendall(b'x'); time.sleep(0.05)
+        self.assertTrue(until(lambda: not self.out.listeners['bot']._others, seconds=3))          # its thread has ended
+        self.assertLess(time.monotonic() - began, host_proxy.LINGER + 0.5)
+
     def test_connections_turned_away_are_logged_as_counts_and_the_kinds_above_the_limit_as_one(self):
         for i in range(host_proxy.KINDS + 3): self.out.turned('bot', 'no-agent-unit', f'u{i:02}.service')
         for _ in range(4): self.out.turned('bot', 'no-agent-unit', 'u00.service')

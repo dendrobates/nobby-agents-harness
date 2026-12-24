@@ -74,6 +74,7 @@ CONNECTIONS = 256            # the connections the proxy holds at once, unless t
 AGENT_CONNECTIONS = 32       # the connections one agent may have at once, unless the settings set another number
 BACKLOG = 128                # the connections that wait to be accepted
 LINGER = 1                   # seconds a connection that is turned away has to read its answer
+CLOSING = 16                 # connections that are turned away and wait those seconds; one more is closed at once
 TELL = 10                    # seconds between lines that count the connections turned away
 KINDS = 16                   # the distinct lines of one such interval; the rest are counted in one
 UNIDENTIFIED = 4             # run()'s status when it cannot determine the unit of a connection's peer
@@ -501,13 +502,26 @@ def _handler(proxy):
             e = self.early
             body = json.dumps({'type': 'error', 'error': {'type': 'nobby_key_proxy', 'message': f'nobby key proxy: {e.why}'}}).encode()
             self.server.turned(getattr(e, 'agent', '-'), e.kind, e.status, getattr(e, 'unit', None))    # counted before it is answered
+            # It holds none of the proxy's connections while it is answered: an agent with no token, or at its own
+            # limit, could otherwise have every other agent answered too-many-connections by opening connections
+            # (issue 109). At most CLOSING such connections wait to be read from; one more is answered and closed at
+            # once, and its peer may then get a reset in place of the answer.
+            self.server.free(self.connection)
+            waits = self.server.closing.acquire(blocking=False)
             try:
                 self.connection.settimeout(LINGER)
                 self.connection.sendall(b'HTTP/1.1 %d Refused\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % (e.status, len(body)) + body)
-                self.connection.shutdown(socket.SHUT_WR)
-                until = time.monotonic() + LINGER
-                while time.monotonic() < until and self.connection.recv(65536): pass
+                if waits:
+                    self.connection.shutdown(socket.SHUT_WR)
+                    until = time.monotonic() + LINGER             # one deadline: each read gets what is left of it
+                    while True:
+                        left = until - time.monotonic()
+                        if left <= 0: break
+                        self.connection.settimeout(left)
+                        if not self.connection.recv(65536): break
             except OSError: pass
+            finally:
+                if waits: self.server.closing.release()
 
         def finish(self):
             try: super().finish()
@@ -688,6 +702,7 @@ def server(proxy, port, connections=CONNECTIONS):
     """The proxy's server, on 127.0.0.1 only. serve_forever() runs it."""
     s = _Server(('127.0.0.1', port), _handler(proxy)); s.note, s.slots, s.tick = proxy.log, threading.BoundedSemaphore(connections), proxy.tick
     s._heads, s._until, s._shut = threading.Lock(), {}, threading.Event()
+    s.closing = threading.BoundedSemaphore(CLOSING)
     s._held, s._turned, s._more, s._said = set(), {}, 0, 0.0
     threading.Thread(target=s._late, daemon=True).start()
     return s

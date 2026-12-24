@@ -93,6 +93,7 @@ not model tokens and not cost.
 | Requests in progress per agent | 16 | `requests` |
 | Connections per agent | 32 | `agent_connections` |
 | Connections in total | 256 | `connections`, at most 21,834 with the unit's `LimitNOFILE=65536` |
+| Connections turned away before a request is read that are read from, so that the caller receives its answer | 16, for 1 second in all each. One more is answered and closed at once. None of them counts in the total | None |
 | Connections waiting to be accepted | 128 | None |
 | Time to send the request line and headers | 60 s | None |
 

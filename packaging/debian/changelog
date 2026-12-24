@@ -39,6 +39,11 @@ nobby-agents-harness (0.8.7-0ppa1) UNRELEASED; urgency=medium
     relayed, and Upgrade, TE and Trailer are not forwarded. Bytes sent
     after the body, a second request with another Host among them,
     reached the host (#108).
+  * nobby-key-proxy.service and nobby-host-proxy.service: a connection
+    that is turned away before a request is read holds none of the
+    connections all agents share; at most 16 wait to be read from, for
+    1 second in all each. One agent with no token, or a process outside
+    an agent, could have every agent answered too-many-connections (#109).
   * A user the harness created is recognized after a purge of the
     package removed its file in /etc/sysusers.d: nobby user list gave
     "the owner" for it, and nobby new and nobby adopt refused its

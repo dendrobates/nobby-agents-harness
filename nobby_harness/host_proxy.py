@@ -101,6 +101,7 @@ TOTAL = 1024                   # the connections all agents together may hold, u
 PIECE = 65536                  # the bytes of a request's body buffered at a time
 BACKLOG = 128                  # the connections that wait to be accepted at one agent's address
 LINGER = 1                     # seconds a connection that is turned away has to read its answer
+CLOSING = 16                   # connections that are turned away and wait those seconds, for all agents; one more is closed at once
 TELL = 10                      # seconds between lines that count the connections turned away
 KINDS = 16                     # the distinct lines of one such interval; the rest are counted in one
 UNIDENTIFIED = 4               # run()'s status when it cannot determine the unit of a connection's peer
@@ -199,6 +200,7 @@ class Out:
         # allows, with room left for the listeners.
         self.total = max(1, min(total, (resource.getrlimit(resource.RLIMIT_NOFILE)[0] - 320) // 3))
         self.room = threading.BoundedSemaphore(self.total)
+        self.closing = threading.BoundedSemaphore(CLOSING)
         self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
         self.resolve = resolve or (lambda host, port: [i[4][0] for i in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)])
         self.connect = connect or (lambda address, port: socket.create_connection((address, port), timeout=30))
@@ -413,14 +415,26 @@ def _handler(out, agent):
                     'unit-of-another-agent': f'this connection comes from the unit of another agent than "{agent}", whose address this is'}[e.why]
             body = f'nobby: {said}\n'.encode()
             out.turned(agent, e.why, getattr(e, 'unit', None))
-            self.server.not_the_agents(self.connection)     # it holds none of this agent's connections while it is answered
+            # It holds none of this agent's connections and none of the proxy's while it is answered: a caller that is
+            # turned away could otherwise keep every agent from the proxy by opening connections (issue 109). At most
+            # CLOSING such connections wait to be read from; one more is answered and closed at once, and its peer
+            # may then get a reset in place of the answer.
+            self.server.turned_away(self.connection)
+            waits = out.closing.acquire(blocking=False)
             try:
                 self.connection.settimeout(LINGER)
                 self.connection.sendall(b'HTTP/1.1 %d Refused\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n' % (503 if e.why == 'unidentified' else 403, len(body)) + body)
-                self.connection.shutdown(socket.SHUT_WR)
-                until = time.monotonic() + LINGER
-                while time.monotonic() < until and self.connection.recv(65536): pass
+                if waits:
+                    self.connection.shutdown(socket.SHUT_WR)
+                    until = time.monotonic() + LINGER             # one deadline: each read gets what is left of it
+                    while True:
+                        left = until - time.monotonic()
+                        if left <= 0: break
+                        self.connection.settimeout(left)
+                        if not self.connection.recv(65536): break
             except OSError: pass
+            finally:
+                if waits: out.closing.release()
 
         def carry(self, verdict, up, where, host, port, oneway=False):
             """Relay bytes both ways, or with oneway from the host only, for as long as the host is allowed, and log the line."""
@@ -528,18 +542,21 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         if self.note and time.monotonic() - self._told >= 10:
             self._told = time.monotonic(); self.note(f'agent={self.agent} host=- refused={why}')
     def give_back(self, request=None):
+        """The connection holds none of the agent's connections and none of the proxy's any more. Called when its
+        thread ends; for one that turned_away() already released it does nothing."""
         with self._lock:
-            mine = request not in self._others; self._others.discard(request)
-        for held in ((self.slots, self.room) if mine else (self.room,)):
+            if request in self._others: self._others.discard(request); return
+        for held in (self.slots, self.room):
             if held is not None: held.release()
-    def not_the_agents(self, request):
-        """A connection that is turned away because its caller is not this address's agent gives the
-        agent's slot back at once, so that a process outside the agent cannot hold the agent's
-        connections. It still holds one of the proxy's until it is closed."""
+    def turned_away(self, request):
+        """A connection that is turned away because its caller is not this address's agent gives both back at once,
+        before it is answered: a process outside the agent holds none of the agent's connections, and none of the
+        connections all agents share."""
         with self._lock:
             if request in self._others: return
             self._others.add(request)
-        if self.slots is not None: self.slots.release()
+        for held in (self.slots, self.room):
+            if held is not None: held.release()
     def process_request(self, request, client_address):
         if self.slots is not None and not self.slots.acquire(blocking=False): return self.turn_away(request, 'too-many-connections')
         if self.room is not None and not self.room.acquire(blocking=False):

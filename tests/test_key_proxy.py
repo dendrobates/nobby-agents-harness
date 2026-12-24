@@ -313,6 +313,33 @@ class OneAgentAndTheOthers(Base):
         self.addCleanup(s.server_close); threading.Thread(target=s.serve_forever, daemon=True).start(); self.addCleanup(s.shutdown)
         return s.server_address[1]
 
+    def held(self, port, of='new'):
+        """One connection from the unit of an agent with no token, which reads its answer and does not close."""
+        s = socket.socket(); s.bind(('127.0.0.1', 0)); self.callers[s.getsockname()[1]] = of
+        s.settimeout(5); s.connect(('127.0.0.1', port)); self.addCleanup(s.close)
+        return s, s.recv(4096)
+
+    def test_a_connection_that_is_turned_away_holds_none_of_the_connections_all_agents_share(self):
+        # Issue 109: it held one for the time it has to read its answer, so an agent with no token that opened connections
+        # had every other agent answered too-many-connections.
+        port = self.another(connections=1)
+        first, answer = self.held(port)
+        self.assertTrue(answer.startswith(b'HTTP/1.1 403 '))
+        again, answer = self.held(port)                                # at once, while the first still waits: not 503
+        self.assertTrue(answer.startswith(b'HTTP/1.1 403 '), answer[:40])
+
+    def test_no_more_than_the_limit_wait_to_be_read_from_and_one_more_is_answered_and_closed_at_once(self):
+        port = self.another(CLOSING=1)
+        first, answer = self.held(port)
+        began = time.monotonic(); second, answer = self.held(port)
+        self.assertTrue(answer.startswith(b'HTTP/1.1 403 '))
+        took = None
+        while time.monotonic() - began < 2 * key_proxy.LINGER:         # a write fails once the proxy has closed the connection
+            try: second.sendall(b'x')
+            except OSError: took = time.monotonic() - began; break
+            time.sleep(0.02)
+        self.assertIsNotNone(took); self.assertLess(took, key_proxy.LINGER / 2)                    # closed with no wait
+
     def test_a_tokens_agent_and_its_service_come_from_one_reading_of_the_file(self):
         # The file as it is when a token made for one service is revoked between two readings:
         # the first reading has the token, any later one has not.
