@@ -121,7 +121,8 @@ class Run:
         except (OSError, ValueError): pass
 
     def step(self, name, status='done', message=None):
-        """A step of the apply: done, failed or skipped. message: the sentence for a failed one."""
+        """A step of the apply: done, failed, or not_attempted for a step after one that failed and ended the
+        command. message: the sentence for a failed one, or what a done one has to state."""
         self.steps.append({'step': name, 'status': status, 'message': message})
 
     def check(self, sha):

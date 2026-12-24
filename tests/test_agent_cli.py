@@ -339,6 +339,181 @@ class RunAndSee(Base):
                             agent_cli.RUN_AGENT, 'show', '--all', 'digest'], env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual((r.returncode, r.stdout.splitlines()), (4, self.PROBE))
 
+SERVICES_CONF = """# who each shared service serves
+[index]
+agents = mail digest news
+
+# the calendar serves one agent
+[calendar]
+agents = digest
+"""
+APPROVALS_CONF = """[effects]
+send = ask
+
+[standing]
+# what the digest may do with no question
+digest.send = approve
+digest.delete = deny
+digest2.send = approve
+mail.send = approve
+"""
+
+class RemoveAuthority(Base):
+    """nobby remove and what names the agent outside its unit (docs/design/agent-removal.md, steps 4 to 6): services.conf,
+    [standing] of approvals.conf and its socket at each shared service. systemd is a mock: `units` is what it reports for
+    a shared service's unit, and `restart` is what a restart of one does to the directory of sockets."""
+    STEPS = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'stop_mounts', 'delete', 'daemon_reload')
+
+    def setUp(self):
+        super().setUp()
+        from nobby_harness import removal
+        self.removal = removal
+        self.agent('new', 'digest', '--no-run')
+        with open(self.asked, 'w'): pass
+        self.services, self.approvals = os.path.join(ETC, 'services.conf'), os.path.join(ETC, 'approvals.conf')
+        for path, text in ((self.services, SERVICES_CONF), (self.approvals, APPROVALS_CONF)):
+            with open(path, 'w') as f: f.write(text)
+        self.run = os.path.join(TOP, 'run-services')
+        os.environ['NOBBY_HARNESS_SERVICES_RUN'] = self.run; self.addCleanup(os.environ.pop, 'NOBBY_HARNESS_SERVICES_RUN', None)
+        self.socket('index', 'digest'); self.socket('index', 'mail'); self.socket('calendar', 'digest')
+        self.units, self.restarted = {'nobby-service@index.service': 'active', 'nobby-service@calendar.service': 'active'}, []
+        self.restart = lambda name: shutil.rmtree(os.path.join(self.run, name, 'digest'))          # what service.serve() does at its start
+        state, systemctl = agent_cli._state, agent_cli._systemctl
+        self.addCleanup(setattr, agent_cli, '_state', state); self.addCleanup(setattr, agent_cli, '_systemctl', systemctl)
+        agent_cli._state = lambda unit: self.units[unit] if unit in self.units else state(unit)
+        def asked(*argv, **more):
+            if argv[0] == 'try-restart':
+                self.restarted.append(argv[1]); self.restart(argv[1][len('nobby-service@'):-len('.service')])
+                return True
+            return systemctl(*argv, **more)
+        agent_cli._systemctl = asked
+        self.addCleanup(setattr, removal, 'WAIT', removal.WAIT); removal.WAIT = 0.4
+        self.unit = os.path.join(TOP, 'units', 'agent-digest.service')
+
+    def socket(self, service, agent):
+        d = os.path.join(self.run, service, agent); os.makedirs(d)
+        with open(os.path.join(d, 'socket'), 'w'): pass
+    def has(self, service, agent='digest'): return os.path.lexists(os.path.join(self.run, service, agent))
+    def doc(self, *argv):
+        status, out, _ = self.agent('remove', 'digest', *argv, '--json')
+        return status, json.loads(out)
+    def steps(self, doc): return [(s['step'], s['status']) for s in doc['result']['steps']]
+
+    def test_its_name_leaves_services_conf_its_lines_leave_standing_and_each_shared_service_is_restarted_and_no_other_byte_changes(self):
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.steps(doc)), (0, [(s, 'done') for s in self.STEPS]))
+        self.assertEqual(self.read(self.services), '# who each shared service serves\n[index]\nagents = mail news\n\n# the calendar serves one agent\n')
+        self.assertEqual(self.read(self.approvals), APPROVALS_CONF.replace('digest.send = approve\ndigest.delete = deny\n', ''))
+        self.assertEqual(self.restarted, ['nobby-service@calendar.service', 'nobby-service@index.service'])
+        self.assertEqual((self.has('index'), self.has('calendar'), self.has('index', 'mail'), os.path.lexists(self.unit)), (False, False, True, False))
+        r = doc['result']
+        self.assertEqual((r['services_revoked'], r['standing_revoked'], r['services_restarted'], r['services_not_active']),
+                         (['index', 'calendar'], ['digest.send', 'digest.delete'], self.restarted, []))
+        text = '\n'.join(r['output'])
+        self.assertIn(f'Its name was taken out of [index], [calendar] in {self.services}.', text)
+        self.assertIn(f'Its 2 lines of [standing] in {self.approvals} were removed: digest.send, digest.delete.', text)
+
+    def test_the_list_before_the_question_names_the_sections_the_lines_and_each_restart_and_a_no_changes_nothing(self):
+        status, out, _ = self.agent('remove', 'digest', typed='n\n')
+        self.assertEqual(status, 1)
+        self.assertIn(f'its name in [index], [calendar] of {self.services}', out)
+        self.assertIn('its socket at the shared service index    nobby-service@index.service is restarted: a call of another agent that is in progress at that service is ended', out)
+        self.assertIn(f'its 2 lines in [standing] of {self.approvals}: digest.send, digest.delete', out)
+        self.assertEqual((self.read(self.services), self.read(self.approvals), self.restarted, self.lines(self.asked), self.has('index')), (SERVICES_CONF, APPROVALS_CONF, [], [], True))
+
+    def test_the_preview_has_the_new_text_of_each_file_in_its_hash_and_a_file_changed_since_is_refused_before_the_agent_is_stopped(self):
+        status, doc = self.doc('--preview')
+        a, u = doc['authority'], doc['unit']
+        self.assertEqual((status, a['status'], a['services'], a['sockets'], a['standing']), (0, 'ok', ['index', 'calendar'], ['calendar', 'index'], ['digest.send', 'digest.delete']))
+        self.assertEqual(a['restarts'], ['nobby-service@calendar.service', 'nobby-service@index.service'])
+        self.assertEqual((a['services_path'], a['standing_path']), (self.services, self.approvals))
+        self.assertNotIn('digest ', a['services_text']); self.assertNotIn('digest.send', a['standing_text']); self.assertIn('digest2.send', a['standing_text'])
+        self.assertEqual([e['effect'] for e in doc['effects']['effects']], ['stop', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'delete', 'daemon_reload'])
+        files = [(u['path'], u['text']), (u['timer_path'], u['timer_text']), (a['services_path'], a['services_text']), (a['standing_path'], a['standing_text'])]
+        sha = doc['deletes']['sha256']
+        self.assertEqual(sha, change.plan('remove', files=files, deletes=[d['path'] for d in doc['deletes']['paths']], effects=doc['effects']['effects'], purge=False))
+        self.assertEqual((self.read(self.services), self.restarted, self.lines(self.asked)), (SERVICES_CONF, [], []))
+        with open(self.services, 'a') as f: f.write('[archive]\nagents = digest\n')            # the owner serves it at one more service after the preview
+        status, doc = self.doc('--yes', '--expect', sha)
+        self.assertEqual((status, doc['error']['code'], self.lines(self.asked), os.path.lexists(self.unit)), (1, 'preview_changed', [], True))
+        self.assertIn('[archive]\nagents = digest\n', self.read(self.services))
+
+    def test_a_file_that_does_not_parse_is_refused_before_anything_is_stopped_or_revoked(self):
+        for path in (self.services, self.approvals):
+            was = self.read(path)
+            with open(path, 'a') as f: f.write('not a line of the format\n')
+            status, out, err = self.agent('remove', 'digest', '--yes')
+            self.assertEqual((status, out, self.lines(self.asked), self.restarted, os.path.lexists(self.unit), self.has('index')), (1, '', [], [], True, True), path)
+            self.assertIn(f'{path}, line', err); self.assertIn('Nothing was changed.', err)
+            with open(path, 'w') as f: f.write(was)
+
+    def test_a_shared_service_that_is_not_running_is_not_started_and_the_socket_and_its_directory_are_removed(self):
+        self.units['nobby-service@calendar.service'] = 'inactive'
+        status, out, _ = self.agent('remove', 'digest', typed='y\n')
+        self.assertEqual((status, self.restarted, self.has('calendar'), self.has('index')), (0, ['nobby-service@index.service'], False, False))
+        self.assertIn('its socket at the shared service calendar    nobby-service@calendar.service is not running', out)
+
+    def test_a_socket_at_a_service_whose_section_does_not_name_the_agent_is_found_and_ended(self):
+        # What an earlier removal left when it took the name out of services.conf and was interrupted before the restart.
+        with open(self.services, 'w') as f: f.write('[index]\nagents = mail\n')
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.restarted, self.has('index'), self.has('calendar')), (0, ['nobby-service@calendar.service', 'nobby-service@index.service'], False, False))
+        self.assertEqual((doc['result']['services_revoked'], self.read(self.services)), ([], '[index]\nagents = mail\n'))
+
+    def test_a_socket_that_is_still_there_after_the_restart_fails_the_step_the_agent_keeps_its_unit_and_a_repeat_removes_it(self):
+        works = self.restart; self.restart = lambda name: None                     # the service starts and still has the directory
+        status, doc = self.doc('--yes')
+        self.assertEqual(status, 1)
+        self.assertEqual(self.steps(doc), [('telemetry_off', 'done'), ('stop', 'done'), ('revoke_tokens', 'done'), ('revoke_services', 'done'), ('stop_serving', 'failed'),
+                                           ('revoke_standing', 'not_attempted'), ('stop_mounts', 'not_attempted'), ('delete', 'not_attempted'), ('daemon_reload', 'not_attempted')])
+        message = [s['message'] for s in doc['result']['steps'] if s['status'] == 'failed'][0]
+        self.assertIn(os.path.join(self.run, 'calendar', 'digest'), message)
+        self.assertEqual((os.path.lexists(self.unit), self.read(self.approvals)), (True, APPROVALS_CONF))          # no later step ran
+        self.assertNotIn('digest', self.read(self.services))                                                      # the step before it is not reverted
+        self.assertIn('sudo nobby remove digest', '\n'.join(doc['result']['output']))
+        self.restart = works
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.steps(doc), os.path.lexists(self.unit), self.has('index'), self.has('calendar')), (0, [(s, 'done') for s in self.STEPS], False, False, False))
+        self.assertNotIn('digest.send', self.read(self.approvals))
+
+    def test_a_service_that_is_not_active_after_its_restart_is_stated_its_socket_is_removed_and_the_exit_status_is_1(self):
+        def stops(name): self.units[f'nobby-service@{name}.service'] = 'failed'
+        self.restart = stops
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, [s for s in self.steps(doc) if s[1] != 'done'], os.path.lexists(self.unit), self.has('index'), self.has('calendar')), (1, [], False, False, False))
+        self.assertEqual(doc['result']['services_not_active'], ['nobby-service@calendar.service', 'nobby-service@index.service'])
+        self.assertIn('Not active after the restart', [s['message'] for s in doc['result']['steps'] if s['step'] == 'stop_serving'][0])
+        self.assertIn('Not active after their restart: nobby-service@calendar.service, nobby-service@index.service.', '\n'.join(doc['result']['output']))
+
+    def test_a_file_that_cannot_be_replaced_fails_its_step_and_the_agent_keeps_its_unit(self):
+        from nobby_harness import config
+        kept = config.rewrite; self.addCleanup(setattr, config, 'rewrite', kept)
+        def fails(path, new, was):
+            if path == self.approvals: raise config.ConfigError(f'{path}: cannot be replaced (Read-only file system); it is unchanged')
+            return kept(path, new, was)
+        config.rewrite = fails
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, [s for s in self.steps(doc) if s[1] != 'done']), (1, [('revoke_standing', 'failed'), ('stop_mounts', 'not_attempted'), ('delete', 'not_attempted'), ('daemon_reload', 'not_attempted')]))
+        self.assertEqual((os.path.lexists(self.unit), self.read(self.approvals), self.has('index')), (True, APPROVALS_CONF, False))
+
+    def test_a_file_this_user_cannot_read_makes_the_section_unavailable_in_a_preview_and_is_refused_in_an_apply(self):
+        kept = self.removal._text; self.addCleanup(setattr, self.removal, '_text', kept)
+        def closed(path): raise PermissionError(13, 'Permission denied', path)
+        self.removal._text = closed
+        status, doc = self.doc('--preview')
+        self.assertEqual((status, doc['status'], doc['authority']['status'], doc['authority']['reason'], doc['authority']['services']), (0, 'partial', 'unavailable', 'permission_denied', None))
+        status, out, err = self.agent('remove', 'digest', '--yes')
+        self.assertEqual((status, self.lines(self.asked), os.path.lexists(self.unit)), (1, [], True))
+        self.assertIn(f'{self.services} cannot be read by this user', err); self.assertIn('Run it as root.', err)
+
+    def test_an_agent_that_no_file_names_and_a_machine_with_neither_file_are_removed_with_no_restart(self):
+        for path in (self.services, self.approvals): os.unlink(path)
+        shutil.rmtree(self.run)
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.steps(doc), self.restarted, os.path.lexists(self.unit)), (0, [(s, 'done') for s in self.STEPS], [], False))
+        self.assertEqual([e['effect'] for e in json.loads(self.agent('new', 'digest', '--no-run') and self.agent('remove', 'digest', '--preview', '--json')[1])['effects']['effects']],
+                         ['stop', 'stop', 'revoke_tokens', 'delete', 'daemon_reload'])
+
 class Remove(Base):
     def setUp(self):
         super().setUp()
@@ -390,7 +565,7 @@ class Remove(Base):
         status, out, _ = self.agent('remove', 'digest', '--yes', '--expect', sha, '--json')
         doc = json.loads(out)
         self.assertEqual((status, doc['status'], self.there()), (0, 'ok', [False, False, False, True, True]))
-        self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps']], [('stop', 'done'), ('revoke_tokens', 'done'), ('delete', 'done'), ('daemon_reload', 'done')])
+        self.assertEqual([(s['step'], s['status']) for s in doc['result']['steps']], [(step, 'done') for step in ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'stop_mounts', 'delete', 'daemon_reload')])
 
     def test_a_tokens_file_this_user_cannot_read_makes_the_tokens_section_unavailable_and_is_not_reported_as_no_token(self):
         # Issue 116. key_proxy.known() itself is called: only open() is replaced, and fails with EACCES as it does for

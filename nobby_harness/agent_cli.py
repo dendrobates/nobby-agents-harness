@@ -1209,11 +1209,37 @@ def _remove(name, purge, sure, todo, stdin):
     from . import telemetry_cli
     plugin = telemetry_cli.directory(name, _dirs())
 
+    # What names the agent outside its unit: the owner's services.conf and [standing] of approvals.conf, and its socket
+    # at each shared service (docs/design/agent-removal.md). Read, parsed and found replaceable before anything is
+    # stopped: a file that cannot be rewritten later would leave the agent stopped with what the file gives it.
+    from . import config, removal, service_cli
+    try:
+        serves, stands = removal.services(name), removal.standing(name)
+        serving = sorted(set(serves[3]) | set(removal.sockets(name)))
+        named = True
+    except config.ConfigError as e: raise Refused(f'{e}. remove takes the agent out of that file, so it is corrected first. Nothing was changed.') from None
+    except PermissionError as e:
+        if not todo.preview: raise Refused(f'{e.filename} cannot be read by this user: remove takes the agent out of it. Run it as root.') from None
+        serves, stands, serving, named = (None, None, None, []), (None, None, None, []), [], False      # the preview says so
+    rewrites = [(path, new, was) for path, was, new, found in (serves, stands) if found]
+    if not todo.preview:
+        for path, _, _ in rewrites:
+            if not os.path.isfile(path) or os.path.islink(path): raise Refused(f'{path} is not a regular file, so remove cannot take the agent out of it. Nothing was changed.')
+            if not os.access(os.path.dirname(path), os.W_OK): raise Refused(f'remove rewrites {path}. Run it as root.')
+        if has and not os.access(os.path.dirname(tokens), os.W_OK): raise Refused(f'remove rewrites {tokens}. Run it as root.')
+    restarted = removal.restarts(name, serving, _state)
+
     say(f'This removes the agent "{name}":')
     for p, what in going: say(f'  {p}{"/" if os.path.isdir(p) and not os.path.islink(p) else ""}    {what}')
     if plugin: say(f'  {plugin}/    the harness\'s telemetry plugin, in the agent\'s own directory')
     if has: say(f'  its {has} token{"" if has == 1 else "s"} of the key proxy    the proxy then refuses {"it" if has == 1 else "them"}')
     if has is None: say('  its tokens of the key proxy, when it has any    their number is not readable without root')
+    if serves[3]: say(f'  its name in {", ".join(f"[{s}]" for s in serves[3])} of {serves[0]}    {"that shared service does" if len(serves[3]) == 1 else "those shared services do"} not serve an agent of this name again')
+    for s in serving:
+        if service_cli.unit(s) in restarted: say(f'  its socket at the shared service {s}    {service_cli.unit(s)} is restarted: a call of another agent that is in progress at that service is ended')
+        elif os.path.lexists(paths.service('run', s, name)): say(f'  its socket at the shared service {s}    {service_cli.unit(s)} is not running')
+    if stands[3]: say(f'  its {len(stands[3])} line{"" if len(stands[3]) == 1 else "s"} in [standing] of {stands[0]}: {", ".join(stands[3])}    no rule decides an action of an agent of this name again')
+    if not named: say('  its name in the owner\'s services.conf and approvals.conf, when they have it    they are not readable without root')
     left = [(p, what) for p, what in kept if not purge and os.path.lexists(p)]
     if left:
         say('and leaves, unless --purge is given:')
@@ -1224,7 +1250,15 @@ def _remove(name, purge, sure, todo, stdin):
     # What remove does, in order, and the hash of the whole plan: the paths it deletes and each effect (nobby_harness/change.py).
     effects = ([{'effect': 'telemetry_off', 'detail': plugin}] if plugin else []) + [{'effect': 'stop', 'detail': f'agent-{name}.service'}]
     if os.path.lexists(timer): effects.append({'effect': 'stop', 'detail': f'agent-{name}.timer'})
-    effects += [{'effect': 'revoke_tokens', 'detail': None}, {'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
+    effects.append({'effect': 'revoke_tokens', 'detail': None})
+    # Steps 4 to 6 of docs/design/agent-removal.md are effects when they change something. The new text of each
+    # rewritten file is a file of the plan below, so its hash covers the text.
+    # The sections and the lines are the detail: a section that named the agent after the preview and is left with
+    # no agent gives the same new text, and is another change.
+    if serves[3]: effects.append({'effect': 'revoke_services', 'detail': {'path': serves[0], 'sections': serves[3]}})
+    if serving: effects.append({'effect': 'stop_serving', 'detail': restarted})
+    if stands[3]: effects.append({'effect': 'revoke_standing', 'detail': {'path': stands[0], 'lines': stands[3]}})
+    effects += [{'effect': 'delete', 'detail': None}, {'effect': 'daemon_reload', 'detail': None}]
     # The text of the unit and the timer is part of the plan: an agent whose unit changed since the preview is another
     # agent than the one whose removal was previewed, though the same paths are deleted.
     def read(file):
@@ -1232,7 +1266,7 @@ def _remove(name, purge, sure, todo, stdin):
             with open(file) as f: return f.read()
         except OSError: return None
     defined = [(file, read(file)) for file in (unit, timer) if os.path.lexists(file)]
-    sha = change.plan('remove', files=defined, deletes=[p for p, _ in going], effects=effects, purge=bool(purge))
+    sha = change.plan('remove', files=defined + [(path, new) for path, new, _ in rewrites], deletes=[p for p, _ in going], effects=effects, purge=bool(purge))
     todo.check(sha)
     if todo.preview:
         texts = dict(defined)
@@ -1240,17 +1274,33 @@ def _remove(name, purge, sure, todo, stdin):
                               'unit': jd.ok(path=unit if unit in texts else None, text=texts.get(unit), timer_path=timer if timer in texts else None, timer_text=texts.get(timer)),
                               'keeps': jd.ok(paths=[{'path': p, 'what': what} for p, what in left], user=stays_user),
                               'tokens': jd.ok(count=has) if has is not None else jd.unavailable('permission_denied', 'count'),
+                              'authority': jd.ok(services=serves[3], services_path=serves[0] if serves[3] else None, services_text=serves[2] if serves[3] else None,
+                                                 sockets=serving, restarts=restarted,
+                                                 standing=stands[3], standing_path=stands[0] if stands[3] else None, standing_text=stands[2] if stands[3] else None) if named
+                                           else jd.unavailable('permission_denied', 'services', 'services_path', 'services_text', 'sockets', 'restarts', 'standing', 'standing_path', 'standing_text'),
                               'effects': jd.ok(effects=effects)})
     if not sure:
         out.write('Remove it? [y/N]: '); out.flush()
         if not stdin.readline().strip().lower().startswith('y'):
             say(); say('Nothing was removed.')
             return 1
+    # Each step is reported as done, failed or not_attempted, in this order (docs/design/agent-removal.md, "Steps, in order").
+    # A step that finds nothing to do is done.
+    order = ('telemetry_off', 'stop', 'revoke_tokens', 'revoke_services', 'stop_serving', 'revoke_standing', 'stop_mounts', 'delete', 'daemon_reload')
+    def failed(step, said, *more):
+        """The step failed and the steps after it are not attempted -> exit status 1. Nothing done is reverted."""
+        say(); say(said)
+        for line in more: say(line)
+        todo.step(step, 'failed', said)
+        for later in order[order.index(step) + 1:]: todo.step(later, 'not_attempted')
+        return todo.result(1)
     # The plugin is removed while the agent is still running: the agent's own command removes it from the agent's settings.
+    gone = None
     if plugin:
         try: telemetry_cli.off(name, out)
-        except telemetry_cli.Refused as e: say(f'The telemetry plugin was not removed: {e}. It is left in {plugin}.')
+        except telemetry_cli.Refused as e: gone = f'The telemetry plugin was not removed: {e}. It is left in {plugin}.'; say(gone)
         say()
+    todo.step('telemetry_off', 'failed' if gone else 'done', gone)
     # It is stopped first, and nothing is deleted until systemd reports that neither it nor its
     # timer is running: its unit, its code and its state are not removed while a process still
     # uses them. A stop may take as long as the unit's TimeoutStopSec=.
@@ -1260,10 +1310,7 @@ def _remove(name, purge, sure, todo, stdin):
         runs = _state(what)
         if runs not in ('inactive', 'failed'):
             said = f'{what} could not be stopped: systemd ' + (f'reports it as {runs}' if runs else 'did not report whether it is running') + '. Nothing was removed.'
-            say(); say(said)
-            say(f'See: systemctl status {what}    then    sudo nobby remove {name}')
-            todo.step('stop', 'failed', said)
-            return todo.result(1)
+            return failed('stop', said, f'See: systemctl status {what}    then    sudo nobby remove {name}')
     todo.step('stop')
     # Its tokens are revoked before anything else is removed. The proxy identifies an agent by its
     # token alone, so a token left behind would still be accepted after the agent is removed. When
@@ -1271,17 +1318,32 @@ def _remove(name, purge, sure, todo, stdin):
     try: taken = key_proxy.revoke(tokens, name)
     except (OSError, ValueError) as e:
         said = f'Its tokens of the key proxy could not be revoked: {tokens}: {getattr(e, "strerror", None) or "it cannot be parsed"}. Nothing was removed.'
-        say(); say(said)
-        say(f'The agent is stopped. Once that is fixed:  sudo nobby remove {name}')
-        todo.step('revoke_tokens', 'failed', said)
-        return todo.result(1)
+        return failed('revoke_tokens', said, f'The agent is stopped. Once that is fixed:  sudo nobby remove {name}')
     todo.step('revoke_tokens')
+    # Steps 4 to 6: its name in services.conf, its socket at each shared service, its lines of [standing]. When one
+    # fails the steps after it are not attempted: the agent stays stopped, its unit stays, and the command can be
+    # repeated, because the unit is deleted only in the step `delete`.
+    again = f'The agent is stopped and its unit is left. Once that is fixed:  sudo nobby remove {name}'
+    def rewritten(step, at):
+        """Put the new text of one of the owner's two files in place -> None, or the exit status when it failed."""
+        path, was, new, found = at
+        if found:
+            try: config.rewrite(path, new, was)
+            except config.ConfigError as e: return failed(step, f'The agent was not taken out of the file: {e}. The unit, the code and the state of the agent were not removed.', again)
+        todo.step(step)
+    status = rewritten('revoke_services', serves)
+    if status is not None: return status
+    _, down, left = removal.stop_serving(name, serving, _state, _systemctl)
+    if left: return failed('stop_serving', f'Its socket at a shared service is still there: {", ".join(left)}. The unit, the code and the state of the agent were not removed.', again)
+    todo.step('stop_serving', 'done', f'Not active after the restart: {", ".join(down)}.' if down else None)
+    status = rewritten('revoke_standing', stands)
+    if status is not None: return status
     # Its mounts, now that it is stopped: stopping a mount stops a unit that requires it. A mount that is
     # still there keeps its unit, so that systemd has a unit of every mount it has; the rest of the agent
     # is removed, and the exit status is 1 (docs/design/agent-identity.md, decision 34).
     idmap.remove(name)
     kept = idmap.of(name)
-    if kept: todo.step('stop_mounts', 'failed', f'{"; ".join(idmap.why_left(f) for f in kept)}. {"Its unit is" if len(kept) == 1 else "Their units are"} left.')
+    todo.step('stop_mounts', *(('failed', f'{"; ".join(idmap.why_left(f) for f in kept)}. {"Its unit is" if len(kept) == 1 else "Their units are"} left.') if kept else ()))
     for p, _ in going:
         if not os.path.lexists(p) or p in kept: continue             # a mount unit: removed above, or kept
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
@@ -1303,8 +1365,13 @@ def _remove(name, purge, sure, todo, stdin):
             say(f'{len(kept)} of its mount units {"is" if len(kept) == 1 else "are"} left: {", ".join(kept)}.')
             say(f'{"; ".join(idmap.why_left(f) for f in kept)}. A mount unit is removed only when its mount is confirmed gone. Once that can be read:  sudo nobby remove {name}')
     if taken: say(f'Its {taken} token{"" if taken == 1 else "s"} of the key proxy {"was" if taken == 1 else "were"} revoked. The proxy refuses {"it" if taken == 1 else "them"} from the next request.')
+    if serves[3]: say(f'Its name was taken out of {", ".join(f"[{s}]" for s in serves[3])} in {serves[0]}.')
+    if stands[3]: say(f'Its {len(stands[3])} line{"" if len(stands[3]) == 1 else "s"} of [standing] in {stands[0]} {"was" if len(stands[3]) == 1 else "were"} removed: {", ".join(stands[3])}.')
+    if restarted: say(f'Restarted, so that {"it stops" if len(restarted) == 1 else "they stop"} serving the agent: {", ".join(restarted)}.')
+    if down:
+        say(f'Not active after {"its" if len(down) == 1 else "their"} restart: {", ".join(down)}. The socket of the agent there is removed. See: systemctl status {down[0]}')
     if held: say(f'Its unit was granted these secrets, which are left in {paths.etc("private")}: {", ".join(held)}.')
-    return todo.result(1 if kept else 0, tokens_revoked=taken, mounts_left=kept)
+    return todo.result(1 if kept or down else 0, tokens_revoked=taken, mounts_left=kept, services_revoked=serves[3], standing_revoked=stands[3], services_restarted=restarted, services_not_active=down)
 
 def main(argv, out=None, err=None, stdin=None):
     out, err, stdin = out or sys.stdout, err or sys.stderr, stdin or sys.stdin

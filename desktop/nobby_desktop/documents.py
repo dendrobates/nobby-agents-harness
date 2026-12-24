@@ -360,9 +360,13 @@ _STEP = {'create_user': 'Create the Unix user', 'copy_code': 'Copy the code', 's
          'daemon_reload': 'Reload systemd', 'limit_network': 'Limit the network', 'run_once': 'Run the agent once', 'start': 'Start the agent',
          'grant_key': 'Give it a key proxy token', 'telemetry_on': 'Turn on telemetry from inside it',
          'stop': 'Stop the agent', 'replace_mounts': 'Replace the mount units', 'revoke_tokens': 'Revoke its key proxy tokens', 'delete': 'Delete its files',
-         'telemetry_off': 'Turn off telemetry from inside it', 'stop_mounts': 'Stop its mounts'}
+         'telemetry_off': 'Turn off telemetry from inside it', 'stop_mounts': 'Stop its mounts',
+         'revoke_services': 'Take its name out of services.conf', 'stop_serving': 'End its socket at each shared service',
+         'revoke_standing': 'Remove its lines of [standing] in approvals.conf'}
 _EFFECT.update({'stop': 'Stops {}', 'replace_mounts': 'Replaces its mount units: {}', 'daemon_reload': 'Reloads systemd', 'revoke_tokens': 'Revokes its key proxy tokens',
-                'delete': 'Deletes the files listed', 'telemetry_off': 'Turns off telemetry from inside it'})
+                'delete': 'Deletes the files listed', 'telemetry_off': 'Turns off telemetry from inside it',
+                'revoke_services': 'Takes its name out of services.conf', 'stop_serving': 'Ends its socket at each shared service',
+                'revoke_standing': 'Removes its lines of [standing] in approvals.conf'})
 
 def adopt_form(preview):
     """The rows of the Advanced form -> (the Fields, in the order shown; a sentence when there is none).
@@ -506,6 +510,18 @@ def remove_plan(preview):
     count = _whole(tokens.get('count')) if tokens.get('status') == 'ok' else None
     parts.append(Part('Its key proxy tokens', ['It has none.' if count == 0 else f'{count:,} are revoked.' if count else
                                                 'They are revoked. Their number is not readable without root; the result states it.']))
+    # What names the agent outside its unit (nobby_harness/removal.py). A restart of a shared service ends a call
+    # of another agent that is in progress there, so it is stated before the question.
+    named = preview.get('authority') if isinstance(preview.get('authority'), dict) else None
+    if named is not None and named.get('status') != 'ok':
+        parts.append(Part('Shared services and approval rules', ['Its name is taken out of services.conf and approvals.conf, when they have it. They are not readable without root; the result states it.']))
+    elif named:
+        def words(key): return [clean(w, 80) for w in _list(named.get(key)) if isinstance(w, str)]
+        lines = []
+        if words('services'): lines.append(f'Its name is taken out of {", ".join(f"[{w}]" for w in words("services"))} in {clean(named.get("services_path"))}')
+        lines += [f'{w} is restarted: a call of another agent that is in progress at that service is ended' for w in words('restarts')]
+        if words('standing'): lines.append(f'These lines of [standing] in {clean(named.get("standing_path"))} are removed: {", ".join(words("standing"))}')
+        if lines: parts.append(Part('Shared services and approval rules', lines))
     effects = _effects(preview)
     if effects: parts.append(Part('What removing it does, in order', effects))
     return Change(deletes['sha256'], True, parts), None

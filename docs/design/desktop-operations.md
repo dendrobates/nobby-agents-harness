@@ -185,7 +185,8 @@ the network to other hosts than the preview stated, when the unit text was the s
 | `remove` | `unit` | `path`, `text`, `timer_path`, `timer_text`: the unit and the timer as they are, `null` for one that is absent |
 | `remove` | `keeps` | `paths`: array of `{path, what}`. `user` |
 | `remove` | `tokens` | `count`. `unavailable`, `permission_denied`, when the tokens file is not readable: that is every user except `root` (decision 12) |
-| `remove` | `effects` | `telemetry_off`, `stop`, `revoke_tokens`, `delete`, `daemon_reload` |
+| `remove` | `authority` | What names the agent outside its unit (`design/agent-removal.md`): `services`, the sections of `services.conf` that name it; `services_path` and `services_text`, that file and its new text, `null` when no section names it; `sockets`, the shared services with a socket directory of the agent; `restarts`, the units `nobby remove` restarts; `standing`, the keys of its lines in `[standing]`; `standing_path` and `standing_text`, `approvals.conf` and its new text. `unavailable`, `permission_denied`, when one of the two files is not readable by this user |
+| `remove` | `effects` | `telemetry_off`, `stop`, `revoke_tokens`, `revoke_services`, `stop_serving`, `revoke_standing`, `delete`, `daemon_reload`. `revoke_services` and `revoke_standing` are there when the file names the agent; their `detail` is `{path, sections}` and `{path, lines}`. `stop_serving` is there when a shared service is affected; its `detail` is the units restarted. The hash of `remove` covers the new text of each of the two files, as a file written |
 
 A refusal is an error document: `error.code` `refused`, or `preview_changed` for `--expect`,
 and `error.message`, the sentence the command prints in text mode. Exit status 1. This
@@ -207,9 +208,11 @@ After an apply with `--json`: one section, `result`, with:
 | Key | Value |
 |---|---|
 | `exit_status` | The exit status of the command |
-| `steps` | Array in the order run of `{step, status, message}`, `status` `done` or `failed`. `step` is a name of `effects` |
+| `steps` | Array in the order run of `{step, status, message}`, `status` `done` or `failed`. `step` is a name of `effects`. For `remove`: every step of `design/agent-removal.md` in its order, `telemetry_off`, `stop`, `revoke_tokens`, `revoke_services`, `stop_serving`, `revoke_standing`, `stop_mounts`, `delete`, `daemon_reload`, with `done` for a step that found nothing to do and `not_attempted` for each step after one that failed and ended the command |
 | `output` | Array of the lines the command prints in text mode |
 | `tokens_revoked` | For `remove`: the number of key proxy tokens revoked |
+| `services_revoked`, `standing_revoked` | For `remove`: the sections of `services.conf` the agent's name was taken out of, and the keys of the lines removed from `[standing]` |
+| `services_restarted`, `services_not_active` | For `remove`: the units of shared services restarted, and those of them that were not active after the restart. With one that was not active the exit status is 1 |
 
 With `--json`, standard output carries the one document and nothing else. What a program
 the command runs prints on its standard output, the agent's first run included, goes to the

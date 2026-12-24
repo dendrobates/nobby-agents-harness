@@ -648,6 +648,24 @@ class ChangeView(unittest.TestCase):
         self.assertEqual({p.title: p.lines for p in documents.remove_plan(remove_preview(0))[0].parts}['Its key proxy tokens'], ['It has none.'])
         self.assertEqual({p.title: p.lines for p in documents.remove_plan(remove_preview(3))[0].parts}['Its key proxy tokens'], ['3 are revoked.'])
 
+    def test_the_plan_of_a_removal_states_the_sections_the_lines_and_each_restart_of_a_shared_service_and_says_when_they_were_not_read(self):
+        title = 'Shared services and approval rules'
+        self.assertNotIn(title, {p.title for p in documents.remove_plan(remove_preview())[0].parts})          # a document of release 0.8.6.1 has no such section
+        doc = remove_preview()
+        doc['authority'] = {'status': 'ok', 'services': ['index', 'calendar'], 'services_path': '/etc/nobby-agents/services.conf', 'services_text': '',
+                            'sockets': ['calendar', 'index'], 'restarts': ['nobby-service@index.service'],
+                            'standing': ['bot.send'], 'standing_path': '/etc/nobby-agents/approvals.conf', 'standing_text': ''}
+        doc['effects']['effects'] += [{'effect': 'revoke_services', 'detail': {'path': '/etc/nobby-agents/services.conf', 'sections': ['index', 'calendar']}}, {'effect': 'stop_serving', 'detail': ['nobby-service@index.service']}]
+        parts = {p.title: p.lines for p in documents.remove_plan(doc)[0].parts}
+        self.assertEqual(parts[title], ['Its name is taken out of [index], [calendar] in /etc/nobby-agents/services.conf',
+                                        'nobby-service@index.service is restarted: a call of another agent that is in progress at that service is ended',
+                                        'These lines of [standing] in /etc/nobby-agents/approvals.conf are removed: bot.send'])
+        self.assertEqual(parts['What removing it does, in order'][-2:], ['Takes its name out of services.conf', 'Ends its socket at each shared service'])
+        doc['authority'] = {'status': 'unavailable', 'reason': 'permission_denied', 'services': None}
+        self.assertIn('not readable without root', {p.title: p.lines for p in documents.remove_plan(doc)[0].parts}[title][0])
+        doc['authority'] = {'status': 'ok', 'services': [], 'sockets': [], 'restarts': [], 'standing': []}
+        self.assertNotIn(title, {p.title for p in documents.remove_plan(doc)[0].parts})
+
     def test_the_result_of_a_removal_states_the_number_of_tokens_revoked(self):
         doc = applied(0, ('stop', 'done', None), ('revoke_tokens', 'done', None), ('delete', 'done', None)); doc['command'] = 'remove'; doc['result']['tokens_revoked'] = 2
         done = documents.applied(doc, 'The agent is removed', 'The removal did not finish as previewed')
