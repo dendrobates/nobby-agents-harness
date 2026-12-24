@@ -30,7 +30,8 @@ To use an agent's allowlist from a shell, run the command inside the agent:
 | `sudo nobby network watch NAME --stop` | Ends the watch |
 | `nobby network show NAME [--since WHEN] [--json]` | Prints the allowlist and each host the agent requested today, or since WHEN. `--json` prints one JSON document (`design/desktop.md`) |
 | `nobby network list` | Prints each agent with an egress allowlist and its requests today |
-| `sudo nobby network open NAME` | Removes the egress allowlist |
+| `sudo nobby network open NAME` | Removes the egress allowlist. It then reads the `IPAddressDeny` systemd has for the unit: while that is still `0.0.0.0/0` and `::/0`, or systemd gives no answer, it says the limit is still loaded and exits with status 1. For OpenClaw, whose own settings name the egress proxy, the agent has to be active: its own commands revert them while it runs |
+| `sudo nobby network open NAME --stopped` | The same for an OpenClaw agent that is `inactive` or `failed`, such as one that does not start with its allowlist: the allowlist is removed, OpenClaw's own settings are left, and the command prints each `sudo nobby exec NAME -- ...` line that reverts one, to run once the agent is active. Until then OpenClaw's browser sends its requests to an address where `nobby-host-proxy.service` refuses them. Refused when systemd gives no answer for the unit or reports another state |
 
 ## Build an allowlist
 

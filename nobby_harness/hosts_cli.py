@@ -3,7 +3,7 @@
 """The command line of nobby network: which hosts an agent may reach (nobby_harness/host_proxy.py).
 
     nobby network limit AGENT [HOST...] [--dns]              the agent reaches this machine and the hosts on its list
-    nobby network open AGENT                                 remove the limit
+    nobby network open AGENT [--stopped]                     remove the limit
     nobby network allow AGENT HOST...                        add hosts to the agent's list
     nobby network deny AGENT HOST...                         remove hosts from the agent's list
     nobby network watch AGENT [--hours N | --stop]           allow every host for a time, and log each
@@ -361,26 +361,54 @@ def limit(agent, words, resolver, out, kind=None, own=True):
     print(f'Allow every host for a day, to see:  sudo nobby network watch {agent}', file=out)
     return 0 if way and not failed and not stopped and not unsure else 1
 
-def open_(agent, out):
+def open_(agent, out, stopped=False):
+    """nobby network open AGENT [--stopped] -> 0, or 1 when systemd still has the limit loaded after the files are gone.
+    stopped: for an agent of a kind with settings of its own (agents.*.network) that is not running, remove the
+    limit and leave those settings, which its own commands revert only while it runs (docs/design/agent-removal.md,
+    "nobby network open for an agent that is not running"). Whether it runs is the ActiveState systemd reports:
+    no answer and a state other than active, inactive or failed are refused, never read as stopped."""
     _agent(agent)
     had = [p for p in (dropin(agent), host_proxy.file_of(agent)) if os.path.lexists(p)]
     if not had: raise Refused(f'the agent "{agent}" is not limited')
     try: kind = (state(agent) or {}).get('kind')
     except config.ConfigError: kind = None                # a list that cannot be parsed is removed as it is
     recipe = agents.recipe(kind) if kind in agents.names() else None
+    name, left = f'agent-{agent}.service', []
     if recipe is not None and hasattr(recipe, 'network'):
-        if not _active(f'agent-{agent}.service'):
-            raise Refused(f'{recipe.SUMMARY} has its own settings that name the egress proxy. They are reverted with its own commands while it runs. '
-                          f'Start it, then open it: sudo systemctl start agent-{agent}.service')
-        _own(agent, recipe, None)
+        runs = _property(name, 'ActiveState')
+        if runs == 'active': _own(agent, recipe, None)
+        elif runs in ('inactive', 'failed'):
+            if not stopped:
+                raise Refused(f'{recipe.SUMMARY} has its own settings that name the egress proxy. They are reverted with its own commands while it runs. '
+                              f'Start it, then open it: sudo systemctl start {name}    When it does not start with its limit: sudo nobby network open {agent} --stopped, '
+                              'which removes the limit, leaves those settings and prints the commands that revert them')
+            # The commands _own() would run inside the agent, for the owner to run once it is active.
+            try: cli = recipe.cli(_command(agent))
+            except (OSError, Refused): cli = None
+            left = [' '.join((cli or [f'<the program of {recipe.SUMMARY}>']) + words) for words, _, _ in recipe.network(None)]
+        else:
+            raise Refused(f'systemd {"did not report whether " + name + " is running" if runs is None else "reports " + name + " as " + (runs or "in no state")}, and its own settings '
+                          'that name the egress proxy are reverted while it runs, or left with --stopped when it is inactive or failed. Nothing was changed')
     for p in had: os.unlink(p)
     try: os.rmdir(os.path.dirname(dropin(agent)))
     except OSError: pass                                  # other drop-ins are there
     _systemctl('daemon-reload')
+    # What systemd has for the unit now, and not whether daemon-reload exited with 0: the limit is IPAddressDeny=any,
+    # which it reports as both address families. Until that is gone the agent is limited, whatever was deleted.
+    deny = _property(name, 'IPAddressDeny')
+    if deny is None or ('0.0.0.0/0' in deny.split() and '::/0' in deny.split()):
+        print(f'The drop-in and the list of the agent "{agent}" are removed, and systemd still has the limit loaded for {name}: '
+              + ('it did not report IPAddressDeny.' if deny is None else f'IPAddressDeny={deny}.'), file=out)
+        print(f'daemon-reload did not take it away, or another file of the unit sets it. The agent is still limited. Run:  sudo systemctl daemon-reload    then:  systemctl show {name} -p IPAddressDeny', file=out)
+        return 1
     again = _again(agent)
     if not host_proxy.agents(): _systemctl('disable', '--now', UNIT)
     print(f'The agent "{agent}" is not limited any more: it reaches any host.', file=out)
     print('It was restarted.' if again else 'It is not running: that applies from its next start.', file=out)
+    if left:
+        print(f'{recipe.SUMMARY}\'s own settings still name the egress proxy: the component they configure sends its requests to an address where {UNIT} refuses them.', file=out)
+        print(f'Once {name} is active, revert each:', file=out)
+        for line in left: print(f'  sudo nobby exec {agent} -- {line}', file=out)
     return 0
 
 def allow(agent, words, out):
@@ -508,6 +536,7 @@ def main(argv, out=None, err=None):
         rest.remove(name); return True
     try:
         resolver, stop, hours, kind = flag('--dns'), flag('--stop'), None, None
+        stopped = cmd == 'open' and flag('--stopped')
         if '--kind' in rest:
             i = rest.index('--kind'); kind = rest[i + 1]; del rest[i:i + 2]
         if '--hours' in rest:
@@ -528,7 +557,7 @@ def main(argv, out=None, err=None):
         if not _root():
             print('nobby network: run it as root', file=err); return 1
         if cmd == 'limit': return limit(rest[0], rest[1:], resolver, out, kind=kind)
-        if cmd == 'open' and len(rest) == 1: return open_(rest[0], out)
+        if cmd == 'open' and len(rest) == 1: return open_(rest[0], out, stopped)
         if cmd == 'allow' and len(rest) > 1: return allow(rest[0], rest[1:], out)
         if cmd == 'deny' and len(rest) > 1: return deny(rest[0], rest[1:], out)
         if cmd == 'watch' and len(rest) == 1: return watch(rest[0], int(hours or WATCH), stop, out)

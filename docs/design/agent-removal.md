@@ -1,8 +1,8 @@
 # Removal of an agent: revocation of authority, and the approval records
 
 Status: proposal, 2026-12-22, for release 0.8.7. Decisions 1 to 9 are final; none is
-unresolved. Built, 2026-12-23: implementation steps 1 to 7 ("Test coverage" states where each
-was run). Not built: steps 8 to 10. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
+unresolved. Built, 2026-12-23: implementation steps 1 to 8 ("Test coverage" states where each
+was run). Not built: steps 9 and 10. Guides: `existing-agent.md`, `new-agent.md`, `approvals.md`,
 `writing-a-service.md`, `private-network.md`.
 
 Terms. The owner is the person who administers the host. An agent unit is
@@ -283,6 +283,7 @@ commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4 and of commit a5ec
 | Step 5: `sudo nobby new NAME` for a name that a section of `services.conf` and the approvals directory name is refused, names both and `sudo nobby remove NAME`, and writes no unit; after that command `nobby new NAME` exits 0 | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), as root |
 | Step 6: a message whose request is gone, the same request of an agent made later, a click on the earlier message, and a request filed again after it was settled: `tests/test_approval_service.py` (`RecordAndRequest`), with a mock frontend | Offline |
 | Step 7: the notes of `nobby check` for a name of `services.conf`, a line of `[standing]` and an approvals directory with no agent unit, and for an agent's code that other users read: `tests/test_removal.py` | Offline |
+| Step 8: `nobby network open --stopped` for an OpenClaw agent that is `inactive` or `failed`, the refusal with no answer from systemd and in another state, and a limit that systemd still has loaded after `daemon-reload`: `tests/test_hosts_cli.py`, with systemd a mock and no OpenClaw | Offline |
 | An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
 
 Not tested on a machine: a step that fails; a shared service that is not active after its

@@ -11,6 +11,7 @@ nobby-network \- nobby network: which hosts an agent reaches
 .br
 .B nobby network open
 .I AGENT
+.RB [ \-\-stopped ]
 .br
 .B nobby network allow
 .I AGENT HOST\fR...
@@ -77,7 +78,21 @@ yet, and why, and exits with status 1. A run that is in progress is not ended.
 .B open
 Removes the limit: the drop-in and the list. The agent is restarted when it is running, and
 reaches any host. An agent of a kind that was given settings of its own has them reverted the
-same way, and so has to be running.
+same way, and so has to be running. After the removal the command reads the IPAddressDeny that
+systemd has for the unit; while the limit is still loaded, or systemd gives no answer, it says
+so and exits with status 1.
+.RS
+.TP
+.B \-\-stopped
+For an agent of such a kind that is inactive or failed, for example one that does not start
+with its limit: remove the limit, leave the agent's own settings, and print each
+.B sudo nobby exec
+.I AGENT
+.B \-\-
+line that reverts one, to run once the agent is active. Refused when systemd gives no answer
+for the unit or reports another state. For an agent that is active, and for one with no such
+settings, the option changes nothing.
+.RE
 .TP
 .BR allow ", " deny
 Add hosts to the agent's list, or remove them. The change takes effect at once; nothing is

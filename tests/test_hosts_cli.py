@@ -304,6 +304,17 @@ class Change(Base):
         self.assertEqual(self.did('disable'), [('disable', '--now', hosts_cli.UNIT)])
         self.assertIn('is not limited', self.no('open', 'bot'))
 
+    def test_open_reads_what_systemd_has_loaded_and_a_limit_that_is_still_there_is_exit_1_and_no_restart(self):
+        # Through release 0.8.6.1 the result of daemon-reload was not read and the agent was reported as not limited.
+        self.active.add('agent-bot.service'); self.reload_works = False; self.calls.clear()
+        status, out, err = self.hosts('open', 'bot')
+        self.assertEqual((status, err, os.path.exists(hosts_cli.dropin('bot')), self.did('restart', 'disable')), (1, '', False, []))
+        self.assertIn('systemd still has the limit loaded for agent-bot.service: IPAddressDeny=::/0 0.0.0.0/0.', out); self.assertIn('The agent is still limited.', out)
+        self.assertNotIn('reaches any host', out)
+        self.reload_works = True; self.ok('limit', 'bot'); self.says_nothing_of.add('IPAddressDeny')        # no answer is not "the limit is gone"
+        status, out, err = self.hosts('open', 'bot')
+        self.assertEqual(status, 1); self.assertIn('it did not report IPAddressDeny', out)
+
     def test_open_leaves_other_drop_ins_of_the_unit(self):
         mine = os.path.join(os.path.dirname(hosts_cli.dropin('bot')), '50-mine.conf'); self.write(mine, '[Service]\n')
         self.ok('open', 'bot'); self.assertTrue(os.path.exists(mine))
@@ -481,5 +492,37 @@ class AKind(Base):
         self.ok('open', 'bot')
         self.assertEqual([argv[2:] for _, argv in self.inside], [['config', 'unset', 'browser.extraArgs'], ['config', 'unset', 'browser.ssrfPolicy.dangerouslyAllowPrivateNetwork']])
         self.assertFalse(os.path.exists(hosts_cli.dropin('bot')))
+
+    EXEC = ['  sudo nobby exec bot -- /usr/bin/node /opt/oc/openclaw.mjs config unset browser.extraArgs',
+            '  sudo nobby exec bot -- /usr/bin/node /opt/oc/openclaw.mjs config unset browser.ssrfPolicy.dangerouslyAllowPrivateNetwork']
+
+    def test_open_stopped_removes_the_limit_of_one_that_is_not_running_runs_none_of_its_commands_and_prints_them(self):
+        self.ok('limit', 'bot', '--kind', 'openclaw'); self.inside.clear(); self.calls.clear()
+        for state in ('inactive', 'failed'):
+            self.active.discard('agent-bot.service'); self.restarted, self.state_after_restart = {'agent-bot.service'}, state
+            self.assertIn('sudo nobby network open bot --stopped', self.no('open', 'bot')); self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))
+            out = self.ok('open', 'bot', '--stopped')
+            self.assertEqual((os.path.exists(hosts_cli.dropin('bot')), os.path.exists(host_proxy.file_of('bot')), self.inside, self.did('restart')), (False, False, [], []), state)
+            self.assertIn('is not limited any more', out); self.assertIn('It is not running', out)
+            self.assertIn("OpenClaw's own settings still name the egress proxy", out)
+            self.assertEqual([l for l in out.splitlines() if l.startswith('  sudo nobby exec')], self.EXEC)
+            self.restarted, self.state_after_restart = set(), None; self.active.add('agent-bot.service')
+            self.ok('limit', 'bot', '--kind', 'openclaw'); self.inside.clear(); self.calls.clear()
+
+    def test_no_answer_from_systemd_and_any_other_state_are_refused_with_and_without_stopped_and_nothing_is_removed(self):
+        self.ok('limit', 'bot', '--kind', 'openclaw'); self.inside.clear()
+        for fault in ('no answer', 'activating'):
+            if fault == 'no answer': self.says_nothing_of.add('ActiveState')
+            else: self.says_nothing_of.clear(); self.active.discard('agent-bot.service'); self.under_way.add('agent-bot.service')
+            for more in ((), ('--stopped',)):
+                said = self.no('open', 'bot', *more)
+                self.assertIn('did not report whether agent-bot.service is running' if fault == 'no answer' else 'reports agent-bot.service as activating', said)
+                self.assertEqual((os.path.exists(hosts_cli.dropin('bot')), os.path.exists(host_proxy.file_of('bot')), self.inside), (True, True, []), (fault, more))
+
+    def test_stopped_changes_nothing_for_one_that_is_running_and_an_agent_with_no_settings_of_its_own_needs_no_option(self):
+        self.ok('limit', 'bot', '--kind', 'openclaw'); self.inside.clear()
+        out = self.ok('open', 'bot', '--stopped')
+        self.assertEqual(len(self.inside), 2); self.assertNotIn('sudo nobby exec', out); self.assertIn('It was restarted.', out)
+        self.ok('limit', 'other'); self.assertNotIn('sudo nobby exec', self.ok('open', 'other'))             # not running, and of no kind
 
 if __name__ == '__main__': unittest.main()
