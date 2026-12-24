@@ -181,10 +181,16 @@ directory still names
 removes them.
 .TP
 .BI run " AGENT"
-Runs a scheduled agent now, as its unit does, with its output on the
-terminal, and then prints its exit status and duration. A daemon
-agent is not run as a second instance: it is restarted in its own
-unit, and its output is shown until Ctrl-C. It keeps running.
+Starts the agent's own unit now, as its timer would, and prints what that run
+writes to the journal, both streams together, then its exit status and duration.
+There is no second unit: the run has the unit's settings, its start record and
+its run span. It has no terminal and no input. When the unit is running already,
+nothing new is started and what it writes from then on is printed. A daemon
+agent is restarted in its own unit, and its output is shown until Ctrl-C. It
+keeps running. As a user who is not root, for a user's own unit, the agent's
+command is run in a transient unit, as with
+.B \-\-
+.IR COMMAND .
 .IP
 With
 .B \-\-
@@ -193,7 +199,8 @@ it runs that command in place of the agent's own, in a transient systemd unit
 with the settings of the agent's unit: the same user, working directory,
 systemd credentials, environment, limits and sandbox. A command run by hand then
 sees what the agent sees. The settings are read from the unit file together
-with its drop-ins, in the order systemd applies them. Run by root, both forms are
+with its drop-ins, in the order systemd applies them. It is not the agent's unit:
+what it shows is what a new transient unit is given. Run by root, it is
 identified as the agent by the harness services.
 .TP
 .B list

@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 to 7
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 to 8
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -279,12 +279,33 @@ as an effect. No command writes under `/usr/lib` or `/run/systemd`.
 
 ## `nobby run`
 
-`nobby run AGENT` starts the agent's own unit: `systemctl start`, with the lines of that
-invocation from the journal (`_SYSTEMD_INVOCATION_ID`), and the unit's result and exit status
-as its own. There is no second unit and no copy of a setting. When the unit is already
-running, the start joins that invocation, and `nobby run` says so. For a daemon agent
-`nobby run` does what it does today. The output is lines of the journal: no terminal, no
-input, both streams together.
+`nobby run AGENT` starts the agent's own unit: `systemctl start --wait`, with the lines of that
+invocation from the journal (`_SYSTEMD_INVOCATION_ID`), and the invocation's exit status as its
+own (`nobby_harness/run_unit.py`). There is no second unit and no copy of a setting. When the unit
+is already running, nothing new is started, `nobby run` says so and prints what the unit writes
+from then on. For a daemon agent `nobby run` does what it does today. The output is lines of the
+journal: no terminal, no input, both streams together.
+
+The exit status and the invocation ID are read from PID 1's journal entries about the unit, not
+from `systemctl show`: systemd unloads a unit that has ended, and then reports no invocation and
+no result for it. journald writes what a process printed some time after PID 1's entry that the
+unit ended, so the last lines are read after `journalctl --sync`; without it, between a third and
+three quarters of 3001 lines were there at once.
+
+An entry of the unit that has no `_SYSTEMD_INVOCATION_ID` is printed as this invocation's while no
+later invocation of the unit has begun. journald looks up a unit's invocation ID when it writes an
+entry, and for a process that ended at once the unit has ended by then: its lines have the unit
+and no invocation ID. That is the race of systemd issue 2913, which its maintainers state cannot
+be closed without a change to the kernel. It was seen in 2 of 6 runs on Ubuntu 26.04.1, and it
+lost every line of one run on Ubuntu 26.10 in the first build of this step. So selecting a run's
+lines by `_SYSTEMD_INVOCATION_ID` alone is not correct, which the prototype of this section did.
+
+The run span of such a run has no `nobby.run.trigger`: systemd names no unit for a start by
+`systemctl`, and `nobby run` is one. Through step 7 a run by `nobby run` had `manual`. As a user
+who is not root, for a user's own unit, `nobby run AGENT` still runs the agent's command in a
+transient unit with `libexec/run-agent`. That form of `libexec/run-agent` (no command), the name
+`agent-NAME.run-ID.service` and what reads it in `peer.py` and `run_span.py` are not removed in
+step 8.
 
 `nobby run AGENT -- COMMAND` is another command in a transient unit with the agent's settings,
 as today. It is not the unit, and what it shows is evidence about a new transient unit. Its
@@ -562,6 +583,29 @@ left failed. `systemd-analyze security` gave the run span unit 4.0.
 
 Not tested in step 7: a run that ends while systemd is being reloaded; the run span of a unit of a
 package.
+
+Step 8, offline: `tests/test_run_unit.py`, 11 tests, with `systemctl` and `journalctl` as scripts
+of the test. They cover the lines printed and those of another invocation that are not, an entry
+with no invocation ID, the last lines read after `journalctl --sync` from the last entry printed,
+the exit status of the main process, a signal and a limit, a unit that is running already, a unit
+systemd does not start, and that nothing is started when the journal cannot be read. Ten changes
+to the module each failed a test.
+
+Step 8, on both test targets with a test build of 2026-12-24, the same on both, as root. `nobby
+new` ran the new agent once and `nobby run` ran it again: its lines, `status 0`, no transient unit
+named `agent-NAME.run-`, one directory of start records, and run spans with `nobby.settings.kind`
+`started` and no `nobby.run.trigger`. A unit that writes to both streams and ends at once: its
+three lines in order with their spaces, in 30 of 30 runs. Exit status 3: `status 3`. 3001 lines,
+five runs: 3001 lines in order each time. A unit that was running already: the sentence that
+nothing new was started, then its remaining line. A command that does not exist: systemd's two
+lines and status 203. A run the memory limit ended: `oom-kill` and status 1. A name with no unit:
+systemd's message and status 5. `nobby run AGENT -- COMMAND`: as before. One run of `/bin/true`
+took 142 and 154 ms.
+
+What step 8 changes for an owner: a run that fails leaves the agent's unit in the state `failed`,
+as a run by its timer does; before, the transient unit was collected. Not tested in step 8: Ctrl-C
+during a run; a daemon agent; `nobby adopt`'s first run; a unit with `Restart=`. As a user who is
+not root `nobby run` of a system agent prints `no unit`, which is the behaviour before this step.
 
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a

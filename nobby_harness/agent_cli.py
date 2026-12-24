@@ -297,10 +297,16 @@ def _author():
     return (uid, gid) if uid and os.geteuid() == 0 else None
 
 def _run_agent(name, *command, capture=False):
-    """Start the agent through the helper run-agent -> (exit status, seconds), with its output here;
-    or, with capture, (exit status, what it printed)."""
+    """Run the agent once, or a command as the agent -> (exit status, seconds), with its output here; or, with
+    capture, (exit status, what it printed). With no command, as root: systemd starts the agent's own unit
+    (run_unit.py). With a command, and as a user who is not root: the helper run-agent, in a transient unit."""
     tool = RUN_AGENT
     start = time.time()
+    from . import agent_config, run_unit
+    if not command and not capture and _root() and agent_config.asks_systemd(_dirs()):
+        # The agent's own unit, started by systemd (docs/design/agent-configuration.md, decision 9). Not with the
+        # directories of a test, which are not systemd's; and not for a user's own unit (run_unit.py).
+        return run_unit.run(name), time.time() - start
     try: r = subprocess.run([tool, name] + (['--', *command] if command else []), stdout=subprocess.PIPE if capture else None, text=True)
     except OSError as e: raise Refused(f'{RUN_AGENT} could not be run ({e.strerror})') from None
     return (r.returncode, r.stdout) if capture else (r.returncode, time.time() - start)
