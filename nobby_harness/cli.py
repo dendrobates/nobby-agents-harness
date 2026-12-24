@@ -90,6 +90,15 @@ def check(out, err):
         worst = max(worst, 1 if module.main(argv, out, err) else 0)
     print('== agents\' units', file=out)
     agent_cli.check_units(out)
+    print('== what a removed agent left, and agents\' code', file=out)
+    from . import removal, unit_file, users
+    def group(agent):
+        try: return users.resolve(users.of(agent, agent_cli._dirs()))[2]
+        except Exception: return None
+    try: names = unit_file.names(agent_cli._dirs())
+    except OSError: names = None
+    if names is None: print('note   the directory of the agents\' units cannot be listed by this user, so this is not checked', file=out)
+    else: removal.check(out, names, agent_cli.CODE, group)
     print('== key proxy', file=out)
     worst = max(worst, 1 if keys_cli.check(out) else 0)
     print('== telemetry', file=out)

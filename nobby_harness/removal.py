@@ -154,3 +154,41 @@ def retire(agent, now=None):
     for entry in sorted(os.listdir(source)): os.rename(os.path.join(source, entry), os.path.join(to, entry))
     os.rmdir(source)
     return to
+
+def check(out, agents, code, group=None):
+    """nobby check: what names no agent, and code that other users read -> 0. Every line is a note or ok; none
+    counts in the exit status, and an upgrade changes none of what is noted (docs/design/agent-removal.md).
+    agents: the names that have an agent unit. code: the directory of the code directories `nobby new` and
+    `nobby adopt --copy` create. group(agent): the group of the agent's user, or None when it is not known."""
+    def say(kind, text): print(f'{kind:<6} {text}', file=out)
+    noted, agents = False, set(agents)
+    def clears(name): return f'An agent made with that name would be given it. To remove it:  sudo nobby remove {name}'
+    for read, what in ((lambda: {(s, a) for s, keys in config.parse(*_file(service.OWNERS)).items() for a in keys.get('agents', '').split()},
+                        lambda found: f'[{found[0]}] of {paths.etc(service.OWNERS + ".conf")} names "{found[1]}", and there is no agent of that name. {clears(found[1])}'),
+                       (lambda: {(k, k.split('.')[0]) for k in config.parse(*_file(approval.SETTINGS)).get('standing', {})},
+                        lambda found: f'the line {found[0]} of [standing] in {paths.etc(approval.SETTINGS + ".conf")} is a rule for "{found[1]}", and there is no agent of that name. {clears(found[1])}')):
+        try: found = sorted(f for f in read() if f[1] not in agents)
+        except PermissionError as e: say('note', f'{e.filename} is not readable by this user, so whether it names an agent that is not there is not checked. sudo nobby check reads it'); noted = True; continue
+        except config.ConfigError: continue                # a file that does not parse: the check of its own feature reports it
+        for f in found: say('note', what(f)); noted = True
+    try: kept = sorted(n for n in os.listdir(paths.approvals()) if n not in agents and os.path.isdir(paths.approvals(n)))
+    except OSError: kept = []
+    for n in kept: say('note', f'{paths.approvals(n)} has the approval requests and decisions of "{n}", and there is no agent of that name. {clears(n)}'); noted = True
+    try: made = sorted(n for n in os.listdir(code) if n in agents)
+    except OSError: made = []
+    for n in made:
+        path = os.path.join(code, n)
+        try: mode = stat.S_IMODE(os.lstat(path).st_mode)
+        except OSError: continue
+        if not mode & 0o007: continue
+        g = group(n) if group else None
+        say('note', f'{path}, the code of the agent "{n}", has mode {mode:04o}: every user of this machine reads it, other agents among them. Since release 0.8.7 nobby new '
+                    f'creates it with mode 0750 and the group of the agent\'s user.' + (f' To set that:  sudo chgrp -R {g} {path} && sudo chmod -R o= {path}' if g else ''))
+        noted = True
+    if not noted: say('ok', 'no shared service, rule of [standing] or approval record names an agent that is not there, and no agent\'s code is readable by other users')
+    return 0
+
+def _file(name):
+    """(the text, the path) of one of the owner's settings files, for config.parse(); an empty text when there is none."""
+    path = paths.etc(name + '.conf')
+    return _text(path) or '', path
