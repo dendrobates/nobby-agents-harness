@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 14
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and step 4
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and steps 4 and 5
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -170,9 +170,24 @@ Read by the harness from outside the agent, for a unit that is active:
   `Seccomp`), `/proc/PID/ns/*` against those of PID 1, and `/proc/PID/mountinfo`. When the
   processes disagree, each is reported.
 - `memory.max` and `pids.max` of the unit's cgroup.
-- The network filter: `bpftool -j cgroup show`, `prog show` and `map dump` for the unit's
-  cgroup. `bpftool` is `Recommends:` of the package. Without it, and for a user who is not
-  root, the filter is `absent` with that reason.
+- The network filter: `bpftool -j cgroup show`, `prog show`, `prog dump xlated` and `map dump` for
+  the unit's cgroup. `bpftool` is `Recommends:` of the package. Without it, and for a user who is
+  not root, the filter is `absent` with that reason.
+
+For an address filter of systemd (`sd_fw_egress`, `sd_fw_ingress`) the read gives the addresses
+allowed, the addresses denied, and whether every address is allowed or denied. systemd keeps the
+verdict of an address in the value of its map entry, 1 allowed and 2 denied. `IPAddressDeny=any`
+is not a map: the program sets the denied bit for every packet, an instruction no lookup precedes.
+A packet is dropped when it is denied and not allowed. When a program does not have that form, it
+is reported as not understood and nothing is concluded from it. Any other program attached to the
+cgroup, such as the device filter, is named and not read.
+
+A mount is reported writable when neither the mount nor its file system is read-only. That is the
+mount's flag, not a statement that the agent's user may write there.
+
+One read of a sandboxed agent with a filter took 271 and 302 ms as root on the two test targets,
+most of it the calls of `bpftool`. Step 6 reads what is in force for the agent a command names,
+not for every agent of a list.
 
 An agent's process cannot change its IDs upward, leave its mount namespace or detach the
 filter of its cgroup with the privileges the unit gives it. It can change its own command
@@ -399,6 +414,40 @@ Step 4, on both test targets with a test build of the package (`0.8.7-0ppa1~test
 Not tested in step 4: a start at boot; a reload between the record and the start; a unit of a
 package; the upgrade of an installed release to this one with agents running.
 
+Step 5, offline: `tests/test_in_force.py`, 18 tests, with `/proc` and the cgroup tree as
+directories of the test and `bpftool` a function that gives answers copied from bpftool 7.7.0.
+They cover the four forms of a filter (an allowlist, every address denied, a denylist, with a
+counting map), a program of another form, an answer `bpftool` did not give, the processes with
+their IDs, namespaces and mounts, the limits, what a user who is not root may not read, and a unit
+that is not running. Twelve changes to the module each failed a test.
+
+Step 5, on both test targets with a test build (`0.8.7-0ppa1~test202612241347`), 2026-12-24, the
+same on both:
+
+- Five units with `IPAddressDeny=` and `IPAddressAllow=` in the four forms and none: for each, the
+  addresses read from the kernel were the ones `systemctl show` reports, `deny_any` was true where
+  `IPAddressDeny=any` was set and false for the denylist, every program was understood, and the
+  unit with no setting had no program. With `DevicePolicy=closed` the device filter was named and
+  not read.
+- `MemoryMax=256M`, `TasksMax=40`, `User=nobody` and `NoNewPrivileges=yes`: `memory.max`
+  268435456, `pids.max` 40, the four IDs 65534, `NoNewPrivs` set.
+- A drop-in with one more allowed address and `MemoryMax=128M`, after `daemon-reload`, the same
+  process: both were in force.
+- An agent from `nobby new` with `nobby network limit`, running: three processes with the agent's
+  IDs; the two inside the sandbox had their own cgroup, ipc, mnt, pid, user and uts namespaces and
+  the machine's net namespace, and 48 mounts, of which the agent's state directory and
+  `/proc/sys/fs/binfmt_misc` were writable mounts; the filter allowed `127.0.0.1/32`,
+  `127.0.1.2/32` and `::1/128` and denied every other address.
+- The same read by a user who is not root: the IDs, the mounts and the limits; no namespace; the
+  filter `absent`.
+- A unit that is stopped and one that does not exist: not running.
+- `bpftool` 7.7.0 and 7.8.0, from the package `bpftool`, were in both images and not installed by
+  hand.
+
+Not tested in step 5: a filter set with `IPIngressFilterPath=` or `IPEgressFilterPath=`; a unit
+with `Delegate=` and cgroups of its own; a seccomp filter; a default install of Ubuntu Server, for
+`bpftool`.
+
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a
 request through one); Nobby Desktop's window.
@@ -448,6 +497,5 @@ code of the harness except where stated.
   and exited 0. Each of its 81 rows is a check with `set` true or false (`User=/DynamicUser=`
   true, `NoNewPrivileges=` false). It reports no value of a setting.
 
-Not tested: `bpftool` for an agent with no egress allowlist (the check did not parse);
-whether a default install of Ubuntu Server has `bpftool`;
-a reload of systemd between the record and the start; anything of steps 5 to 11.
+Not tested: whether a default install of Ubuntu Server has `bpftool`;
+a reload of systemd between the record and the start; anything of steps 6 to 11.

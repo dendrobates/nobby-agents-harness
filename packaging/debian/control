@@ -56,6 +56,7 @@ Depends: adduser,
          python3-websocket,
          systemd,
          ${misc:Depends},
+Recommends: bpftool,
 Description: run AI agents as ordinary system services
  A harness for unattended AI agents. An agent is a service: systemd
  schedules it, hands it only the secrets its unit grants, and limits
