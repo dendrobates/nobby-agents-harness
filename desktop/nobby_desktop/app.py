@@ -167,7 +167,7 @@ class Window(Adw.ApplicationWindow):
     def fill_menu(self, show):
         """The agent's menu, from what nobby show says of how it runs. It is made again only when that changes."""
         controls = documents.controls(show) if isinstance(show, dict) else []
-        scheduled = any(c.unit.endswith('.timer') for c in controls)
+        scheduled = documents.runs_once(show) if isinstance(show, dict) else False
         key = (tuple(controls), scheduled)
         if key == self.menu_of: return
         self.menu_of = key

@@ -106,6 +106,20 @@ def mode_of(options, triggers, restart):
     return 'triggered' if triggers else 'manual'
 
 
+ENDS = ('scheduled', 'triggered', 'manual')      # a run of the unit ends, so the run has a run span that a span of that run has as its parent
+
+
+def how(shown, found):
+    """How a unit runs and the options it gives the sandbox -> (mode, options), for the spans, which read a unit
+    that may be the transient unit of `nobby run`. shown: properties of the unit, with TriggeredBy and Restart.
+    found: the commands of its ExecStart=, as commands() returns them. mode is None when either was not read;
+    options is None when no command runs the sandbox or the commands were not read."""
+    if found is None: return None, None
+    options, _ = sandbox_of(found)
+    if 'TriggeredBy' not in shown or not shown.get('Restart'): return None, options
+    return mode_of(options, shown['TriggeredBy'].split(), shown['Restart']), options
+
+
 def _seconds(value):
     value = (value or '').strip()
     if not value.startswith('@'): return None
@@ -203,9 +217,8 @@ def read(agent, units=None, show=None, commands=None):
         c.options, own = sandbox_of(c.commands)
         c.sandboxed = c.options is not None
         c.command = own if c.sandboxed else (c.commands[-1] if c.commands else [])
-        if c.triggers is not None and shown.get('Restart'):
-            c.mode = mode_of(c.options, c.triggers, shown['Restart'])
-            c.stays = c.mode == 'daemon'
+        c.mode = how(shown, c.commands)[0]
+        if c.mode is not None: c.stays = c.mode == 'daemon'
     reload = shown.get('NeedDaemonReload')
     if reload in ('yes', 'no'):
         c.differences = []

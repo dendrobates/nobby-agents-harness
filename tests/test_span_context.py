@@ -7,7 +7,8 @@ unit's properties, not that systemd reports them."""
 import os, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from nobby_harness import __version__, peer, run_span, span_context as sc
+from nobby_harness import __version__, agent_config, peer, run_span, span_context as sc
+import systemd_mock
 
 RUN = '5c1d0c0e2a9b4b6f8f0d3a1b2c4d5e6f'
 SANDBOX = '{ path=/usr/libexec/nobby-agents-harness/sandbox ; argv[]=/usr/libexec/nobby-agents-harness/sandbox %s-- /usr/bin/true ; ignore_errors=no }'
@@ -18,7 +19,9 @@ def sender(agent='mail', run=RUN, unit=None):
 class Values(unittest.TestCase):
     def setUp(self):
         self.hosts = tempfile.mkdtemp(prefix='nobby-span-context-test-'); self.addCleanup(__import__('shutil').rmtree, self.hosts)
-        self.shown, self.reads, self.now, self.lists = {'ExecStart': SANDBOX % '', 'Environment': '', 'MemoryMax': 'infinity', 'IPAddressDeny': ''}, [], 1000.0, {}
+        self.shown, self.reads, self.now, self.lists = {'ExecStart': SANDBOX % '', 'TriggeredBy': 'agent-mail.timer', 'Restart': 'no', 'Environment': '', 'MemoryMax': 'infinity', 'IPAddressDeny': ''}, [], 1000.0, {}
+        # ExecStart of self.shown, in the form `systemctl show` prints, is what busctl gives for every unit
+        self.addCleanup(setattr, agent_config, 'commands', agent_config.commands); agent_config.commands = lambda unit, timeout=None: systemd_mock.commands_of(self.shown.get('ExecStart'))
         def show(unit, *properties): self.reads.append((unit, properties)); return dict(self.shown)
         def read(agent, path): return self.lists[agent]
         self.context = sc.Context(show=show, hosts=self.hosts, read=read, clock=lambda: self.now)
@@ -35,7 +38,7 @@ class Values(unittest.TestCase):
         self.assertEqual(self.reads, [('agent-mail.service', sc.PROPERTIES)])
 
     def test_each_property_gives_its_attribute_by_the_rules_of_the_run_span(self):
-        self.shown = {'ExecStart': SANDBOX % '--daemon --model claude --model local --ro /srv ', 'Environment': 'NOBBY_AGENT=mail "NOBBY_AGENT_KIND=hermes" X=1',
+        self.shown = {'ExecStart': SANDBOX % '--daemon --model claude --model local --ro /srv ', 'TriggeredBy': '', 'Restart': 'always', 'Environment': 'NOBBY_AGENT=mail "NOBBY_AGENT_KIND=hermes" X=1',
                       'MemoryMax': '2147483648', 'IPAddressDeny': '0.0.0.0/0 ::/0'}
         self.allowlist('mail', n=4)
         values, unknown = self.of()
@@ -47,7 +50,11 @@ class Values(unittest.TestCase):
             self.assertNotIn('nobby.agent.kind', self.of(run='a' * 32)[0]); self.context.known.clear()
         self.shown.update(ExecStart='{ path=/usr/bin/true ; argv[]=/usr/bin/true ; ignore_errors=no }', MemoryMax=str(run_span.UNSET))
         values = self.of(run='b' * 32)[0]
-        for key in ('nobby.agent.mode', 'nobby.model.service', 'nobby.memory.max'): self.assertNotIn(key, values, key)
+        for key in ('nobby.model.service', 'nobby.memory.max'): self.assertNotIn(key, values, key)
+        self.assertEqual(values['nobby.agent.mode'], 'daemon')                 # no sandbox, nothing starts it and it restarts (issue 119)
+        for started, restart, mode in (('agent-mail.timer agent-mail.path', 'no', 'scheduled'), ('agent-mail.path', 'no', 'triggered'), ('', 'no', 'manual')):
+            self.shown.update(TriggeredBy=started, Restart=restart); self.context.known.clear()
+            self.assertEqual(self.of(run='c' * 32)[0]['nobby.agent.mode'], mode)
 
     def test_a_failed_read_leaves_the_first_four_names_the_rest_unknown_and_is_retried(self):
         self.shown = {}
@@ -55,7 +62,9 @@ class Values(unittest.TestCase):
         self.assertEqual(list(values), ['gen_ai.agent.name', 'nobby.unit', 'nobby.run_id', 'nobby.version']); self.assertEqual(unknown, frozenset(sc.READ))
         self.context.show = lambda unit, *p: 1 / 0                          # and one that raises
         self.assertEqual(self.of()[1], frozenset(sc.READ))
-        self.context.show = lambda unit, *p: {'ExecStart': SANDBOX % '', 'IPAddressDeny': ''}
+        self.context.show = lambda unit, *p: {'TriggeredBy': '', 'Restart': 'no', 'IPAddressDeny': ''}
+        self.assertEqual(self.of()[1], frozenset(sc.READ))                  # the properties, and busctl gave no commands: self.shown has no ExecStart
+        self.shown = {'ExecStart': SANDBOX % ''}
         self.assertEqual(self.of()[1], frozenset())
 
     def test_the_properties_are_read_once_for_a_unit_and_invocation_id_and_not_kept_without_one(self):

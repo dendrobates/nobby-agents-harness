@@ -81,7 +81,7 @@ They are the attributes the telemetry proxy adds itself.
 | `nobby.run_id` | The invocation ID of the sender's unit |
 | `nobby.version` | The harness's version |
 | `nobby.agent.kind` | `NOBBY_AGENT_KIND` of the unit. No value when unset |
-| `nobby.agent.mode` | `scheduled` or `daemon`. No value when `ExecStart=` runs no `libexec/sandbox` |
+| `nobby.agent.mode` | How the unit runs, from what systemd has loaded (`design/agent-configuration.md`): `daemon`, `scheduled`, `triggered` or `manual`. Omitted when systemd gave no answer |
 | `nobby.model.service` | The unit's model service names, joined with commas. No value when none |
 | `nobby.network.limited` | `true` or `false` |
 | `nobby.memory.max` | The unit's `MemoryMax` in bytes. No value when not set |
@@ -434,7 +434,7 @@ agent in any language and for a run ended by a signal, an OOM kill or a timeout.
 | `nobby.unit` | The agent unit's name |
 | `nobby.run.trigger` | `manual` on the run span of `sudo nobby run AGENT`. Omitted from every other run span |
 | `nobby.agent.kind` | `NOBBY_AGENT_KIND` from the unit, such as `hermes`. Omitted when unset |
-| `nobby.agent.mode` | `scheduled` or `daemon`. Omitted when `ExecStart=` does not run `libexec/sandbox` |
+| `nobby.agent.mode` | How the unit runs, from what systemd has loaded (`design/agent-configuration.md`): `daemon`, `scheduled`, `triggered` or `manual`. Omitted when systemd gave no answer |
 | `nobby.model.service` | The `--model NAME` arguments of `libexec/sandbox`, comma-separated. Omitted when none |
 | `nobby.network.limited` | `true` when the unit has `IPAddressDeny=` set, else `false` |
 | `nobby.network.allowed_hosts` | Number of entries in the agent's egress allowlist. Omitted when `nobby.network.limited` is `false`, and while `nobby network watch` allows every host |

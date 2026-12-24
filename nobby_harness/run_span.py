@@ -73,8 +73,8 @@ And what the harness and systemd know about the run (decision 5 of the design no
     nobby.run.trigger             `manual` for a run by `nobby run AGENT`. Omitted for every other run: systemd
                                   does not report what started a unit
     nobby.agent.kind              NOBBY_AGENT_KIND from Environment=, when set
-    nobby.agent.mode              `daemon` when the unit's ExecStart= gives libexec/sandbox the option
-                                  --daemon or one of its earlier names (DAEMON), else `scheduled`. Omitted when ExecStart= does not run libexec/sandbox
+    nobby.agent.mode              how the unit runs, from what systemd has loaded (agent_config.how()): `daemon`, `scheduled`,
+                                  `triggered` or `manual`. Omitted when systemd did not give TriggeredBy=, Restart= or the commands of ExecStart=
     nobby.model.service           the NAME of each --model NAME given to libexec/sandbox, joined with commas
     nobby.network.limited         true when the unit's IPAddressDeny property is not empty
     nobby.network.allowed_hosts   the number of entries in the agent's egress allowlist, when limited. Omitted
@@ -110,20 +110,18 @@ the two programs has the same timeout.
 import json, os, re, shlex, socket, subprocess, sys, time
 from . import __version__, peer, telemetry_proxy as tp
 
-DAEMON = ('--daemon', '--long-running', '--stays-up')      # the names in units an earlier release wrote: --long-running in 0.8.3 to 0.8.4.1, --stays-up before 0.8.3
 
 SYSTEMCTL, JOURNALCTL = '/usr/bin/systemctl', '/usr/bin/journalctl'
 UNIT = re.compile(r'agent-([A-Za-z0-9][A-Za-z0-9_.@:-]{0,200})\.service\Z')
 SERVICE = re.compile(r'[A-Za-z0-9_.@:\\-]{1,250}\.service\Z')     # any .service unit name: $MONITOR_UNIT
 MONITOR = ('MONITOR_UNIT', 'MONITOR_INVOCATION_ID', 'MONITOR_SERVICE_RESULT', 'MONITOR_EXIT_CODE', 'MONITOR_EXIT_STATUS')
 SETTINGS = ('NOBBY_AGENT', 'NOBBY_OTEL', 'NOBBY_OTEL_SERVICE', 'NOBBY_AGENT_KIND')    # read from the unit's Environment= property, never from the process environment
-DESCRIBED = ('ExecStart', 'User', 'MemoryMax', 'IPAddressDeny')   # properties of the agent's unit: its settings when run-span reads them
+DESCRIBED = ('TriggeredBy', 'Restart', 'User', 'MemoryMax', 'IPAddressDeny')   # properties of the agent's unit: its settings when run-span reads them
 USED = ('MemoryPeak', 'CPUUsageNSec', 'NRestarts')                # properties of $MONITOR_UNIT, valid for the invocation it holds
 UNSET = 2 ** 64 - 1                # the value systemd reports for a counter it has no value for
 HOSTS = '/etc/nobby-agents/hosts'  # the egress allowlists, one file for each limited agent (nobby_harness/host_proxy.py)
 KIND = re.compile(r'[a-z0-9][a-z0-9_.-]{0,63}\Z')
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
-ARGV = re.compile(r'argv\[\]=(.*?) ; ignore_errors=')            # one command of the ExecStart property, as `systemctl show` prints it
 SEND = 2                           # the socket timeout, and the timeout of each program, in seconds
 TCP = (tp.HOST, tp.PORT)           # where the run span is sent when the telemetry proxy's socket has no listener
 TEXT = 200                         # the characters kept of a name or of a value systemd reports
@@ -165,14 +163,6 @@ def shown(unit, invocation):
     if _hex(got.get('InvocationID'), 32) != invocation: return {}
     return {k: int(v) for k, v in got.items() if k != 'InvocationID' and v.isdigit() and int(v) != UNSET and (int(v) or k == 'NRestarts')}
 
-def sandbox_options(execstart):
-    """The options the ExecStart property gives libexec/sandbox, the words before `--` -> list.
-    None when no command of ExecStart= runs a program named sandbox."""
-    for argv in ARGV.findall(execstart or ''):
-        words = argv.split(' ')
-        if os.path.basename(words[0]) == 'sandbox': return words[1:words.index('--')] if '--' in words else words[1:]
-    return None
-
 def allowed_hosts(agent, now=None):
     """The number of entries in the agent's egress allowlist -> int. None when it has no file,
     when the file cannot be parsed, and while its `watch` allows every host."""
@@ -182,16 +172,18 @@ def allowed_hosts(agent, now=None):
         return None if got['watch'] > (time.time() if now is None else now) else len(got['rules'].lines)
     except Exception: return None
 
-def about(unit, given, described, held, manual=False):
+def about(unit, given, described, held, manual=False, found=None):
     """The attributes of decision 5 -> [(key, value)]. given: settings(unit). described: the
     DESCRIBED properties of the agent's unit. held: shown($MONITOR_UNIT, invocation). manual:
-    the run was made by `nobby run AGENT`."""
+    the run was made by `nobby run AGENT`. found: the commands of the agent unit's ExecStart=,
+    as agent_config.commands() returns them, or None when they were not read."""
+    from . import agent_config
     out = [('nobby.version', __version__), ('nobby.unit', unit)]
     if manual: out.append(('nobby.run.trigger', 'manual'))
     if KIND.match(given.get('NOBBY_AGENT_KIND') or ''): out.append(('nobby.agent.kind', given['NOBBY_AGENT_KIND']))
-    options = sandbox_options(described.get('ExecStart'))
+    mode, options = agent_config.how(described, found)
+    if mode is not None: out.append(('nobby.agent.mode', mode))
     if options is not None:
-        out.append(('nobby.agent.mode', 'daemon' if any(o in options for o in DAEMON) else 'scheduled'))
         models = [options[i + 1] for i, word in enumerate(options[:-1]) if word == '--model' and MODEL.match(options[i + 1])]
         if models: out.append(('nobby.model.service', ','.join(models)[:TEXT]))
     if 'IPAddressDeny' in described:
@@ -300,7 +292,9 @@ def main(argv, environ=None, err=None):
         held = shown(ran_as, invocation)
         stamps = {k: v for k, v in held.items() if k.endswith('Monotonic')}
         start, end = times(stamps) if stamps else (logged(invocation) or times({}))
-        try: more = about(unit, given, _show(unit, *DESCRIBED), held, manual)
+        try:
+            from . import agent_config
+            more = about(unit, given, _show(unit, *DESCRIBED), held, manual, agent_config.commands(unit, SEND))
         except Exception: more = []                             # the run span is sent without them
         doc = span(unit, monitor, given, start, end, more)
         if doc is not None:

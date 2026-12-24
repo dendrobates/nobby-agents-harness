@@ -81,8 +81,8 @@ command at a time.
 
 | Control | Shown for | Command the window runs | Before the password |
 |---|---|---|---|
-| Run once now | A scheduled agent | `pkexec --disable-internal-agent /usr/bin/nobby run AGENT` | Nothing. polkit's dialog is the confirmation |
-| Enable its timer, Disable its timer | A scheduled agent | `systemctl enable --now agent-AGENT.timer`, `systemctl disable --now agent-AGENT.timer` | Nothing. systemd asks polkit |
+| Run once now | An agent a run of which ends: `scheduled`, `triggered` or `manual` | `pkexec --disable-internal-agent /usr/bin/nobby run AGENT` | Nothing. polkit's dialog is the confirmation |
+| Enable its timer, Disable its timer | An agent that a timer starts, and one whose timer file exists and is not started | `systemctl enable --now agent-AGENT.timer`, `systemctl disable --now agent-AGENT.timer` | Nothing. systemd asks polkit |
 | Start, Stop, Restart, Enable and start, Disable and stop | A daemon agent | `systemctl start`, `stop`, `restart`, `enable --now`, `disable --now` with `agent-AGENT.service` | Nothing. systemd asks polkit |
 | Add a path… | Every agent | `nobby paths add AGENT --ro PATH` or `--rw PATH` | The dialog "Add a path": the path, Read or Read and write, and what `nobby paths add --preview` says the change does |
 | Remove the agent… | Every agent | `nobby remove AGENT`, with `--purge` when "Also delete its settings and state" is on | The dialog "Remove the agent": what `nobby remove --preview` deletes and keeps |

@@ -1,7 +1,7 @@
 # One reader of an agent's configuration
 
 Status: proposal, 2026-12-23, for release 0.8.7. Decisions 1 to 5 are final; none is
-unresolved. Built: implementation steps 1 and 2 ("Test coverage" states where each was run).
+unresolved. Built: implementation steps 1 to 3 ("Test coverage" states where each was run).
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
 [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85) (step 2 of
@@ -159,11 +159,32 @@ Step 1, on a machine with systemd 259.9, 2026-12-23, as a user who is not root, 
 `read()` answered for each of the 9 agents there, with the values `scheduled`, `triggered`
 and `manual`, and a timer that is not started for two.
 
-Not tested: `busctl` from inside `nobby-key-proxy.service`, `nobby-host-proxy.service` and
-`nobby-telemetry-proxy.service`; the second difference on a machine; a unit that runs no
-sandbox on a machine; `agent_config.py` on systemd 261; `nobby list`, `nobby show` and
-`nobby check` of step 2 on a machine.
+Step 3, offline: `run_span.about()`, `span_context.described()` and `harness_spans.Units.of()`
+take the value from `agent_config.how()`, with the commands of `ExecStart=` from `busctl`;
+`harness_spans.context()` gives a span of a `scheduled`, `triggered` or `manual` unit the
+run span as its parent. Nobby Desktop: `documents.controls()` and `documents.runs_once()`,
+and the rows "Started by" and "Note" of an agent's page. Tests: `tests/test_run_span.py`,
+`tests/test_span_context.py`, `tests/test_harness_spans.py`, `tests/test_host_proxy.py`,
+`tests/test_key_proxy.py`, `tests/test_telemetry_proxy.py`, `tests/test_desktop_client.py`.
 
-Not changed in step 2: Nobby Desktop offers no control for a `triggered` or a `manual` agent
-until step 3; `nobby remove`, `nobby run`, `nobby paths` and `nobby user set` still read
-whether an agent is a daemon from the unit file's text (`_stays()`), until steps 4 and 5.
+Steps 2 and 3, on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), 2026-12-24,
+in virtual machines, a test build installed, with the same output on both:
+
+- Four agents: one from `nobby new --no-run`, a unit with `ExecStart=/bin/sleep infinity`
+  and `Restart=always`, a unit a path unit starts, a unit nothing starts. `nobby list`, as a
+  user who is not root, printed `manual`, `daemon`, `triggered` and `manual`, and
+  `nobby list --json` the same with `sandboxed` true for the first only.
+- `nobby show` and the section of `nobby check` printed the note for a unit that runs no
+  sandbox, and for the timer of the first agent, which `nobby new --no-run` does not start.
+- The daemon's unit file edited: `not_loaded`, and the line under the table of `nobby list`.
+  After `systemctl daemon-reload`: `started_before_change`. After a restart: neither.
+- The run span of one run of each agent had `nobby.agent.mode` `manual`, `daemon`,
+  `triggered` and `manual`: `busctl` gave the commands inside the unit of `libexec/run-span`.
+
+Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
+`nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a
+request through one); Nobby Desktop's window.
+
+Not changed through step 3: `nobby remove`, `nobby run`, `nobby paths` and `nobby user set`
+still read whether an agent is a daemon from the unit file's text (`_stays()`), until steps
+4 and 5.

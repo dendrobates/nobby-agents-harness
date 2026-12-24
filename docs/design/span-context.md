@@ -49,7 +49,7 @@ OTLP/protobuf. The journald entry and the forwarded copy both have them.
 | `nobby.run_id` | The invocation ID of this start of the unit, 32 hexadecimal digits. Omitted when the kernel gives none | The sender's control group |
 | `nobby.version` | The harness's version | The package |
 | `nobby.agent.kind` | `NOBBY_AGENT_KIND` of the unit. Omitted when unset | `systemctl show` |
-| `nobby.agent.mode` | `scheduled` or `daemon`. Omitted when `ExecStart=` runs no `libexec/sandbox` | `systemctl show` |
+| `nobby.agent.mode` | `daemon`, `scheduled`, `triggered` or `manual`. Omitted when systemd gave no answer (`agent-configuration.md`, since 0.8.7) | `systemctl show`, and `busctl` for the commands of `ExecStart=` |
 | `nobby.model.service` | The model service names of the unit, joined with commas. Omitted when none | `systemctl show` |
 | `nobby.network.limited` | `true` or `false` | `systemctl show`, `IPAddressDeny` |
 | `nobby.memory.max` | The unit's `MemoryMax` in bytes. Omitted when not set | `systemctl show` |

@@ -24,7 +24,7 @@ proxy accepts on that socket and rejects on TCP port 4318.
 Python standard library only.
 """
 import collections, http.client, json, os, re, socket, threading, time
-from . import peer as peers, run_span, telemetry_proxy as tp
+from . import agent_config, peer as peers, run_span, telemetry_proxy as tp
 
 QUEUE = 1024                   # the spans that wait to be sent
 BATCH = 64                     # the spans of one request
@@ -56,8 +56,8 @@ def context(header, unit, run_id, mode):
         a valid header                                          the header's trace ID and parent
         the transient unit of `nobby run NAME`                  the run ID; the run span
         the transient unit of `nobby run NAME -- COMMAND`       the run ID; no parent: no run span is sent for it
-        a scheduled agent unit                                  the run ID; the run span
-        a daemon agent unit, or mode or run ID unknown    a new trace ID; no parent
+        an agent unit a run of which ends (agent_config.ENDS)   the run ID; the run span
+        a daemon agent unit, or mode or run ID unknown          a new trace ID; no parent
 
     The run span's ID is the first 16 hexadecimal digits of the run ID (nobby_harness/run_span.py)."""
     got = traceparent(header)
@@ -65,29 +65,27 @@ def context(header, unit, run_id, mode):
     if run_id:
         manual = peers.manual(unit)
         if manual: return run_id, (run_id[:16] if manual[1] == 'run' else None)
-        if mode == 'scheduled': return run_id, run_id[:16]
+        if mode in agent_config.ENDS: return run_id, run_id[:16]
     return trace_id(), None
 
 class Units:
-    """What a span needs of an agent unit, read with `systemctl show` once for each run ID."""
-    def __init__(self, show=None, most=RUNS):
+    """What a span needs of an agent unit, read with `systemctl show` and `busctl` once for each run ID."""
+    def __init__(self, show=None, most=RUNS, commands=None):
         self.show, self.most = show or run_span._show, most      # (unit, *properties) -> {property: value}, {} on failure
+        self.commands = commands or (lambda unit: agent_config.commands(unit, run_span.SEND))    # (unit) -> the commands of ExecStart=, None on failure
         self.known, self.lock = collections.OrderedDict(), threading.Lock()
 
     def of(self, unit, run_id):
-        """-> (mode, off). mode: 'daemon' when the unit's ExecStart= gives libexec/sandbox the
-        option --daemon or one of its earlier names (run_span.DAEMON), 'scheduled' when it does not or runs no sandbox, None when the
-        property cannot be read. off: the unit sets NOBBY_OTEL=off, so no span is sent for it, as
-        no run span is. With no run ID nothing is read: (None, False)."""
+        """-> (mode, off). mode: how the unit runs, from what systemd has loaded (agent_config.how()): 'daemon',
+        'scheduled', 'triggered' or 'manual'; None when a property or the commands of ExecStart= cannot be read.
+        off: the unit sets NOBBY_OTEL=off, so no span is sent for it, as no run span is. With no run ID nothing
+        is read: (None, False)."""
         if not unit or not run_id: return None, False
         with self.lock:                                           # one child process at a time
             if (unit, run_id) in self.known: self.known.move_to_end((unit, run_id)); return self.known[(unit, run_id)]
-            try: got = self.show(unit, 'ExecStart', 'Environment')
-            except Exception: got = {}
-            if 'ExecStart' not in got: mode = None
-            else:
-                options = run_span.sandbox_options(got['ExecStart'])
-                mode = 'daemon' if options is not None and any(o in options for o in run_span.DAEMON) else 'scheduled'
+            try: got, found = self.show(unit, 'TriggeredBy', 'Restart', 'Environment'), self.commands(unit)
+            except Exception: got, found = {}, None
+            mode = agent_config.how(got, found)[0]
             off = 'NOBBY_OTEL=off' in (got.get('Environment') or '').split()
             if mode is not None:                                  # a failed read is retried at the next request
                 self.known[(unit, run_id)] = (mode, off)

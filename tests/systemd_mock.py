@@ -7,6 +7,8 @@ after `systemctl daemon-reload`. It is not systemd: of [Service] it reads ExecSt
 a line that ends in a backslash continued), Restart=, User=, Group= and Environment=, in the unit file and then
 its drop-ins; a unit is started by agent-NAME.timer and agent-NAME.path when those files exist. Every other
 property is as `given` states it. No program is started.
+
+    systemd_mock.commands_of(text)         the commands of an ExecStart property written as `systemctl show` prints it
 """
 import os, shlex
 from nobby_harness import agent_config, unit_file
@@ -52,3 +54,11 @@ def install(test, units, **given):
     for name, to in (('show', show), ('commands', commands)):
         test.addCleanup(setattr, agent_config, name, getattr(agent_config, name)); setattr(agent_config, name, to)
     return given
+
+
+def commands_of(execstart):
+    """The ExecStart property as `systemctl show` prints it -> what agent_config.commands() returns for the same
+    unit, for a test that states a unit's command in that form. Each argv[] is split at spaces, so it serves
+    only a command with no space inside an argument. None for None."""
+    import re
+    return None if execstart is None else [argv.split(' ') for argv in re.findall(r'argv\[\]=(.*?) ; ignore_errors=', execstart)]

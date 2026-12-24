@@ -239,6 +239,11 @@ class ActivityView(unittest.TestCase):
                          [('State', 'active, running', 'success'), ('Result', 'none yet: the unit has not exited', None), ('Started', '2026-12-11 14:40 UTC', None), ('Restarts', '2', None)])
         never = shown(systemd=jd.ok(active_state='inactive', sub_state='dead', result=None, exit_status=None, invocation_id=None, started=None, exited=None, restarts=0, memory_max=None, timer=None))
         self.assertEqual([(c.title, c.value) for c in documents.activity(never, spans(), reached()).last.rows], [('State', 'inactive, dead'), ('Result', 'no run recorded')])
+        noted = shown(agent=jd.ok(name='mail', unit='agent-mail.service', kind=None, mode='triggered', triggers=['agent-mail.path', 5], timer_not_started=None,
+                                  notes=[{'key': 'not_loaded', 'text': 'the files of its unit changed\x1b[2J'}, {'key': 'x'}, 'y']))
+        self.assertEqual([(c.title, c.value) for c in documents.activity(noted, spans(), reached()).last.rows][-2:],
+                         [('Started by', 'agent-mail.path'), ('Note', documents.clean('the files of its unit changed\x1b[2J', 400))])
+        self.assertNotIn('\x1b', documents.activity(noted, spans(), reached()).last.rows[-1].value)
 
     def test_the_tokens_are_the_documents_total_once_and_a_trace_states_what_its_own_spans_state(self):
         a = documents.activity(shown(), spans([self.trace()], tin=412, tout=96), reached())
@@ -688,6 +693,24 @@ class ChangeView(unittest.TestCase):
         for c in documents.controls(show('daemon')) + documents.controls(show('scheduled')): client.systemctl(c.verb, c.unit)       # each is a request the client builds
         for other in (show('other'), show('daemon', None), show('daemon', 'x.timer'), {'agent': jd.unavailable('permission_denied')}, {}, None, 'x'):
             self.assertEqual(documents.controls(other), [])
+
+    def test_the_controls_and_run_once_follow_what_starts_the_agent(self):
+        def show(mode, **more): return {'agent': jd.ok(name='bot', unit='agent-bot.service', kind=None, mode=mode, **more)}
+        def units(doc): return [(c.verb, c.unit, c.label) for c in documents.controls(doc)]
+        timer = [('enable', 'agent-bot.timer', 'Enable its timer'), ('disable', 'agent-bot.timer', 'Disable its timer')]
+        self.assertEqual(units(show('scheduled', triggers=['agent-bot.timer', 'agent-bot.path'])), timer)
+        self.assertEqual(units(show('manual', triggers=[], timer_not_started='/etc/systemd/system/agent-bot.timer')), timer)      # the timer that is not started can be enabled
+        self.assertEqual(units(show('triggered', triggers=['agent-bot.path'], timer_not_started=None)), [])
+        self.assertEqual(units(show('manual', triggers=[], timer_not_started=None)), [])
+        self.assertEqual(units(show('scheduled', triggers=['other.timer'])), [])                    # not a unit the client runs systemctl on
+        self.assertEqual([u for _, u, _ in units(show('scheduled', triggers=['agent-bot.timer', 'agent-b.timer']))], ['agent-bot.timer'] * 2 + ['agent-b.timer'] * 2)
+        self.assertEqual(units(show('scheduled', triggers=['agent-bot.timer', 'agent-b.timer']))[0][2], 'Enable agent-bot.timer')
+        for bad in ('x', None, ['agent-bot.timer', 5, 'a b.timer', '../x.timer']):
+            self.assertIn(units(show('scheduled', triggers=bad)), ([], timer), bad)
+        self.assertEqual(units(show('manual', triggers=[], timer_not_started='/x/../evil name.timer')), [])
+        for c in documents.controls(show('manual', triggers=[], timer_not_started='/etc/systemd/system/agent-bot.timer')): client.systemctl(c.verb, c.unit)
+        self.assertEqual([documents.runs_once(show(m)) for m in ('scheduled', 'triggered', 'manual', 'daemon', None, 'other')], [True, True, True, False, False, False])
+        for other in ({'agent': jd.unavailable('permission_denied')}, {}, None, 'x'): self.assertFalse(documents.runs_once(other))
 
 
 if __name__ == '__main__':

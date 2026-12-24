@@ -11,6 +11,7 @@ os.environ['NOBBY_AGENTS_ETC'] = ETC
 os.environ['CREDENTIALS_DIRECTORY'] = os.path.join(TOP, 'granted')
 sys.path.insert(0, REPO)
 from nobby_harness import harness_spans as hs, key_proxy, peer
+import systemd_mock
 
 REAL = 'the-real-key-0123456789'
 MESSAGE = json.dumps({'id': 'msg_1', 'type': 'message', 'model': 'model-x-1', 'content': [{'type': 'text', 'text': 'the answer text'}], 'stop_reason': 'end_turn',
@@ -634,9 +635,9 @@ class Spans(Base):
     cap = 3
     def setUp(self):
         super().setUp()
-        self.spans, self.unit, self.shown, self.reads = Collected(), None, {'ExecStart': '{ path=/x ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --code /c -- /c/a.py ; ignore_errors=no }', 'Environment': 'NOBBY_AGENT=bot'}, 0
+        self.spans, self.unit, self.shown, self.reads = Collected(), None, {'ExecStart': '{ path=/x ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --code /c -- /c/a.py ; ignore_errors=no }', 'TriggeredBy': 'agent-bot.timer', 'Restart': 'no', 'Environment': 'NOBBY_AGENT=bot'}, 0
         def show(unit, *properties): self.reads += 1; return dict(self.shown)
-        self.proxy.spans, self.proxy.units = self.spans, hs.Units(show=show)
+        self.proxy.spans, self.proxy.units = self.spans, hs.Units(show=show, commands=lambda unit: systemd_mock.commands_of(self.shown.get('ExecStart')))
 
     def unit_of(self, conn):
         who = super().unit_of(conn)

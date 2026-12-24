@@ -203,7 +203,7 @@ Decision 5 adds what the harness and systemd know about the run
 | `nobby.version` | The harness's version, such as `0.8.3` | `nobby_harness.__version__` |
 | `nobby.unit` | The agent unit's name, `agent-NAME.service` | The argument of `run-span` |
 | `nobby.agent.kind` | The agent's kind, such as `hermes`. Omitted when not set | `NOBBY_AGENT_KIND` in the unit's `Environment=` lines |
-| `nobby.agent.mode` | `scheduled` or `daemon`. Omitted when `ExecStart=` does not run `libexec/sandbox` | Whether `ExecStart=` gives `libexec/sandbox` the option `--daemon` |
+| `nobby.agent.mode` | `daemon`, `scheduled`, `triggered` or `manual`. Omitted when systemd gave no answer | `agent_config.how()`: the option `--daemon` of `libexec/sandbox`, `TriggeredBy=` and `Restart=` (`agent-configuration.md`, since 0.8.7) |
 | `nobby.model.service` | The model service the unit names. More than one: the names joined with commas, in the unit's order. Omitted when it names none | Each `--model NAME` given to `libexec/sandbox` in `ExecStart=` |
 | `nobby.network.limited` | `true` or `false` | Whether the unit's `IPAddressDeny` property is set |
 | `nobby.network.allowed_hosts` | The number of entries in the agent's egress allowlist. Omitted when `nobby.network.limited` is `false`, when the file cannot be parsed, and while its `watch` allows every host | `names` in `/etc/nobby-agents/hosts/AGENT.conf` |
@@ -224,8 +224,9 @@ Decision 5 adds what the harness and systemd know about the run
 - `MemoryMax`, `IPAddressDeny`, `ExecStart`, `User` and the egress allowlist are the unit's
   settings when `run-span` reads them, after the run. They are not the settings at the run's
   start.
-- `nobby.agent.mode` is omitted for a unit that does not run `libexec/sandbox`. `nobby list`
-  prints `scheduled` for such a unit, which is wrong for a unit with `Restart=always`.
+- Through 0.8.6.1 `nobby.agent.mode` was omitted for a unit that does not run `libexec/sandbox`, and
+  `nobby list` printed `scheduled` for such a unit. Since 0.8.7 both state how the unit runs
+  (`agent-configuration.md`).
 - `nobby.model.service` is one string. A query for an exact name does not match a unit that
   names two model services.
 - A failure to read any of these leaves the run span with the six attributes of the first

@@ -27,6 +27,7 @@ None for a command that has not finished.
 Python standard library only.
 """
 import collections, datetime
+from . import client
 from .client import clean
 
 Cell = collections.namedtuple('Cell', 'title value tone')
@@ -247,6 +248,10 @@ def activity(show, telemetry, network):
         if timer:
             rows.append(Cell('Timer', _word(timer.get('active_state')), None))
             if timer.get('next') is not None: rows.append(Cell('Next run', when(timer['next']), None))
+        triggers = [clean(u, 80) for u in agent.get('triggers') if isinstance(u, str) and u] if isinstance(agent.get('triggers'), list) else []
+        if triggers: rows.append(Cell('Started by', ', '.join(triggers), None))
+        for said in agent.get('notes') if isinstance(agent.get('notes'), list) else []:      # what nobby show prints as `note`: files not loaded, started before a change, a timer not started, no sandbox
+            if isinstance(said, dict) and isinstance(said.get('text'), str) and said['text']: rows.append(Cell('Note', clean(said['text'], 400), None))
         last = Group(title, rows, None, 'From systemd. A run made with "nobby run" is not this unit and is among the traces.')
 
     # Whether a span sent now is stored. Without this sentence "Traces: None" under an agent that just ran
@@ -530,17 +535,33 @@ def remove_plan(preview):
     if effects: parts.append(Part('What removing it does, in order', effects))
     return Change(deletes['sha256'], True, parts), None
 
+def _agent_of(show):
+    return show.get('agent') if isinstance(show, dict) and isinstance(show.get('agent'), dict) and show['agent'].get('status') == 'ok' else {}
+
+ENDS = ('scheduled', 'triggered', 'manual')        # the values of `mode` for an agent a run of which ends
+
+def runs_once(show):
+    """Whether "Run once now" is offered, from nobby show AGENT --json: a run of the agent ends. Not for a daemon
+    agent, nor for one whose mode was not read."""
+    return _agent_of(show).get('mode') in ENDS
+
 def controls(show):
     """The systemctl controls of an agent, from nobby show AGENT --json -> [Control(verb, unit, label)].
-    A scheduled agent: its timer is enabled and disabled. A daemon agent: its service is started,
-    stopped, restarted, enabled and disabled. An agent whose mode or unit was not read has none."""
-    agent = show.get('agent') if isinstance(show, dict) and isinstance(show.get('agent'), dict) and show['agent'].get('status') == 'ok' else {}
+    A daemon agent: its service is started, stopped, restarted, enabled and disabled. Any other agent: each
+    timer that starts it (`triggers`), or the timer whose file exists and is not started (`timer_not_started`),
+    is enabled and disabled, when it is a unit client.systemctl() runs (agent-NAME.timer). A document of a nobby before 0.8.7 has neither key: a scheduled agent then has
+    agent-NAME.timer. An agent with no timer, or whose mode or unit was not read, has none."""
+    agent = _agent_of(show)
     unit, mode = agent.get('unit'), agent.get('mode')
     if not isinstance(unit, str) or not unit.endswith('.service'): return []
     if mode == 'daemon':
         return [Control('start', unit, 'Start'), Control('stop', unit, 'Stop'), Control('restart', unit, 'Restart'),
                 Control('enable', unit, 'Enable and start'), Control('disable', unit, 'Disable and stop')]
-    if mode == 'scheduled':
-        timer = unit[:-len('.service')] + '.timer'
-        return [Control('enable', timer, 'Enable its timer'), Control('disable', timer, 'Disable its timer')]
-    return []
+    if mode not in ENDS: return []
+    triggers = agent.get('triggers')
+    timers = [t for t in triggers if isinstance(t, str) and client.UNIT.match(t) and t.endswith('.timer')] if isinstance(triggers, list) else None
+    if timers is None: timers = [unit[:-len('.service')] + '.timer'] if mode == 'scheduled' else []
+    idle = agent.get('timer_not_started')
+    if not timers and isinstance(idle, str) and client.UNIT.match(idle.rsplit('/', 1)[-1]) and idle.endswith('.timer'): timers = [idle.rsplit('/', 1)[-1]]
+    one = len(timers) == 1
+    return [c for t in timers for c in (Control('enable', t, 'Enable its timer' if one else f'Enable {t}'), Control('disable', t, 'Disable its timer' if one else f'Disable {t}'))]

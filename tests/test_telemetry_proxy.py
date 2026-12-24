@@ -14,6 +14,7 @@ TOP = tempfile.mkdtemp(prefix='nobby-telemetry-proxy-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
 from nobby_harness import peer, run_span, span_context, telemetry_proxy as tp
+import systemd_mock
 run_span._show = lambda unit, *properties: {}     # no test here starts systemctl: span_context.Context reads a unit's properties with it
 sys.path.insert(0, os.path.join(REPO, 'tests'))
 import test_otlp_protobuf as pb     # the encoder of OTLP/protobuf requests
@@ -688,7 +689,7 @@ class HarnessKeys(Base):
     """A request that states a key only the harness states (docs/design/span-context.md, decision 3)."""
     RUN = '5c1d0c0e2a9b4b6f8f0d3a1b2c4d5e6f'
     SHOWN = {'ExecStart': '{ path=/usr/libexec/nobby-agents-harness/sandbox ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --model claude -- /usr/bin/true ; ignore_errors=no }',
-             'Environment': 'NOBBY_AGENT=mail NOBBY_AGENT_KIND=hermes', 'MemoryMax': '1073741824', 'IPAddressDeny': ''}
+             'TriggeredBy': 'agent-mail.timer', 'Restart': 'no', 'Environment': 'NOBBY_AGENT=mail NOBBY_AGENT_KIND=hermes', 'MemoryMax': '1073741824', 'IPAddressDeny': ''}
     PROTOBUF = 'application/x-protobuf'
     def setUp(self):
         super().setUp()
@@ -697,7 +698,7 @@ class HarnessKeys(Base):
         def show(unit, *properties): self.reads += 1; return dict(self.shown)
         self.who = peer.Peer('agent-mail.service', 'mail', 980, '/system.slice/agent-mail.service', self.RUN)
         self.proxy = tp.Proxy(self.journal.write, ('127.0.0.1', 0), most=200000, connections=8, wait=2, peer=lambda conn: self.who, units=(),
-                              context=span_context.Context(show=show, hosts=os.path.join(TOP, 'no-hosts')))
+                              context=span_context.Context(show=show, hosts=os.path.join(TOP, 'no-hosts'), commands=lambda unit: systemd_mock.commands_of(self.shown.get('ExecStart'))))
         threading.Thread(target=self.proxy.serve, daemon=True).start()
         self.addCleanup(self.proxy.close)
 

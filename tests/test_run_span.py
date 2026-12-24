@@ -13,7 +13,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-run-span-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
-from nobby_harness import run_span as rs, telemetry_proxy as tp
+from nobby_harness import agent_config, run_span as rs, telemetry_proxy as tp
+import systemd_mock
 tp.UNIT_DIRS = ()                # no agent of this machine is an installed agent to these tests
 
 RUN = '0af7651916cd43dd8448eb211c80319c'
@@ -220,6 +221,8 @@ class Programs(Base):
         super().setUp()
         self.dir = tempfile.mkdtemp(dir=TOP)
         self.show, self.journal_lines = {}, ''                     # unit name -> the text `systemctl show` prints; what journalctl prints
+        self.commands = {}                                         # unit name -> the commands of its ExecStart=, which run-span reads with busctl
+        self.addCleanup(setattr, agent_config, 'commands', agent_config.commands); agent_config.commands = lambda unit, timeout=None: self.commands.get(unit)
         for name in ('systemctl', 'journalctl'):
             with open(os.path.join(self.dir, name), 'w') as f:
                 f.write(f'#!/bin/sh\necho "{name} $*" >> "{self.dir}/ran"\n/usr/bin/env >> "{self.dir}/environment"\n'
@@ -246,6 +249,10 @@ class Programs(Base):
         return got
 
     def unit(self, name, **properties):
+        """What systemd holds for a unit. ExecStart, in the form `systemctl show` prints, is what busctl gives; such a unit has a timer and Restart=no unless stated."""
+        if 'ExecStart' in properties:
+            self.commands[name] = systemd_mock.commands_of(properties.pop('ExecStart'))
+            properties = {'TriggeredBy': name[:-len('.service')] + '.timer', 'Restart': 'no', **properties}
         with open(os.path.join(self.dir, f'show-{name}'), 'w') as f: f.write(''.join(f'{k}={v}\n' for k, v in properties.items()))
     def journal_has(self, *usec):
         with open(os.path.join(self.dir, 'journal'), 'w') as f: f.write(''.join(json.dumps({'__REALTIME_TIMESTAMP': str(u)}) + '\n' for u in usec))
@@ -397,7 +404,11 @@ class Decision5(Programs):
         was = rs.HOSTS; self.addCleanup(setattr, rs, 'HOSTS', was); rs.HOSTS = self.hosts
     def allowlist(self, agent, text):
         with open(os.path.join(self.hosts, f'{agent}.conf'), 'w') as f: f.write(text)
-    def about(self, given=None, held=None, unit='agent-mail.service', **described): return dict(rs.about(unit, given or {}, described, held or {}))
+    def about(self, given=None, held=None, unit='agent-mail.service', **described):
+        """rs.about() for a unit whose command is ExecStart, in the form `systemctl show` prints. Such a unit has a timer and Restart=no unless stated."""
+        found = systemd_mock.commands_of(described.pop('ExecStart', None))
+        if found is not None: described = {'TriggeredBy': 'agent-mail.timer', 'Restart': 'no', **described}
+        return dict(rs.about(unit, given or {}, described, held or {}, found=found))
 
     def test_the_harness_version_and_the_unit_name_are_always_sent(self):
         from nobby_harness import __version__
@@ -414,10 +425,26 @@ class Decision5(Programs):
         self.assertEqual(self.about(ExecStart=execstart('--long-running', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'daemon')  # its name in 0.8.3 to 0.8.4.1
         self.assertEqual(self.about(ExecStart=execstart('--ro', '/srv/code', '--', '/usr/bin/agent'))['nobby.agent.mode'], 'scheduled')
 
-    def test_the_mode_and_the_model_service_are_omitted_when_execstart_does_not_run_the_sandbox(self):
-        got = self.about(ExecStart=execstart('--daemon', '--model', 'local', program='/usr/bin/agent'))
-        self.assertNotIn('nobby.agent.mode', got); self.assertNotIn('nobby.model.service', got)
-        self.assertNotIn('nobby.agent.mode', self.about())                                   # systemctl reported no ExecStart
+    def test_a_unit_that_runs_no_sandbox_has_its_mode_from_what_starts_it_and_no_model_service(self):
+        own = execstart('--daemon', '--model', 'local', program='/usr/bin/agent')            # the options are the program's own
+        got = self.about(ExecStart=own)
+        self.assertEqual(got['nobby.agent.mode'], 'scheduled'); self.assertNotIn('nobby.model.service', got)
+        self.assertEqual(self.about(ExecStart=own, TriggeredBy='', Restart='always')['nobby.agent.mode'], 'daemon')      # issue 119
+        self.assertEqual(self.about(ExecStart=own, TriggeredBy='agent-mail.path')['nobby.agent.mode'], 'triggered')
+        self.assertEqual(self.about(ExecStart=own, TriggeredBy='')['nobby.agent.mode'], 'manual')
+
+    def test_the_mode_is_omitted_when_systemd_gave_no_commands_or_no_property_for_it(self):
+        self.assertNotIn('nobby.agent.mode', self.about())                                   # busctl gave no commands
+        self.assertNotIn('nobby.agent.mode', self.about(TriggeredBy='agent-mail.timer', Restart='no'))
+        for absent in ('TriggeredBy', 'Restart'):
+            described = {'TriggeredBy': 'agent-mail.timer', 'Restart': 'no'}; del described[absent]
+            got = dict(rs.about('agent-mail.service', {}, described, {}, found=[['/usr/libexec/nobby-agents-harness/sandbox', '--model', 'local', '--', 'a']]))
+            self.assertNotIn('nobby.agent.mode', got, absent); self.assertEqual(got['nobby.model.service'], 'local')
+
+    def test_an_argument_with_a_space_is_one_argument(self):
+        found = [['/usr/libexec/nobby-agents-harness/sandbox', '--ro', '/srv/two words --daemon', '--', '/usr/bin/agent']]
+        got = dict(rs.about('agent-mail.service', {}, {'TriggeredBy': 'agent-mail.timer', 'Restart': 'no'}, {}, found=found))
+        self.assertEqual(got['nobby.agent.mode'], 'scheduled')                               # `systemctl show` printed --daemon as a word of its own
 
     def test_an_option_after_the_double_dash_is_the_agents_own_and_is_not_read(self):
         got = self.about(ExecStart=execstart('--', '/usr/bin/agent', '--daemon', '--model', 'theirs'))

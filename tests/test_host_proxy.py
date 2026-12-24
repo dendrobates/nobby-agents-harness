@@ -10,6 +10,7 @@ TOP = tempfile.mkdtemp(prefix='nobby-host-proxy-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 sys.path.insert(0, REPO)
 from nobby_harness import config, harness_spans as hs, host_proxy, peer
+import systemd_mock
 
 class There(http.server.BaseHTTPRequestHandler):
     """The mock host: returns the request it received."""
@@ -700,8 +701,8 @@ class Spans(StaysOpen):
     def setUp(self):
         super().setUp()
         self.spans = Collected()
-        self.shown = {'ExecStart': '{ path=/x ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --code /c -- /c/a.py ; ignore_errors=no }', 'Environment': 'NOBBY_AGENT=bot'}
-        self.out.spans, self.out.units = self.spans, hs.Units(show=lambda unit, *properties: dict(self.shown))
+        self.shown = {'ExecStart': '{ path=/x ; argv[]=/usr/libexec/nobby-agents-harness/sandbox --code /c -- /c/a.py ; ignore_errors=no }', 'TriggeredBy': 'agent-bot.timer', 'Restart': 'no', 'Environment': 'NOBBY_AGENT=bot'}
+        self.out.spans, self.out.units = self.spans, hs.Units(show=lambda unit, *properties: dict(self.shown), commands=lambda unit: systemd_mock.commands_of(self.shown.get('ExecStart')))
 
     def unit_of(self, conn):
         who = super().unit_of(conn)

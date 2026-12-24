@@ -58,9 +58,11 @@ connection has no span.
 | Egress proxy | The transient unit of `nobby run NAME -- COMMAND` | Not applicable | The run ID | None |
 | Egress proxy | Daemon | Not applicable | New, random | None |
 
-- A daemon agent unit is one whose `ExecStart=` gives `libexec/sandbox` the option
-  `--daemon`, as `nobby_harness/run_span.py` decides `nobby.agent.mode`. A unit whose
-  `ExecStart=` does not run `libexec/sandbox` is treated as scheduled.
+- A daemon agent unit is one `agent_config.how()` calls `daemon` (`agent-configuration.md`, since
+  0.8.7): its `ExecStart=` gives `libexec/sandbox` the option `--daemon`, or nothing starts
+  it and `Restart=` is not `no`. A span of any other agent unit (`scheduled`, `triggered`,
+  `manual`) is under the run span. Through 0.8.6.1 a unit whose `ExecStart=` does not run
+  `libexec/sandbox` was treated as scheduled.
 - The service reads the `ExecStart` property of the agent unit with `systemctl show`, once
   for each run ID, and keeps the result for the life of that run ID. A unit file is not
   read: the property includes the unit's drop-ins, and a unit file is in one of three

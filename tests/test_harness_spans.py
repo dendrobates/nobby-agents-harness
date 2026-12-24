@@ -9,7 +9,8 @@ import http.server, json, os, shutil, socketserver, sys, tempfile, threading, ti
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = tempfile.mkdtemp(prefix='nobby-harness-spans-test-')
 sys.path.insert(0, REPO)
-from nobby_harness import harness_spans as hs, telemetry_proxy as tp
+from nobby_harness import agent_config, harness_spans as hs, telemetry_proxy as tp
+import systemd_mock
 RUN = '4bf92f3577b34da6a3ce929d0e0e4736'
 
 def until(what, seconds=5):
@@ -137,6 +138,8 @@ class Context(unittest.TestCase):
         header = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00'
         self.assertEqual(hs.context(header, 'agent-a.service', RUN, 'daemon'), ('0af7651916cd43dd8448eb211c80319c', 'b7ad6b7169203331'))
         self.assertEqual(hs.context(None, 'agent-a.service', RUN, 'scheduled'), (RUN, RUN[:16]))
+        for ends in ('triggered', 'manual'): self.assertEqual(hs.context(None, 'agent-a.service', RUN, ends), (RUN, RUN[:16]), ends)     # a run of it ends, so it has a run span
+        self.assertEqual(hs.context(None, 'agent-a.service', RUN, 'daemon')[1], None)
         self.assertEqual(hs.context('junk', 'agent-a.run-0123456789abcdef.service', RUN, None), (RUN, RUN[:16]))
         self.assertEqual(hs.context(None, 'agent-a.cmd-0123456789abcdef.service', RUN, 'scheduled'), (RUN, None))
         for unit, run, mode in (('agent-a.service', RUN, 'daemon'), ('agent-a.service', RUN, None), ('agent-a.service', None, 'scheduled'), ('agent-a.run-0123456789abcdef.service', None, None)):
@@ -147,14 +150,22 @@ class UnitSettings(unittest.TestCase):
     SANDBOX = '{ path=/usr/libexec/nobby-agents-harness/sandbox ; argv[]=/usr/libexec/nobby-agents-harness/sandbox %s--code /c -- /c/a.py ; ignore_errors=no ; start_time=[n/a] }'
     def units(self, shown):
         self.reads = []
-        def show(unit, *properties): self.reads.append((unit, properties)); return dict(shown) if not isinstance(shown, Exception) else (_ for _ in ()).throw(shown)
-        return hs.Units(show=show, most=2)
+        def show(unit, *properties):
+            self.reads.append((unit, properties))
+            if isinstance(shown, Exception): raise shown
+            return {'TriggeredBy': 'agent-a.timer', 'Restart': 'no', **shown} if 'ExecStart' in shown else dict(shown)      # a unit with a command has a timer and Restart=no unless stated
+        commands = lambda unit: None if isinstance(shown, Exception) else systemd_mock.commands_of(shown.get('ExecStart'))
+        return hs.Units(show=show, most=2, commands=commands)
 
     def test_the_mode_is_from_the_options_execstart_gives_the_sandbox_and_off_from_environment(self):
         self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'NOBBY_AGENT=a'}).of('agent-a.service', RUN), ('scheduled', False))
-        self.assertEqual(self.reads, [('agent-a.service', ('ExecStart', 'Environment'))])
+        self.assertEqual(self.reads, [('agent-a.service', ('TriggeredBy', 'Restart', 'Environment'))])
         self.assertEqual(self.units({'ExecStart': self.SANDBOX % '--daemon ', 'Environment': 'NOBBY_OTEL=off NOBBY_AGENT=a'}).of('agent-a.service', RUN), ('daemon', True))
-        self.assertEqual(self.units({'ExecStart': '{ path=/bin/true ; argv[]=/bin/true --daemon ; ignore_errors=no }'}).of('agent-a.service', RUN), ('scheduled', False))
+        own = '{ path=/bin/true ; argv[]=/bin/true --daemon ; ignore_errors=no }'      # no sandbox: the option is the program's own
+        self.assertEqual(self.units({'ExecStart': own}).of('agent-a.service', RUN), ('scheduled', False))
+        self.assertEqual(self.units({'ExecStart': own, 'TriggeredBy': '', 'Restart': 'always'}).of('agent-a.service', RUN), ('daemon', False))     # issue 119
+        self.assertEqual(self.units({'ExecStart': own, 'TriggeredBy': 'agent-a.path'}).of('agent-a.service', RUN), ('triggered', False))
+        self.assertEqual(self.units({'ExecStart': own, 'TriggeredBy': ''}).of('agent-a.service', RUN), ('manual', False))
         for old in ('--long-running ', '--stays-up '):                              # the option's names in units an earlier release wrote
             self.assertEqual(self.units({'ExecStart': self.SANDBOX % old}).of('agent-a.service', RUN), ('daemon', False), old)
         self.assertEqual(self.units({'ExecStart': self.SANDBOX % '', 'Environment': 'X=NOBBY_OTEL=off NOBBY_OTEL=offline'}).of('agent-a.service', RUN)[1], False)

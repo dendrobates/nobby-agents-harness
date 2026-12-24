@@ -15,7 +15,7 @@ Context.of(sender) -> (values, unknown) for a sender in an agent unit.
     nobby.run_id                    the invocation ID of the sender's unit (peer.invocation())
     nobby.version                   the harness's version
     nobby.agent.kind                NOBBY_AGENT_KIND of the unit's Environment= property
-    nobby.agent.mode                `daemon` or `scheduled`, as on the run span
+    nobby.agent.mode                `daemon`, `scheduled`, `triggered` or `manual`, as on the run span
     nobby.model.service             the --model names given to libexec/sandbox, joined with commas
     nobby.network.limited           whether the unit's IPAddressDeny property is not empty
     nobby.memory.max                the unit's MemoryMax in bytes
@@ -52,15 +52,15 @@ KEYS = ('nobby.unit', 'nobby.run_id', 'nobby.version', 'nobby.agent.kind', 'nobb
 ORDER = (AGENT,) + KEYS
 READ = ('nobby.agent.kind', 'nobby.agent.mode', 'nobby.model.service', 'nobby.network.limited', 'nobby.memory.max',
         'nobby.network.allowed_hosts')                                                   # those that need `systemctl show`
-PROPERTIES = ('ExecStart', 'Environment', 'MemoryMax', 'IPAddressDeny')
+PROPERTIES = ('TriggeredBy', 'Restart', 'Environment', 'MemoryMax', 'IPAddressDeny')
 RUNS = 256                     # the (unit, invocation ID) pairs whose properties are kept
 
 
-def described(got):
-    """The values `systemctl show` gives for PROPERTIES -> {key: value}, without the allowlist count.
-    None when the read failed: ExecStart is absent."""
-    from . import run_span                                       # not at import: run_span imports telemetry_proxy, which imports this module
-    if 'ExecStart' not in got: return None
+def described(got, found):
+    """The values `systemctl show` gives for PROPERTIES, and the commands of ExecStart= (agent_config.commands())
+    -> {key: value}, without the allowlist count. None when the read failed: Restart is absent, or the commands are."""
+    from . import agent_config, run_span                         # not at import: run_span imports telemetry_proxy, which imports this module
+    if found is None or not got.get('Restart'): return None
     out = {}
     try: words = shlex.split(got.get('Environment') or '')
     except ValueError: words = []
@@ -69,9 +69,9 @@ def described(got):
         k, _, v = w.partition('=')
         if k == 'NOBBY_AGENT_KIND': kind = v
     if run_span.KIND.match(kind or ''): out['nobby.agent.kind'] = kind
-    options = run_span.sandbox_options(got.get('ExecStart'))
+    mode, options = agent_config.how(got, found)
+    if mode is not None: out['nobby.agent.mode'] = mode
     if options is not None:
-        out['nobby.agent.mode'] = 'daemon' if any(o in options for o in run_span.DAEMON) else 'scheduled'
         models = [options[i + 1] for i, word in enumerate(options[:-1]) if word == '--model' and run_span.MODEL.match(options[i + 1])]
         if models: out['nobby.model.service'] = ','.join(models)[:run_span.TEXT]
     if 'IPAddressDeny' in got: out['nobby.network.limited'] = bool(got['IPAddressDeny'].strip())
@@ -82,9 +82,10 @@ def described(got):
 
 class Context:
     """The attributes for a sender, with what is kept between requests."""
-    def __init__(self, show=None, hosts=None, read=None, most=RUNS, clock=time.time):
-        from . import run_span
+    def __init__(self, show=None, hosts=None, read=None, most=RUNS, clock=time.time, commands=None):
+        from . import agent_config, run_span
         self.show = show or run_span._show                       # (unit, *properties) -> {property: value}, {} on failure
+        self.commands = commands or (lambda unit: agent_config.commands(unit, run_span.SEND))    # (unit) -> the commands of ExecStart=, None on failure
         self.hosts = run_span.HOSTS if hosts is None else hosts  # the directory of the egress allowlists
         self.read, self.most, self.clock = read or self._read, most, clock
         self.known, self.lists, self.lock = collections.OrderedDict(), {}, threading.Lock()
@@ -123,7 +124,7 @@ class Context:
         with self.lock:                                           # one child process at a time
             got = self.known.get((unit, run)) if run else None
             if got is None:
-                try: got = described(self.show(unit, *PROPERTIES))
+                try: got = described(self.show(unit, *PROPERTIES), self.commands(unit))
                 except Exception: got = None
                 if got is not None and run:
                     self.known[(unit, run)] = got
