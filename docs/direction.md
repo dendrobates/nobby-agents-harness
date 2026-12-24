@@ -180,54 +180,70 @@ Still open inside the sandbox:
 
 ## The next release
 
-Release 0.8.7. Listed by the maintainer, 2026-12-23. None is built.
+Release 0.8.7. Listed by the maintainer, 2026-12-23, and changed on 2026-12-24: network
+segregation moved to release 0.8.8.
 
 Its features, in the order they are built:
 
 - Authority ends when an agent is removed
-  ([#118](https://github.com/dendrobates/nobby-agents-harness/issues/118), `design/agent-removal.md`).
-- One reader of an agent's configuration: the unit file, what systemd has loaded, and the
-  running process. Its design note is not written. It includes an agent whose unit a package
-  installs ([#85](https://github.com/dendrobates/nobby-agents-harness/issues/85)), and whether
-  an agent is scheduled or a daemon when its unit runs no sandbox
-  ([#119](https://github.com/dendrobates/nobby-agents-harness/issues/119)).
-- Network segregation: an agent with an egress allowlist reaches on localhost only what its
-  unit grants. A prototype on Ubuntu 26.04 and Ubuntu 26.10, with OpenClaw and Hermes Agent,
-  precedes its design note.
+  ([#118](https://github.com/dendrobates/nobby-agents-harness/issues/118),
+  `design/agent-removal.md`). Built.
+- What is known of an agent, in four kinds of evidence: what the unit's files declare, what
+  systemd has loaded, what an invocation started with, and what the kernel has in force
+  (`design/agent-configuration.md`). Each value is reported with its kind, its source and its
+  time. It includes an agent whose unit a package installs
+  ([#85](https://github.com/dendrobates/nobby-agents-harness/issues/85)), how an agent runs when
+  its unit runs no sandbox
+  ([#119](https://github.com/dendrobates/nobby-agents-harness/issues/119)), `nobby run AGENT`
+  starting the agent's own unit
+  ([#7](https://github.com/dendrobates/nobby-agents-harness/issues/7)), and the namespaces and the
+  environment of `nobby exec`
+  ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)). Steps 1 to 3 of 11 are
+  built.
 
-Its corrections:
+Its corrections, all built:
 
-- With the removal feature: `nobby remove --purge` leaves no approval directory of the agent,
-  and a request filed again within 14 days is posted
-  ([#111](https://github.com/dendrobates/nobby-agents-harness/issues/111)); a name that is
-  refused after a package purge
-  ([#106](https://github.com/dendrobates/nobby-agents-harness/issues/106), which needs one
-  decision of the maintainer).
+- With the removal feature: `nobby remove --purge` leaves no approval directory of the agent, and
+  a request filed again within 14 days is posted
+  ([#111](https://github.com/dendrobates/nobby-agents-harness/issues/111)); a name that is refused
+  after a package purge ([#106](https://github.com/dendrobates/nobby-agents-harness/issues/106)).
 - `nobby-key-proxy.service` and `nobby-host-proxy.service`: a refused connection holds no
   connection slot of all agents while it is closed
   ([#109](https://github.com/dendrobates/nobby-agents-harness/issues/109)).
 - `nobby-host-proxy.service`: bytes after a plain request are not relayed
   ([#108](https://github.com/dendrobates/nobby-agents-harness/issues/108)).
 
+Release 0.8.8, listed by the maintainer, 2026-12-24. Its main feature is network segregation: an
+agent with an egress allowlist reaches on localhost only what its unit grants. A prototype on
+Ubuntu 26.04 and Ubuntu 26.10, with OpenClaw and Hermes Agent, precedes its design note. Its test
+reads what is in force with the reader of 0.8.7.
+
 Corrections that wait for a feature:
 
-- For the reader of an agent's configuration: the namespaces and the environment of
-  `nobby exec` ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)), and
-  an ID-mapped mount that follows a symbolic link
-  ([#107](https://github.com/dendrobates/nobby-agents-harness/issues/107)), whose design note
-  is not written.
-- For approvals that a shared service enforces: `nobby-approval-service` blocked by one
-  request ([#102](https://github.com/dendrobates/nobby-agents-harness/issues/102)).
-- For a check of `hermes auth add` on an install of Hermes Agent: the key proxy token given
-  to Hermes Agent as an argument
+- An ID-mapped mount that follows a symbolic link
+  ([#107](https://github.com/dendrobates/nobby-agents-harness/issues/107)), whose design note is
+  not written.
+- For approvals that the harness enforces
+  ([#154](https://github.com/dendrobates/nobby-agents-harness/issues/154)):
+  `nobby-approval-service` blocked by one request
+  ([#102](https://github.com/dendrobates/nobby-agents-harness/issues/102)).
+- For a check of `hermes auth add` on an install of Hermes Agent: the key proxy token given to
+  Hermes Agent as an argument
   ([#110](https://github.com/dendrobates/nobby-agents-harness/issues/110)).
 
-Not started before the network segregation of 0.8.7 is decided, because each depends on how an
-agent reaches a service of the harness: the removal of the socket for each agent, the key
-proxy's token and the loopback address for each agent
+Not started before the network segregation of 0.8.8 is decided, because each depends on how an
+agent reaches a service of the harness: the removal of the socket for each agent, the key proxy's
+token and the loopback address for each agent
 ([#73](https://github.com/dendrobates/nobby-agents-harness/issues/73)); model access through
-`nobby-key-proxy.service` by default; capacity reserved for the harness's own spans; and
-approvals that a shared service enforces.
+`nobby-key-proxy.service` by default; capacity reserved for the harness's own spans; and approvals
+that the harness enforces, whose first case is a host outside an agent's egress allowlist
+([#154](https://github.com/dendrobates/nobby-agents-harness/issues/154)).
+
+Defects of systemd found, to be reported to systemd and not worked around: `systemd-run --wait`
+reports success when the start job failed
+([#155](https://github.com/dendrobates/nobby-agents-harness/issues/155)); `systemctl show` prints
+a command's arguments unquoted
+([#156](https://github.com/dendrobates/nobby-agents-harness/issues/156)).
 
 Release 0.8.6.1, 2026-12-23, had corrections and no feature (`releases/0.8.6.1.md`).
 
