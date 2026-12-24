@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
-Status: proposal, 2026-12-23, amended 2026-12-24, for release 0.8.7. Decisions 1 to 13 are
-final; none is unresolved. Built: steps 1 to 3 of the first version of this note
+Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 14
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note
 ("Test coverage" states where each was run); step 6 replaces part of what they built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -51,7 +51,7 @@ question is what is true of the agent, the loaded unit is one observation of fou
 | Fact | Loaded | Started with | In force |
 |---|---|---|---|
 | The command | `ExecStart`, from `busctl` | The same, in the start record | Not observable: a process can change its command line |
-| How it runs, and what starts it | `TriggeredBy=`, `Restart=`, the sandbox option | Whether `nobby run` or a unit started it | Not observable |
+| How it runs, and what starts it | `TriggeredBy=`, `Restart=`, the sandbox option; `ActivationDetails` of the running invocation, which names the timer or path unit that started it | The same settings. What started it is not in the start record | Not observable |
 | User and group | `User=`, `Group=` | The same | The real, effective and saved IDs of each process of the unit's cgroup |
 | No new privileges | `NoNewPrivileges=` | The same | `NoNewPrivs` of each process |
 | Paths | The sandbox options; `BindPaths=`, `BindReadOnlyPaths=` | The same | The mount table of the sandbox's processes, with each mount read-only or writable |
@@ -77,37 +77,77 @@ reported as `absent`, with the reason. Neither is left out.
 
 `/usr/lib/systemd/system/agent-.service.d/05-nobby-start-record.conf`, shipped by the package:
 
-    [Service]
-    ExecStartPre=-+/usr/libexec/nobby-agents-harness/record-start %n
+    [Unit]
+    Wants=nobby-start-record@%n.service
+    After=nobby-start-record@%n.service
 
-systemd runs it as root, without the unit's sandboxing, before the unit's own commands, once
-for each invocation: a start by a timer, by a path unit, by `systemctl`, a restart by
-`Restart=`, and a transient unit named `agent-NAME.run-ID.service` or `agent-NAME.cmd-ID.service`.
-`-`: when it fails, the agent starts.
+`nobby-start-record@.service` is a unit of the harness. Its command is
+`/usr/libexec/nobby-agents-harness/record-start %i`, as root, with that unit's own environment.
+systemd starts it and waits for it before each start of the agent's unit: a start by a timer, by a
+path unit, by `systemctl`, a restart by `Restart=`, and a transient unit named
+`agent-NAME.run-ID.service` or `agent-NAME.cmd-ID.service`. `Wants=`: when it fails, the agent
+starts. `After=` is required: without it systemd ran the record twice for each invocation of a
+unit with `Restart=always`.
 
-It writes `/run/nobby-agents-harness/runs/UNIT/INVOCATION.json`, mode 0600, in a directory of
-mode 0700, both owned by root:
+No command runs in the agent's unit. A command there with the `+` prefix runs as root with the
+agent unit's environment, which gives an agent that can write its `EnvironmentFile=` code
+execution as root through `LD_PRELOAD`
+([#47](https://github.com/dendrobates/nobby-agents-harness/issues/47), `run-span.md` decision 1).
+The version of this note of the morning of 2026-12-24 had `ExecStartPre=-+` and so had that
+defect. It was not built.
 
-- The facts of the "Started with" column, as the loaded unit has them at that moment.
-- The names of the environment variables and of the credentials. No value of either.
-- One SHA-256 over every property systemd reports for the unit, values included. A change in
-  a value that is not recorded is reported as "a value that is not recorded differs".
-- The time, and `trigger`: `manual` when `nobby run` requested the start, else the units of
-  `TriggeredBy=` that are active.
+It writes `/run/nobby-agents-harness/runs/UNIT/TIME.json`, mode 0600, in a directory of mode 0700,
+both owned by root. TIME is `CLOCK_MONOTONIC` in microseconds, the clock of systemd's
+`...TimestampMonotonic` properties.
 
-It keeps the records of the unit's current and previous invocation and deletes older ones.
-`/run` is not kept across a boot, and neither is an invocation.
+- The facts of the "Started with" column, as the loaded unit has them at that moment. They are
+  read from systemd over D-Bus (`org.freedesktop.DBus.Properties.GetAll`), which gives each value
+  with its type: an argument that holds a space is one argument.
+- The names of the environment variables and of the credentials, and the paths of
+  `EnvironmentFile=`. No value of either, and no content of a file.
+- Two digests (decision 14). `settings`: one SHA-256 over every property of the interface
+  `org.freedesktop.systemd1.Service` that systemd marks constant, name, type and value. The
+  marking is `org.freedesktop.DBus.Property.EmitsChangedSignal` = `const` in the unit's
+  introspection data, read at that moment, so a setting a later systemd adds is in the digest with
+  no change to the harness. `resource_control`: one SHA-256 over the resource control settings,
+  which systemd applies to a running unit and does not mark. They are a list in
+  `nobby_harness/start_record.py`; a setting a later systemd adds is not in the digest until the
+  list has it. A change in a value that is not recorded is reported as "a setting that is not
+  recorded differs", with which digest.
+- The time on both clocks, the unit file and the drop-ins systemd had loaded, and the invocation
+  ID the unit had before this start.
+
+Not in a digest: the properties of the interface `org.freedesktop.systemd1.Unit`, which are the
+description, the conditions and the dependencies. `After` and `Requires` changed with no change to
+the unit's files, when other units were loaded. Of all properties `systemctl show` prints for a
+unit, 43 of 295 changed across a restart, a reload and a stop with no change to the files, so a
+digest over all of them states nothing.
+
+The record of an invocation is the newest record of its unit written before the invocation began
+(`InactiveExitTimestampMonotonic`, or for an invocation that has ended and whose unit systemd no
+longer holds, the first journal entry of the invocation). systemd assigns the invocation ID when
+the unit starts, after the record is written, so the record does not hold it.
+
+What started the invocation is not in the record. systemd publishes it on the unit once it has
+started, in the property `ActivationDetails`: the timer or path unit, and for a timer the time.
+The reader takes it from there. It is empty for a start by `systemctl`, a restart and a start as a
+dependency.
+
+It keeps the 8 newest records of a unit and deletes older ones, so that the run span of an
+invocation finds its record after later restarts. The run span deletes the directory of a
+transient unit when its run ends (step 7). `/run` is not kept across a boot, and neither is an
+invocation.
 
 Limits:
 
-- A drop-in of the unit that sets `ExecStartPre=` to empty removes it. Only a writer of the
-  unit's files can do that. The reader reports `absent` with that reason, and `nobby check`
-  names the unit.
-- systemd can be reloaded between this command and the unit's own command. The record is
-  then of the earlier configuration. Not observed; the window is the time between two
-  commands of one start.
+- A drop-in of the unit that sets `Wants=` to empty removes it. Only a writer of the unit's files
+  can do that. The reader reports `absent` with that reason, and `nobby check` names the unit.
+- systemd can be reloaded between the record and the start. The record is then of the earlier
+  configuration. Not observed; the time between them was 7 to 13 ms.
+- More than 8 starts of a unit before the run span of the first reads its record: that span has no
+  record.
 - System units. A user unit has no record.
-- It adds 10 to 23 ms to a start (measured, both test targets).
+- It adds about 21 ms to a start (measured with a prototype in shell, both test targets).
 
 ## In force
 
@@ -145,7 +185,7 @@ and `nobby.agent.mode` on spans.
 `nobby show AGENT --json`, section `facts`: one object for each fact of the table, with the
 keys `loaded`, `started`, `in_force`, and section `declared` for the unit's files. Each is `{"value", "source", "at"}`, or
 `{"status": "not_observable"}`, or `{"status": "absent", "why"}`. `started` also has the
-invocation ID. A fact has `"agree": false` when two kinds that both observed it differ, with
+invocation ID it was paired with. A fact has `"agree": false` when two kinds that both observed it differ, with
 the pair that differs.
 
 | The kinds that differ | What it states |
@@ -226,14 +266,15 @@ COMMAND` keeps the check of [#116](https://github.com/dendrobates/nobby-agents-h
 | 3 | A difference is reported. No command refuses because of it or resolves it | 2026-12-23 |
 | 4 | A unit that runs no sandbox is an agent, with the commands that apply to it | 2026-12-23 |
 | 5 | Release 0.8.7 holds reads, `nobby run`, the commands that change a unit, `nobby exec` | 2026-12-23, extended by 12 |
-| 6 | What an invocation started with is recorded by a program of the harness that systemd runs before the agent's command | 2026-12-24 |
+| 6 | What an invocation started with is recorded by a program of the harness that systemd runs before the agent's command. It runs in a unit of the harness, never in the agent's unit | 2026-12-24, the second sentence the same day |
 | 7 | What is in force is read from the kernel, from outside the agent. No probe inside the running agent | 2026-12-24 |
 | 8 | The reader's output is by fact, with the value of each kind of evidence, its source and its time | 2026-12-24 |
 | 9 | `nobby run AGENT` starts the agent's own unit | 2026-12-24 |
-| 10 | The start record holds the reported facts, the names of environment variables and credentials, no value of either, and one digest | 2026-12-24 |
+| 10 | The start record holds the reported facts, the names of environment variables and credentials, no value of either, and one digest | 2026-12-24, the digest replaced by 14 |
 | 11 | The network filter is read with `bpftool`, a recommended package | 2026-12-24 |
 | 12 | Release 0.8.7 holds this note whole. Network segregation is release 0.8.8 | 2026-12-24 |
 | 13 | Declared is the unit's files and whether systemd has read them, with no value for each fact. `systemd-analyze security --offline` was tested as a source of declared values and is not one | 2026-12-24 |
+| 14 | Two digests: one over the properties of the service that systemd marks constant, and one over the resource control settings by a list in the harness. Not one over every property | 2026-12-24 |
 
 ## Unresolved design decisions
 
@@ -246,7 +287,8 @@ Each stops for review. Steps 1 to 3 are built.
 1. `agent_config.py`.
 2. `nobby list`, `nobby show`, `nobby check`, `--json`: how an agent runs.
 3. The spans and Nobby Desktop: how an agent runs.
-4. The start record: `libexec/record-start` and the drop-in. Nothing reads it.
+4. The start record: `libexec/record-start`, `nobby-start-record@.service` and the drop-in.
+   Nothing reads it.
 5. In force: the reads of the kernel. Nothing uses them.
 6. The reader returns the facts by kind; `nobby show`, `nobby list`, `nobby check`, `--json`,
    Nobby Desktop. `differences`, `notes` and the modification-time test are removed.
@@ -319,12 +361,25 @@ Prototypes for this amendment, on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.1
 (systemd 261.3), 2026-12-24, in virtual machines, with the same output on both. None uses
 code of the harness except where stated.
 
-- A drop-in with `ExecStartPre=-+PROGRAM %n` for `agent-.service`: the program ran as UID 0
-  with the unit in `start-pre` and no main process, for a unit with `User=nobody` and
-  `ProtectSystem=strict`; once for each invocation, a restart by `Restart=always` and a
-  transient unit named `agent-NAME.run-ID.service` included; it read the unit's properties and
-  `ExecStart` from `busctl`; when it exited 7 the unit's command ran; 10 to 23 ms. A drop-in
-  that clears `ExecStartPre=` removed it.
+- A drop-in with `ExecStartPre=-+PROGRAM %n` for `agent-.service`: the program ran as UID 0 once
+  for each invocation. This mechanism is withdrawn: such a command has the agent unit's
+  environment ("The start record").
+- A drop-in with `Wants=` and `After=` a template unit of type oneshot, for `agent-.service`: 30
+  starts by `systemctl` gave 30 records; a unit with `Restart=always` gave 4 records for 4
+  invocations; a start by a timer and a transient unit from `systemd-run` gave 1 each. Each record
+  saw the unit `inactive` or `auto-restart-queued` and never the new invocation ID. For each start
+  after which systemd still held the unit (28 of 30 and 29 of 30), the newest record before
+  `InactiveExitTimestampMonotonic` was that start's own, written 7 to 13 ms before it; for the
+  others the oneshot unit had ended and was unloaded, and `systemctl show` gave no time. With
+  `Wants=` and no `After=`: 8 records for 4 invocations.
+- `ActivationDetails`, read with `busctl` while a unit started by a timer ran: the timer's name
+  and its two times. Empty before the start.
+- `busctl call ... org.freedesktop.DBus.Properties GetAll s ""` and
+  `org.freedesktop.DBus.Introspectable Introspect`, as a user who is not root, on systemd 259.9:
+  464 properties with their types, 299 of them marked `const`, 3 to 5 ms each.
+- `systemctl show` of one unit after a start, a restart, a reload, a stop and a start, with no
+  change to its files: 43 of 295 properties differed (44 of 297 on systemd 261.3), among them
+  `After` on both and `Requires` on 261.3.
 - For a running agent from `nobby new` with `nobby network limit` (test build installed):
   the IDs, `NoNewPrivs`, the namespaces, 48 mounts with one writable path of the agent's
   own, `memory.max`, and one program attached to the cgroup for each direction. As a user who
@@ -345,4 +400,4 @@ code of the harness except where stated.
 
 Not tested: `bpftool` for an agent with no egress allowlist (the check did not parse);
 whether a default install of Ubuntu Server has `bpftool`;
-a reload of systemd between `ExecStartPre=` and `ExecStart=`; anything of steps 4 to 11.
+a reload of systemd between the record and the start; `record-start` itself, which is not written; anything of steps 4 to 11.
