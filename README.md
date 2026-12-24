@@ -283,16 +283,17 @@ discussion, an integration report, a bug or a proposal.
     `telemetry_cli.py` (`telemetry`), `user_cli.py` (`user`), `notify_cli.py`
   - the `nobby-agent` command: `agent_command.py`
   - the programs the harness's units run: `key_proxy.py`, `host_proxy.py`,
-    `telemetry_proxy.py`, `approval_service.py`, `run_span.py`
+    `telemetry_proxy.py`, `approval_service.py`, `run_span.py`, `start_record.py`
   - what those programs share: `peer.py`, the systemd unit of a connection's peer, and
     `otlp_protobuf.py`, the attribute keys of an OTLP/protobuf request
 - `libexec/` the executables that units start: `sandbox`, `sandbox-probe`, `run-agent`,
-  `run-span`, `run-service`, `notify.sh`, `approval-service`, `key-proxy`, `host-proxy`,
+  `run-span`, `record-start`, `run-service`, `notify.sh`, `approval-service`, `key-proxy`, `host-proxy`,
   `telemetry-proxy`
 - `units/` the harness's own systemd units: `nobby-approval-service.service`,
   `nobby-key-proxy.service`, `nobby-host-proxy.service`, `nobby-telemetry-proxy.service`, the
   template `nobby-service@.service` for every shared service, the templates
-  `nobby-run-span-success@.service` and `nobby-run-span-failure@.service`, and the drop-in
+  `nobby-run-span-success@.service` and `nobby-run-span-failure@.service`, the template
+  `nobby-start-record@.service`, and the drop-in
   directory `agent-.service.d`
 - `bin/` two commands: `nobby` for the owner of the machine, and `nobby-agent` for an agent's
   own code. `nobby-telemetry` is an older name for `nobby-agent step` and `note`, to be removed
@@ -307,7 +308,7 @@ discussion, an integration report, a bug or a proposal.
   what is open
 - `docs/design/` the decisions behind each feature, and `docs/trials/` the dated test runs.
   `docs/design/oversight.md` is a proposal, not built
-- `tests/` 53 test files, `test_*.py`. Each runs by itself: `python3 tests/test_key_proxy.py`.
+- `tests/` 54 test files, `test_*.py`. Each runs by itself: `python3 tests/test_key_proxy.py`.
   `bash tests/run-all` runs them all, one process for each processor. They run offline
 - `packaging/` how the harness is packaged for a distribution: `packaging/debian/` for Debian
   and Ubuntu. It is not part of the source tarball; see `packaging/README.md`

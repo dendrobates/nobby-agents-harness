@@ -6,3 +6,6 @@ d /run/nobby-agents-harness/services 0755 root root -
 # The directory the ID-mapped mounts of agents adopted in place are made under (nobby_harness/idmap.py).
 # Root alone enters it: a mount there shows a user's files as owned by an agent's user.
 d /run/nobby-agents-harness/idmap 0700 root root -
+# The start records, one directory for each agent unit (nobby_harness/start_record.py). Root alone reads them:
+# a record names an agent's paths and the names of its credentials.
+d /run/nobby-agents-harness/runs 0700 root root -

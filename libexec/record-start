@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# record-start: the ExecStart= command of nobby-start-record@.service. It writes the start
+# record of the agent unit named in $1 (nobby_harness/start_record.py,
+# docs/design/agent-configuration.md). Its environment is that template unit's, set by
+# systemd, and never an agent unit's.
+# -I: isolated mode. PYTHONPATH and the other PYTHON* variables are ignored, and neither the
+# current directory nor the user site directory is on sys.path.
+exec /usr/bin/python3 -I -c 'import sys
+from nobby_harness import start_record
+sys.exit(start_record.main(sys.argv[1:]))' "$@"

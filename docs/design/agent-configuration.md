@@ -1,8 +1,8 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 14
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note
-("Test coverage" states where each was run); step 6 replaces part of what they built.
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, and step 4
+("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
 [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85) (step 2 of
@@ -140,14 +140,27 @@ invocation.
 
 Limits:
 
-- A drop-in of the unit that sets `Wants=` to empty removes it. Only a writer of the unit's files
-  can do that. The reader reports `absent` with that reason, and `nobby check` names the unit.
+- A drop-in cannot remove the dependency: systemd does not reset a dependency list on an empty
+  assignment, and a unit with `Wants=` set to empty in a drop-in had a record at each start. Two
+  things stop the record: an empty file named `05-nobby-start-record.conf` in the unit's own
+  drop-in directory or in `/etc/systemd/system/agent-.service.d`, and masking the instance of the
+  template unit. Only root can do either. The reader reports `absent` with that reason, and `nobby
+  check` names the unit.
+- A start that systemd refuses after the dependency ran, such as one over the unit's start rate
+  limit, leaves a record with no invocation. The pairing by time does not take it for a later
+  invocation's.
+- A record unit that failed is listed by `systemctl --failed` while the agent's unit refers to it.
+- The record of a transient unit of `nobby run` states the command as systemd has it, which begins
+  with `/bin/sh -c`, the wrapper of `libexec/run-agent`; `sandboxed` is false for it though the
+  command runs the sandbox. Steps 8 and 10 change what `nobby run` starts.
 - systemd can be reloaded between the record and the start. The record is then of the earlier
   configuration. Not observed; the time between them was 7 to 13 ms.
 - More than 8 starts of a unit before the run span of the first reads its record: that span has no
   record.
 - System units. A user unit has no record.
-- It adds about 21 ms to a start (measured with a prototype in shell, both test targets).
+- It adds about 50 ms to a start: 63 and 69 ms for a start with the record, 16 and 18 ms without,
+  on the two test targets (20 starts each, a oneshot unit that runs `/bin/true`). A prototype in
+  shell that recorded two properties added 21 ms.
 
 ## In force
 
@@ -349,6 +362,43 @@ in virtual machines, a test build installed, with the same output on both:
 - The run span of one run of each agent had `nobby.agent.mode` `manual`, `daemon`,
   `triggered` and `manual`: `busctl` gave the commands inside the unit of `libexec/run-span`.
 
+Step 4, offline: `tests/test_start_record.py`, 25 tests, with the two answers of `busctl` built by
+the test. They cover the record's fields, that no value of a variable or of a credential is in the
+file, the two digests (what changes each and what changes neither, and a property a later systemd
+marks constant), the file's mode and the 8 records kept, each refusal, and the packaged files. Ten
+changes to the program each failed a test, among them a digest over every property, a value kept,
+and the Unit interface in the digest. Not failed by a test: the mode given to `open()`, because
+the program's umask gives the same mode.
+
+Step 4, on both test targets with a test build of the package (`0.8.7-0ppa1~test202612241334`),
+2026-12-24, the same on both:
+
+- An agent from `nobby new`, started by `systemctl`: one record, mode 0600 in a directory of mode
+  0700 owned by root, `mode` `manual`, `sandboxed` true, the command of 7 arguments, 228
+  properties in `settings` and 60 in `resource_control`. A user who is not root could not list the
+  directory.
+- A daemon with no sandbox: the record was written 5.3 and 5.6 ms before
+  `InactiveExitTimestampMonotonic`; after a restart a second record held the first invocation's ID
+  as `previous`.
+- A unit with `Environment=`, `EnvironmentFile=`, `LoadCredential=` and `SetCredential=`: the
+  names were in the record and no value was. Its `EnvironmentFile=` set `LD_PRELOAD` to a file
+  that does not exist: the dynamic loader's message was in the agent's journal once and not in the
+  record unit's.
+- A unit that fails and restarts every second: 5 invocations, 5 records. With more than 8
+  restarts: 8 records.
+- A unit started by a timer: `mode` `scheduled`, and `ActivationDetails` named the timer during
+  the run.
+- `nobby run AGENT`: exit 0, and a record in a directory named for the transient unit.
+- With the record program replaced by `/bin/false`: the agent's start exited 0, no record, and the
+  record unit was listed as failed.
+- `Wants=` set to empty in a drop-in of the unit: a record at each start. An empty drop-in of the
+  same name for the unit, and the instance masked: no record, and the start exited 0.
+- `lintian` printed no error and no warning; its 4 informational and 11 pedantic tags name no
+  file of this step. `systemd-analyze security` gave the record unit 3.5.
+
+Not tested in step 4: a start at boot; a reload between the record and the start; a unit of a
+package; the upgrade of an installed release to this one with agents running.
+
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a
 request through one); Nobby Desktop's window.
@@ -400,4 +450,4 @@ code of the harness except where stated.
 
 Not tested: `bpftool` for an agent with no egress allowlist (the check did not parse);
 whether a default install of Ubuntu Server has `bpftool`;
-a reload of systemd between the record and the start; `record-start` itself, which is not written; anything of steps 4 to 11.
+a reload of systemd between the record and the start; anything of steps 5 to 11.

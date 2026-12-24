@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# Started by systemd before each start of an agent unit, through Wants= and After= of the
+# drop-in agent-.service.d/05-nobby-start-record.conf, and by nothing else. The instance name,
+# %i, is the agent unit's name; for a run by `nobby run AGENT` it is the transient unit's.
+# record-start writes what systemd has loaded for that unit to
+# /run/nobby-agents-harness/runs/UNIT/TIME.json (nobby_harness/start_record.py,
+# docs/design/agent-configuration.md).
+# It runs as UID 0 because the records are readable by root alone: a record names an agent's
+# paths and the names of its credentials. It keeps no capability. It asks systemd over the
+# system bus, a Unix domain socket, and reaches no network address.
+[Unit]
+Description=Start record for %i
+Documentation=man:nobby(1)
+# One start for each start of an agent: no start rate limit.
+StartLimitIntervalSec=0
+# A failed instance is unloaded, so that none accumulates in `systemctl --failed`.
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nobby-agents-harness/record-start %i
+# The agent's start waits for this unit, for at most this long.
+TimeoutStartSec=10
+ProtectSystem=strict
+ReadWritePaths=/run/nobby-agents-harness
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=128M
