@@ -497,6 +497,16 @@ and the run's trace id from the same lookup that authorizes the request.
     owned a file the first had left in a `--rw` directory (`trials/agent-identity.md`). No
     search of the paths the harness knows finds every such file. Debian packages keep their
     system users for this reason, and the administrator has `userdel`.
+    Amended 2026-12-23 ([#106](https://github.com/dendrobates/nobby-agents-harness/issues/106)):
+    a purge of the package removes the `sysusers.d` files and leaves the users, so after a
+    new installation a user the harness created had no record, `nobby user list` gave
+    `the owner` for it, and `nobby new` and `nobby adopt` refused its agent's name. A user
+    with no file is the harness's when its name is `_nobby-agent-NAME`, its comment is
+    `Agent NAME` and its shell is `/usr/sbin/nologin`, which is what the harness writes;
+    its home is not compared. `users.create()` writes the file of such a user again, with
+    the home the user has. The purge keeps removing every file: a purged package leaves
+    none in `/etc`, and a user that exists with no file is the state after any package's
+    removal. Creating a user with that name, comment and shell requires root.
 18. `harness.sock` accepts UID 0 or the units of the key proxy and the egress proxy. Their
     spans keep `nobby.source=harness`. Amended 2026-12-12: this is built with
     [#13](https://github.com/dendrobates/nobby-agents-harness/issues/13) and not as a step

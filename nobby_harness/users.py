@@ -19,8 +19,12 @@ signals. A user identifies no agent to a harness service; the systemd unit does 
     unused()                 the users the harness created that no agent's unit names
     open_state_root()        make the state root passable for a user other than nobby-agents
 
-The file in /etc/sysusers.d is the record that the harness created a user. A user without one
-is the owner's, and nothing here alters or removes it. A user is looked up with getpwnam(), so
+The file in /etc/sysusers.d is the record that the harness created a user. The package removes
+those files when it is purged, and the users stay, so a user with no file is also the harness's
+when its entry is the one the harness writes: the name _nobby-agent-NAME, the comment
+"Agent NAME" and the shell /usr/sbin/nologin (docs/design/agent-identity.md, decision 17,
+amended 2026-12-23). create() writes the file of such a user again. Any other user without a
+file is the owner's, and nothing here alters or removes it. A user is looked up with getpwnam(), so
 one that a directory service supplies (authd, SSSD) is found; /etc/passwd is never read.
 
 systemd-sysusers accepts a user name of 31 characters and rejects 32 (systemd 259), so the
@@ -66,12 +70,31 @@ def text(user, name, home):
             f'u {user} - "Agent {name}" {home} {NOLOGIN}\n')
 
 
-def created(user):
-    """Whether the harness created `user`: its file in /etc/sysusers.d names it."""
+def recorded(user):
+    """Whether the file in /etc/sysusers.d of `user` names it."""
     try:
         with open(record(user)) as f: lines = [l.split() for l in f if l.strip() and not l.startswith('#')]
     except OSError: return False
     return any(len(w) >= 2 and w[0] == 'u' and w[1] == user for w in lines)
+
+
+def entry(user):
+    """The user's (comment, home, shell) through NSS; None when there is no such user."""
+    try: p = pwd.getpwnam(user)
+    except KeyError: return None
+    return p.pw_gecos, p.pw_dir, p.pw_shell
+
+
+def created(user):
+    """Whether the harness created `user`: its file in /etc/sysusers.d names it, or, with no file, its entry is
+    the one the harness writes for an agent: the name _nobby-agent-NAME, the comment "Agent NAME" and the shell
+    nologin. The package removes the files at a purge and leaves the users
+    (https://github.com/dendrobates/nobby-agents-harness/issues/106). The home is not compared: it is the agent's
+    state directory, the home of the owner of an agent adopted in place, or /nonexistent."""
+    if recorded(user): return True
+    if not user.startswith(PREFIX) or os.path.lexists(record(user)): return False     # a file that names another user is no record, and decides
+    found = entry(user)
+    return found is not None and found[0] == f'Agent {user[len(PREFIX):]}' and found[2] == NOLOGIN
 
 
 def resolve(user):
@@ -97,8 +120,17 @@ def create(name, home):
         raise Refused(f'the user of the agent would be "{user}", {len(user)} characters, and systemd-sysusers accepts {MOST}. '
                       f'Choose a name of at most {MOST - len(PREFIX)} characters, or give a user that exists with --user USER.')
     if exists(user):
-        if created(user): return user
-        raise Refused(f'there is a user "{user}" that the harness did not create. To run the agent as it: --user {user}')
+        if not created(user): raise Refused(f'there is a user "{user}" that the harness did not create. To run the agent as it: --user {user}')
+        if not recorded(user):
+            # Its file was removed, as a purge of the package does: written again with the home the user has, so that
+            # the file states the user as it is and systemd-sysusers, which is not run here, finds nothing to change.
+            try:
+                os.makedirs(SYSUSERS, 0o755, exist_ok=True)
+                with open(record(user), 'w') as f: f.write(text(user, name, (entry(user) or (None, home))[1]))
+                os.chmod(record(user), 0o644)
+            except PermissionError: raise Refused(f'the user "{user}" has no file in {SYSUSERS}, and writing it again needs root. Run it as root.') from None
+            except OSError as e: raise Refused(f'the file of the user "{user}" could not be written again: {record(user)}: {e.strerror}') from None
+        return user
     path, wrote = record(user), False
     try:
         os.makedirs(SYSUSERS, 0o755, exist_ok=True)
@@ -133,10 +165,17 @@ def check(name):
 def unused(units=None):
     """The users the harness created that no agent's unit names, sorted. The harness never
     deletes a user, so the user of a removed agent stays until the owner deletes it."""
-    try: names = sorted(f[:-5] for f in os.listdir(SYSUSERS) if f.startswith(PREFIX) and f.endswith('.conf'))
-    except OSError: return []
+    try: names = {f[:-5] for f in os.listdir(SYSUSERS) if f.startswith(PREFIX) and f.endswith('.conf')}
+    except OSError: names = set()
+    names |= set(local())              # a user whose file a purge removed
     named = every(units)
-    return [u for u in names if created(u) and u not in named]
+    return [u for u in sorted(names) if created(u) and u not in named]
+
+
+def local():
+    """The users of /etc/passwd whose name the harness would give an agent. getpwall() lists local users only,
+    which is where systemd-sysusers creates one."""
+    return [p.pw_name for p in pwd.getpwall() if p.pw_name.startswith(PREFIX)]
 
 
 def _service_lines(path):

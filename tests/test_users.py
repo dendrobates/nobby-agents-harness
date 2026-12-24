@@ -27,6 +27,9 @@ class Base(unittest.TestCase):
         self.there = set()              # users that exist for a test, besides those of this machine
         real = users.exists; self.addCleanup(setattr, users, 'exists', real)
         users.exists = lambda user: user in self.there or real(user)
+        self.entries = {}               # user -> (comment, home, shell) of a user that exists for a test: what getpwnam() and getpwall() would give
+        for name, stand_in in (('entry', lambda user, real=users.entry: self.entries[user] if user in self.entries else real(user)), ('local', lambda: list(self.entries))):
+            self.addCleanup(setattr, users, name, getattr(users, name)); setattr(users, name, stand_in)
 
     def tool(self, body):
         with open(os.path.join(self.bin, 'systemd-sysusers'), 'w') as f: f.write('#!/bin/sh\n' + body)
@@ -166,6 +169,45 @@ class Resolve(Base):
     def test_passwd_is_never_opened(self):
         with open(os.path.join(os.path.dirname(users.__file__), 'users.py')) as f: code = f.read()
         self.assertNotIn("'/etc/passwd'", code); self.assertNotIn('"/etc/passwd"', code); self.assertNotIn('/etc/group', code)
+
+
+class AUserWhoseFileAPurgeRemoved(Base):
+    """A purge of the package removes the files in /etc/sysusers.d and leaves the users
+    (https://github.com/dendrobates/nobby-agents-harness/issues/106). No user is created on this machine: `entries` is what NSS would give."""
+    def left(self, user='_nobby-agent-mail', comment='Agent mail', home='/var/lib/nobby-agents/mail', shell='/usr/sbin/nologin'):
+        self.there.add(user); self.entries[user] = (comment, home, shell)
+
+    def test_a_user_with_no_file_whose_entry_is_the_one_the_harness_writes_is_the_harness_s(self):
+        self.left()
+        self.assertTrue(users.created('_nobby-agent-mail')); self.assertFalse(users.recorded('_nobby-agent-mail'))
+        users.check('mail')                                                           # not refused
+        self.left('_nobby-agent-kept', 'Agent kept', '/home/someone', '/usr/sbin/nologin')          # an agent adopted in place: the home of the code's owner
+        self.assertTrue(users.created('_nobby-agent-kept'))
+
+    def test_another_comment_another_shell_and_another_name_are_the_owner_s(self):
+        for user, comment, shell in (('_nobby-agent-mail', 'Mail robot', '/usr/sbin/nologin'), ('_nobby-agent-mail', 'Agent mail', '/bin/bash'),
+                                     ('_nobby-agent-mail', 'Agent news', '/usr/sbin/nologin'), ('mail', 'Agent mail', '/usr/sbin/nologin')):
+            self.left(user, comment, shell=shell)
+            self.assertFalse(users.created(user), (user, comment, shell))
+        with self.assertRaises(users.Refused) as c: users.create('mail', '/h')
+        self.assertIn('that the harness did not create', str(c.exception)); self.assertFalse(os.path.exists(self.sys))
+
+    def test_a_file_of_that_name_that_names_another_user_decides_and_the_entry_is_not_read(self):
+        self.left(); os.makedirs(self.sys)
+        with open(users.record('_nobby-agent-mail'), 'w') as f: f.write('u someone-else - "Agent mail" /h /usr/sbin/nologin\n')
+        self.assertFalse(users.created('_nobby-agent-mail'))
+
+    def test_create_writes_its_file_again_with_the_home_the_user_has_and_does_not_run_systemd_sysusers(self):
+        self.left()
+        self.assertEqual(users.create('mail', '/another/home'), '_nobby-agent-mail')
+        with open(users.record('_nobby-agent-mail')) as f: text = f.read()
+        self.assertEqual(text, users.text('_nobby-agent-mail', 'mail', '/var/lib/nobby-agents/mail'))
+        self.assertEqual((self.asked(), stat.S_IMODE(os.stat(users.record('_nobby-agent-mail')).st_mode), users.recorded('_nobby-agent-mail')), ([], 0o644, True))
+
+    def test_such_a_user_that_no_unit_names_is_unused_and_one_a_unit_names_is_not(self):
+        self.left(); self.left('_nobby-agent-news', 'Agent news'); self.left('_nobby-agent-odd', 'Someone')
+        self.unit('news', 'User=_nobby-agent-news')
+        self.assertEqual(users.unused(), ['_nobby-agent-mail'])
 
 
 class TheUserOfAUnit(Base):
