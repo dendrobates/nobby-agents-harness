@@ -1,16 +1,19 @@
-# One reader of an agent's configuration
+# What is known of an agent: four kinds of evidence and one reader
 
-Status: proposal, 2026-12-23, for release 0.8.7. Decisions 1 to 5 are final; none is
-unresolved. Built: implementation steps 1 to 3 ("Test coverage" states where each was run).
+Status: proposal, 2026-12-23, amended 2026-12-24, for release 0.8.7. Decisions 1 to 13 are
+final; none is unresolved. Built: steps 1 to 3 of the first version of this note
+("Test coverage" states where each was run); step 6 replaces part of what they built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
 [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85) (step 2 of
 `unit-location.md`), [#7](https://github.com/dendrobates/nobby-agents-harness/issues/7),
-[#114](https://github.com/dendrobates/nobby-agents-harness/issues/114).
+[#114](https://github.com/dendrobates/nobby-agents-harness/issues/114),
+[#155](https://github.com/dendrobates/nobby-agents-harness/issues/155),
+[#156](https://github.com/dendrobates/nobby-agents-harness/issues/156).
 
 Terms. An agent unit is `agent-NAME.service`. The loaded unit is what systemd holds for it
-after it read the unit file and its drop-ins. A packaged unit is defined in
-`unit-location.md`.
+after it read the unit file and its drop-ins. An invocation is one run of a unit, which
+systemd names with an invocation ID. A packaged unit is defined in `unit-location.md`.
 
 ## Defect through 0.8.6.1
 
@@ -18,26 +21,111 @@ Each command works out an agent's configuration by its own method: the unit file
 (`nobby paths`, `nobby user set`, `nobby telemetry on`, `nobby run`), `systemctl show` (the
 run span, the three proxies), or the running process (`nobby exec`). Results:
 
-- A unit that runs no sandbox and that nothing triggers is reported as scheduled by
-  `nobby list`, `nobby show`, Nobby Desktop and `nobby.agent.mode` on spans ([#119](https://github.com/dendrobates/nobby-agents-harness/issues/119)).
-- `nobby run` splits `ExecStart=` at spaces. systemd does not ([#7](https://github.com/dendrobates/nobby-agents-harness/issues/7)).
-- The run span reads the command from `systemctl show`, which prints an argument that holds
-  a space as two words.
-- No command reports that a unit's files changed and were not loaded.
+- A unit that runs no sandbox and that nothing triggers is reported as scheduled ([#119](https://github.com/dendrobates/nobby-agents-harness/issues/119)).
+- `nobby run` runs a second, transient unit built from the unit's text. Its settings are a
+  copy, and it splits `ExecStart=` at spaces, which systemd does not ([#7](https://github.com/dendrobates/nobby-agents-harness/issues/7)).
+- No command reports that a unit's files changed and were not loaded, that an agent runs
+  with settings of an earlier start, or that a setting is not applied.
+- Every value is reported without its source and without the time it was read.
 
-## `nobby_harness/agent_config.py`
+## Four kinds of evidence
 
-`read(agent)` returns one record. Every command, Nobby Desktop and the spans use it. No
-other module reads `ExecStart=`.
+| Kind | Observed by | States | Can the agent alter it |
+|---|---|---|---|
+| Declared | The unit file and its drop-ins | What the owner or a package wrote | No: it cannot write its unit |
+| Loaded | systemd | What systemd does at the next start, and applies to a running unit for the settings it applies without a restart | No |
+| Started with | The harness, as root, before the invocation's first process exists | What this invocation was given | No |
+| In force | The kernel, read from outside the agent | What constrains the running processes now | No, for the facts read: see "In force" |
 
-| Fact | Source |
-|---|---|
-| The commands of `ExecStart=`, each a list of arguments | `busctl get-property`, the `ExecStart` property of the unit |
-| The sandbox options and the agent's own command | The arguments before and after `--` of the command whose program is named `sandbox`. None when no command runs it |
-| What starts the unit, its user, limits, environment and `IPAddressDeny` | `systemctl show` |
-| The unit file and whether a package installed it | `unit_file.find()` and `unit_file.packaged()`, as now |
+The reader keeps the four apart. It never fills one from another. Each value carries its
+kind, its source and the time it was read.
 
-When systemd does not answer, each fact from it is "not known". No fact is guessed.
+Not a kind of evidence in this note: what a process of the agent reports of itself, which
+includes its own command line and environment. A process can change both.
+
+Decision 1, restated: a command that acts on an agent acts on the loaded unit. When the
+question is what is true of the agent, the loaded unit is one observation of four.
+
+## The facts, and which kind observes each
+
+| Fact | Loaded | Started with | In force |
+|---|---|---|---|
+| The command | `ExecStart`, from `busctl` | The same, in the start record | Not observable: a process can change its command line |
+| How it runs, and what starts it | `TriggeredBy=`, `Restart=`, the sandbox option | Whether `nobby run` or a unit started it | Not observable |
+| User and group | `User=`, `Group=` | The same | The real, effective and saved IDs of each process of the unit's cgroup |
+| No new privileges | `NoNewPrivileges=` | The same | `NoNewPrivs` of each process |
+| Paths | The sandbox options; `BindPaths=`, `BindReadOnlyPaths=` | The same | The mount table of the sandbox's processes, with each mount read-only or writable |
+| Namespaces | The sandbox option set | The same | Which namespaces of each process are its own |
+| Network | `IPAddressDeny=`, `IPAddressAllow=` | The same | The programs attached to the unit's cgroup and the addresses their maps allow |
+| Memory limit | `MemoryMax=` | The same | `memory.max` of the cgroup |
+| Environment | The names of `Environment=`; `SETTINGS` values | The names. Never a value | Not observable |
+| Credentials | The names of `LoadCredential=` | The names | Not observable in this note |
+
+Declared has no value for a fact. systemd has no interface that states what it would load
+from files it has not read, and the harness does not parse unit files to supply one
+(decisions 1 and 13). Declared is: each file of the unit, whether a package installed it,
+when it was changed, and whether systemd has read it (`NeedDaemonReload`). When it has not,
+the loaded values are of the files as they were, and the reader says so. systemd holds a
+unit only while it is active or referenced; for a unit it does not hold it reads the files at
+the next query, and declared and loaded cannot differ.
+
+A kind that cannot observe a fact is reported as `not_observable`. A kind that observes it
+and has no observation, such as a missing start record or a unit that is not running, is
+reported as `absent`, with the reason. Neither is left out.
+
+## The start record
+
+`/usr/lib/systemd/system/agent-.service.d/05-nobby-start-record.conf`, shipped by the package:
+
+    [Service]
+    ExecStartPre=-+/usr/libexec/nobby-agents-harness/record-start %n
+
+systemd runs it as root, without the unit's sandboxing, before the unit's own commands, once
+for each invocation: a start by a timer, by a path unit, by `systemctl`, a restart by
+`Restart=`, and a transient unit named `agent-NAME.run-ID.service` or `agent-NAME.cmd-ID.service`.
+`-`: when it fails, the agent starts.
+
+It writes `/run/nobby-agents-harness/runs/UNIT/INVOCATION.json`, mode 0600, in a directory of
+mode 0700, both owned by root:
+
+- The facts of the "Started with" column, as the loaded unit has them at that moment.
+- The names of the environment variables and of the credentials. No value of either.
+- One SHA-256 over every property systemd reports for the unit, values included. A change in
+  a value that is not recorded is reported as "a value that is not recorded differs".
+- The time, and `trigger`: `manual` when `nobby run` requested the start, else the units of
+  `TriggeredBy=` that are active.
+
+It keeps the records of the unit's current and previous invocation and deletes older ones.
+`/run` is not kept across a boot, and neither is an invocation.
+
+Limits:
+
+- A drop-in of the unit that sets `ExecStartPre=` to empty removes it. Only a writer of the
+  unit's files can do that. The reader reports `absent` with that reason, and `nobby check`
+  names the unit.
+- systemd can be reloaded between this command and the unit's own command. The record is
+  then of the earlier configuration. Not observed; the window is the time between two
+  commands of one start.
+- System units. A user unit has no record.
+- It adds 10 to 23 ms to a start (measured, both test targets).
+
+## In force
+
+Read by the harness from outside the agent, for a unit that is active:
+
+- For each process in `cgroup.procs` of the unit: `/proc/PID/status` (the IDs, `NoNewPrivs`,
+  `Seccomp`), `/proc/PID/ns/*` against those of PID 1, and `/proc/PID/mountinfo`. When the
+  processes disagree, each is reported.
+- `memory.max` and `pids.max` of the unit's cgroup.
+- The network filter: `bpftool -j cgroup show`, `prog show` and `map dump` for the unit's
+  cgroup. `bpftool` is `Recommends:` of the package. Without it, and for a user who is not
+  root, the filter is `absent` with that reason.
+
+An agent's process cannot change its IDs upward, leave its mount namespace or detach the
+filter of its cgroup with the privileges the unit gives it. It can change its own command
+line and environment, which is why neither is read here.
+
+A unit that is not active has nothing in force: every fact is `absent`, reason "not running".
 
 ## How an agent runs
 
@@ -49,72 +137,103 @@ When systemd does not answer, each fact from it is "not known". No fact is guess
 | `triggered` | `TriggeredBy=` names a unit and none is a timer |
 | `manual` | None of the above |
 
-The units of `TriggeredBy=` are reported with the value. A timer that is not enabled or
-started is not in `TriggeredBy=`; the record states that the timer's file exists.
+Built (steps 1 to 3), unchanged: `mode`, `stays`, `triggers`, `sandboxed`, `timer_not_started`,
+and `nobby.agent.mode` on spans.
 
-A command that needs to know whether a run ends reads `stays`, true for `daemon` only.
-`nobby run`, the parent of a span and the operations of Nobby Desktop use `stays` and keep
-their behaviour.
+## The reader's output
 
-`nobby.agent.mode` on spans and `mode` in `--json` take the five values.
+`nobby show AGENT --json`, section `facts`: one object for each fact of the table, with the
+keys `loaded`, `started`, `in_force`, and section `declared` for the unit's files. Each is `{"value", "source", "at"}`, or
+`{"status": "not_observable"}`, or `{"status": "absent", "why"}`. `started` also has the
+invocation ID. A fact has `"agree": false` when two kinds that both observed it differ, with
+the pair that differs.
 
-## Differences
-
-| Difference | Test |
+| The kinds that differ | What it states |
 |---|---|
-| Not loaded | `NeedDaemonReload=yes` |
-| Started before its unit's files changed | The unit is active, `NeedDaemonReload=no`, and the unit file or a drop-in was modified after `ExecMainStartTimestamp` |
+| The files and the loaded unit (`NeedDaemonReload=yes`) | The files changed and systemd has not read them |
+| Loaded and started with | The running invocation was given an earlier setting. For a setting systemd applies without a restart this is not a defect: see the next row |
+| Started with and in force, or loaded and in force | A setting is not what constrains the agent. For the network filter and the memory limit, in force follows loaded after a reload |
 
-`nobby show`, `nobby list`, `nobby check`, `--json` and Nobby Desktop state each with the
-command that resolves it. No command refuses because of one, and none reloads systemd or
-restarts an agent because of one. A command whose result depends on what is loaded states
-the difference in its own output.
+`nobby show AGENT` prints each fact once, with the loaded value, and a line under it only
+where the kinds differ or one is absent. `nobby list` names the agents with such a fact.
+`nobby check` lists each. No command refuses because of one, and none reloads or restarts.
 
-The second test also reports a change that needed no restart: a comment, or a memory limit,
-which systemd applies when it reloads. The output states what was tested, not that the
-agent's settings are wrong.
-
-The running command line is not compared with the loaded one: `libexec/sandbox` replaces
-itself with `bwrap`, so the two differ for every agent that runs the sandbox.
+This replaces `differences` and `notes` of step 2, and the test `started_before_change`, which
+compared the modification time of the unit's files with the start of the process.
 
 ## A unit that runs no sandbox
 
-It is an agent. Commands that work through systemd apply to it: `nobby list`, `show`, `run`,
-`remove`, `network`, `telemetry`, `keys`, `approvals`. `nobby paths` and `nobby exec` change
-nothing and print one sentence: the unit runs no sandbox. `nobby check` notes it once: the
-agent's access to files is what its unit and its user allow.
+It is an agent. Commands that work through systemd apply to it. `nobby paths` and `nobby exec`
+change nothing and print one sentence: the unit runs no sandbox. Its paths and namespaces in
+force are what the kernel reports, as for any agent.
 
 ## Commands that change a unit
 
 For a packaged unit the command copies the file to `/etc/systemd/system` first
 (`unit-location.md`, decision 1, step 2), then changes the copy. The preview states the copy
-as an effect. No command writes under `/usr/lib` or `/run`.
+as an effect. No command writes under `/usr/lib` or `/run/systemd`.
 
-## `nobby run` and `nobby exec`
+## `nobby run`
 
-- `nobby run` takes the command from the reader. A command with `$` in an argument is
-  refused: systemd expands it when it starts the unit, and `nobby run` does not.
-- `nobby exec` enters the cgroup namespace as well. A command the harness runs for its own
-  purpose gets no `LD_*` variable and a fixed `PATH` ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)).
+`nobby run AGENT` starts the agent's own unit: `systemctl start`, with the lines of that
+invocation from the journal (`_SYSTEMD_INVOCATION_ID`), and the unit's result and exit status
+as its own. There is no second unit and no copy of a setting. When the unit is already
+running, the start joins that invocation, and `nobby run` says so. For a daemon agent
+`nobby run` does what it does today. The output is lines of the journal: no terminal, no
+input, both streams together.
+
+`nobby run AGENT -- COMMAND` is another command in a transient unit with the agent's settings,
+as today. It is not the unit, and what it shows is evidence about a new transient unit. Its
+arguments are passed to systemd unchanged: systemd expands `$NAME` and `${NAME}` in a
+transient unit's command as it does in the unit's own (tested).
+
+The probe of `nobby show` runs in such a transient unit. Its lines are labelled as what a new
+run is given, not as what the running agent has.
+
+## `nobby exec`
+
+It enters the cgroup namespace as well. A command the harness runs for its own purpose gets
+no `LD_*` variable and a fixed `PATH` ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)).
+
+## The run span
+
+Its attributes that describe the unit's settings are taken from the start record of the
+invocation the span is for. Through 0.8.6.1 they were read after the run.
+
+## Defects of systemd found
+
+Reported upstream, not worked around (maintainer's rule, 2026-12-24). [#155](https://github.com/dendrobates/nobby-agents-harness/issues/155): `systemd-run --wait`
+reports success when the start job failed. [#156](https://github.com/dendrobates/nobby-agents-harness/issues/156): `systemctl show` prints a command's arguments
+unquoted ([systemd #40079](https://github.com/systemd/systemd/issues/40079)). `nobby run AGENT` no longer uses `systemd-run`; `nobby run AGENT --
+COMMAND` keeps the check of [#116](https://github.com/dendrobates/nobby-agents-harness/issues/116) until a corrected systemd is in both test targets.
 
 ## Not implemented
 
-- `nobby run` reads the unit's other settings (user, credentials, working directory,
-  environment, limits) from the unit's text and drop-ins, as now.
+- A probe run inside the running agent. It runs as the agent's user, where a compromised
+  agent can interfere with it, so its result is a fifth kind of evidence, not "in force".
+- A user unit (`systemctl --user`).
+- The user namespace of the agent in `nobby exec` ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114), first part).
 - An ID-mapped mount that follows a link
   ([#107](https://github.com/dendrobates/nobby-agents-harness/issues/107)): its own note.
-- A user unit (`systemctl --user`): the reader reads system units.
-- The user namespace of the agent in `nobby exec` ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114), first part).
+- Network segregation: release 0.8.8 (decision 12). Its test uses "In force" of this note.
 
 ## Design decisions
 
 | # | Decision | Taken |
 |---|---|---|
-| 1 | A command that reads uses what systemd has loaded. The unit file's text is read by the commands that write it. The running process is read by `nobby exec` | 2026-12-23 |
-| 2 | The word for how an agent runs states what starts it: `daemon`, `scheduled`, `triggered`, `manual`, or not known | 2026-12-23 |
-| 3 | A difference between the file, the loaded unit and the running process is reported. No command refuses because of it or resolves it | 2026-12-23 |
+| 1 | A command that acts on an agent acts on what systemd has loaded. The unit file's text is read by the commands that write it | 2026-12-23, restated 2026-12-24 |
+| 2 | The word for how an agent runs states what starts it | 2026-12-23 |
+| 3 | A difference is reported. No command refuses because of it or resolves it | 2026-12-23 |
 | 4 | A unit that runs no sandbox is an agent, with the commands that apply to it | 2026-12-23 |
-| 5 | Release 0.8.7 holds all of it: reads, `nobby run`, the commands that change a unit, `nobby exec`, in that order | 2026-12-23 |
+| 5 | Release 0.8.7 holds reads, `nobby run`, the commands that change a unit, `nobby exec` | 2026-12-23, extended by 12 |
+| 6 | What an invocation started with is recorded by a program of the harness that systemd runs before the agent's command | 2026-12-24 |
+| 7 | What is in force is read from the kernel, from outside the agent. No probe inside the running agent | 2026-12-24 |
+| 8 | The reader's output is by fact, with the value of each kind of evidence, its source and its time | 2026-12-24 |
+| 9 | `nobby run AGENT` starts the agent's own unit | 2026-12-24 |
+| 10 | The start record holds the reported facts, the names of environment variables and credentials, no value of either, and one digest | 2026-12-24 |
+| 11 | The network filter is read with `bpftool`, a recommended package | 2026-12-24 |
+| 12 | Release 0.8.7 holds this note whole. Network segregation is release 0.8.8 | 2026-12-24 |
+| 13 | Declared is the unit's files and whether systemd has read them, with no value for each fact. `systemd-analyze security --offline` was tested as a source of declared values and is not one | 2026-12-24 |
 
 ## Unresolved design decisions
 
@@ -122,17 +241,24 @@ None.
 
 ## Implementation steps
 
-Each stops for review.
+Each stops for review. Steps 1 to 3 are built.
 
-1. `agent_config.py` and its tests. Nothing uses it.
-2. `nobby list`, `nobby show`, `nobby check`, `--json`: the value and the differences.
-3. The spans and the three proxies. Nobby Desktop.
-4. `nobby run`.
-5. Commands that change a unit: the copy, and the sentence for a unit with no sandbox.
-6. `nobby exec`.
-7. Guides, man pages, changelog, release notes.
+1. `agent_config.py`.
+2. `nobby list`, `nobby show`, `nobby check`, `--json`: how an agent runs.
+3. The spans and Nobby Desktop: how an agent runs.
+4. The start record: `libexec/record-start` and the drop-in. Nothing reads it.
+5. In force: the reads of the kernel. Nothing uses them.
+6. The reader returns the facts by kind; `nobby show`, `nobby list`, `nobby check`, `--json`,
+   Nobby Desktop. `differences`, `notes` and the modification-time test are removed.
+7. The run span takes the unit's settings from the start record.
+8. `nobby run AGENT` starts the unit.
+9. Commands that change a unit: the copy, and the sentence for a unit with no sandbox.
+10. `nobby exec`.
+11. Guides, man pages, `threat-model.md`, `direction.md`, changelog, release notes.
 
 ## Test coverage
+
+The first version of this note, steps 1 to 3:
 
 On Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3), 2026-12-23, in virtual
 machines, with the same output on both:
@@ -187,4 +313,36 @@ request through one); Nobby Desktop's window.
 
 Not changed through step 3: `nobby remove`, `nobby run`, `nobby paths` and `nobby user set`
 still read whether an agent is a daemon from the unit file's text (`_stays()`), until steps
-4 and 5.
+8 and 9.
+
+Prototypes for this amendment, on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10
+(systemd 261.3), 2026-12-24, in virtual machines, with the same output on both. None uses
+code of the harness except where stated.
+
+- A drop-in with `ExecStartPre=-+PROGRAM %n` for `agent-.service`: the program ran as UID 0
+  with the unit in `start-pre` and no main process, for a unit with `User=nobody` and
+  `ProtectSystem=strict`; once for each invocation, a restart by `Restart=always` and a
+  transient unit named `agent-NAME.run-ID.service` included; it read the unit's properties and
+  `ExecStart` from `busctl`; when it exited 7 the unit's command ran; 10 to 23 ms. A drop-in
+  that clears `ExecStartPre=` removed it.
+- For a running agent from `nobby new` with `nobby network limit` (test build installed):
+  the IDs, `NoNewPrivs`, the namespaces, 48 mounts with one writable path of the agent's
+  own, `memory.max`, and one program attached to the cgroup for each direction. As a user who
+  is not root: the IDs, the mount table and `memory.max` were read; the namespaces were not.
+- `bpftool`: the maps of the filter held `127.0.0.1/32`, `127.0.1.2/32` and `::1/128`. After
+  `IPAddressAllow=192.0.2.0/24` in a drop-in and `daemon-reload`, with the same main process,
+  the maps held it too.
+- `systemctl start` of a oneshot unit with `journalctl -f _SYSTEMD_INVOCATION_ID=`: every
+  line of both streams in order, `Result=exit-code`, `ExecMainStatus=3`; a second start while
+  it ran kept one invocation ID.
+- A unit with a quoted argument, `${WHO}`, `$WHO`, `$$WHO`, `%N`, an escaped space and `100%%`
+  printed the same line when systemd started it and when a transient unit was given the
+  arguments `busctl` reports.
+- A command `nobby exec` started was in the agent's cgroup, as the agent's user.
+- `systemd-analyze security --offline=yes --json=short FILE` read a unit file and its drop-in
+  and exited 0. Each of its 81 rows is a check with `set` true or false (`User=/DynamicUser=`
+  true, `NoNewPrivileges=` false). It reports no value of a setting.
+
+Not tested: `bpftool` for an agent with no egress allowlist (the check did not parse);
+whether a default install of Ubuntu Server has `bpftool`;
+a reload of systemd between `ExecStartPre=` and `ExecStart=`; anything of steps 4 to 11.
