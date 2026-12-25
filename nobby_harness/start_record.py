@@ -31,11 +31,17 @@ Inputs, and no others:
 Nothing is read from the process environment, and the one program is an absolute path.
 
 Output: RUNS/UNIT/TIME.json, mode 0600, in a directory of mode 0700. TIME is CLOCK_MONOTONIC
-in microseconds, 20 digits. The record of an invocation is the newest record of its unit
-written before the invocation began. systemd assigns an invocation ID when the unit starts,
-after this process has ended, so the record holds the ID the unit had before: `previous`.
+in microseconds, 20 digits. systemd assigns an invocation ID when the unit starts, after this
+process has ended, so the record cannot hold it. It holds the ID of the unit's queued start
+job, `job`. PID 1 writes that ID to the journal with the invocation ID, and the record of an
+invocation is the record with the ID of the job that started it (find(), of(); decision 18 of
+the design note). No time is compared: through commit 280e67a the record was the newest one
+written before the invocation began, which gave an invocation the record of another when its
+own was not written, and after every automatic restart by Restart=.
+No record is written for a start that starts nothing: the unit is active already.
 
-    version           1
+    version           2
+    job               the ID of the unit's queued start job
     unit              argv[1]
     at                {"monotonic_usec", "realtime"}
     state             ActiveState and SubState of the unit: inactive and dead, or activating
@@ -175,6 +181,19 @@ def _first(found, *names):
     return sorted({e[0] if isinstance(e, list) else e for n in names for e in _value(found, n, ()) if e and (isinstance(e, str) or e[0])})
 
 
+def job(found):
+    """The ID of the unit's queued job, from its property Job, (ID, object path) -> int; 0 when it has none."""
+    got = _value(found, 'Job')
+    return got[0] if isinstance(got, list) and got and isinstance(got[0], int) and not isinstance(got[0], bool) else 0
+
+
+def starts(found):
+    """Whether the start that is queued starts the unit: it is inactive or failed, or systemd has queued its automatic
+    restart. For a unit that is active, `systemctl start` and a timer that elapses start nothing, and systemd still
+    starts the units it wants: the record program runs, and there is no invocation for a record to be of."""
+    return _value(found, 'ActiveState') in ('inactive', 'failed') or str(_value(found, 'SubState') or '').startswith('auto-restart')
+
+
 def record(unit, found, marked, monotonic_usec, realtime):
     """The record of one start. found: properties(). marked: constant()."""
     commands = [list(e[1]) for e in _value(found, 'ExecStart', ()) if isinstance(e, list) and len(e) > 1 and isinstance(e[1], list)]
@@ -182,7 +201,8 @@ def record(unit, found, marked, monotonic_usec, realtime):
     mode, options = agent_config.how({'TriggeredBy': ' '.join(triggered_by), 'Restart': restart} if 'TriggeredBy' in found else {}, commands)
     memory = _value(found, 'MemoryMax')
     return {
-        'version': 1, 'unit': unit, 'at': {'monotonic_usec': monotonic_usec, 'realtime': realtime},
+        'version': 2, 'unit': unit, 'at': {'monotonic_usec': monotonic_usec, 'realtime': realtime},
+        'job': job(found),
         'state': [_value(found, 'ActiveState'), _value(found, 'SubState')],
         'previous': bytes(_value(found, 'InvocationID', ())).hex(),
         'files': {'unit': _value(found, 'FragmentPath'), 'drop_ins': list(_value(found, 'DropInPaths', ()))},
@@ -217,31 +237,62 @@ def write(runs, unit, rec):
 
 
 ROOT_READS = 'only root reads the start record'
+NO_RECORD = 'no start record was written for this invocation'
+NO_JOURNAL = 'the journal has no entry of the start of this invocation, so its start record is not known'
 RECORD = re.compile(r'\d{20}\.json\Z')
+JOURNALCTL = '/usr/bin/journalctl'
 
 
-def find(unit, began=None, realtime=None, runs=RUNS):
-    """The start record of one invocation of a unit: the newest record written before the invocation began
-    -> (record, path), or (None, why). began: when it began on CLOCK_MONOTONIC, in microseconds, which is
-    systemd's InactiveExitTimestampMonotonic. realtime: when it began as seconds since the epoch, for an
-    invocation whose unit systemd no longer holds, from its first journal entry. One of the two is given."""
+def _journal(arguments):
+    return agent_config._run([JOURNALCTL, *arguments], TIMEOUT)
+
+
+def job_of(invocation, journal=_journal):
+    """The ID of the job that started an invocation -> int, or None when the journal has no entry of it.
+    PID 1 writes JOB_ID in "Starting UNIT" and "Started UNIT" or "Finished UNIT", with INVOCATION_ID. _PID=1 is a
+    field journald sets, so an entry another process wrote does not match. The first entry with a job ID is taken.
+    When none is found the journal is asked to write what it holds, and is read once more: an entry of a start
+    a moment ago may not be written yet."""
+    if not re.fullmatch(r'[0-9a-f]{32}', invocation or ''): return None
+    ask = ['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', f'INVOCATION_ID={invocation}']
+    for again in (False, True):
+        if again: journal(['--sync'])
+        for line in (journal(ask) or '').splitlines():
+            try: found = json.loads(line).get('JOB_ID')
+            except (ValueError, AttributeError): continue
+            if isinstance(found, str) and found.isdigit() and int(found): return int(found)
+    return None
+
+
+def find(unit, job, runs=RUNS):
+    """The start record of a unit that has the job ID `job` -> (record, path), or (None, why). No time is compared:
+    a record is of the invocation its job started, or of none (docs/design/agent-configuration.md, decision 18).
+    Of two records with one job ID the first written is taken. A record of version 1 has no job ID and is of none."""
     directory = os.path.join(runs, unit)
     try: names = sorted(n for n in os.listdir(directory) if RECORD.match(n))
     except PermissionError: return None, ROOT_READS
     except OSError: return None, 'no start record was written for this unit'
-    for name in reversed(names):
-        if began is not None and int(name[:20]) > began: continue
+    unread = False
+    for name in names:
         path = os.path.join(directory, name)
         try:
             with open(path) as f: rec = json.load(f)
         except PermissionError: return None, ROOT_READS
-        except (OSError, ValueError): return None, 'the start record could not be read'
-        if not isinstance(rec, dict) or rec.get('unit') != unit: return None, 'the start record is not of this unit'
-        if began is None:
-            at = (rec.get('at') or {}).get('realtime')
-            if not isinstance(at, (int, float)) or realtime is None or at > realtime: continue
-        return rec, path
-    return None, 'no start record was written before this invocation began'
+        except (OSError, ValueError): unread = True; continue
+        if not isinstance(rec, dict) or rec.get('unit') != unit: unread = True; continue
+        if job and rec.get('job') == job: return rec, path
+    return None, 'a start record of this unit could not be read' if unread else NO_RECORD
+
+
+def of(unit, invocation, runs=RUNS, journal=_journal):
+    """The start record of one invocation of a unit -> (record, path), or (None, why). The directory is read first,
+    so that a user who cannot read it, and a unit with no record, are answered without a journal query."""
+    try: os.listdir(os.path.join(runs, unit))
+    except PermissionError: return None, ROOT_READS
+    except OSError: return None, 'no start record was written for this unit'
+    started_by = job_of(invocation, journal)
+    if started_by is None: return None, NO_JOURNAL
+    return find(unit, started_by, runs)
 
 
 def forget(unit, runs=RUNS):
@@ -263,6 +314,11 @@ def main(argv, err=None, runs=RUNS, ask=ask):
         found = properties(unit, ask)
         if found is None: raise NotRecorded(f'{unit}: systemd did not give its properties')
         if _value(found, 'LoadState') != 'loaded': raise NotRecorded(f'{unit}: systemd has no such unit loaded')
+        if not starts(found):
+            # Not an error: the unit is active, so this start starts nothing, and a record would be of no invocation.
+            print(f'record-start: {unit} is {_value(found, "ActiveState")}: this start starts nothing, and no record is written', file=err)
+            return 0
+        if not job(found): raise NotRecorded(f'{unit}: systemd has no start job queued for it, so a record would be of no invocation')
         marked = constant(unit, ask)
         if marked is None: raise NotRecorded(f'{unit}: systemd did not state which properties are constant')
         rec = record(unit, found, marked, time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000, time.time())

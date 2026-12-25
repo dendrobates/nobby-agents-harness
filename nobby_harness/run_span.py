@@ -91,9 +91,10 @@ And what the harness and systemd know about the run (decision 5 of the design no
                                   no record was found and they were read from systemd after the run, which is also
                                   the case for a run by `nobby run AGENT`
 
-The start record of an invocation is the newest record of $MONITOR_UNIT written before the
-invocation began: by InactiveExitTimestampMonotonic when the unit still holds the invocation,
-else by the time of its first journal entry. NOBBY_AGENT, NOBBY_OTEL, NOBBY_OTEL_SERVICE and
+The start record of an invocation is the record of $MONITOR_UNIT with the ID of the job that
+started the invocation, which PID 1 wrote to the journal with the invocation ID
+(start_record.of()). No time is compared: when the journal has no such entry, or no record has
+that job ID, the settings are read after the run. NOBBY_AGENT, NOBBY_OTEL, NOBBY_OTEL_SERVICE and
 NOBBY_AGENT_KIND are read after the run in both cases: a start record holds the name of a
 variable and no value. An attribute whose value is not known is omitted. A failure to read
 any of these leaves the run span with the attributes above them.
@@ -220,14 +221,11 @@ def from_record(rec):
     found = rec.get('command')
     return described, found if isinstance(found, list) else None
 
-def started_with(ran_as, held, invocation):
-    """The start record of the invocation of $MONITOR_UNIT, or None."""
+def started_with(ran_as, invocation):
+    """The start record of the invocation of $MONITOR_UNIT, or None: the record with the ID of the job that started
+    the invocation, which PID 1 wrote to the journal (start_record.of()). No time is compared."""
     from . import start_record
-    began = held.get('InactiveExitTimestampMonotonic') or held.get('ExecMainStartTimestampMonotonic')     # the record is written before both
-    if began: return start_record.find(ran_as, began=began, runs=RUNS)[0]
-    if held: return None                                        # the unit holds the invocation and gave no time for its start
-    at = logged(invocation)
-    return start_record.find(ran_as, realtime=at[0] / 1e9, runs=RUNS)[0] if at else None
+    return start_record.of(ran_as, invocation, RUNS, lambda arguments: _run([JOURNALCTL, *arguments]))[0]
 
 def logged(invocation):
     """(start, end) of an invocation in nanoseconds since the epoch, from the journal: the first and
@@ -326,7 +324,7 @@ def main(argv, environ=None, err=None):
         start, end = times(stamps) if stamps else (logged(invocation) or times({}))
         try:
             from . import agent_config
-            rec = None if manual else started_with(ran_as, held, invocation)
+            rec = None if manual else started_with(ran_as, invocation)
             described, found = from_record(rec) if rec else (_show(unit, *DESCRIBED), agent_config.commands(unit, SEND))
             more = about(unit, given, described, held, manual, found) + [('nobby.settings.kind', 'started' if rec else 'loaded_after_run')]
         except Exception: more = []                             # the run span is sent without them

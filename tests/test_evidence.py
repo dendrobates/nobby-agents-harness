@@ -6,7 +6,7 @@ written by start_record.write() under a temporary directory, and what is in forc
 the form in_force.read() returns. So these prove how the three kinds are paired and compared and what is
 reported when one is missing. They do not prove what systemd, the start record program or the kernel give on a
 machine: "Test coverage" of the design note has the runs on both test targets."""
-import copy, os, sys, tempfile, unittest
+import copy, json, os, sys, tempfile, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from nobby_harness import evidence as ev, start_record as sr
@@ -17,6 +17,7 @@ AGENT, UNIT = 'mail', 'agent-mail.service'
 STATE = '/var/lib/nobby-agents/mail'
 INV = [0xab] * 16
 BEGAN = 5_000_000
+JOB = 4193                         # the job that started the invocation INV; a record of test_start_record.found() has it
 MACHINE = [{'path': '/', 'writable': True, 'type': 'ext4'}, {'path': '/proc', 'writable': True, 'type': 'proc'}]
 INSIDE = [{'path': '/', 'writable': False, 'type': 'tmpfs'}, {'path': '/usr', 'writable': False, 'type': 'ext4'}, {'path': STATE, 'writable': True, 'type': 'ext4'},
           {'path': '/etc/nobby-agents/mail', 'writable': False, 'type': 'ext4'}, {'path': '/tmp', 'writable': True, 'type': 'tmpfs'}]
@@ -60,21 +61,24 @@ class Base(unittest.TestCase):
         self.units, self.runs = os.path.join(self.top.name, 'units'), os.path.join(self.top.name, 'runs')
         os.makedirs(self.units)
         with open(os.path.join(self.units, UNIT), 'w') as f: f.write('[Service]\nExecStart=/bin/true\n')
-        self.asked_kernel = []
+        self.asked_kernel, self.asked_journal = [], []
 
-    def started(self, at=BEGAN - 6000, unit=UNIT, **change):
-        return sr.write(self.runs, unit, sr.record(unit, found(**change), self.marked(), at, 1800000000.0))
+    def started(self, at=BEGAN - 6000, unit=UNIT, job=JOB, **change):
+        return sr.write(self.runs, unit, sr.record(unit, found(Job=('(uo)', [job, '/']), **change), self.marked(), at, 1800000000.0))
 
     def marked(self):
         return sr.constant(UNIT, lambda *a: introspection())
 
-    def read(self, loaded=None, force=None, kinds=('loaded', 'started', 'in_force'), ids=lambda u, g: (972, 972), answers=True, xml=True):
+    def read(self, loaded=None, force=None, kinds=('loaded', 'started', 'in_force'), ids=lambda u, g: (972, 972), answers=True, xml=True, job=JOB):
+        def journal(arguments):
+            self.asked_journal.append(list(arguments))
+            return '' if job is None or arguments == ['--sync'] else json.dumps({'JOB_ID': str(job)}) + '\n'
         def ask(unit, interface, method, *arguments):
             if not answers: return None
             if method == 'GetAll': return found() if loaded is None else loaded
             return introspection() if xml else None
         def in_force(unit): self.asked_kernel.append(unit); return kernel() if force is None else force
-        return READ(AGENT, kinds=kinds, units=self.units, ask=ask, runs=self.runs, in_force=in_force, ids=ids, machine=MACHINE, now=lambda: 1800000001.0)
+        return READ(AGENT, kinds=kinds, units=self.units, ask=ask, runs=self.runs, in_force=in_force, ids=ids, machine=MACHINE, now=lambda: 1800000001.0, journal=journal)
 
     def fact(self, name, **given): return self.read(**given)['facts'][name]
 
@@ -151,12 +155,12 @@ class Agreement(Base):
         net = {'status': 'read', 'programs': [program(d, allow=('127.0.0.0/8', '192.0.2.0/24')) for d in ('ingress', 'egress')]}
         self.assertIs(self.fact('network', loaded=found(IPAddressAllow=allow), force=kernel(network=net))['agree'], True)
         none = dict(IPAddressAllow=('a(iayu)', []), IPAddressDeny=('a(iayu)', []))
-        self.started(at=BEGAN - 10, **none)
-        self.assertIs(self.fact('network', loaded=found(**none), force=kernel(network={'status': 'read', 'programs': []}))['agree'], True)
+        self.started(at=BEGAN - 10, job=JOB + 1, **none)             # a later start: another job
+        self.assertIs(self.fact('network', job=JOB + 1, loaded=found(**none), force=kernel(network={'status': 'read', 'programs': []}))['agree'], True)
         deny = dict(IPAddressAllow=('a(iayu)', []), IPAddressDeny=('a(iayu)', [[2, [10, 0, 0, 0], 8]]))
-        self.started(at=BEGAN - 5, **deny)
+        self.started(at=BEGAN - 5, job=JOB + 2, **deny)
         net = {'status': 'read', 'programs': [program(d, allow=(), deny=('10.0.0.0/8',), deny_any=False) for d in ('ingress', 'egress')]}
-        self.assertIs(self.fact('network', loaded=found(**deny), force=kernel(network=net))['agree'], True)
+        self.assertIs(self.fact('network', job=JOB + 2, loaded=found(**deny), force=kernel(network=net))['agree'], True)
 
     def test_a_filter_that_is_not_understood_agrees_with_nothing_and_is_not_reported_as_differing(self):
         self.started()
@@ -253,8 +257,8 @@ class Stated(Base):
                                          '           changed since this start (was allows 127.0.0.1/32, ::1/128; denies every other address) and in force',
                                          'evidence   9 of 11 facts agree, 2 do not'])
         long = ['x' * 120, 'tail']
-        self.started(at=BEGAN - 5, ExecStart=command(program=long))
-        got = self.read(loaded=found(ExecStart=command(program=long[:1] + ['other'])))
+        self.started(at=BEGAN - 5, job=JOB + 1, ExecStart=command(program=long))
+        got = self.read(job=JOB + 1, loaded=found(ExecStart=command(program=long[:1] + ['other'])))
         self.assertEqual(ev.lines(got)[1], '           differs from this start (in a part that is not printed here: nobby show AGENT --json): the running agent has the earlier one')
 
     def test_a_filter_in_force_is_stated_once_when_both_directions_are_the_same(self):
@@ -350,12 +354,23 @@ class Missing(Base):
         got = self.read(kinds=('loaded',))
         self.assertEqual(got['facts']['user']['started'], {'status': 'absent', 'why': 'not read'}); self.assertIsNone(got['facts']['user']['agree'])
 
-    def test_the_start_record_of_an_invocation_is_the_newest_written_before_it_began(self):
-        for at, user in ((BEGAN - 9000, 'first'), (BEGAN - 6000, 'second'), (BEGAN + 4000, 'third')): self.started(at=at, User=('s', user))
-        self.assertEqual(self.fact('user')['started']['value']['user'], 'second')
-        self.assertEqual(self.fact('user', loaded=found(InactiveExitTimestampMonotonic=('t', BEGAN + 4000)))['started']['value']['user'], 'third')
-        self.assertEqual(self.fact('user', loaded=found(InactiveExitTimestampMonotonic=('t', BEGAN - 9001)))['started'],
-                         {'status': 'absent', 'why': 'no start record was written before this invocation began'})
+    def test_the_start_record_of_an_invocation_is_the_one_of_the_job_that_started_it_whatever_the_times(self):
+        for at, job, user in ((BEGAN - 9000, 7, 'first'), (BEGAN - 6000, 8, 'second'), (BEGAN + 4000, 9, 'third')): self.started(at=at, job=job, User=('s', user))
+        for job, user in ((7, 'first'), (8, 'second'), (9, 'third')):
+            self.assertEqual(self.fact('user', job=job)['started']['value']['user'], user)
+        self.assertEqual(self.asked_journal[0], ['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', 'INVOCATION_ID=' + 'ab' * 16])
+
+    def test_an_invocation_whose_record_was_not_written_has_none_and_not_the_record_of_the_one_before(self):
+        self.started(job=7, MemoryMax=('t', 1))                  # of the invocation before; this one's was not written
+        got = self.read(job=8)
+        self.assertEqual(got['facts']['memory_max']['started'], {'status': 'absent', 'why': 'no start record was written for this invocation'})
+        self.assertIs(got['facts']['memory_max']['agree'], True)       # loaded and in force agree; nothing is said of the start
+        self.assertEqual(ev.lines(got), ['evidence   6 of 11 facts agree. 5 could not be compared: no start record was written for this invocation'])
+
+    def test_when_the_journal_has_no_entry_of_the_start_the_record_is_not_known(self):
+        self.started()
+        self.assertEqual(self.fact('user', job=None)['started'],
+                         {'status': 'absent', 'why': 'the journal has no entry of the start of this invocation, so its start record is not known'})
 
     def test_a_unit_with_no_start_record_and_one_that_does_not_name_the_record_unit(self):
         self.assertEqual(self.fact('user')['started'], {'status': 'absent', 'why': 'no start record was written for this unit'})
@@ -363,9 +378,9 @@ class Missing(Base):
                          {'status': 'absent', 'why': 'the unit does not name nobby-start-record@.service: no start record is written for it'})
         os.makedirs(os.path.join(self.runs, UNIT))
         with open(os.path.join(self.runs, UNIT, f'{1:020d}.json'), 'w') as f: f.write('{"unit": "agent-other.service"}')
-        self.assertEqual(self.fact('user')['started']['why'], 'the start record is not of this unit')
+        self.assertEqual(self.fact('user')['started']['why'], 'a start record of this unit could not be read')
         with open(os.path.join(self.runs, UNIT, f'{2:020d}.json'), 'w') as f: f.write('not json')
-        self.assertEqual(self.fact('user')['started']['why'], 'the start record could not be read')
+        self.assertEqual(self.fact('user')['started']['why'], 'a start record of this unit could not be read')
 
     @unittest.skipIf(os.geteuid() == 0, 'root reads every directory')
     def test_a_user_who_is_not_root_is_told_why_there_is_no_start_record(self):

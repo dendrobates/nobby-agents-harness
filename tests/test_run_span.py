@@ -255,8 +255,11 @@ class Programs(Base):
             self.commands[name] = systemd_mock.commands_of(properties.pop('ExecStart'))
             properties = {'TriggeredBy': name[:-len('.service')] + '.timer', 'Restart': 'no', **properties}
         with open(os.path.join(self.dir, f'show-{name}'), 'w') as f: f.write(''.join(f'{k}={v}\n' for k, v in properties.items()))
-    def journal_has(self, *usec):
-        with open(os.path.join(self.dir, 'journal'), 'w') as f: f.write(''.join(json.dumps({'__REALTIME_TIMESTAMP': str(u)}) + '\n' for u in usec))
+    def journal_has(self, *usec, job=None):
+        """What journalctl prints: one entry of PID 1 for each time, the first with the ID of the job that started the invocation when `job` is given."""
+        entries = [{'__REALTIME_TIMESTAMP': str(u)} for u in usec] or ([{}] if job else [])
+        if job: entries[0]['JOB_ID'] = str(job)
+        with open(os.path.join(self.dir, 'journal'), 'w') as f: f.write(''.join(json.dumps(e) + '\n' for e in entries))
     def ran(self):
         try:
             with open(os.path.join(self.dir, 'ran')) as f: return f.read().splitlines()
@@ -562,9 +565,11 @@ class TheStartRecord(Programs):
         super().setUp()
         was = rs.HOSTS; self.addCleanup(setattr, rs, 'HOSTS', was); rs.HOSTS = tempfile.mkdtemp(dir=TOP)
 
-    def record(self, unit='agent-mail.service', at=None, realtime=1800000000.0, **rec):
+    JOB = 1849                                                 # the job that started the invocation RUN
+
+    def record(self, unit='agent-mail.service', at=None, realtime=1800000000.0, job=JOB, **rec):
         from nobby_harness import start_record
-        given = {'version': 1, 'unit': unit, 'at': {'monotonic_usec': self.BEGAN - 6000 if at is None else at, 'realtime': realtime},
+        given = {'version': 2, 'unit': unit, 'job': job, 'at': {'monotonic_usec': self.BEGAN - 6000 if at is None else at, 'realtime': realtime},
                  'command': [['/usr/libexec/nobby-agents-harness/sandbox', '--model', 'early', '--', '/usr/bin/agent']], 'triggered_by': ['agent-mail.timer'], 'restart': 'no',
                  'user': 'at-start', 'memory_max': 1073741824, 'ip_address_deny': ['0.0.0.0/0', '::/0'], **rec}
         return start_record.write(self.runs, unit, given)
@@ -579,49 +584,63 @@ class TheStartRecord(Programs):
         return {k: e[k] for k in ('SPAN_NOBBY_SETTINGS_KIND', 'SPAN_NOBBY_AGENT_MODE', 'SPAN_NOBBY_MODEL_SERVICE', 'SPAN_NOBBY_NETWORK_LIMITED', 'SPAN_NOBBY_MEMORY_MAX', 'SPAN_PROCESS_OWNER', 'SPAN_NOBBY_AGENT_KIND') if k in e}
 
     def test_the_settings_are_those_the_invocation_started_with_and_not_those_loaded_after_the_run(self):
-        self.record(); self.now()
+        self.record(); self.now(); self.journal_has(job=self.JOB)
         self.assertEqual(self.run_it(), (0, ''))
         self.assertEqual(self.settings(), {'SPAN_NOBBY_SETTINGS_KIND': 'started', 'SPAN_NOBBY_AGENT_MODE': 'scheduled', 'SPAN_NOBBY_MODEL_SERVICE': 'early', 'SPAN_NOBBY_NETWORK_LIMITED': 'true',
                                            'SPAN_NOBBY_MEMORY_MAX': '1073741824', 'SPAN_PROCESS_OWNER': 'at-start', 'SPAN_NOBBY_AGENT_KIND': 'hermes'})
-        self.assertFalse([l for l in self.ran() if l.startswith('journalctl')])
+        self.assertEqual([l for l in self.ran() if l.startswith('journalctl')], [f'journalctl -q -b --no-pager -o json --output-fields=JOB_ID _PID=1 INVOCATION_ID={RUN}'])
 
     def test_with_no_start_record_they_are_read_after_the_run_and_the_span_says_so(self):
-        self.now()
+        self.now(); self.journal_has(job=self.JOB)
         self.assertEqual(self.run_it(), (0, ''))
         self.assertEqual(self.settings(), {'SPAN_NOBBY_SETTINGS_KIND': 'loaded_after_run', 'SPAN_NOBBY_AGENT_MODE': 'daemon', 'SPAN_NOBBY_MODEL_SERVICE': 'late', 'SPAN_NOBBY_NETWORK_LIMITED': 'false',
                                            'SPAN_NOBBY_MEMORY_MAX': '2147483648', 'SPAN_PROCESS_OWNER': 'after-run', 'SPAN_NOBBY_AGENT_KIND': 'hermes'})
+        self.assertFalse([l for l in self.ran() if l.startswith('journalctl')])          # a unit with no record: the journal is not asked
 
-    def test_the_record_is_the_newest_written_before_the_invocation_began(self):
-        self.record(at=self.BEGAN - 9000, user='first'); self.record(at=self.BEGAN - 6000, user='second'); self.record(at=self.BEGAN + 4000, user='of-a-later-start')
-        self.now(); self.run_it()
-        self.assertEqual(self.settings()['SPAN_PROCESS_OWNER'], 'second')
+    def test_the_record_is_the_one_of_the_job_that_started_the_invocation_whatever_the_times(self):
+        self.record(at=self.BEGAN - 9000, job=7, user='first'); self.record(at=self.BEGAN - 6000, job=8, user='second'); self.record(at=self.BEGAN + 4000, job=9, user='of-a-later-start')
+        self.now()
+        for job, user in ((7, 'first'), (9, 'of-a-later-start'), (8, 'second')):
+            self.journal_has(job=job); self.assertEqual(rs.started_with('agent-mail.service', RUN)['user'], user)
+        self.run_it(); self.assertEqual(self.settings()['SPAN_PROCESS_OWNER'], 'second')
 
-    def test_a_record_written_after_the_invocation_began_is_not_its_record(self):
-        self.record(at=self.BEGAN + 1); self.now(); self.run_it()
-        self.assertEqual(self.settings()['SPAN_NOBBY_SETTINGS_KIND'], 'loaded_after_run')
+    def test_a_run_whose_record_was_not_written_does_not_get_the_record_of_the_run_before(self):
+        self.record(job=7, user='of-the-run-before'); self.now(); self.journal_has(job=8); self.run_it()
+        got = self.settings()
+        self.assertEqual((got['SPAN_NOBBY_SETTINGS_KIND'], got['SPAN_PROCESS_OWNER']), ('loaded_after_run', 'after-run'))
 
-    def test_for_a_unit_that_no_longer_holds_the_invocation_the_record_is_found_by_the_time_of_its_first_journal_entry(self):
-        self.record(at=100, realtime=1799999990.0, user='earlier-run'); self.record(at=200, realtime=1800000000.0, user='this-run'); self.record(at=300, realtime=1800000020.0, user='later-run')
+    def test_after_an_automatic_restart_the_record_is_that_of_the_restart(self):
+        # InactiveExitTimestampMonotonic is of the moment systemd scheduled the restart, before the record of the restart was written
+        self.record(at=self.BEGAN - 1_000_000, job=2587, user='first-start'); self.record(at=self.BEGAN + 1_290_000, job=2588, user='the-restart')
+        self.now(NRestarts='1'); self.journal_has(job=2588); self.run_it()
+        self.assertEqual(self.settings()['SPAN_PROCESS_OWNER'], 'the-restart')
+
+    def test_for_a_unit_that_no_longer_holds_the_invocation_the_record_is_found_the_same_way(self):
+        self.record(job=7, user='earlier-run'); self.record(at=200, job=8, user='this-run'); self.record(at=300, job=9, user='later-run')
         self.now(); self.unit('agent-mail.service', InvocationID='f' * 32, Environment='NOBBY_AGENT=mail', User='after-run')      # it has restarted
-        self.journal_has(1800000001_000000, 1800000009_000000)
+        self.journal_has(1800000001_000000, 1800000009_000000, job=8)
         self.assertEqual(self.run_it(), (0, ''))
         got = self.settings()
         self.assertEqual((got['SPAN_NOBBY_SETTINGS_KIND'], got['SPAN_PROCESS_OWNER']), ('started', 'this-run'))
-        self.assertIsNone(rs.started_with('agent-mail.service', {'NRestarts': 2}, RUN))          # the unit holds the invocation and gave no time for its start: the journal is not asked
-        self.assertEqual(rs.started_with('agent-mail.service', {}, RUN)['user'], 'this-run')
-        self.journal_has()                                                                       # no journal entry of the invocation: no time to pair by
-        self.assertIsNone(rs.started_with('agent-mail.service', {}, RUN))
+
+    def test_when_the_journal_has_no_entry_of_the_start_no_record_is_taken(self):
+        self.record(); self.now()
+        for entries in ((), (1800000001_000000,)):                                           # no entry; an entry with no job ID
+            self.journal_has(*entries); self.assertIsNone(rs.started_with('agent-mail.service', RUN))
+        self.run_it(); self.assertEqual(self.settings()['SPAN_NOBBY_SETTINGS_KIND'], 'loaded_after_run')
+        self.assertIn('journalctl --sync', self.ran())                                       # it asked the journal to write what it holds, and read once more
 
     def test_a_record_that_cannot_be_read_or_is_of_another_unit_is_not_used(self):
-        for text in ('not json', '{"unit": "agent-other.service", "user": "other"}', '[]'):
+        self.journal_has(job=self.JOB)
+        for text in ('not json', '{"unit": "agent-other.service", "user": "other", "job": %d}' % self.JOB, '[]'):
             os.makedirs(os.path.join(self.runs, 'agent-mail.service'), exist_ok=True)
             with open(os.path.join(self.runs, 'agent-mail.service', f'{1:020d}.json'), 'w') as f: f.write(text)
-            self.assertIsNone(rs.started_with('agent-mail.service', {'InactiveExitTimestampMonotonic': self.BEGAN}, RUN), text)
+            self.assertIsNone(rs.started_with('agent-mail.service', RUN), text)
         self.now(); self.assertEqual(self.run_it(), (0, ''))
         self.assertEqual(self.settings()['SPAN_PROCESS_OWNER'], 'after-run')
 
     def test_a_record_with_no_limit_no_filter_and_no_sandbox(self):
-        self.record(command=[['/usr/bin/some-program']], triggered_by=[], restart='always', user='', memory_max='infinity', ip_address_deny=[]); self.now(); self.run_it()
+        self.record(command=[['/usr/bin/some-program']], triggered_by=[], restart='always', user='', memory_max='infinity', ip_address_deny=[]); self.now(); self.journal_has(job=self.JOB); self.run_it()
         self.assertEqual(self.settings(), {'SPAN_NOBBY_SETTINGS_KIND': 'started', 'SPAN_NOBBY_AGENT_MODE': 'daemon', 'SPAN_NOBBY_NETWORK_LIMITED': 'false', 'SPAN_PROCESS_OWNER': 'root',
                                            'SPAN_NOBBY_AGENT_KIND': 'hermes'})
 

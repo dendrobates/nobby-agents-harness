@@ -13,6 +13,8 @@ sys.path.insert(0, REPO)
 from nobby_harness import agent_config, start_record as sr
 
 UNIT = 'agent-mail.service'
+JOB = 4193                         # the ID of the unit's queued start job
+RUN = 'ab' * 16                    # an invocation ID
 SANDBOX = '/usr/libexec/nobby-agents-harness/sandbox'
 SECRET, TOKEN = 'hunter2-value-of-a-variable', [104, 117, 110, 116]
 
@@ -20,7 +22,7 @@ SECRET, TOKEN = 'hunter2-value-of-a-variable', [104, 117, 110, 116]
 def found(**change):
     """What GetAll answers for a scheduled, sandboxed agent unit, with `change` applied; a value of None removes the property."""
     got = {
-        'LoadState': ('s', 'loaded'), 'ActiveState': ('s', 'inactive'), 'SubState': ('s', 'dead'),
+        'LoadState': ('s', 'loaded'), 'ActiveState': ('s', 'inactive'), 'SubState': ('s', 'dead'), 'Job': ('(uo)', [JOB, f'/org/freedesktop/systemd1/job/{JOB}']),
         'InvocationID': ('ay', [0x0a, 0xf7] + [1] * 14), 'FragmentPath': ('s', '/etc/systemd/system/agent-mail.service'),
         'DropInPaths': ('as', ['/usr/lib/systemd/system/agent-.service.d/05-nobby-start-record.conf']),
         'After': ('as', ['basic.target']), 'TriggeredBy': ('as', ['agent-mail.timer']), 'Restart': ('s', 'no'),
@@ -89,7 +91,7 @@ class Base(unittest.TestCase):
 class TheRecord(Base):
     def test_it_holds_what_systemd_has_loaded_for_the_unit_with_each_argument_whole(self):
         rec, _, name = self.the_record()
-        self.assertEqual(rec['version'], 1); self.assertEqual(rec['unit'], UNIT)
+        self.assertEqual(rec['version'], 2); self.assertEqual(rec['unit'], UNIT); self.assertEqual(rec['job'], JOB)
         self.assertEqual(rec['command'], [[SANDBOX, '--rw', '/var/lib/nobby-agents/mail', '--', '/usr/bin/python3', 'two words']])
         self.assertIs(rec['sandboxed'], True); self.assertEqual(rec['options'], ['--rw', '/var/lib/nobby-agents/mail'])
         self.assertEqual((rec['mode'], rec['triggered_by'], rec['restart']), ('scheduled', ['agent-mail.timer'], 'no'))
@@ -147,7 +149,7 @@ class TheDigests(Base):
 
     def test_neither_is_over_a_property_of_the_unit_interface_or_one_that_systemd_does_not_mark(self):
         base = self.digests()
-        for change in (dict(After=('as', ['basic.target', 'other.mount'])), dict(MemoryCurrent=('t', 99)), dict(ActiveState=('s', 'activating')),
+        for change in (dict(After=('as', ['basic.target', 'other.mount'])), dict(MemoryCurrent=('t', 99)), dict(ActiveState=('s', 'failed')), dict(Job=('(uo)', [JOB + 1, '/'])),
                        dict(InvocationID=('ay', [2] * 16)), dict(FragmentPath=('s', '/usr/lib/systemd/system/agent-mail.service')),
                        dict(ExecStart=('a(sasbttttuii)', [[SANDBOX, [SANDBOX, '--', '/bin/true'], False, 0, 0, 0, 0, 0, 0, 0]]))):
             self.assertEqual(self.digests(**change), base, change)
@@ -208,27 +210,91 @@ class TheFiles(Base):
         with open(os.path.join(d, self.records()[0])) as f: self.assertEqual(json.load(f), {'at': {'monotonic_usec': 5}})
 
 
-class Found(Base):
-    def put(self, at, realtime, unit=UNIT, **more): return sr.write(self.runs, unit, {'unit': unit, 'at': {'monotonic_usec': at, 'realtime': realtime}, **more})
+def journal(*entries, later=(), asked=None):
+    """A mock of the journal: `entries` are what PID 1 wrote for the invocation asked about, each a dict of fields or a
+    line of text. `later` is what it holds after it was asked to write what it has (--sync)."""
+    state = {'synced': False}
+    def run(arguments):
+        if asked is not None: asked.append(list(arguments))
+        if arguments == ['--sync']: state['synced'] = True; return ''
+        now = tuple(entries) + (tuple(later) if state['synced'] else ())
+        return ''.join((e if isinstance(e, str) else json.dumps(e)) + '\n' for e in now)
+    return run
 
-    def test_the_record_of_an_invocation_is_the_newest_written_before_it_began_on_either_clock(self):
-        paths = [self.put(100, 1000.0, n=1), self.put(200, 2000.0, n=2), self.put(300, 3000.0, n=3)]
-        for began, n in ((100, 1), (199, 1), (200, 2), (250, 2), (10**9, 3)):
-            rec, path = sr.find(UNIT, began=began, runs=self.runs); self.assertEqual((rec['n'], path), (n, paths[n - 1]), began)
-        for realtime, n in ((1000.0, 1), (2500.5, 2), (9e9, 3)):
-            self.assertEqual(sr.find(UNIT, realtime=realtime, runs=self.runs)[0]['n'], n, realtime)
-        for given in (dict(began=99), dict(realtime=999.9), dict()):
-            self.assertEqual(sr.find(UNIT, runs=self.runs, **given), (None, 'no start record was written before this invocation began'), given)
+
+class Found(Base):
+    def put(self, at, job, unit=UNIT, **more): return sr.write(self.runs, unit, {'version': 2, 'unit': unit, 'at': {'monotonic_usec': at, 'realtime': at / 10}, 'job': job, **more})
+
+    def of(self, *entries, **given): return sr.of(UNIT, RUN, self.runs, journal(*entries, **given))
+
+    def test_the_record_of_an_invocation_is_the_one_with_the_id_of_the_job_that_started_it(self):
+        paths = {job: self.put(at, job) for at, job in ((100, 7), (200, 8), (300, 9))}
+        for job in (7, 8, 9):
+            rec, path = self.of({'JOB_ID': str(job)}); self.assertEqual((rec['job'], path), (job, paths[job]))
+            self.assertEqual(sr.find(UNIT, job, self.runs)[1], paths[job])
+
+    def test_the_journal_is_asked_for_what_pid_1_wrote_for_that_invocation_in_this_boot(self):
+        self.put(100, 7); asked = []
+        self.of({'JOB_ID': '7'}, asked=asked)
+        self.assertEqual(asked, [['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', f'INVOCATION_ID={RUN}']])
+
+    def test_no_time_is_compared_so_a_record_of_another_job_is_never_taken(self):
+        # the unit of the record program was masked for this start: the newest record is of the invocation before
+        self.put(100, 7, user='of the invocation before')
+        self.assertEqual(self.of({'JOB_ID': '8'}), (None, 'no start record was written for this invocation'))
+        # a start that systemd skipped (a condition failed) wrote a record and has no invocation; the next start has its own
+        self.put(200, 8, user='this one'); self.put(150, 77, user='of a start that was skipped')
+        self.assertEqual(self.of({'JOB_ID': '8'})[0]['user'], 'this one')
+
+    def test_after_an_automatic_restart_the_record_is_that_of_the_restart_job(self):
+        # systemd sets InactiveExitTimestampMonotonic when it schedules the restart, before RestartSec= and before the record
+        # of the restart is written: by time, the record before it was taken
+        self.put(22_000_000, 2587, user='first start'); self.put(24_170_000, 2588, user='the restart')
+        self.assertEqual(self.of({'JOB_ID': '2588'})[0]['user'], 'the restart')
+
+    def test_the_first_entry_with_a_job_id_is_taken_and_one_without_is_passed_over(self):
+        self.put(100, 7); self.put(200, 8)
+        self.assertEqual(self.of({}, 'not json', '[]', {'JOB_ID': ''}, {'JOB_ID': 'x'}, {'JOB_ID': '0'}, {'JOB_ID': ['7', '8']}, {'JOB_ID': '8'}, {'JOB_ID': '7'})[0]['job'], 8)
+
+    def test_a_journal_with_no_entry_of_the_start_gives_no_record_and_says_so(self):
+        self.put(100, 7); asked = []
+        for entries in ((), ({},), ('',)):
+            self.assertEqual(self.of(*entries, asked=asked), (None, 'the journal has no entry of the start of this invocation, so its start record is not known'))
+        self.assertEqual(asked.count(['--sync']), 3)             # each time it was asked to write what it holds, and read once more
+
+    def test_an_entry_the_journal_had_not_written_yet_is_found_on_the_second_read(self):
+        self.put(100, 7); asked = []
+        self.assertEqual(self.of(later=[{'JOB_ID': '7'}], asked=asked)[0]['job'], 7)
+        self.assertEqual([a[0] for a in asked], ['-q', '--sync', '-q'])
+
+    def test_an_invocation_id_that_is_not_one_asks_the_journal_nothing(self):
+        self.put(100, 7); asked = []
+        for invocation in ('', None, 'ab' * 15, 'AB' * 16, RUN + ' _PID=2', 'zz' * 16):
+            self.assertEqual(sr.of(UNIT, invocation, self.runs, journal({'JOB_ID': '7'}, asked=asked))[0], None, invocation)
+        self.assertEqual(asked, [])
+
+    def test_a_record_with_no_job_id_is_of_no_invocation(self):
+        sr.write(self.runs, UNIT, {'version': 1, 'unit': UNIT, 'at': {'monotonic_usec': 100, 'realtime': 10.0}})     # of a test build before decision 18
+        self.put(200, 0)
+        for job in (7, 0, None):
+            self.assertEqual(sr.find(UNIT, job, self.runs), (None, 'no start record was written for this invocation'), job)
+
+    def test_of_two_records_with_one_job_id_the_first_written_is_taken(self):
+        self.put(100, 7, n=1); self.put(200, 7, n=2)
+        self.assertEqual(self.of({'JOB_ID': '7'})[0]['n'], 1)
 
     def test_a_unit_with_no_record_and_a_record_that_is_not_one(self):
-        self.assertEqual(sr.find(UNIT, began=5, runs=self.runs), (None, 'no start record was written for this unit'))
-        self.put(1, 1.0, unit='agent-other.service'); os.rename(os.path.join(self.runs, 'agent-other.service'), os.path.join(self.runs, UNIT))
-        self.assertEqual(sr.find(UNIT, began=5, runs=self.runs), (None, 'the start record is not of this unit'))
+        asked = []
+        self.assertEqual(self.of({'JOB_ID': '7'}, asked=asked), (None, 'no start record was written for this unit')); self.assertEqual(asked, [])
+        self.put(1, 7, unit='agent-other.service'); os.rename(os.path.join(self.runs, 'agent-other.service'), os.path.join(self.runs, UNIT))
+        self.assertEqual(self.of({'JOB_ID': '7'}), (None, 'a start record of this unit could not be read'))
         with open(os.path.join(self.runs, UNIT, f'{2:020d}.json'), 'w') as f: f.write('{')
-        self.assertEqual(sr.find(UNIT, began=5, runs=self.runs), (None, 'the start record could not be read'))
+        self.assertEqual(self.of({'JOB_ID': '7'}), (None, 'a start record of this unit could not be read'))
+        self.put(3, 7)                                           # the record of the job is taken whatever else is in the directory
+        self.assertEqual(self.of({'JOB_ID': '7'})[0]['job'], 7)
 
     def test_forget_deletes_the_records_of_one_unit_and_its_directory(self):
-        self.put(1, 1.0); self.put(2, 2.0); self.put(1, 1.0, unit='agent-other.service')
+        self.put(1, 7); self.put(2, 8); self.put(1, 7, unit='agent-other.service')
         sr.forget(UNIT, self.runs)
         self.assertEqual(os.listdir(self.runs), ['agent-other.service'])
         sr.forget(UNIT, self.runs); sr.forget('agent-absent.service', os.path.join(self.runs, 'absent'))     # nothing to delete: no error
@@ -254,6 +320,24 @@ class Refused(Base):
                             (dict(xml='<node'), 'systemd did not state which properties are constant'),
                             (dict(xml='<node><interface name="org.freedesktop.systemd1.Unit"/></node>'), 'systemd did not state which properties are constant')):
             self.assertEqual(self.run_it(**given), (1, f'record-start: {UNIT}: {line}\n'), given)
+        self.assertEqual(self.records(), [])
+
+    def test_a_start_of_a_unit_that_is_active_starts_nothing_and_no_record_is_written(self):
+        # `systemctl start` and a timer that elapses, for a unit that runs: systemd starts the units it wants and not the unit
+        for state, sub in (('active', 'running'), ('activating', 'start'), ('deactivating', 'stop-sigterm'), ('reloading', 'reload')):
+            for job in (JOB, 0):
+                given = found(ActiveState=('s', state), SubState=('s', sub), Job=('(uo)', [job, '/']))
+                self.assertEqual(self.run_it(properties=given), (0, f'record-start: {UNIT} is {state}: this start starts nothing, and no record is written\n'), (state, job))
+        self.assertEqual(self.records(), [])
+
+    def test_a_unit_whose_automatic_restart_is_queued_starts_and_its_record_is_written(self):
+        for state, sub in (('activating', 'auto-restart'), ('activating', 'auto-restart-queued'), ('failed', 'failed'), ('inactive', 'dead')):
+            rec, _, name = self.the_record(properties=found(ActiveState=('s', state), SubState=('s', sub)))
+            self.assertEqual((rec['job'], rec['state']), (JOB, [state, sub])); os.unlink(os.path.join(self.runs, UNIT, name))
+
+    def test_with_no_start_job_queued_nothing_is_written_and_the_status_is_1(self):
+        for job in (('(uo)', [0, '/']), None, ('(uo)', []), ('s', 'x'), ('(uo)', [True, '/'])):
+            self.assertEqual(self.run_it(properties=found(Job=job)), (1, f'record-start: {UNIT}: systemd has no start job queued for it, so a record would be of no invocation\n'), job)
         self.assertEqual(self.records(), [])
 
     def test_when_the_directory_cannot_be_written_the_status_is_1(self):

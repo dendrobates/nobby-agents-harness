@@ -128,10 +128,10 @@ def view(rec):
     }
 
 
-def start_of(unit, began, runs=start_record.RUNS):
-    """The start record of the invocation that began at `began` (InactiveExitTimestampMonotonic) -> (record, path),
-    or (None, why)."""
-    return start_record.find(unit, began=began, runs=runs)
+def start_of(unit, invocation, runs=start_record.RUNS, journal=start_record._journal):
+    """The start record of an invocation of the unit -> (record, path), or (None, why): the record with the ID of
+    the job that started the invocation (start_record.of())."""
+    return start_record.of(unit, invocation, runs, journal)
 
 
 def _networks(addresses, every=False):
@@ -197,7 +197,7 @@ def judge(name, want, seen, ids=ids, inside=None):
     raise KeyError(name)
 
 
-def read(agent, kinds=('loaded', 'started', 'in_force'), units=None, ask=None, runs=start_record.RUNS, in_force=None, ids=ids, machine=None, now=None):
+def read(agent, kinds=('loaded', 'started', 'in_force'), units=None, ask=None, runs=start_record.RUNS, in_force=None, ids=ids, machine=None, now=None, journal=start_record._journal):
     """What is known of an agent. kinds: which of loaded, started and in_force to read; a kind left out is
     absent with the reason "not read". ask, runs, in_force, ids and machine are a test's: systemd's answers, the
     directory of the start records, in_force.read, the IDs of a user, and PID 1's mounts."""
@@ -234,7 +234,7 @@ def read(agent, kinds=('loaded', 'started', 'in_force'), units=None, ask=None, r
         if found is None: why_started = 'systemd did not answer'
         elif not result['running']: why_started = 'not running'
         else:
-            rec, path = start_of(unit, value('InactiveExitTimestampMonotonic', 0), runs)
+            rec, path = start_of(unit, result.get('invocation'), runs, journal)
             if rec is None:
                 why_started = path
                 if path.startswith('no start record') and not any(str(w).startswith('nobby-start-record@') for w in value('Wants', ())):
