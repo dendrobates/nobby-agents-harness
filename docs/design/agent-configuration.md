@@ -3,7 +3,7 @@
 Status: proposal, 2026-12-23, amended twice on 2026-12-24 and once on 2026-12-25, for release
 0.8.7. Decisions 1 to 18 are final. Decision 18, of 2026-12-25, replaces the pairing of a start
 record by time that steps 4, 6 and 7 built: "The record of an invocation" states it.
-Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and step 12
+Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and steps 12 and 13
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -350,7 +350,7 @@ decision 3). `nobby remove` refuses a packaged unit.
 invocation from the journal (`_SYSTEMD_INVOCATION_ID`), and the invocation's exit status as its
 own (`nobby_harness/run_unit.py`). There is no second unit and no copy of a setting. When the unit
 is already running, nothing new is started, `nobby run` says so and prints what the unit writes
-from then on. For a daemon agent `nobby run` does what it does today. The output is lines of the
+from then on ("A unit that is running already", below). For a daemon agent `nobby run` does what it does today. The output is lines of the
 journal: no terminal, no input, both streams together.
 
 The exit status and the invocation ID are read from PID 1's journal entries about the unit, not
@@ -366,6 +366,25 @@ and no invocation ID. That is the race of systemd issue 2913, which its maintain
 be closed without a change to the kernel. It was seen in 2 of 6 runs on Ubuntu 26.04.1, and it
 lost every line of one run on Ubuntu 26.10 in the first build of this step. So selecting a run's
 lines by `_SYSTEMD_INVOCATION_ID` alone is not correct, which the prototype of this section did.
+
+A unit that is running already (step 13). Through step 12 `nobby run` said that nothing new was
+started and then ran `systemctl start --wait`. An outside review of `280e67a` found that this
+starts a second invocation when the first ends between the two, and a run on both test targets
+confirmed it. Now `nobby run` issues no command to systemd for a unit that is running:
+
+- It waits for PID 1's journal entry that the invocation ended, which the follower of the
+  unit's journal gives it.
+- An entry can be lost. Every 3 seconds it asks systemd which invocation the unit holds, and
+  stops waiting when that is no longer the one it joined.
+- The exit status is the joined invocation's, from PID 1's entries, as for a run it started.
+- The invocation ended and the journal has no entry of how: it says so, with status 1.
+- systemd gave no answer five times in a row: it says that whether the invocation has ended
+  is not known, with status 1.
+- Nothing is started after the joined invocation ends.
+
+Not taken: `systemctl start --wait` with a comparison of invocation IDs afterwards, which finds
+the second run after it has happened; a wait by asking systemd alone, since systemd unloads a
+unit that has ended and reports no result for it.
 
 The run span of such a run has no `nobby.run.trigger`: systemd names no unit for a start by
 `systemctl`, and `nobby run` is one. Through step 7 a run by `nobby run` had `manual`. As a user
@@ -556,6 +575,7 @@ Each stops for review. Steps 1 to 3 are built.
     arguments and input through a pipe (second part).
 11. Guides, man pages, `threat-model.md`, `direction.md`, changelog, release notes.
 12. Decision 18: the record holds the job ID, and the two readers pair by it.
+13. `nobby run AGENT` issues no start for a unit that is running.
 
 ## Test coverage
 
@@ -956,3 +976,24 @@ the `JOB_ID` in the journal of the invocation the unit held:
 Not tested in step 12: a start at boot with the real record unit; a journal that has rotated
 the start of a running daemon away; `systemctl start` for a unit that is `activating`; a
 reload of systemd between the record and the start.
+
+Step 13, offline: `tests/test_run_unit.py`, 19 tests. For a unit that is running they cover an
+end read from the follower, an invocation the unit no longer holds at the first question, a
+failed end and an end by a signal, a wait while the unit holds the invocation, an end the
+journal does not have, and systemd not answering. Thirteen changes to the module each failed a
+test.
+
+Step 13, on both test targets with a test build (`0.8.7-0ppa1~test202612250941`), 2026-12-25,
+the same on both, for an agent from `nobby new` whose command was replaced:
+
+| Case | Result |
+|---|---|
+| The unit not running | Started: 1 invocation, its lines, status 0 |
+| The unit running, ending 3 s after its start | Joined: 1 invocation, the line it wrote after, status 0, returned when it ended |
+| The unit running, exiting with status 7 | Joined: 1 invocation, status 7 |
+| A unit that runs 0.4 s, started and then `nobby run` after 0.11 to 0.30 s, 20 times | Joined 20 times, 20 invocations, status 0 each time |
+| The unit running, stopped by `systemctl stop` from another process | Joined: `signal` printed, status 1 |
+
+Not tested in step 13: Ctrl-C while joined; a journal entry of the end that is lost, on a
+machine; systemd not answering, on a machine. In the row of 20 runs it is not known in how
+many the invocation ended between the first question and the wait.

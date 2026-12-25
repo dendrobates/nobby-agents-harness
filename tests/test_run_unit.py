@@ -5,7 +5,7 @@ systemctl and journalctl are scripts in a temporary directory that write down th
 test prepared. No unit is started and the journal of this machine is not read. So these prove which programs are
 run, in which order, which entries are printed and which exit status is returned. They do not prove what
 systemd and journald write for an invocation: "Test coverage" of the design note has the runs on both targets."""
-import io, json, os, sys, tempfile, unittest
+import io, json, os, sys, tempfile, threading, time, unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from nobby_harness import run_unit as ru
@@ -30,12 +30,13 @@ class Base(unittest.TestCase):
                     f'  *) c=$(echo " $* " | /bin/sed -n "s/.* --after-cursor \\([^ ]*\\) .*/\\1/p")\n'
                     f'     /bin/cat "{d}/follow" "{d}/rest" 2>/dev/null | /usr/bin/awk -v c="$c" \'BEGIN {{ p = (c == "s=before") }} p {{ print }} index($0, "\\"__CURSOR\\": \\"" c "\\"") {{ p = 1 }}\';;\nesac\n')
         with open(os.path.join(d, 'systemctl'), 'w') as f:
-            f.write(f'#!/bin/sh\necho "systemctl $*" >> "{d}/ran"\ncase "$1" in show) /bin/cat "{d}/show" 2>/dev/null;;\n'
+            f.write(f'#!/bin/sh\necho "systemctl $*" >> "{d}/ran"\ncase "$1" in show) case " $* " in *" ActiveState "*) /bin/cat "{d}/show" 2>/dev/null;; *) /bin/cat "{d}/holds" 2>/dev/null;; esac;;\n'
                     f'  start) /bin/sleep 0.2; /bin/cat "{d}/start-says" >&2 2>/dev/null; exit "$(/bin/cat "{d}/start-exit" 2>/dev/null || echo 0)";;\nesac\n')
         for name in ('journalctl', 'systemctl'): os.chmod(os.path.join(d, name), 0o755)
         was = (ru.SYSTEMCTL, ru.JOURNALCTL); self.addCleanup(lambda: (setattr(ru, 'SYSTEMCTL', was[0]), setattr(ru, 'JOURNALCTL', was[1])))
         ru.SYSTEMCTL, ru.JOURNALCTL = os.path.join(d, 'systemctl'), os.path.join(d, 'journalctl')
         self.put('show', 'ActiveState=inactive\nInvocationID=\n')
+        poll = ru.POLL; self.addCleanup(lambda: setattr(ru, 'POLL', poll)); ru.POLL = 0.05
 
     def put(self, name, *lines):
         with open(os.path.join(self.dir, name), 'w') as f: f.write(''.join(l if l.endswith('\n') else l + '\n' for l in lines))
@@ -82,12 +83,67 @@ class Run(Base):
             self.put('rest', pid1('c1'), wrote('c2', 'before'), pid1('c3', **more), pid1('c4', UNIT_RESULT=result, **FAILED))
             self.assertEqual(self.run_it(), (1, f'before\n{UNIT}: {result}\n', ''), result)
 
-    def test_a_unit_that_is_running_already_is_joined_and_nothing_states_a_new_start(self):
+    JOINED = f'{UNIT} is running already (invocation {A}). Nothing new was started: what it writes from now follows, until it ends.\n'
+
+    def joined(self, holds=f'InvocationID={A}\n'):
         self.put('show', f'ActiveState=active\nInvocationID={A}\n')
-        self.put('follow', wrote('c1', 'from now'), wrote('c2', 'of another invocation', B)); self.put('rest', pid1('c3', **SUCCESS))
-        status, out, err = self.run_it()
-        self.assertEqual((status, err), (0, ''))
-        self.assertEqual(out, f'{UNIT} is running already (invocation {A}). Nothing new was started: what it writes from now follows, until it ends.\nfrom now\n')
+        if holds is not None: self.put('holds', holds)
+        got = self.run_it()
+        self.assertFalse([l for l in self.ran() if l.startswith('systemctl start')])        # no start is issued for a unit that runs
+        return got
+
+    def test_a_unit_that_is_running_already_is_joined_and_no_start_is_issued(self):
+        # the unit holds the invocation for as long as it is asked: the wait ends with PID 1's entry of the end
+        self.put('follow', wrote('c1', 'from now'), wrote('c2', 'of another invocation', B), pid1('c3', **SUCCESS))
+        began = time.monotonic()
+        self.assertEqual(self.joined(), (0, self.JOINED + 'from now\n', ''))
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_joined_invocation_that_ended_a_moment_after_it_was_seen_is_not_started_again(self):
+        # the case of the outside review: the unit no longer holds the invocation at the first question
+        self.put('follow', wrote('c1', 'its last line')); self.put('rest', pid1('c2', **SUCCESS))
+        self.assertEqual(self.joined('InvocationID=\n'), (0, self.JOINED + 'its last line\n', ''))
+        self.assertIn(f'systemctl show {UNIT} -p InvocationID', self.ran())
+
+    def test_the_exit_status_of_a_joined_invocation_is_its_own(self):
+        self.put('follow', wrote('c1', 'failing'), pid1('c2', EXIT_CODE='exited', EXIT_STATUS='3'), pid1('c3', UNIT_RESULT='exit-code', **FAILED))
+        self.assertEqual(self.joined(), (3, self.JOINED + 'failing\n', ''))
+        self.put('follow', pid1('c2', EXIT_CODE='killed', EXIT_STATUS='KILL'), pid1('c3', UNIT_RESULT='signal', **FAILED))
+        self.assertEqual(self.joined(), (1, self.JOINED + f'{UNIT}: signal\n', ''))
+
+    def test_while_the_unit_holds_the_invocation_and_no_entry_of_its_end_is_read_it_waits(self):
+        self.put('follow', wrote('c1', 'working')); self.put('rest', pid1('c2', **SUCCESS))
+        later = threading.Timer(0.6, lambda: self.put('holds', f'InvocationID={B}\n')); later.start(); self.addCleanup(later.cancel)
+        began = time.monotonic()
+        self.assertEqual(self.joined(), (0, self.JOINED + 'working\n', ''))
+        self.assertGreater(time.monotonic() - began, 0.5)
+        self.assertGreater(self.ran().count(f'systemctl show {UNIT} -p InvocationID'), 1)
+
+    def test_a_joined_invocation_whose_end_the_journal_does_not_have_is_status_1_and_says_so(self):
+        self.put('follow', wrote('c1', 'a line'))
+        for holds in ('InvocationID=\n', f'InvocationID={B}\n'):             # systemd unloaded the unit; a later invocation has begun
+            self.assertEqual(self.joined(holds), (1, self.JOINED + 'a line\n', f'nobby run: invocation {A} of {UNIT} ended, and the journal has no entry of how it ended.\n'))
+
+    def test_when_systemd_stops_answering_the_wait_is_given_up_and_that_is_said(self):
+        self.put('follow', wrote('c1', 'a line'))
+        try: os.unlink(os.path.join(self.dir, 'holds'))
+        except OSError: pass
+        self.assertEqual(self.joined(None), (1, self.JOINED + 'a line\n',
+                                             f'nobby run: systemd did not answer, so whether invocation {A} of {UNIT} has ended is not known. Its log: journalctl -u {UNIT} -f\n'))
+        self.assertEqual(self.ran().count(f'systemctl show {UNIT} -p InvocationID'), ru.SILENT)
+
+    def test_the_wait_counts_only_questions_with_no_answer_that_follow_each_other(self):
+        answers = iter([None] * (ru.SILENT - 1) + [A] + [None] * (ru.SILENT - 1) + [A, ''])
+        was = ru.held; self.addCleanup(lambda: setattr(ru, 'held', was)); ru.held = lambda unit: next(answers)
+        self.assertIs(ru.await_end(UNIT, A, threading.Event()), True)
+        self.assertEqual(list(answers), [])
+        answers = iter([A] + [None] * ru.SILENT + [''])
+        self.assertIs(ru.await_end(UNIT, A, threading.Event()), False)
+        self.assertEqual(list(answers), [''])
+
+    def test_what_the_unit_holds(self):
+        for text, want in ((f'InvocationID={A}\n', A), ('InvocationID=\n', ''), ('', None), ('Other=1\n', None)):
+            self.put('holds', text); self.assertEqual(ru.held(UNIT), want, text)
 
     def test_when_systemd_does_not_start_the_unit_its_message_and_its_status_are_given(self):
         self.put('start-exit', '5'); self.put('start-says', 'Failed to start agent-mail.service: Unit agent-mail.service not found.')
