@@ -61,6 +61,12 @@ changes nothing, and exits with status 1.
 | 9 | `delete` | As in 0.8.6 | Same |
 | 10 | `daemon_reload` | As in 0.8.6 | Same |
 
+Step 1 is reported as failed when the plugin was not removed, and the removal goes on, as in
+0.8.6: `nobby telemetry off` refused, or returned status 1 after printing why (the unit is
+not one it changes, or `systemctl daemon-reload` did not succeed). Amended 2026-12-25: a
+returned status 1 was not read, and the step was reported as done; a second outside review, of
+`ded3bbd`, found it. The plugin is in the agent's own directory, which `--purge` deletes.
+
 A step that finds nothing to do is done. Each step is reported as done, failed or not
 attempted, in the output and in the result document.
 
@@ -318,6 +324,7 @@ commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4, of commit a5ec024
 | Step 9: `sudo nobby new AGENT` as a user of the machine: the directory and the program have mode 0750, that user as owner and the group of the agent's user; the agent runs; the owner appends to the program with no `sudo` and the agent runs the changed program; another agent, through `sudo nobby run OTHER -- /bin/cat` and `/bin/ls`, is refused the program and the directory with "Permission denied" and reads its own; `sudo nobby check` then has its ok line | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3) |
 | An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
 | The state of a shared service, before and after the restart: `active`, `inactive`, `failed`, each other state and no answer; a state that settles within the wait; nothing removed for a state that does not: `tests/test_removal.py` (class `StopServing`), and one test of `nobby remove` in `tests/test_agent_cli.py`. Ten wrong changes to the code each failed a test | Offline, with the state and the clock given by the test |
+| `nobby remove` when `nobby telemetry off` returns status 1: the step `telemetry_off` is failed with the sentence, in the text and in `--json`, and the later steps run: `tests/test_agent_cli.py`. Four wrong changes to the code each failed a test | Offline, with `telemetry_cli.off` a mock |
 | The plan's list of restarts and the step: an active unit the plan did not name, one that was starting at the plan and is active at the step, one the plan named that has stopped; `nobby remove` for a service that becomes active after the list was shown, a preview made while it was starting and applied with `--expect` once it is active, and the result naming the services restarted: `tests/test_removal.py`, `tests/test_agent_cli.py`. Nine wrong changes to the code each failed a test | Offline |
 | A shared service that takes 12 s to start (`ExecStartPre=/bin/sleep 12`), restarted, then: (a) `sudo nobby remove AGENT --yes` 2 s later: the list stated the service as `activating`, the service read `services.conf` after the name was out and dropped the socket, exit 0 after 10 s with no restart; (b) `sudo nobby remove AGENT`, the list shown while it was `activating` and `y` answered once it was active with the socket: exit 1 after 48 s with the sentence, the service not restarted, the socket and the unit left; (c) the command again: the list named the restart, the service was restarted, exit 0 | The same two virtual machines, as root, 2026-12-25, test build `0.8.7-0ppa1~test202612251448`. The wording of the line in the list was changed after this run |
 | A shared service held in `activating` by `ExecStartPre=/bin/sleep 70`: `sudo nobby remove AGENT --yes` exited 1 after 30 s with the sentence, the agent's socket and unit were left and its name was out of `services.conf`; once the service was active the same command exited 0. A shared service in `deactivating` that stopped within the wait: `nobby remove` exited 0 after 10 s and the socket was gone | The same two virtual machines, as root, 2026-12-25, test build `0.8.7-0ppa1~test202612251122` |

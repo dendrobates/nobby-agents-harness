@@ -1689,7 +1689,8 @@ class Telemetry(Adopt):
         def off(agent, out):
             self.calls.append(('off', agent, self.lines(self.asked))); print('TELEMETRY OFF', file=out)
             if isinstance(self.result, Exception): raise self.result
-            return 0
+            return self.off_status
+        self.off_status = 0
         saved = (telemetry_cli.on, telemetry_cli.off)
         self.addCleanup(lambda: (setattr(telemetry_cli, 'on', saved[0]), setattr(telemetry_cli, 'off', saved[1])))
         telemetry_cli.on, telemetry_cli.off = on, off
@@ -1753,6 +1754,22 @@ class Telemetry(Adopt):
         status, out, _ = self.agent('remove', 'bot', '--yes')
         self.assertEqual(status, 0); self.assertIn(f'The telemetry plugin was not removed: the reason. It is left in {self.plugin}.', out)
         self.assertIn('Removed the agent "bot"', out)
+
+    def test_remove_reports_the_telemetry_step_as_failed_when_telemetry_off_returns_1_and_goes_on(self):
+        # The second outside review: nobby telemetry off returns 1 when systemctl daemon-reload failed, and the step was reported as done.
+        said = f'The telemetry plugin was not removed: nobby telemetry off stopped before it, for the reason it printed. It is left in {self.plugin}.'
+        for options in ((), ('--json',)):
+            self.hermes('--yes', '--no-telemetry'); os.makedirs(self.plugin, exist_ok=True); self.off_status = 1
+            status, out, _ = self.agent('remove', 'bot', '--yes', *options)
+            self.assertEqual(status, 0)
+            if options:
+                doc = json.loads(out)
+                self.assertEqual([(s['step'], s['status'], s['message']) for s in doc['result']['steps'] if s['status'] != 'done'], [('telemetry_off', 'failed', said)])
+                self.assertFalse(os.path.lexists(os.path.join(TOP, 'units', 'agent-bot.service')))
+            else: self.assertIn(said + '\n', out); self.assertIn('Removed the agent "bot"', out)
+        self.hermes('--yes', '--no-telemetry'); os.makedirs(self.plugin, exist_ok=True); self.off_status = 0       # with status 0 the step is done
+        doc = json.loads(self.agent('remove', 'bot', '--yes', '--json')[1])
+        self.assertEqual([s for s in doc['result']['steps'] if s['status'] != 'done'], [])
 
     def test_show_says_what_is_on_for_the_agent_before_what_its_sandbox_lets_it_reach(self):
         from nobby_harness import approval, approve_cli, paths, unit_file

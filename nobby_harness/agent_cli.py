@@ -1369,8 +1369,13 @@ def _remove(name, purge, sure, todo, stdin):
     # The plugin is removed while the agent is still running: the agent's own command removes it from the agent's settings.
     gone = None
     if plugin:
-        try: telemetry_cli.off(name, out)
-        except telemetry_cli.Refused as e: gone = f'The telemetry plugin was not removed: {e}. It is left in {plugin}.'; say(gone)
+        # off() raises Refused, or returns 1 after it has printed why: the unit is not one it changes, or systemd did not
+        # reload. In each case the plugin is still in the agent's directory. The removal goes on: the unit is deleted next.
+        try: status = telemetry_cli.off(name, out)
+        except telemetry_cli.Refused as e: gone = f'The telemetry plugin was not removed: {e}. It is left in {plugin}.'
+        else:
+            if status: gone = f'The telemetry plugin was not removed: nobby telemetry off stopped before it, for the reason it printed. It is left in {plugin}.'
+        if gone: say(gone)
         say()
     todo.step('telemetry_off', 'failed' if gone else 'done', gone)
     # It is stopped first, and nothing is deleted until systemd reports that neither it nor its
