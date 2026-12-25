@@ -108,6 +108,12 @@ and `nobby telemetry on` and `off` change a packaged unit as follows.
   `copy_unit` before `write_unit`, with the detail `FILE to FILE`. The effects are part of the
   plan hash, so `--expect` with the hash of a preview made before the copy existed is refused
   once the copy exists. Added keys; `schema` stays 1.
+- `nobby approvals on` and `off` and `nobby telemetry on` and `off` do not put things back
+  when `systemctl daemon-reload` fails after the write: they change more than the unit
+  (directories, the rules file, the plugin). They keep the copy, restart nothing, print
+  "FILE is a copy of FILE with the change. systemd has not loaded it." and the two commands to
+  run, and exit with status 1 (`nobby_harness/systemd_reload.py`). "systemd uses it now" is
+  printed only after a reload that succeeded.
 - When a later step fails and the command puts things back, it deletes the copy
   (`unit_file.put_back()` with `copy_of`), and systemd uses the package's file again after
   the reload that follows.
@@ -354,3 +360,18 @@ a step that fails after the copy is written, which deletes it
 (offline only); an agent adopted in place whose unit a package installed; a unit under
 `/run/systemd/system`; a package from a distribution's archive; a drop-in an administrator
 wrote for a packaged agent.
+
+A `systemctl daemon-reload` that fails, covered by offline tests (`tests/test_systemd_reload.py`,
+and tests of `nobby approvals` in `tests/test_unit_file.py` and `tests/test_approve_cli.py`, of
+`nobby telemetry` in `tests/test_telemetry_cli.py` and of `nobby remove` in
+`tests/test_agent_cli.py`): what was written stays, nothing is restarted, the sentences, and
+status 1. 13 wrong changes to the code were made one at a time, and each failed a test.
+
+On both test targets with a test build (`0.8.7-0ppa1~test202612251052`), 2026-12-25, the same
+on both, with a script named `systemctl` first in `PATH` that exits 1 for `daemon-reload` and
+runs the real one otherwise: `nobby approvals on` and `off` for a running agent exited 1, the
+unit file was changed, the agent kept its invocation ID, and systemd reported
+`NeedDaemonReload=yes`; after the two printed commands `nobby approvals on` exited 0. `nobby
+remove` exited 1 with the unit file gone and the unit still loaded, and `not-found` after
+`sudo systemctl daemon-reload`. Not tested on a machine: `nobby telemetry on` and `off`, and a
+`daemon-reload` that systemd itself refuses.

@@ -404,8 +404,10 @@ def copy_agreed(agent, sure, out, stdin=None, units=None):
     return False
 
 
-def copy_made(agent, copy_of, units=None):
-    """The line a command prints once it has written the copy of the packaged unit copy_of."""
+def copy_made(agent, copy_of, units=None, loaded=True):
+    """The line a command prints once it has written the copy of the packaged unit copy_of. `loaded`: whether
+    systemctl daemon-reload succeeded after it. Only then is it stated that systemd uses the copy."""
+    if not loaded: return f'{path(agent, units)} is a copy of {copy_of} with the change. systemd has not loaded it.'
     return f'{path(agent, units)} is a copy of {copy_of} with the change, and systemd uses it now (nobby show {agent}).'
 
 

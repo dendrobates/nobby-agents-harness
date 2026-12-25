@@ -12,7 +12,7 @@ sys.path.insert(0, REPO)
 TOP = tempfile.mkdtemp(prefix='nobby-unit-file-test-')
 os.environ['NOBBY_AGENTS_ETC'] = os.path.join(TOP, 'etc')
 os.environ['NOBBY_HARNESS_APPROVALS'] = os.path.join(TOP, 'approvals')
-from nobby_harness import agent_cli, approval, approve_cli, paths, unit_file
+from nobby_harness import agent_cli, approval, approve_cli, paths, systemd_reload, unit_file
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -196,12 +196,26 @@ class Approvals(Base):
                                  setattr(os, 'geteuid', saved[3]), setattr(os, 'chown', saved[4])))
         self.reread = []
         c._user_of, c._group, c._reread = (lambda agent: ('_nobby-agent-' + agent, os.getuid())), (lambda: (os.getgid(), ['owner'])), (lambda agent, out: self.reread.append(agent))
+        self.loads = True                                         # whether systemctl daemon-reload succeeds
+        self.addCleanup(setattr, systemd_reload, 'reload', systemd_reload.reload); systemd_reload.reload = lambda: self.loads
         os.geteuid, os.chown = (lambda: 0), (lambda *a: None)
         self.two = [('--rw', approval.directory('mail', 'requests')), ('--ro', paths.etc('approvals.conf'))]
 
     def cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         return approve_cli.main(list(argv), out, err), out.getvalue(), err.getvalue()
+
+    def test_when_systemd_does_not_reload_the_grants_stay_written_the_agent_is_not_restarted_and_the_status_is_1(self):
+        self.written(); self.loads = False
+        status, out, err = self.cli('on', 'mail')
+        self.assertEqual((status, err, self.reread), (1, '', []))
+        self.assertEqual(unit_file.grants('mail')[-2:], self.two)
+        self.assertTrue(out.endswith("systemctl daemon-reload failed, so systemd has not loaded the change to agent-mail.service. The agent was not restarted.\nRun:  sudo systemctl daemon-reload    then, when the agent is running:  sudo systemctl restart agent-mail.service\n"), out)
+        status, out, err = self.cli('off', 'mail')
+        self.assertEqual((status, err, self.reread), (1, '', []))
+        self.assertTrue(out.endswith("systemctl daemon-reload failed, so systemd has not loaded the change to agent-mail.service. The agent was not restarted.\nRun:  sudo systemctl daemon-reload    then, when the agent is running:  sudo systemctl restart agent-mail.service\n"), out)
+        self.loads = True                                         # once systemd reloads: on writes, reloads and restarts as before
+        self.assertEqual((self.cli('on', 'mail')[0], self.reread), (0, ['mail']))
 
     def test_on_writes_the_two_grants_into_the_unit_and_has_systemd_read_it_again(self):
         self.written()

@@ -12,7 +12,7 @@ import io, os, shutil, sys, tempfile, unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO)
-from nobby_harness import agent_cli, agents, keys_cli, telemetry_cli as feature, unit_file
+from nobby_harness import agent_cli, agents, keys_cli, systemd_reload, telemetry_cli as feature, unit_file
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -38,6 +38,9 @@ class Base(unittest.TestCase):
         saved = [(feature, n, getattr(feature, n)) for n in ('_systemctl', '_own_command', '_owner', 'SOURCE')]
         saved += [(unit_file, 'UNITS', unit_file.UNITS), (agent_cli, 'UNITS', agent_cli.UNITS), (agents, 'UNITS', agents.UNITS), (os, 'geteuid', os.geteuid)]
         self.addCleanup(lambda: [setattr(o, n, v) for o, n, v in saved])
+        self.loads = True                                         # whether systemctl daemon-reload succeeds
+        def reload(): self.asked.append(('daemon-reload',)); return self.loads
+        self.addCleanup(setattr, systemd_reload, 'reload', systemd_reload.reload); systemd_reload.reload = reload
         feature._systemctl, feature._own_command = systemctl, inside          # the agent's own command: in a transient unit, running agent or not
         feature._owner, feature.SOURCE = (lambda agent, home=None: (os.getuid(), os.getgid())), os.path.join(REPO, 'plugins')
         unit_file.UNITS = agent_cli.UNITS = agents.UNITS = self.units
@@ -160,6 +163,32 @@ class On(Base):
             self.assertEqual(self.cli(*argv)[0], 2, argv)
         os.geteuid = lambda: 1000
         status, out, err = self.cli('on', 'bot'); self.assertEqual(status, 1); self.assertIn('run it with sudo', err)
+
+class NotReloaded(Base):
+    """systemctl daemon-reload fails after the unit was changed: what was written stays, the agent is not restarted,
+    the command says what systemd has not loaded and exits 1."""
+    SAID = "systemctl daemon-reload failed, so systemd has not loaded the change to agent-bot.service. The agent was not restarted.\nRun:  sudo systemctl daemon-reload    then, when the agent is running:  sudo systemctl restart agent-bot.service\n"
+
+    def test_on_does_not_restart_the_agent_which_would_load_the_plugin_from_a_directory_it_can_write(self):
+        self.loads = False
+        status, out, err = self.cli('on', 'bot')
+        self.assertEqual((status, err, self.did('restart')), (1, '', []))
+        self.assertEqual(unit_file.grants('bot')[-1], ('--ro', self.folder))                 # the grant is written
+        self.assertTrue(out.endswith(self.SAID + 'Then: sudo nobby telemetry on bot\n'), out)
+        self.assertNotIn('the agent was restarted', out); self.assertNotIn('systemd uses it now', out)
+        self.loads = True; self.asked.clear()                                                # the owner reloaded and restarted: on then has nothing to change
+        status, out, _ = self.cli('on', 'bot')
+        self.assertEqual((status, self.did('restart')), (0, [])); self.assertIn('It was on already', out)
+
+    def test_off_removes_the_grant_and_nothing_else(self):
+        before = self.read(self.unit)
+        self.cli('on', 'bot'); self.asked.clear(); self.ran.clear(); self.loads = False
+        status, out, err = self.cli('off', 'bot')
+        self.assertEqual((status, err, self.did('restart'), self.ran), (1, '', [], []))
+        self.assertEqual((self.read(self.unit), os.path.isdir(self.folder)), (before, True))
+        self.assertTrue(out.endswith(f'--ro {self.folder} is removed\n' + self.SAID + 'The plugin was not removed. Then: sudo nobby telemetry off bot\n'), out)
+        self.assertNotIn('is turned off', out)
+
 
 class Off(Base):
     def test_off_removes_the_grant_restarts_the_agent_and_removes_the_plugin_with_the_agents_own_command(self):

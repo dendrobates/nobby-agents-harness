@@ -131,7 +131,7 @@ something could not be created, there is no such agent, or the answer was not ye
 command line is wrong.
 """
 import grp, ipaddress, os, pwd, re, shutil, signal, socket, stat, subprocess, sys, time, urllib.parse
-from . import journal, model, paths, unit_file, users
+from . import journal, model, paths, systemd_reload, unit_file, users
 
 USAGE = __doc__.split('\n\n')[1]
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*\Z')
@@ -1426,7 +1426,8 @@ def _remove(name, purge, sure, todo, stdin):
         if os.path.isdir(p) and not os.path.islink(p): shutil.rmtree(p)
         else: os.unlink(p)            # a file, or a symbolic link: the link is removed and its target stays
     todo.step('delete')
-    todo.step('daemon_reload', 'done' if _systemctl('daemon-reload') else 'failed', None)
+    reloaded = systemd_reload.reload()
+    todo.step('daemon_reload', 'done' if reloaded else 'failed', None if reloaded else 'systemctl daemon-reload failed, so systemd still has the removed units loaded.')
     # A unit in the failed state stays loaded after its file is removed, and systemctl --failed
     # lists it until a reboot. For a unit that is not loaded or not failed this changes nothing.
     for what in (f'agent-{name}.service', f'agent-{name}.timer'): _systemctl('reset-failed', what)
@@ -1434,6 +1435,7 @@ def _remove(name, purge, sure, todo, stdin):
         from . import host_proxy, hosts_cli
         if not host_proxy.agents(): _systemctl('disable', '--now', hosts_cli.UNIT)     # no agent is limited any more: as nobby network open does
     say(f'Removed the agent "{name}".')
+    if not reloaded: say('systemctl daemon-reload failed, so systemd still has the removed units loaded. Run:  sudo systemctl daemon-reload')
     if kept:
         if all(idmap.stopped(f) is False for f in kept):
             say(f'{len(kept)} of its mounts could not be stopped, so {"its unit is" if len(kept) == 1 else "their units are"} left: {", ".join(kept)}.')
@@ -1449,7 +1451,7 @@ def _remove(name, purge, sure, todo, stdin):
         say(f'Not active after {"its" if len(down) == 1 else "their"} restart: {", ".join(down)}. The socket of the agent there is removed. See: systemctl status {down[0]}')
     if retired: say(f'Its approval requests and decisions are retired: {retired}. No command and no service reads them there.')
     if held: say(f'Its unit was granted these secrets, which are left in {paths.etc("private")}: {", ".join(held)}.')
-    return todo.result(1 if kept or down else 0, tokens_revoked=taken, mounts_left=kept, approvals_retired=retired, services_revoked=serves[3], standing_revoked=stands[3], services_restarted=restarted, services_not_active=down)
+    return todo.result(1 if kept or down or not reloaded else 0, tokens_revoked=taken, mounts_left=kept, approvals_retired=retired, services_revoked=serves[3], standing_revoked=stands[3], services_restarted=restarted, services_not_active=down)
 
 def _named_only(name, todo, say, tokens, serves, stands, serving, restarted, records, purge, going):
     """nobby remove NAME for a name with no unit, no timer and no code that something still names: steps 3 to 7 of

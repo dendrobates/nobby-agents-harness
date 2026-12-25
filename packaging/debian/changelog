@@ -99,6 +99,12 @@ nobby-agents-harness (0.8.7-0ppa1) UNRELEASED; urgency=medium
     affected: its runtime directory there is an empty read-only tmpfs of
     its own. A unit that runs no sandbox lost the directory. Every such
     transient unit sets RuntimeDirectoryPreserve=yes (#157).
+  * nobby approvals on and off, nobby telemetry on and off and nobby
+    remove ignored a systemctl daemon-reload that failed: the first two
+    restarted the agent with the unit systemd had before and reported
+    the change as applied, and nobby remove exited 0. Each now keeps
+    what it wrote, restarts nothing, prints that systemd has not loaded
+    the change with the commands to run, and exits 1.
 
  -- Rick Clark <dendrocloud@gmail.com>  Thu, 24 Dec 2026 23:00:00 -0500
 

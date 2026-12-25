@@ -782,6 +782,22 @@ class Remove(Base):
             with open(file, 'w') as f: f.write(was)
         self.assertEqual(self.agent('remove', 'digest', '--yes', '--expect', sha, '--json')[0], 0)
 
+    def test_when_systemd_does_not_reload_remove_says_so_and_its_status_is_1(self):
+        from nobby_harness import systemd_reload
+        self.addCleanup(setattr, systemd_reload, 'reload', systemd_reload.reload); systemd_reload.reload = lambda: False
+        status, out, _ = self.agent('remove', 'digest', '--yes')
+        self.assertEqual((status, self.there()[:3]), (1, [False, False, False]))
+        self.assertIn('Removed the agent "digest".\nsystemctl daemon-reload failed, so systemd still has the removed units loaded. Run:  sudo systemctl daemon-reload\n', out)
+
+    def test_the_result_document_has_the_reload_that_failed(self):
+        from nobby_harness import systemd_reload
+        self.addCleanup(setattr, systemd_reload, 'reload', systemd_reload.reload); systemd_reload.reload = lambda: False
+        status, out, _ = self.agent('remove', 'digest', '--yes', '--json')
+        doc = json.loads(out)
+        self.assertEqual((status, doc['result']['exit_status']), (1, 1))
+        self.assertEqual([(s['step'], s['status'], s['message']) for s in doc['result']['steps'] if s['status'] != 'done'],
+                         [('daemon_reload', 'failed', 'systemctl daemon-reload failed, so systemd still has the removed units loaded.')])
+
     def test_expect_removes_what_was_previewed_and_another_sha256_removes_nothing(self):
         sha = json.loads(self.agent('remove', 'digest', '--preview', '--json')[1])['deletes']['sha256']
         status, out, err = self.agent('remove', 'digest', '--purge', '--yes', '--expect', sha, '--json')

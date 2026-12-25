@@ -45,7 +45,7 @@ created cannot redirect a write made by root.
 Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
 import os, pwd, shutil, subprocess, sys
-from . import agents, keys_cli, unit_file
+from . import agents, keys_cli, systemd_reload, unit_file
 
 USAGE = __doc__.split('\n\n')[1]
 SOURCE = os.environ.get('NOBBY_HARNESS_PLUGINS') or '/usr/share/nobby-agents-harness/plugins'
@@ -245,7 +245,7 @@ def on(agent, kind, out, sure=False, stdin=None):
     granted = unit_file.add(agent, '--ro', folder)
     # The kind is stored in the unit nobby writes. For a packaged unit that is the copy, which exists from here on.
     if copy_of and granted == 'added': agents.remember(agent, kind, unit_file.UNITS)
-    _systemctl('daemon-reload')
+    loaded = systemd_reload.reload()
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}):')
     say(f'  plugin    {folder}/    {", ".join(names)}')
     if granted is None:
@@ -257,7 +257,12 @@ def on(agent, kind, out, sure=False, stdin=None):
         say(f'then: sudo systemctl daemon-reload, and sudo nobby telemetry on {agent}')
         return 1
     say(f'  unit      {unit_file.source(agent)}    --ro {folder}' + ('' if granted == 'added' else '    already present'))
-    if copy_of and granted == 'added': say(unit_file.copy_made(agent, copy_of))
+    if copy_of and granted == 'added': say(unit_file.copy_made(agent, copy_of, loaded=loaded))
+    if not loaded:
+        # systemd still has the unit without the read-only grant: an agent restarted now would load the plugin from a directory it can write.
+        for line in systemd_reload.failed(agent): say(line)
+        say(f'Then: sudo nobby telemetry on {agent}')
+        return 1
     if failed:
         say(f'{recipe.SUMMARY} did not enable the plugin: {failed}')
         say(f'To try again:  sudo nobby telemetry on {agent}')
@@ -297,7 +302,14 @@ def off(agent, out, sure=False, stdin=None):
         say(f'    --ro {folder} \\')
         say(f'then: sudo systemctl daemon-reload, and sudo nobby telemetry off {agent}')
         return 1
-    _systemctl('daemon-reload')
+    loaded = systemd_reload.reload()
+    if not loaded:
+        # The agent still sees the plugin's directory read-only, so its own command could not remove the plugin: nothing more is done.
+        say(f'  unit      {unit_file.source(agent)}    ' + (f'--ro {folder} is removed' if taken == 'removed' else 'it had no grant for the plugin'))
+        if copy_of and taken == 'removed': say(unit_file.copy_made(agent, copy_of, loaded=False))
+        for line in systemd_reload.failed(agent): say(line)
+        say(f'The plugin was not removed. Then: sudo nobby telemetry off {agent}')
+        return 1
     running = _systemctl('is-active', '--quiet', service) == 0
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}) is turned off:')
     say(f'  unit      {unit_file.source(agent)}    ' + (f'--ro {folder} is removed' if taken == 'removed' else 'it had no grant for the plugin'))

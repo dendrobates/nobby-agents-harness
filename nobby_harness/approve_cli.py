@@ -14,7 +14,7 @@ ID is the id from list, or the start of it. Answering needs root or membership o
 nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
 import grp, json, os, pwd, subprocess, sys, time, unicodedata
-from . import approval, config, paths, unit_file, users
+from . import approval, config, paths, systemd_reload, unit_file, users
 
 USAGE = __doc__.split('\n\n')[1]
 GROUP, SERVICE_USER = 'nobby-approvers', 'nobby-agents'
@@ -168,23 +168,26 @@ def on(agent, out, sure=False, stdin=None):
         print(f'added to its unit, {unit_file.source(agent)}:', file=out)
         for (option, path), how in zip(wanted, did):
             if how == 'added': print(f'    {option} {path}', file=out)
-        if copy_of: print(unit_file.copy_made(agent, copy_of), file=out)
+        loaded = systemd_reload.reload()
+        if copy_of: print(unit_file.copy_made(agent, copy_of, loaded=loaded), file=out)
+        if not loaded:
+            for line in systemd_reload.failed(agent): print(line, file=out)
+            return False
         _reread(agent, out)
     else: print(f'its unit, {unit_file.source(agent)}, has the two grants already', file=out)
 
 def _reread(agent, out):
-    """Run systemctl daemon-reload, and restart the agent when it is running, so that the
-    change applies to it. For an agent that is not running it applies from its next start."""
+    """After a systemctl daemon-reload that succeeded: restart the agent when it is running, so that
+    the change applies to it. For an agent that is not running it applies from its next start."""
     service = f'agent-{agent}.service'
     try:
-        subprocess.run(['systemctl', 'daemon-reload'], capture_output=True, timeout=60)
         running = subprocess.run(['systemctl', 'is-active', '--quiet', service], capture_output=True, timeout=60).returncode == 0
         if running:
             again = subprocess.run(['systemctl', 'restart', service], capture_output=True, timeout=120).returncode == 0
             print('It was restarted.' if again else f'It could not be restarted. See: systemctl status {service}', file=out)
         else: print('It is not running: that applies from its next start.', file=out)
     except (OSError, subprocess.SubprocessError) as e:
-        print(f'systemctl daemon-reload could not be run ({type(e).__name__}): sudo systemctl daemon-reload', file=out)
+        print(f'systemctl could not be run ({type(e).__name__}), so the agent was not restarted: sudo systemctl restart {service}', file=out)
 
 def status(agent, units=None):
     """Whether an agent's unit has the two grants approvals need -> 'on', 'off', 'partly', or
@@ -215,7 +218,11 @@ def off(agent, out, sure=False, stdin=None):
         print(f'removed from its unit, {unit_file.source(agent)}:', file=out)
         for (option, path), how in zip(wanted, did):
             if how == 'removed': print(f'    {option} {path}', file=out)
-        if copy_of: print(unit_file.copy_made(agent, copy_of), file=out)
+        loaded = systemd_reload.reload()
+        if copy_of: print(unit_file.copy_made(agent, copy_of, loaded=loaded), file=out)
+        if not loaded:
+            for line in systemd_reload.failed(agent): print(line, file=out)
+            return False
         _reread(agent, out)
     else: print(f'its unit, {unit_file.source(agent)}, has neither grant', file=out)
     print(f'Its requests and their answers are retained: {paths.approvals(agent)}', file=out)

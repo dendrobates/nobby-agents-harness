@@ -9,7 +9,7 @@ import io, os, stat, subprocess, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from test_approval import Base
-from nobby_harness import approval, approve_cli, paths
+from nobby_harness import approval, approve_cli, paths, systemd_reload
 
 class Cli(Base):
     def setUp(self):
@@ -42,8 +42,9 @@ class Packaged(Cli):
         self.package, self.copy = os.path.join(self.lib, 'agent-pk.service'), os.path.join(self.etc, 'agent-pk.service')
         with open(self.package, 'w') as f: f.write(agent_cli.unit_text('pk', '/usr/bin/true', None, grants=[('--ro', '/etc/nobby-agents/pk')], user='nobby-agents', group='nobby-agents'))
         self.was = self.text(self.package)
-        self.reread = []
-        for o, n, v in ((unit_file, 'UNITS', (self.etc, self.lib)), (os, 'geteuid', lambda: 0), (os, 'chown', lambda *a: None), (approve_cli, '_reread', lambda agent, out: self.reread.append(agent))):
+        self.reread, self.loads = [], True                        # self.loads: whether systemctl daemon-reload succeeds
+        for o, n, v in ((unit_file, 'UNITS', (self.etc, self.lib)), (os, 'geteuid', lambda: 0), (os, 'chown', lambda *a: None), (approve_cli, '_reread', lambda agent, out: self.reread.append(agent)),
+                        (systemd_reload, 'reload', lambda: self.loads)):
             self.addCleanup(setattr, o, n, getattr(o, n)); setattr(o, n, v)
         self.wanted = [f'    --rw {paths.approvals("pk", "requests")} \\', f'    --ro {paths.etc("approvals.conf")} \\']
         self.said = (f"This agent's unit is {self.package}. nobby changes no file there.\nIt copies the unit to {self.copy} and changes the copy. systemd then uses the copy,\n"
@@ -57,6 +58,20 @@ class Packaged(Cli):
             self.assertEqual(self.run_cli('on', 'pk', answer=answer), 1)
             self.assertEqual(self.out.getvalue(), self.said + 'Change it? [y/N]: \nNothing was changed.\n')
             self.assertEqual((os.listdir(self.etc), self.text(self.package), os.path.exists(paths.approvals('pk')), self.reread), ([], self.was, False, []))
+
+    def test_when_systemd_does_not_reload_on_and_off_keep_the_copy_restart_nothing_say_so_and_fail(self):
+        self.loads = False
+        self.assertEqual(self.run_cli('on', 'pk', '--yes'), 1)
+        out = self.out.getvalue()
+        self.assertTrue(out.endswith(f'{self.copy} is a copy of {self.package} with the change. systemd has not loaded it.\n' + "systemctl daemon-reload failed, so systemd has not loaded the change to agent-pk.service. The agent was not restarted.\nRun:  sudo systemctl daemon-reload    then, when the agent is running:  sudo systemctl restart agent-pk.service\n"), out)
+        self.assertNotIn('systemd uses it now', out)
+        for line in self.wanted: self.assertIn(line, self.text(self.copy).split('\n'))
+        self.assertEqual((self.reread, self.text(self.package)), ([], self.was))
+        self.assertEqual(self.run_cli('off', 'pk', '--yes'), 1)                # the copy is the agent's unit now: off changes it and asks nothing
+        out = self.out.getvalue()
+        self.assertTrue(out.endswith("systemctl daemon-reload failed, so systemd has not loaded the change to agent-pk.service. The agent was not restarted.\nRun:  sudo systemctl daemon-reload    then, when the agent is running:  sudo systemctl restart agent-pk.service\n"), out); self.assertNotIn('systemd uses it now', out); self.assertNotIn('retained', out)
+        for line in self.wanted: self.assertNotIn(line, self.text(self.copy).split('\n'))
+        self.assertEqual(self.reread, [])
 
     def test_on_with_yes_writes_a_copy_with_the_two_grants_and_the_packages_file_is_as_it_was(self):
         for how in ({'answer': 'y\n'}, {'yes': True}):
