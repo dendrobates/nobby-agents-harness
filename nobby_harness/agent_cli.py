@@ -169,7 +169,8 @@ def check_units(out):
         if found:
             noted = True
             print(f'note   the agent "{name}" has its unit in {UNITS}, which is the one in effect, and {", ".join(found)} {"has" if len(found) == 1 else "have"} '
-                  f'the same name. nobby remove {name} is refused while {"it is" if len(found) == 1 else "they are"} there', file=out)
+                  f'the same name. A change to {"that file" if len(found) == 1 else "those files"}, as an upgrade of a package makes, does not change this agent, and '
+                  f'nobby remove {name} is refused while {"it is" if len(found) == 1 else "they are"} there (nobby show {name})', file=out)
     if not noted: print('ok     no agent has a unit of its name in another directory', file=out)
     return 0
 
@@ -1141,7 +1142,14 @@ def about(name):
     other = users.differs(name, who)
     if other: rows.append(('user', who.user or 'root', other.split(', and ', 1)[1]))
     also = unit_file.others(name, _dirs())
-    if also: rows.append(('unit', '', f'{unit} is in effect. Of the same name: {", ".join(also)}'))
+    if also:
+        # The unit in the directory nobby writes in is used in place of the others: a copy nobby made of a packaged unit
+        # (docs/design/unit-location.md, decision 1), or a unit written there by other means. Which is not concluded.
+        those = 'that file' if len(also) == 1 else 'those files'
+        rows.append(('unit', '', f'{unit} is in effect. Of the same name: {", ".join(also)}'))
+        rows.append(('', '', f'systemd uses the first and not {those}: a change to {those}, as an upgrade of a package makes, does not change this agent.'))
+        rows.append(('', '', f'nobby has no command that goes back. By hand: compare the files, then sudo rm {unit} && sudo systemctl daemon-reload.'))
+        rows.append(('', '', f'What {unit} sets and {those} {"does" if len(also) == 1 else "do"} not is then no longer in effect: the agent\'s user and its paths, where nobby changed them.'))
     from . import telemetry_read
     sent, where = telemetry_read.spans_of(name, _dirs())
     if sent != 'all':                                              # NOBBY_OTEL=off or =harness in the unit: stated, since no other line explains an absent trace

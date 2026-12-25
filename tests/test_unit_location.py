@@ -122,21 +122,58 @@ class Location(unittest.TestCase):
         self.assertEqual(unit_file.grants('gate', self.dirs), [('--ro', '/etc/nobby-agents/gate'), ('--rw', '/var/lib/nobby-agents/gate')])
         self.assertFalse(unit_file.state_directory('gate', self.dirs))
 
-    def test_no_function_that_changes_a_unit_writes_anything_for_a_packaged_agent(self):
+    def test_adding_and_removing_one_grant_write_nothing_for_a_packaged_agent(self):
+        # nobby approvals and nobby telemetry change a unit with these two, and refuse a packaged agent (implementation step 2, not built for them).
         self.put(self.lib, 'mail'); self.dropin(self.lib, 'mail', '10-a.conf', '[Service]\nMemoryMax=1G\n')
         before = self.everything()
         self.assertIsNone(unit_file.add('mail', '--ro', '/srv/x', self.dirs))
         self.assertIsNone(unit_file.remove('mail', '--ro', '/etc/nobby-agents/mail', self.dirs))
-        self.assertIsNone(unit_file.set_user('mail', 'u', 'u', self.dirs))
         self.assertFalse(agents.remember('mail', 'hermes', self.dirs[0]))
         self.assertEqual(self.everything(), before)
         self.assertEqual(os.listdir(self.etc), [])                                        # not a temporary file either
+
+    def test_a_change_of_the_user_or_the_paths_of_a_packaged_unit_is_written_as_a_copy_in_the_first_directory(self):
+        packaged = self.put(self.lib, 'mail'); os.chmod(packaged, 0o604)
+        with open(packaged) as f: was = f.read()
+        # Computing the text writes nothing.
+        texts = unit_file.user_text('mail', 'u', 'g', self.dirs)
+        self.assertEqual(texts, (was, was.replace('User=nobby-agents', 'User=u').replace('Group=nobby-agents', 'Group=g')))
+        paths = unit_file.paths_text('mail', [('--ro', '/etc/nobby-agents/mail'), ('--rw', '/srv/x')], self.dirs)
+        self.assertEqual(paths[0], was); self.assertIn('    --rw /srv/x \\\n', paths[1])
+        self.assertEqual(os.listdir(self.etc), [])
+        # set_user() returns the text of the package's file and writes the copy, with that file's mode.
+        self.assertEqual(unit_file.set_user('mail', 'u', 'g', self.dirs), was)
+        copy = os.path.join(self.etc, 'agent-mail.service')
+        with open(copy) as f: self.assertEqual(f.read(), texts[1])
+        with open(packaged) as f: self.assertEqual(f.read(), was)
+        self.assertEqual((os.stat(copy).st_mode & 0o777, os.listdir(self.etc)), (0o604, ['agent-mail.service']))
+        self.assertEqual((unit_file.find('mail', self.dirs), unit_file.packaged('mail', self.dirs), unit_file.others('mail', self.dirs)), (copy, None, [packaged]))
+        # What undoes that write deletes the copy; without copy_of the text is written back, as for any unit.
+        unit_file.put_back('mail', was, self.dirs, copy_of=packaged)
+        self.assertEqual((os.listdir(self.etc), unit_file.packaged('mail', self.dirs)), ([], packaged))
+        unit_file.put_back('mail', was, self.dirs, copy_of=packaged)                      # a copy that is not there: nothing, and no error
+        # replace() compares with the file systemd uses: the package's, then the copy.
+        self.assertFalse(unit_file.replace('mail', was + 'x', texts[1], self.dirs)); self.assertEqual(os.listdir(self.etc), [])
+        self.assertTrue(unit_file.replace('mail', was, texts[1], self.dirs))
+        self.assertFalse(unit_file.replace('mail', was, paths[1], self.dirs), 'the copy has another text than the package\'s file now')
+        self.assertTrue(unit_file.replace('mail', texts[1], paths[1], self.dirs))
+        with open(packaged) as f: self.assertEqual(f.read(), was)
+        self.assertEqual(unit_file.set_user('mail', 'u', 'g', self.dirs), paths[1])
+        self.assertEqual(unit_file.set_user('mail', 'u', 'g', self.dirs), '', 'no line changes: nothing is written')
+
+    def test_what_is_said_before_a_copy_names_both_files_and_calls_only_a_file_under_usr_lib_a_packages(self):
+        self.put(self.lib, 'mail'); self.put(self.etc, 'own')
+        said = unit_file.copy_said('mail', self.dirs)
+        self.assertEqual(said, [f"This agent's unit is {self.lib}/agent-mail.service. nobby changes no file there.",
+                                f'It copies the unit to {self.etc}/agent-mail.service and changes the copy. systemd then uses the copy,',
+                                "and a change to that file no longer changes this agent's unit."])
+        self.assertEqual((unit_file.copy_said('own', self.dirs), unit_file.copy_said('none', self.dirs)), ([], []))
 
     def test_each_command_that_changes_a_unit_file_refuses_a_packaged_agent_with_the_copy_command_and_writes_nothing(self):
         packaged = self.put(self.lib, 'mail')
         self.as_installed()
         before = self.everything()
-        for words in (['remove', 'mail'], ['remove', 'mail', '--purge', '--yes'], ['user', 'set', 'mail'], ['user', 'set', 'mail', '--yes'], ['approvals', 'on', 'mail'],
+        for words in (['remove', 'mail'], ['remove', 'mail', '--purge', '--yes'], ['approvals', 'on', 'mail'],
                       ['approvals', 'off', 'mail'], ['telemetry', 'on', 'mail'], ['telemetry', 'off', 'mail']):
             out, err = io.StringIO(), io.StringIO()
             self.assertEqual(cli.main(words, out, err, io.StringIO('yes\n')), 1, words)
@@ -144,9 +181,20 @@ class Location(unittest.TestCase):
             self.assertEqual(err.getvalue(), f'nobby: the unit of the agent "mail" is {packaged}, which a package installed, and nobby changes no file there. Nothing was changed. '
                              f'To change this agent with nobby, copy its unit first: sudo cp {packaged} /etc/systemd/system/ && sudo systemctl daemon-reload\n', words)
         self.assertEqual(self.everything(), before)
-        with self.assertRaises(user_set.Refused): user_set.run('mail', None, True, io.StringIO(), io.StringIO())
         with self.assertRaises(agent_cli.Refused): agent_cli.remove('mail', True, True, io.StringIO(), io.StringIO())
         self.assertEqual(self.everything(), before)
+
+    def test_nobby_user_set_and_nobby_paths_reach_their_own_code_for_a_packaged_agent(self):
+        # nobby_harness/cli.py refuses a packaged agent for the commands of CHANGES before their code runs. These two are not among them.
+        packaged = self.put(self.lib, 'mail')
+        self.as_installed()
+        self.addCleanup(setattr, user_set, '_root', user_set._root); user_set._root = lambda: True
+        out, err = io.StringIO(), io.StringIO()
+        cli.main(['user', 'set', 'mail', '--user', 'root'], out, err, io.StringIO('n\n'))
+        self.assertNotIn('copy its unit first', err.getvalue())
+        self.assertNotIn(('user', 'set'), cli.CHANGES); self.assertNotIn(('paths', 'add'), cli.CHANGES); self.assertNotIn(('paths', 'remove'), cli.CHANGES)
+        self.assertEqual({('remove',), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off')}, set(cli.CHANGES))
+        self.assertEqual(os.listdir(self.etc), [])
 
     # Issue 92: a unit of the same name outside the directory nobby writes in.
     def test_the_units_of_the_same_name_elsewhere_are_found_for_an_agent_whose_unit_nobby_writes(self):
@@ -219,11 +267,16 @@ class Location(unittest.TestCase):
         self.assertEqual(agent_state.sections('mail', self.dirs)['agent']['other_unit_files'], [lower])
         self.assertEqual(agent_state.sections('own', self.dirs)['agent']['other_unit_files'], [])
         self.as_installed()
-        self.assertIn(f'{own} is in effect. Of the same name: {lower}', '\n'.join(agent_cli.about('mail')))
-        self.assertNotIn('is in effect', '\n'.join(agent_cli.about('own')))
+        about = '\n'.join(agent_cli.about('mail'))
+        self.assertIn(f'{own} is in effect. Of the same name: {lower}\n', about)
+        self.assertIn('systemd uses the first and not that file: a change to that file, as an upgrade of a package makes, does not change this agent.\n', about)
+        self.assertIn(f'nobby has no command that goes back. By hand: compare the files, then sudo rm {own} && sudo systemctl daemon-reload.\n', about)
+        self.assertIn(f'What {own} sets and that file does not is then no longer in effect: the agent\'s user and its paths, where nobby changed them.', about)
+        for word in ('is in effect', 'goes back', 'sudo rm'): self.assertNotIn(word, '\n'.join(agent_cli.about('own')))
         out = io.StringIO(); self.assertEqual(agent_cli.check_units(out), 0)
         self.assertEqual(out.getvalue(), f'note   the agent "mail" has its unit in {self.etc}, which is the one in effect, and {lower} has the same name. '
-                                         f'nobby remove mail is refused while it is there\n')
+                                         f'A change to that file, as an upgrade of a package makes, does not change this agent, and '
+                                         f'nobby remove mail is refused while it is there (nobby show mail)\n')
         os.remove(lower); out = io.StringIO(); agent_cli.check_units(out)
         self.assertEqual(out.getvalue(), 'ok     no agent has a unit of its name in another directory\n')
 

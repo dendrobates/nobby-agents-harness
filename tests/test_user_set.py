@@ -441,6 +441,71 @@ class InPlace(Base):
         self.assertNotIn('Environment=HOME=', self.unit())
 
 
+class Packaged(Base):
+    """docs/design/unit-location.md, decision 1: the unit of a packaged agent is changed as a copy in the directory nobby
+    writes in. The package's file is in a second directory here. That systemd then uses the copy is not tested here."""
+    def setUp(self):
+        super().setUp()
+        self.lib = os.path.join(TOP, 'lib'); os.makedirs(self.lib)
+        self.dirs = (self.units, os.path.join(TOP, 'run-units'), self.lib)
+        for module, name in ((user_set, 'UNITS'), (users, 'UNITS')):
+            self.addCleanup(setattr, module, name, getattr(module, name)); setattr(module, name, self.dirs)
+        self.agent('pk')
+        self.package, self.copy = os.path.join(self.lib, 'agent-pk.service'), os.path.join(self.units, 'agent-pk.service')
+        os.rename(self.copy, self.package)
+        with open(self.package) as f: self.was = f.read()
+        self.said = (f"This agent's unit is {self.package}. nobby changes no file there.\nIt copies the unit to {self.copy} and changes the copy. systemd then uses the copy,\n"
+                     "and a change to that file no longer changes this agent's unit.\n")
+
+    def text(self, path):
+        with open(path) as f: return f.read()
+
+    def test_the_user_is_set_in_a_copy_and_the_packages_file_is_as_it_was(self):
+        status, out, err = self.set('pk', typed='y\n')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(self.text(self.package), self.was)
+        self.assertEqual(self.text(self.copy), self.was.replace('User=nobby-agents', 'User=_nobby-agent-pk').replace('Group=nobby-agents', 'Group=_nobby-agent-pk'))
+        self.assertIn(f'  {self.copy}    User= and Group=, in a copy of {self.package}\n', out)
+        self.assertLess(out.index(self.said), out.index('Change it? [y/N]: '), 'both files are named before the question')
+        self.assertNotIn('The copy is made only when', out)
+        self.assertIn(f'{self.copy} is a copy of {self.package} with the change, and systemd uses it now (nobby show pk).', out)
+        self.assertEqual(sorted(f for f in os.listdir(self.units) if f.startswith('agent-pk')), ['agent-pk.service'])
+
+    def test_an_answer_that_is_not_yes_writes_nothing(self):
+        status, out, _ = self.set('pk', typed='n\n')
+        self.assertEqual(status, 1); self.assertIn(self.said, out)
+        self.assertFalse(os.path.exists(self.copy)); self.assertEqual(self.text(self.package), self.was)
+        self.assertEqual((self.lines(self.asked), self.lines(self.made_users), self.given), ([], [], []))
+
+    def test_when_the_reload_fails_the_copy_is_deleted_and_the_owners_are_put_back(self):
+        self.state('reload-fails', 'x')
+        status, out, _ = self.set('pk', '--yes')
+        self.assertEqual(status, 1)
+        self.assertIn('It was not changed: systemctl daemon-reload failed.', out)
+        self.assertFalse(os.path.exists(self.copy)); self.assertEqual(self.text(self.package), self.was)
+        self.assertIsNotNone(unit_file.packaged('pk', self.dirs))
+
+    def test_an_agent_in_place_gets_the_mount_for_its_code_directory_which_is_read_from_the_packages_file(self):
+        code = os.path.join(TOP, 'pk-code'); os.makedirs(code); os.chmod(code, 0o700)
+        with open(self.package, 'w') as f:
+            f.write(agent_cli.unit_text('pk', '/usr/bin/true', None, grants=[('--ro', paths.etc('pk'))], user='someone', group='somegroup', state=False, workdir=code))
+        was = self.text(self.package)
+        status, out, err = self.set('pk', '--yes')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(self.text(self.package), was)
+        self.assertEqual(len(idmap.of('pk')), 1, 'one mount unit, for the code directory')
+        copy = self.text(self.copy)
+        for line in ('User=_nobby-agent-pk', f'WorkingDirectory={code}', 'Environment=HOME=/home/someone', 'BindPaths='): self.assertIn(line, copy)
+        self.assertIn(f'{self.copy} is a copy of {self.package} with the change, and systemd uses it now (nobby show pk).', out)
+
+    def test_with_the_same_user_no_line_changes_and_no_copy_is_made(self):
+        status, out, _ = self.set('pk', '--user', 'nobby-agents', '--yes')
+        self.assertEqual(status, 0)
+        self.assertIn(self.said + 'The copy is made only when a line of the unit changes.\n', out)
+        self.assertIn(f'No line of the unit changed, so no copy was made: systemd uses {self.package}.', out)
+        self.assertFalse(os.path.exists(self.copy)); self.assertEqual(self.text(self.package), self.was)
+
+
 class Failures(Base):
     def test_when_it_cannot_be_stopped_nothing_is_changed(self):
         self.agent('mail', stays=True); self.state('agent-mail.service', 'active'); self.state('stop-fails', 'x'); before = self.unit()

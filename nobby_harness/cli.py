@@ -45,7 +45,7 @@ HELP = ('-h', '--help')
 # change nothing and say why (docs/design/unit-location.md). The test in main() is of the first word after the verb,
 # which an option can be (nobby telemetry on --kind KIND AGENT): a command that takes one before the agent makes the
 # test itself (telemetry_cli, paths_cli, user_set, agent_cli._remove).
-CHANGES = (('remove',), ('user', 'set'), ('paths', 'add'), ('paths', 'remove'), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off'))
+CHANGES = (('remove',), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off'))
 
 
 def overview():

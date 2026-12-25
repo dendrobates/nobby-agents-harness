@@ -2,7 +2,8 @@
 
 Status: design for [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85),
 2026-12-20. Implementation step 1 (reading) is built. Step 2 (a command that changes a
-packaged unit copies it first) is not built. Decision 1 is final. "A unit of the same name
+packaged unit copies it first) is built for `nobby paths add`, `nobby paths remove` and
+`nobby user set`, and not for `nobby approvals` and `nobby telemetry`. Decision 1 is final. "A unit of the same name
 elsewhere" is built ([#92](https://github.com/dendrobates/nobby-agents-harness/issues/92), decision 2).
 
 "Agent unit" is `agent-NAME.service`. "Packaged unit" is an agent unit whose file is in no
@@ -56,11 +57,14 @@ packaged agent.
 
 ## Commands that change a unit file
 
-`nobby remove`, `nobby user set`, `nobby approvals on` and `off`, `nobby telemetry on` and
-`off`. `nobby new NAME` and `nobby adopt NAME` refuse a name that a packaged unit has.
+`nobby remove`, `nobby user set`, `nobby paths add` and `remove`, `nobby approvals on` and
+`off`, `nobby telemetry on` and `off`. `nobby new NAME` and `nobby adopt NAME` refuse a name
+that a packaged unit has.
 
-In implementation step 1 each of them, for a packaged agent, changes nothing, prints one
-sentence with the path of the unit and the command that copies it, and exits with status 1:
+`nobby remove`, `nobby approvals on` and `off` and `nobby telemetry on` and `off`, for a
+packaged agent, change nothing, print one sentence with the path of the unit and the command
+that copies it, and exit with status 1. Through release 0.8.6.1 `nobby user set` and
+`nobby paths` did the same.
 
     the unit of the agent "NAME" is /usr/lib/systemd/system/agent-NAME.service, which a package
     installed, and nobby changes no file there. Nothing was changed. To change this agent with
@@ -80,7 +84,52 @@ When `unit_file.add()` or `unit_file.remove()` returns `None` in `nobby telemetr
 `off`, the command prints the line to add or to take out, does not restart the agent, and
 exits with status 1.
 
-In implementation step 2 (decision 1) the command makes that copy itself.
+## The copy (implementation step 2)
+
+`nobby paths add`, `nobby paths remove` and `nobby user set` change a packaged unit as
+follows.
+
+- The unit is read from the file systemd uses, `unit_file.source()`, and written to
+  `/etc/systemd/system/agent-NAME.service`, `unit_file.path()`. For a packaged unit those are
+  two files. The changed text is written under the name `agent-NAME.service.new` and renamed.
+  So the copy and the change are one write: `/etc/systemd/system` never has the copy without
+  the change. The copy has the mode of the package's file. Nothing under `/usr/lib` or `/run`
+  is written.
+- Before the question the command prints both paths:
+
+      This agent's unit is /usr/lib/systemd/system/agent-NAME.service, which a package installed. nobby changes no file there.
+      It copies the unit to /etc/systemd/system/agent-NAME.service and changes the copy. systemd then uses the copy,
+      and an upgrade of the package no longer changes this agent's unit.
+
+  "which a package installed" and "an upgrade of the package" are printed for a file under
+  `/usr/lib` only. For a file under `/run/systemd/system` the sentences state the path and
+  "a change to that file".
+- Nothing is written before the yes. `--preview` writes nothing.
+- `nobby paths add --preview --json` and `remove`: the section `unit` has `path`, the file
+  that will be written, and `copy_of`, the packaged file or `null`. The section `effects` has
+  `copy_unit` before `write_unit`, with the detail `FILE to FILE`. The effects are part of the
+  plan hash, so `--expect` with the hash of a preview made before the copy existed is refused
+  once the copy exists. Added keys; `schema` stays 1.
+- When a later step fails and the command puts things back, it deletes the copy
+  (`unit_file.put_back()` with `copy_of`), and systemd uses the package's file again after
+  the reload that follows.
+- `unit_file.replace()` compares the text the change was computed from with the file systemd
+  uses at that moment. A package's file that changed since, or a unit written in
+  `/etc/systemd/system` in the meantime, is refused, and nothing is written.
+- `nobby user set` computes the group and, for an agent adopted in place, the lines for its
+  mounts after the yes. With the user unchanged it cannot state before the question whether
+  a line of the unit changes. It prints "The copy is made only when a line of the unit
+  changes." and, at the end, whether the copy was made.
+- After the copy the agent has its unit in `/etc/systemd/system` and a unit of its name in
+  another directory. "A unit of the same name elsewhere" then applies: `nobby remove` is
+  refused, `nobby check` has a note, and `nobby show` states which file is in effect, that a
+  change to the other file does not change the agent, and how to return to it by hand:
+  compare the two files, delete the file in `/etc/systemd/system`, run
+  `systemctl daemon-reload`. No command does that ("Not enforced, and not implemented").
+
+Not built: the copy for `nobby approvals on` and `off` and `nobby telemetry on` and `off`.
+Those four ask no question, and decision 1 has the command state the copy before it asks for
+a yes. Whether they ask one for a packaged unit is an unresolved design decision.
 
 ## A unit of the same name elsewhere
 
@@ -166,6 +215,12 @@ the limits the first and its drop-ins set.
    a reinstall of its package and which the owner did not ask for; and removing as before
    with a truthful message.
 
+## Unresolved design decisions
+
+1. `nobby approvals on` and `off` and `nobby telemetry on` and `off` ask no question. For a
+   packaged unit, whether each asks one before it makes the copy, and takes `--yes`, or
+   prints the sentences and makes the copy.
+
 ## Implementation steps
 
 1. Reading. `unit_file.py`: `UNIT_DIRS`, `dirs()`, `find()`, `source()`, `packaged()`,
@@ -175,16 +230,30 @@ the limits the first and its drop-ins set.
    packaged agent. Built.
 2. The copy before a change, the sentence before the yes, and the lines in `nobby show` and
    `nobby check` for a unit in `/etc/systemd/system` that overrides one in
-   `/usr/lib/systemd/system`. Not built.
+   `/usr/lib/systemd/system`. Built for `nobby paths add`, `nobby paths remove` and
+   `nobby user set` (`unit_file._write()`, `user_text()`, `put_back()`, `replace()`,
+   `copy_said()`; `paths_cli.py`, `user_set.py`). Not built for `nobby approvals` and
+   `nobby telemetry`.
 
 ## Test coverage
 
 Covered by offline tests (`tests/test_unit_location.py`): a unit in each of three
 directories and in two at once; the order; drop-ins of one name in two directories; the
 names of a machine; `nobby list --json` and `nobby show AGENT --json` for a packaged agent;
-the Unix user of a packaged agent and the agents that share it; each command that changes
-a unit file, which writes nothing in any directory and exits with status 1; `nobby new` and
-`nobby adopt` with the name of a packaged agent.
+the Unix user of a packaged agent and the agents that share it; `nobby remove`,
+`nobby approvals` and `nobby telemetry`, which write nothing in any directory and exit with
+status 1; `nobby new` and `nobby adopt` with the name of a packaged agent.
+
+The copy, covered by offline tests (`tests/test_unit_location.py`, and the class `Packaged` of
+`tests/test_paths_cli.py` and of `tests/test_user_set.py`; systemd is a mock, so that systemd
+then uses the copy is not tested there): the copy's text and mode, and the package's file
+unchanged; nothing written for an answer that is not yes and for a preview; the sentences
+before the question, for a file under `/usr/lib` and for another; the preview document and
+the plan hash; the copy deleted when the reload fails, with and without mounts; a package's
+file that changed, and a unit written in the first directory, after the change was computed;
+an agent in place, whose code directory and `HOME` are read from the package's file; the
+user unchanged, for which no copy is made; the lines of `nobby show` and `nobby check`. 27
+wrong changes to the code were made one at a time, and each failed a test.
 
 Covered by offline tests (`tests/test_telemetry_cli.py`, with systemd and the agent's own
 commands mocked): `nobby telemetry on` for a packaged agent with `--kind KIND` before the
@@ -206,5 +275,35 @@ SHA-256 was unchanged; `nobby network limit`, which writes a drop-in under `/etc
 second package with a unit of the name of an adopted agent, for which `nobby check` has a
 note and `nobby remove` is refused until the package is removed.
 
-Not tested: a drop-in an administrator wrote for a packaged agent; a package from a
-distribution's archive.
+The copy, run on 2026-12-24 on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd
+261.3), in virtual machines, with a test build, the same on both. A package made with
+`dpkg-deb` installed the units of two agents made with `nobby new` in
+`/usr/lib/systemd/system`.
+
+- Before any change: `nobby run` of the packaged agent exited 0, its start record was written,
+  and its run span had `nobby.settings.kind` `started`. For a packaged agent that was
+  running, `nobby show` printed "11 facts: loaded, started with and in force agree".
+- `nobby paths add --preview` as a user who is not root printed both paths and wrote
+  nothing; its document had `unit.copy_of` and the effects `copy_unit`, `write_unit`,
+  `daemon_reload`. The answer `n` wrote nothing.
+- `nobby paths add --yes` wrote the copy. The package's file had the same SHA-256 as before
+  and `dpkg --verify` reported nothing. `systemctl show -p FragmentPath` was the copy, the
+  copy differed from the package's file in the one line added, and systemd had the grant
+  loaded. `nobby show` and `nobby check` printed the lines of "The copy". For the agent that
+  was running, `nobby show` reported that the paths loaded differ from those it started
+  with, and after a restart that 11 facts agree.
+- The next `nobby paths remove` changed the copy and printed no sentence about a copy.
+  `nobby remove` was refused. `nobby approvals on` for the other packaged agent was refused
+  and wrote nothing.
+- `nobby user set` with the same user printed that the copy is made only when a line
+  changes, and made none. With the answer `n` it wrote nothing. With `--user nobody --yes`
+  it wrote the copy, which differed in `User=` and `Group=` alone; systemd had `nobody`
+  loaded, `nobby run` exited 0, and the run span had the owner `nobody`.
+- Version 2 of the package, with another `Description=`, changed the package's file and not
+  what systemd had loaded. After the copy was deleted by hand and systemd reloaded, systemd
+  used the package's file, with version 2's `Description=` and the package's user.
+
+Not tested on a machine: a step that fails after the copy is written, which deletes it
+(offline only); an agent adopted in place whose unit a package installed; a unit under
+`/run/systemd/system`; a package from a distribution's archive; a drop-in an administrator
+wrote for a packaged agent.

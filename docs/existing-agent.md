@@ -149,7 +149,7 @@ Each prints what it will change and prompts `Change it? [y/N]`; `--yes` skips th
 | `remove` of a path `nobby approvals on` or `nobby telemetry on` granted | Refused, with the command that removes it |
 | `remove` of a path the unit does not grant | Nothing is changed, exit status 0 |
 | A unit that does not have the form the harness writes | Not changed. The line to add or take out is printed, exit status 1 |
-| An agent whose unit a package installed | Not changed, exit status 1 |
+| An agent whose unit a package installed | The changed unit is written to `/etc/systemd/system` as a copy, and the package's file is not changed. Both paths are printed before the question. systemd then uses the copy, and an upgrade of the package no longer changes the agent's unit |
 
 - A running agent keeps the paths it started with. Neither command restarts it:
   `sudo systemctl restart agent-NAME.service`.

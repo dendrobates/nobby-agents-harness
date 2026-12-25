@@ -193,10 +193,16 @@ def grants(agent, units=None):
 
 
 def _write(agent, units, lines):
+    """Write the lines as the unit of an agent, in the directory nobby writes in, with the mode of the file systemd uses
+    for it now. For a packaged unit that file is in another directory: the file written is then a copy of it with the
+    change made, the first file of its name in the directory nobby writes in, and systemd uses it from its next reload
+    (docs/design/unit-location.md, decision 1). The copy and the change are one file written under another name and
+    renamed: there is no moment at which the directory has the copy without the change."""
     file = path(agent, units)
     tmp = file + '.new'
+    mode = os.stat(source(agent, units)).st_mode & 0o777
     with open(tmp, 'w') as f: f.write('\n'.join(lines))
-    os.chmod(tmp, os.stat(file).st_mode & 0o777); os.replace(tmp, file)
+    os.chmod(tmp, mode); os.replace(tmp, file)
 
 
 def add(agent, option, value, units=None):
@@ -252,8 +258,19 @@ def set_user(agent, user, group, units=None, mapped=None, root=None):
     mapped: ([Unit] lines, [Service] lines, home or None) for the ID-mapped mounts under `root`
     of an agent adopted in place, as idmap.lines() gives them. The lines the harness wrote for
     earlier mounts are taken out and these are written; ([], [], None) takes them out and
-    writes none. None leaves the unit's lines for mounts as they are."""
-    if packaged(agent, units): return None
+    writes none. None leaves the unit's lines for mounts as they are.
+    For a packaged unit the text is written in the directory nobby writes in (_write()), and what is
+    returned is the text of the package's file: put_back() is then given copy_of."""
+    got = user_text(agent, user, group, units, mapped, root)
+    if got is None: return None
+    if got[0] == got[1]: return ''
+    _write(agent, units, got[1].split('\n'))
+    return got[0]
+
+
+def user_text(agent, user, group, units=None, mapped=None, root=None):
+    """The text of the unit with User= and Group= set -> (the text it has, the text it would have); None
+    when the unit is not one to change. Nothing is written. The arguments are set_user()'s."""
     got = _read(agent, units)
     if got is None: return None
     lines = got[0]
@@ -273,9 +290,7 @@ def set_user(agent, user, group, units=None, mapped=None, root=None):
         top = [i for i, l in enumerate(lines) if l.startswith('Description=')]
         at = (top[0] if top else lines.index('[Unit]')) + 1
         lines[at:at] = MAPPED_UNIT + list(mapped[0])
-    if '\n'.join(lines) == before: return ''
-    _write(agent, units, lines)
-    return before
+    return before, '\n'.join(lines)
 
 
 def paths_text(agent, entries, units=None, mapped=None, root=None):
@@ -291,7 +306,7 @@ def paths_text(agent, entries, units=None, mapped=None, root=None):
     Environment=HOME= when the unit then has no such line. None leaves the lines for mounts as
     they are."""
     got = _read(agent, units)
-    if got is None or packaged(agent, units): return None
+    if got is None: return None
     lines, first, command = got
     has = {l.split()[1] for l in lines[first:command] if len(l.split()) == 3}         # a path the unit has is written again as it is
     if any(not path or (path not in has and refuses(path)) for _, path in entries): return None
@@ -337,19 +352,40 @@ def replace(agent, was, text, units=None):
     `was`, and written over another text it would discard whatever changed. A command that compared a
     hash of `text` writes it with this, so that the unit written is the one compared, and not one
     computed again from the file (nobby_harness/change.py). Nothing holds the file between the
-    comparison here and the replacement."""
-    file = path(agent, units)
+    comparison here and the replacement. The text compared is that of the file systemd uses (source()):
+    for a packaged unit the package's file, and a unit written in the meantime in the directory nobby
+    writes in is then the one compared."""
     try:
-        with open(file) as f: now = f.read()
+        with open(source(agent, units)) as f: now = f.read()
     except OSError: return False
     if now != was: return False
     _write(agent, units, text.split('\n'))
     return True
 
 
-def put_back(agent, text, units=None):
-    """Write the unit's earlier text again, as set_user() returned it."""
+def put_back(agent, text, units=None, copy_of=None):
+    """Write the unit's earlier text again, as set_user() returned it.
+    copy_of: what packaged() returned before the write that is undone, when it returned a file. That write
+    made the unit in the directory nobby writes in, where there was none: the file is deleted, and systemd
+    uses the packaged file again from its next reload. Nothing is written."""
+    if copy_of:
+        try: os.unlink(path(agent, units))
+        except FileNotFoundError: pass
+        return
     _write(agent, units, text.split('\n'))
+
+
+def copy_said(agent, units=None):
+    """What a command prints, before it asks, when its change makes a copy of a packaged unit -> the lines; [] for a
+    unit in the directory nobby writes in (docs/design/unit-location.md, decision 1). "which a package installed" is
+    said of a file under /usr/lib only: of another directory nothing is concluded about who wrote the file."""
+    file = packaged(agent, units)
+    if not file: return []
+    whose = ', which a package installed' if file.startswith('/usr/lib/') else ''
+    then = 'an upgrade of the package no longer changes' if whose else 'a change to that file no longer changes'
+    return [f'This agent\'s unit is {file}{whose}. nobby changes no file there.',
+            f'It copies the unit to {path(agent, units)} and changes the copy. systemd then uses the copy,',
+            f'and {then} this agent\'s unit.']
 
 
 def remove(agent, option, value, units=None):

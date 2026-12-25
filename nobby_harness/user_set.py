@@ -151,10 +151,11 @@ def run(agent, asked, sure, out, stdin):
     def say(text=''): print(text, file=out, flush=True)
     from . import approval, service_cli
     unit, service, timer = unit_file.path(agent, UNITS), f'agent-{agent}.service', f'agent-{agent}.timer'
-    if unit_file.packaged(agent, UNITS):
-        from . import agent_cli
-        raise Refused(agent_cli.PACKAGED.format(name=agent, unit=unit_file.packaged(agent, UNITS)))
-    if not os.path.isfile(unit): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, UNITS)}.')
+    # The unit is read from the file systemd uses and written in the directory nobby writes in. For a packaged unit
+    # those are two files: the write is then a copy of the package's file with the change made, and what undoes the
+    # write deletes the copy (docs/design/unit-location.md, decision 1).
+    read, copy_of = unit_file.source(agent, UNITS), unit_file.packaged(agent, UNITS)
+    if not os.path.isfile(read): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, UNITS)}.')
     # With a reload pending, systemd is reloaded before its answer is read and anything is decided for the user it reports
     # (users.current): the directories would otherwise be taken from a user the agent no longer runs as after this command's reload.
     try: who = users.current(agent, UNITS, reload=_root())
@@ -167,7 +168,7 @@ def run(agent, asked, sure, out, stdin):
                       f'nobby user set writes the unit file, so the agent would still run as {now or "root"}. Nothing was changed. '
                       f'Remove those lines from the drop-in, run sudo systemctl daemon-reload, then run this command again.')
     if unit_file.grants(agent, UNITS) is None or now is None:
-        raise Refused(f'{unit} does not have the form the harness writes, so it is not changed. To change its user, set these lines in it:\n'
+        raise Refused(f'{read} does not have the form the harness writes, so it is not changed. To change its user, set these lines in it:\n'
                       f'    User={asked or users.default(agent)}\n    Group=GROUP\nthen: sudo systemctl daemon-reload')
     # An agent adopted in place has no state directory: its code and what it writes are where they
     # were, owned by another user, and it reaches them through ID-mapped mounts (nobby_harness/idmap.py).
@@ -192,7 +193,7 @@ def run(agent, asked, sure, out, stdin):
 
     mounts, closed, used, home, code_owner = [], [], [], None, None
     if in_place:
-        code_at = _workdir(unit)
+        code_at = _workdir(read)
         used = ([('--ro', code_at)] if code_at else []) + [(o, p) for o, p in unit_file.grants(agent, UNITS) if o in ('--ro', '--rw') and p]
         try: mounts, closed = idmap.plan(used, *(users.resolve(user)[:2] if users.exists(user) else (-1, -1)))
         except idmap.Refused as e: raise Refused(f'{e}. Nothing was changed.') from None
@@ -215,7 +216,7 @@ def run(agent, asked, sure, out, stdin):
     if was[service] in ('active', 'activating', 'reloading'):
         say(f'  {service}    stopped, then started' if restart else f'  {service}    its run in progress is stopped and is not restarted')
     if was[timer] == 'active': say(f'  {timer}    stopped, then started')
-    if user != now: say(f'  {unit}    User= and Group=')
+    if user != now: say(f'  {unit}    User= and Group=' + (f', in a copy of {copy_of}' if copy_of else ''))
     say(f'  {etc}/    root and the group of {user}, mode 0750')
     if os.path.isdir(code) and old_gid is not None and _tree(code, gid=old_gid): say(f'  {code}/    the group of {user}, where the group of {now} has it')
     if os.path.isdir(requests): say(f'  {requests}/    owned by {user}')
@@ -240,6 +241,12 @@ def run(agent, asked, sure, out, stdin):
     if beside:
         say(f'The user {user} also runs: {", ".join(beside)}. The kernel does not separate agents of one user')
         say('from each other: each can read the other\'s files and signal its processes.')
+    # Whether the unit's text changes is not known before the question when the user stays the same: its group and,
+    # for an agent in place, the lines for its mounts are computed after the user exists. So the copy is stated as
+    # what the command does when the text changes, and the last lines state whether it was made.
+    if copy_of:
+        for line in unit_file.copy_said(agent, UNITS): say(line)
+        if user == now: say('The copy is made only when a line of the unit changes.')
     if not sure:
         out.write('Change it? [y/N]: '); out.flush()
         if not stdin.readline().strip().lower().startswith('y'):
@@ -331,14 +338,14 @@ def run(agent, asked, sure, out, stdin):
         opened_services = [n for n in earlier if service_cli.open_directory(n)]
         # 8. The unit.
         before = unit_file.set_user(agent, user, group, UNITS, mapped=mapped, root=os.path.join(idmap.ROOT, agent))
-        if before is None: raise Refused(f'{unit} has no single User= line')
+        if before is None: raise Refused(f'{read} has no single User= line')
         if not _systemctl('daemon-reload', wait=60):
             raise Refused('systemctl daemon-reload failed')
     except (OSError, Refused, service_cli.Refused) as e:
         missing, noted = [], None
         if before:
-            try: unit_file.put_back(agent, before, UNITS)
-            except OSError as x: missing.append(f'{unit} could not be written back: {x.strerror or type(x).__name__}')
+            try: unit_file.put_back(agent, before, UNITS, copy_of=copy_of)
+            except OSError as x: missing.append(f'{unit} could not be ' + ('deleted' if copy_of else 'written back') + f': {x.strerror or type(x).__name__}')
         if in_place: missing += idmap.restore(agent, kept)
         elif not _systemctl('daemon-reload', wait=60):
             # No mount is involved and the unit file is as it was, so the agent is started. What systemd has loaded is stated.
@@ -358,6 +365,8 @@ def run(agent, asked, sure, out, stdin):
         say(f'{opened[-1]} is now mode 0751, so that a user other than {users.SHARED} reaches its own state directory.')
         if len(opened) > 1: say(f'Before that, {len(opened) - 1} entr{"y" if len(opened) == 2 else "ies"} in it lost all access for other users.')
     for n in opened_services: say(f'The socket directory of the shared service {n} is open to every user now ({service_cli.tmpfile(n)}). The service was not restarted.')
+    if copy_of and before: say(f'{unit} is a copy of {copy_of} with the change, and systemd uses it now (nobby show {agent}).')
+    elif copy_of: say(f'No line of the unit changed, so no copy was made: systemd uses {copy_of}.')
     if not started:
         say(f'It could not be started as {user}. See: systemctl status {service}    journalctl -u {service} -n 50')
         if user != now: say(f'To set the earlier user again:  sudo nobby user set {agent} --user {now}')

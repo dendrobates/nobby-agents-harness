@@ -176,10 +176,10 @@ the network to other hosts than the preview stated, when the unit text was the s
 | `adopt` | `network` | `policy` (`open` or `limited`), `hosts`, `private_address` |
 | `adopt` | `effects` | `effects`: array in order of `{effect, detail}`: `create_user`, `copy_code`, `start_mounts`, `write_unit`, `limit_network`, `start` or `run_once`, `grant_key`, `telemetry_on` |
 | `paths add`, `paths remove` | `changes` | `changes`: array of `{path, option, change}` |
-| `paths add`, `paths remove` | `unit` | As for `adopt`, with `timer_path` and `timer_text` `null`, and `changed`: `false` when the unit already has the form asked for |
+| `paths add`, `paths remove` | `unit` | As for `adopt`, with `timer_path` and `timer_text` `null`, `changed`: `false` when the unit already has the form asked for, and `copy_of`: the packaged unit file that `path` will be a changed copy of, else `null` (`unit-location.md`, "The copy") |
 | `paths add`, `paths remove` | `mounts` | `replaced`: whether the mount units are written again. `mounts`: as for `adopt`, with `new` |
 | `paths add` | `access` | `paths`: array of `{path, reach, read, write}`, the result of `access(2)` as the agent's user, for an agent with a copy. `unavailable`, `permission_denied`, when the user who runs the preview cannot start a process as the agent's user: that is every user except `root`. The apply runs the test as `root` and refuses a path the agent's user cannot reach |
-| `paths add`, `paths remove` | `effects` | As for `adopt`: `stop`, `replace_mounts`, `write_unit`, `daemon_reload`, `start` |
+| `paths add`, `paths remove` | `effects` | As for `adopt`: `stop`, `replace_mounts`, `copy_unit` for a packaged unit, `write_unit`, `daemon_reload`, `start` |
 | `paths add`, `paths remove` | `service` | `unit`, `active_state`, `restarted` |
 | `remove` | `deletes` | `paths`: array of `{path, what}`. `sha256`, the plan hash. `purge` |
 | `remove` | `unit` | `path`, `text`, `timer_path`, `timer_text`: the unit and the timer as they are, `null` for one that is absent |

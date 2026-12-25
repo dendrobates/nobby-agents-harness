@@ -362,7 +362,7 @@ _FIELDS = (('code', 'Code directory', 'text', 'The directory the agent\'s code i
            ('telemetry', 'Telemetry from inside it', 'switch', 'For a kind that has a telemetry plugin'),
            ('run', 'Run once after adopting', 'switch', 'A daemon agent is started'))
 _EFFECT = {'create_user': 'Creates the Unix user {}', 'copy_code': 'Copies the code to {}', 'start_mounts': 'Starts {}, for directories of another user',
-           'write_unit': 'Writes {}', 'limit_network': 'Limits its network to this machine and: {}', 'run_once': 'Runs the agent once, as {}',
+           'write_unit': 'Writes {}', 'copy_unit': 'Copies the unit of a package, which nobby does not change: {}. systemd then uses the copy', 'limit_network': 'Limits its network to this machine and: {}', 'run_once': 'Runs the agent once, as {}',
            'start': 'Starts {}', 'grant_key': 'Gives it a key proxy token for {}', 'telemetry_on': 'Turns on telemetry from inside it: {}'}
 _BARE = {'limit_network': 'Limits its network to this machine. Its list of hosts is empty'}
 _STEP = {'create_user': 'Create the Unix user', 'copy_code': 'Copy the code', 'start_mounts': 'Start the mount units', 'write_unit': 'Write the unit',

@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and the first part of step 9
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and of step 9 all but the copy for `nobby approvals` and `nobby telemetry`
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -279,9 +279,13 @@ the text of a unit file for it.
 
 ## Commands that change a unit
 
-For a packaged unit the command copies the file to `/etc/systemd/system` first
-(`unit-location.md`, decision 1, step 2), then changes the copy. The preview states the copy
-as an effect. No command writes under `/usr/lib` or `/run/systemd`.
+For a packaged unit the command writes the changed unit to `/etc/systemd/system`, which is a
+copy of the package's file with the change (`unit-location.md`, decision 1, "The copy"). The
+preview states the copy as an effect. No command writes under `/usr/lib` or `/run/systemd`.
+Built for `nobby paths add`, `nobby paths remove` and `nobby user set`. `nobby approvals` and
+`nobby telemetry` refuse a packaged unit as before: they ask no question, and whether they
+ask one for a packaged unit is unresolved (`unit-location.md`, "Unresolved design
+decisions").
 
 ## `nobby run`
 
@@ -628,10 +632,20 @@ unit kept running; `nobby run` restarted it and followed its log, though its fil
 tested: `nobby user set` and `nobby paths` for a daemon that is starting, on a machine.
 
 `tests/run-all` on the development machine: one run of 19 on 2026-12-24 reported one failed test
-file of 57; its output was not kept, so the file is not known. The 18 other runs passed, 12 of
-them in a row after it. A test of `tests/test_run_unit.py` that depended on how fast a script of
-the test ran was made independent of it; that test passed 12 of 12 times under load before the
-change, so it is not shown to be the one that failed.
+file of 57; its output was not kept, so the file is not known. A test of
+`tests/test_run_unit.py` that depended on how fast a script of the test ran was made independent
+of it; that test passed 12 of 12 times under load before the change, so it is not shown to be the
+one that failed. The suite was then run 45 times with its output kept: 2 runs failed, both in
+`tests/test_keys_cli.py`, in a test that asserted that a token's random characters were not two
+given characters. That file alone failed 14 times in 3000 runs. The test was corrected in
+`2d8ea07` and then passed 1000 of 1000 runs. No other file failed in the 45 runs. Three failures
+in 64 runs is more than the rate of that test alone predicts (1 in 214), so a second, less
+frequent failure by chance is not excluded.
+
+Step 9, second part (`nobby paths` and `nobby user set` for a packaged unit): the tests and the
+run on both test targets are in `unit-location.md`, "Test coverage". That run also covers what
+steps 4, 6 and 7 had not tested: the start record, the four kinds of evidence and the run span of
+an agent whose unit a package installed.
 
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a

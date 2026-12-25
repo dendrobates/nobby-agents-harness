@@ -167,15 +167,16 @@ def _run(agent, add, remove, sure, todo, stdin):
     out = todo.out
     def say(text=''): print(text, file=out, flush=True)
     unit, service, timer = unit_file.path(agent, UNITS), f'agent-{agent}.service', f'agent-{agent}.timer'
-    if unit_file.packaged(agent, UNITS):
-        from . import agent_cli
-        raise Refused(agent_cli.PACKAGED.format(name=agent, unit=unit_file.packaged(agent, UNITS)))
-    if not os.path.isfile(unit): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, UNITS)}.')
+    # The unit is read from the file systemd uses and written in the directory nobby writes in. For a packaged unit
+    # those are two files: the write is then a copy of the package's file with the change made, and what undoes the
+    # write deletes the copy (docs/design/unit-location.md, decision 1).
+    read, copy_of = unit_file.source(agent, UNITS), unit_file.packaged(agent, UNITS)
+    if not os.path.isfile(read): raise Refused(f'there is no agent "{agent}": {unit_file.absent(agent, UNITS)}.')
     if agent_config.sandboxed(agent, UNITS) is False:
         raise Refused(agent_config.NO_SANDBOX.format(name=agent, what='there is no sandbox path to grant or to remove'))
     if unit_file.grants(agent, UNITS) is None:
         lines = [f'    {o} {p} \\' for o, p in add] or [f'    --ro {p} \\    or    --rw {p} \\' for p in remove]
-        raise Refused(f'{unit} does not have the form the harness writes, so it is not changed. '
+        raise Refused(f'{read} does not have the form the harness writes, so it is not changed. '
                       f'{"Add to" if add else "Take from"} its ExecStart=, before the line of the command:\n' + '\n'.join(lines) + '\nthen: sudo systemctl daemon-reload')
     entries, did = plan(agent, add, remove, UNITS)
     changed = [d for d in did if d[2] in ('added', 'set to --rw', 'removed')]
@@ -187,13 +188,13 @@ def _run(agent, add, remove, sure, todo, stdin):
         return f'  {path}    {option}, {what}'
     changes = [{'path': path, 'option': option, 'change': what} for path, option, what in did]
     if not changed:
-        now_text = _text(unit)
-        same = change.plan(todo.command, files=[(unit, now_text)], changed=False)
+        now_text = _text(read)
+        same = change.plan(todo.command, files=[(read, now_text)], changed=False)
         todo.check(same)
         say(f'Nothing to change for the agent "{agent}":')
         for d in did: say(report(*d))
         if todo.preview:
-            return todo.document({'changes': jd.ok(changes=changes), 'unit': jd.ok(path=unit, text=now_text, timer_path=None, timer_text=None, sha256=same, changed=False),
+            return todo.document({'changes': jd.ok(changes=changes), 'unit': jd.ok(path=read, text=now_text, timer_path=None, timer_text=None, sha256=same, changed=False, copy_of=None),
                                   'mounts': jd.ok(replaced=False, mounts=[]), 'access': jd.ok(paths=[]), 'effects': jd.ok(effects=[])})
         return todo.result(0, changed=False)
     if not todo.preview and not _root(): raise Refused('paths changes a unit. Run it as root.')
@@ -211,7 +212,7 @@ def _run(agent, add, remove, sure, todo, stdin):
     used = [(o, p) for o, p in entries if o in ('--ro', '--rw')]
     mounts, closed, notes, access = [], [], [], []
     if in_place and uid is not None:
-        code = user_set._workdir(unit)
+        code = user_set._workdir(read)
         try: mounts, closed = idmap.plan(([('--ro', code)] if code else []) + used, uid, gid)
         except idmap.Refused as e: raise Refused(f'{e}. Nothing was changed.') from None
     elif uid is not None:
@@ -245,11 +246,12 @@ def _run(agent, add, remove, sure, todo, stdin):
     if remount:
         running = user_set._transient(agent)
         if running: raise Refused(f'{", ".join(running)} is running: a command of nobby run {agent}. Wait until it has ended, then run this again.')
-    mapped = (*idmap.lines(agent, mounts, closed), _home(unit)) if remount else None
+    mapped = (*idmap.lines(agent, mounts, closed), _home(read)) if remount else None
     texts = unit_file.paths_text(agent, entries, UNITS, mapped=mapped, root=os.path.join(idmap.ROOT, agent) if remount else None)
-    if texts is None: raise Refused(f'{unit} could not be changed. Nothing was changed.')
-    say(f'This changes the paths of the agent "{agent}" in {unit}:')
+    if texts is None: raise Refused(f'{read} could not be changed. Nothing was changed.')
+    say(f'This changes the paths of the agent "{agent}" in {unit}' + (f', a copy of {copy_of}:' if copy_of else ':'))
     for d in did: say(report(*d))
+    for line in unit_file.copy_said(agent, UNITS): say(line)
     effects, described = [], []
     if remount:
         if was[service] in ('active', 'activating', 'reloading'):
@@ -273,6 +275,7 @@ def _run(agent, add, remove, sure, todo, stdin):
                     for p in first: say(f'      {p}')
     elif was[service] in ('active', 'activating', 'reloading'):
         say(f'{service} is running and keeps the paths it started with. To apply the change: sudo systemctl restart {service}')
+    if copy_of: effects.append({'effect': 'copy_unit', 'detail': f'{copy_of} to {unit}'})
     effects += [{'effect': 'write_unit', 'detail': unit}, {'effect': 'daemon_reload', 'detail': None}]
     if remount and restart: effects.append({'effect': 'start', 'detail': service})
     if remount and was[timer] == 'active': effects.append({'effect': 'start', 'detail': timer})
@@ -284,7 +287,7 @@ def _run(agent, add, remove, sure, todo, stdin):
     for note in notes: say(note)
     if todo.preview:
         tested = jd.ok(paths=access) if not any(a['reach'] is None for a in access) else jd.unavailable('permission_denied', 'paths')
-        return todo.document({'changes': jd.ok(changes=changes), 'unit': jd.ok(path=unit, text=texts[1], timer_path=None, timer_text=None, sha256=sha, changed=True),
+        return todo.document({'changes': jd.ok(changes=changes), 'unit': jd.ok(path=unit, text=texts[1], timer_path=None, timer_text=None, sha256=sha, changed=True, copy_of=copy_of),
                               'mounts': jd.ok(replaced=bool(remount), mounts=described), 'access': tested, 'effects': jd.ok(effects=effects),
                               'service': jd.ok(unit=service, active_state=was[service], restarted=bool(remount and restart))})
     if not sure:
@@ -295,19 +298,22 @@ def _run(agent, add, remove, sure, todo, stdin):
 
     # The unit that is written is texts[1], the text whose hash was compared and that the preview shows. It is not
     # computed again from the file: a unit that changed since texts[0] was read is refused and stays as it is.
-    moved = (f'{unit} changed after this change was computed from it, so the change is not the one that was previewed or printed above. '
+    moved = (f'{read} changed after this change was computed from it, so the change is not the one that was previewed or printed above. '
              'The unit was not written. Preview it again.')
+    copied = f'{unit} is a copy of {copy_of} with the change, and systemd uses it now (nobby show {agent}).'
     if not remount:
         if not unit_file.replace(agent, texts[0], texts[1], UNITS): raise change.Changed(moved + ' Nothing was changed.')
         before = texts[0]
         todo.step('write_unit')
         if not user_set._systemctl('daemon-reload', wait=60):
-            unit_file.put_back(agent, before, UNITS); user_set._systemctl('daemon-reload', wait=60)
-            say(); say('It was not changed: systemctl daemon-reload failed. The unit is as it was.')
-            todo.step('daemon_reload', 'failed', 'systemctl daemon-reload failed. The unit is as it was.')
+            unit_file.put_back(agent, before, UNITS, copy_of=copy_of); user_set._systemctl('daemon-reload', wait=60)
+            as_was = f'The copy was deleted, and the unit is {copy_of} as before.' if copy_of else 'The unit is as it was.'
+            say(); say(f'It was not changed: systemctl daemon-reload failed. {as_was}')
+            todo.step('daemon_reload', 'failed', f'systemctl daemon-reload failed. {as_was}')
             return todo.result(1, changed=False)
         todo.step('daemon_reload')
         say(); say(f'The paths of the agent "{agent}" are changed.')
+        if copy_of: say(copied)
         if was[service] in ('active', 'activating', 'reloading'): say(f'{service} was not restarted: sudo systemctl restart {service}')
         return todo.result(0, changed=True)
 
@@ -336,8 +342,8 @@ def _run(agent, add, remove, sure, todo, stdin):
         (idmap.restore()). The agent is restarted only over mounts that are as they were."""
         missing = []
         if before is not None:
-            try: unit_file.put_back(agent, before, UNITS)
-            except OSError as e: missing.append(f'{unit} could not be written back: {e.strerror or type(e).__name__}')
+            try: unit_file.put_back(agent, before, UNITS, copy_of=copy_of)
+            except OSError as e: missing.append(f'{unit} could not be ' + ('deleted' if copy_of else 'written back') + f': {e.strerror or type(e).__name__}')
         missing += idmap.restore(agent, earlier)
         say(); say(said)
         if not missing:
@@ -363,7 +369,7 @@ def _run(agent, add, remove, sure, todo, stdin):
             failed = idmap.start(idmap.write(agent, mounts, uid, gid), [idmap.where(agent, n) for n in range(1, len(mounts) + 1)], mounts, uid, gid)
         if not failed:
             todo.step('replace_mounts'); step = 'write_unit'
-            if not unit_file.replace(agent, texts[0], texts[1], UNITS): failed = (unit, 'it changed after this change was computed from it, and was not written')
+            if not unit_file.replace(agent, texts[0], texts[1], UNITS): failed = (read, 'it changed after this change was computed from it, and was not written')
             else:
                 before = texts[0]
                 if not user_set._systemctl('daemon-reload', wait=60): failed = ('systemctl daemon-reload', 'it failed')
@@ -376,6 +382,7 @@ def _run(agent, add, remove, sure, todo, stdin):
     todo.step('write_unit'); todo.step('daemon_reload')
     started = start()
     say(); say(f'The paths of the agent "{agent}" are changed.')
+    if copy_of: say(copied)
     if mounts: say(f'{len(mounts)} mount unit{"" if len(mounts) == 1 else "s"} under {idmap.UNITS} map{"s" if len(mounts) == 1 else ""} {", ".join(path for path, _, _ in mounts)} to {user}. On disk no owner changed.')
     else: say('It has no mount unit now: its user can use each path the unit grants.')
     if not started:

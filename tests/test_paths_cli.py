@@ -214,14 +214,6 @@ class Add(Base):
         for argv in (['add', 'mail'], ['add', 'mail', '--ro'], ['add', '--ro', '/srv'], ['remove', 'mail'], ['add', 'mail', '--other', '/srv'], ['add', 'Mail', '--ro', '/srv'], ['set', 'mail']):
             self.assertEqual(self.run_it(*argv)[0], 2, argv)
 
-    def test_the_unit_of_a_packaged_agent_is_not_changed(self):
-        packaged = os.path.join(TOP, 'usr'); os.makedirs(packaged)
-        shutil.move(self.copied(), packaged); unit = os.path.join(packaged, 'agent-mail.service'); before = self.lines(unit)
-        agent_cli.UNIT_DIRS = (self.units, packaged); self.addCleanup(setattr, agent_cli, 'UNIT_DIRS', None)
-        status, _, err = self.run_it('add', 'mail', '--ro', self.place('docs'))
-        self.assertEqual((status, self.lines(unit), os.listdir(self.units)), (1, before, []))
-        self.assertIn('which a package installed', err)
-
 
 class NoSandbox(Base):
     """docs/design/agent-configuration.md, "A unit that runs no sandbox": nobby paths changes nothing and says so."""
@@ -241,6 +233,135 @@ class NoSandbox(Base):
     def test_when_systemd_does_not_answer_the_unit_is_read_as_before(self):
         unit, docs = self.copied(), self.place('docs')                                           # no answer of systemd in this test: not known is not "no sandbox"
         self.assertEqual(self.run_it('add', 'mail', '--ro', docs)[0], 0)
+
+
+class Packaged(Base):
+    """docs/design/unit-location.md, decision 1: a change to a packaged unit is written as a copy of it in the directory
+    nobby writes in. The package's file is in a second directory here; systemd is a mock, so that it then uses the copy is
+    not tested here."""
+    def setUp(self):
+        super().setUp()
+        self.lib = os.path.join(TOP, 'lib'); os.makedirs(self.lib)
+        self.dirs = (self.units, os.path.join(TOP, 'run-units'), self.lib)
+        for module, name, value in ((paths_cli, 'UNITS', self.dirs), (user_set, 'UNITS', self.dirs), (agent_cli, 'UNIT_DIRS', self.dirs)):
+            self.addCleanup(setattr, module, name, getattr(module, name)); setattr(module, name, value)
+        made = self.copied('pk')
+        self.package, self.copy = os.path.join(self.lib, 'agent-pk.service'), os.path.join(self.units, 'agent-pk.service')
+        os.rename(made, self.package); os.chmod(self.package, 0o640)
+        self.was, self.docs = self.lines(self.package), self.place('docs')
+        self.said = (f"This agent's unit is {self.package}. nobby changes no file there.\nIt copies the unit to {self.copy} and changes the copy. systemd then uses the copy,\n"
+                     "and a change to that file no longer changes this agent's unit.\n")
+
+    def test_add_writes_a_copy_with_the_line_and_the_packages_file_is_as_it_was(self):
+        status, out, err = self.run_it('add', 'pk', '--ro', self.docs)
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(self.lines(self.package), self.was)
+        self.assertEqual([l for l in self.lines(self.copy) if l != f'    --ro {self.docs} \\'], self.was)
+        self.assertIn(f'    --ro {self.docs} \\', self.lines(self.copy))
+        self.assertEqual(os.stat(self.copy).st_mode & 0o777, 0o640, 'the mode of the file it is a copy of')
+        self.assertEqual(sorted(os.listdir(self.units)), ['agent-pk.service'], 'no temporary file is left')
+        self.assertEqual(self.asked, ['daemon-reload'])
+        self.assertIn(f'This changes the paths of the agent "pk" in {self.copy}, a copy of {self.package}:\n', out)
+        self.assertLess(out.index(self.said), out.index('Change it? [y/N]: '), 'both files are named before the question')
+        self.assertIn(f'{self.copy} is a copy of {self.package} with the change, and systemd uses it now (nobby show pk).', out)
+        self.assertIsNone(unit_file.packaged('pk', self.dirs))
+        # The next change is to the copy, as to any unit in that directory: no sentence, and the package's file is not read.
+        status, out, err = self.run_it('remove', 'pk', self.docs)
+        self.assertEqual(status, 0); self.assertNotIn('copy', out)
+        self.assertEqual((self.lines(self.copy), self.lines(self.package)), (self.was, self.was))
+
+    def test_a_package_under_usr_lib_is_named_as_one(self):
+        said = unit_file.copy_said('x', ('/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system'))
+        self.assertEqual(said, [])                                                           # no such unit: nothing is said
+        real, exists = unit_file.packaged, os.path.lexists
+        self.addCleanup(setattr, unit_file, 'packaged', real)
+        unit_file.packaged = lambda agent, units=None: '/usr/lib/systemd/system/agent-x.service'
+        self.assertEqual(unit_file.copy_said('x', unit_file.UNITS), [
+            "This agent's unit is /usr/lib/systemd/system/agent-x.service, which a package installed. nobby changes no file there.",
+            'It copies the unit to /etc/systemd/system/agent-x.service and changes the copy. systemd then uses the copy,',
+            "and an upgrade of the package no longer changes this agent's unit."])
+
+    def test_an_answer_that_is_not_yes_and_a_preview_write_nothing(self):
+        status, out, _ = self.run_it('add', 'pk', '--ro', self.docs, answer='n\n')
+        self.assertEqual(status, 1); self.assertIn(self.said, out)
+        status, out, _ = self.run_it('add', 'pk', '--ro', self.docs, '--preview')
+        self.assertEqual(status, 0); self.assertIn(self.said, out)
+        self.assertEqual((os.listdir(self.units), self.lines(self.package), self.asked), ([], self.was, []))
+
+    def test_the_preview_document_states_the_copy_and_its_hash_is_the_one_the_apply_compares(self):
+        status, out, _ = self.run_it('add', 'pk', '--ro', self.docs, '--preview', '--json')
+        doc = json.loads(out)
+        self.assertEqual((doc['unit']['path'], doc['unit']['copy_of'], doc['unit']['changed']), (self.copy, self.package, True))
+        self.assertEqual([e for e in doc['effects']['effects']], [{'effect': 'copy_unit', 'detail': f'{self.package} to {self.copy}'},
+                                                                  {'effect': 'write_unit', 'detail': self.copy}, {'effect': 'daemon_reload', 'detail': None}])
+        self.assertEqual(os.listdir(self.units), [])
+        status, out, _ = self.run_it('add', 'pk', '--ro', self.docs, '--yes', '--json', '--expect', doc['unit']['sha256'])
+        self.assertEqual((status, json.loads(out)['result']['changed']), (0, True))
+        self.assertEqual(self.lines(self.copy), doc['unit']['text'].split('\n'))
+        # With the copy made, the same command is another change: it has no copy among its effects, so the earlier hash is refused.
+        status, out, _ = self.run_it('add', 'pk', '--rw', self.place('more'), '--yes', '--json', '--expect', doc['unit']['sha256'])
+        self.assertEqual((status, json.loads(out)['error']['code']), (1, 'preview_changed'))
+
+    def test_a_preview_with_nothing_to_change_names_the_packages_file_and_no_copy(self):
+        status, out, _ = self.run_it('remove', 'pk', self.docs, '--preview', '--json')
+        doc = json.loads(out)
+        self.assertEqual((status, doc['unit']['path'], doc['unit']['copy_of'], doc['unit']['changed']), (0, self.package, None, False))
+        self.assertEqual(self.run_it('remove', 'pk', self.docs)[0], 0)
+        self.assertEqual(os.listdir(self.units), [])
+
+    def test_when_the_reload_fails_the_copy_is_deleted(self):
+        self.state['reload-fails'] = True
+        status, out, _ = self.run_it('add', 'pk', '--ro', self.docs, '--yes')
+        self.assertEqual(status, 1)
+        self.assertIn(f'It was not changed: systemctl daemon-reload failed. The copy was deleted, and the unit is {self.package} as before.', out)
+        self.assertEqual((os.listdir(self.units), self.lines(self.package), self.asked), ([], self.was, ['daemon-reload', 'daemon-reload']))
+        self.assertEqual(unit_file.packaged('pk', self.dirs), self.package)
+
+    def test_a_packages_file_that_changed_after_the_change_was_computed_is_not_copied(self):
+        real = unit_file.replace
+        def changed_first(agent, was, text, units=None):
+            with open(self.package, 'a') as f: f.write('# an upgrade of the package\n')
+            return real(agent, was, text, units)
+        self.addCleanup(setattr, unit_file, 'replace', real); unit_file.replace = changed_first
+        status, out, err = self.run_it('add', 'pk', '--ro', self.docs, '--yes')
+        self.assertEqual(status, 1)
+        self.assertIn(f'{self.package} changed after this change was computed from it', err)
+        self.assertEqual((os.listdir(self.units), self.asked), ([], []))
+
+    def test_a_unit_written_in_the_first_directory_in_the_meantime_is_not_written_over(self):
+        real = unit_file.replace
+        def written_first(agent, was, text, units=None):
+            with open(self.copy, 'w') as f: f.write('[Service]\nExecStart=/bin/true\n')
+            return real(agent, was, text, units)
+        self.addCleanup(setattr, unit_file, 'replace', real); unit_file.replace = written_first
+        self.assertEqual(self.run_it('add', 'pk', '--ro', self.docs, '--yes')[0], 1)
+        self.assertEqual(self.lines(self.copy), ['[Service]', 'ExecStart=/bin/true', ''])
+
+    def test_an_agent_in_place_whose_mount_cannot_be_made_has_no_copy_left(self):
+        made, code = self.in_place('ip')
+        package, copy = os.path.join(self.lib, 'agent-ip.service'), os.path.join(self.units, 'agent-ip.service')
+        os.rename(made, package)
+        with open(package) as f: text = f.read()
+        with open(package, 'w') as f: f.write(text.replace(f'    --ro {code} \\\n', ''))        # its code directory is named by WorkingDirectory= alone
+        was = self.lines(package); self.assertNotIn(f'    --ro {code} \\', was)
+        photos = self.place('photos'); self.mapped.append(photos)
+        self.mount_fails = 'the filesystem does not support it'
+        status, out, _ = self.run_it('add', 'ip', '--ro', photos, '--yes')
+        self.assertEqual(status, 1)
+        self.assertFalse(os.path.exists(copy)); self.assertEqual(self.lines(package), was)
+        self.mount_fails = None; self.state['reload-fails'] = True                                 # the unit is written, then the reload fails
+        status, out, _ = self.run_it('add', 'ip', '--ro', photos, '--yes')
+        self.assertEqual(status, 1)
+        self.assertFalse(os.path.exists(copy)); self.assertEqual(self.lines(package), was)
+        self.assertIn('The unit and its mount units are as they were.', out)
+        self.state['reload-fails'] = False
+        status, out, _ = self.run_it('add', 'ip', '--ro', photos, '--yes')
+        self.assertEqual(status, 0)
+        self.assertIn(f'    --ro {photos} \\', self.lines(copy)); self.assertEqual(self.lines(package), was)
+        # The code directory and HOME are read from the package's file: the copy keeps both, and the mount for the code is written again.
+        self.assertIn('Environment=HOME=/home/someone', self.lines(copy))
+        self.assertEqual(len(idmap.of('ip')), 2, 'a mount for the code directory and one for the new path')
+        self.assertIn(f'{copy} is a copy of {package} with the change, and systemd uses it now (nobby show ip).', out)
 
 
 class Remove(Base):
@@ -591,12 +712,6 @@ class Preview(Base):
         paths_cli._can = lambda uid, gid, how, path: None; paths_cli._root = lambda: False
         status, doc, _ = self.doc('add', 'mail', '--ro', docs, '--preview', '--json')
         self.assertEqual((status, doc['status'], doc['access']), (0, 'partial', {'status': 'unavailable', 'reason': 'permission_denied', 'paths': None}))
-
-    def test_the_refusal_for_a_packaged_agent_in_json_mode_is_an_error_document(self):
-        packaged = os.path.join(TOP, 'usr'); os.makedirs(packaged); shutil.move(self.copied(), packaged)
-        agent_cli.UNIT_DIRS = (self.units, packaged); self.addCleanup(setattr, agent_cli, 'UNIT_DIRS', None)
-        status, doc, _ = self.doc('add', 'mail', '--ro', self.place('docs'), '--preview', '--json')
-        self.assertEqual((status, doc['command'], doc['error']['code']), (1, 'paths add', 'refused')); self.assertIn('which a package installed', doc['error']['message'])
 
     def test_json_without_yes_or_preview_and_expect_with_preview_are_wrong_command_lines(self):
         self.copied(); docs = self.place('docs')

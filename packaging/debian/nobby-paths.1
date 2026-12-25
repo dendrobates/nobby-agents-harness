@@ -97,8 +97,15 @@ the character and the path and writes nothing;
 refuses it too. A path of that kind that the unit has already stays as it is.
 .PP
 Neither command changes a unit that does not have the form the harness writes;
-it prints the line to add or to take out. Neither changes the unit of an agent
-that a package installed.
+it prints the line to add or to take out.
+.PP
+For an agent whose unit a package installed, under /usr/lib/systemd/system, both
+write the changed unit to /etc/systemd/system, as a copy of the package's file
+with the change, and change no file of the package. Both paths are printed
+before the question. systemd then uses the copy, and an upgrade of the package
+no longer changes the agent's unit.
+.B nobby show
+states both files.
 .PP
 The mounts and the test of what the agent's user can reach are made for the
 user and group systemd reports. When systemd has a reload pending, both

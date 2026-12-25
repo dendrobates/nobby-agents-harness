@@ -95,6 +95,13 @@ or while a command of
 .B nobby run
 .I AGENT
 is running.
+.PP
+For an agent whose unit a package installed, under /usr/lib/systemd/system,
+.B set
+writes the changed unit to /etc/systemd/system, as a copy of the package's file
+with the change, and changes no file of the package. Both paths are printed
+before the question. systemd then uses the copy, and an upgrade of the package
+no longer changes the agent's unit.
 .SH EXIT STATUS
 0 done. 1 not done. 2 when the command line is invalid.
 .SH FILES
