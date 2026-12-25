@@ -6,7 +6,7 @@ Hermes Agent is a mock here: the hooks are called with the fields Hermes Agent 0
 them in the trial machine, and the spans are collected in place of being sent. Nothing leaves
 this machine. Run: python3 tests/test_hermes_plugin.py
 """
-import importlib, importlib.util, os, subprocess, sys, time, unittest
+import importlib, importlib.util, os, subprocess, sys, threading, time, unittest
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO)
@@ -44,6 +44,9 @@ class Base(unittest.TestCase):
 
     def tearDown(self):
         self.plugin.drain()
+        # A sender thread that outlives its test sends what it has left through the next test's otel._send.
+        left = [t for t in threading.enumerate() if t.name == 'nobby-telemetry' and t.is_alive()]
+        self.assertEqual(left, [], 'the sender thread of the plugin still runs after drain(): this test left spans unsent')
         for v, value in self.saved.items():
             os.environ.pop(v, None)
             if value is not None: os.environ[v] = value
@@ -195,10 +198,16 @@ class Plugin(Base):
                                                tool_name={'a': 1}, model=3, status=object(), unknown_field_of_a_later_version=1))
 
     def test_a_hook_does_not_wait_for_a_collector_that_is_slow(self):
-        otel._send = lambda spans: time.sleep(1) or True
+        # The collector does not answer until the test lets it. Through commit cfa14c6 each send slept 1 s: the four
+        # spans of a turn took 4 s, drain() in tearDown waits 3 s, and the sender thread was left with the last span.
+        # It sent that span through whatever otel._send was by then, which is the next test's: in about 3 of 100 runs
+        # the next test found one span more than it sent (issue 161).
+        answers = threading.Event(); self.addCleanup(answers.set)
+        otel._send = lambda spans: answers.wait(30) or True
         start = time.monotonic()
         self.turn()
         self.assertLess(time.monotonic() - start, 0.5)
+        answers.set()
 
     def test_it_registers_no_hook_that_decides_about_a_tool_call(self):
         self.assertEqual(sorted(self.hermes.hooks), ['api_request_error', 'on_session_end', 'post_api_request', 'post_tool_call', 'pre_llm_call'])
