@@ -74,6 +74,11 @@ if [ "$own" = 1 ]; then
   set -- "${mine[@]}"
 fi
 props=(); for p in "${kept[@]}" "${mounts[@]}"; do props+=(-p "$p"); done
+# The transient unit has the agent unit's RuntimeDirectory=, which is the directory of the agent when it is running.
+# systemd removes a unit's runtime directory when the unit stops: without this line, the end of this run deleted the
+# runtime directory of a running agent with what the agent had written there (issue #157). With it, only the agent's
+# own unit removes the directory. Last, so that it replaces a RuntimeDirectoryPreserve= of the unit.
+props+=(-p RuntimeDirectoryPreserve=yes)
 # As root the transient unit is named for the agent, with a random ID for this run:
 #   agent-NAME.run-ID.service   nobby run NAME: the unit's own command, a run of the agent
 #   agent-NAME.cmd-ID.service   nobby run NAME -- COMMAND: another command, not a run of the agent

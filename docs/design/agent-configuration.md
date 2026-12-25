@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and step 9
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, step 9, and the first part of step 10
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -705,6 +705,33 @@ Step 9, second part (`nobby paths`, `nobby user set`, `nobby approvals` and `nob
 run on both test targets are in `unit-location.md`, "Test coverage". That run also covers what
 steps 4, 6 and 7 had not tested: the start record, the four kinds of evidence and the run span of
 an agent whose unit a package installed.
+
+Step 10, first part, offline: `tests/test_run_agent.py` (every transient unit has
+`RuntimeDirectoryPreserve=yes` as its last setting, after one of the unit's own, and for the
+unit's own command too) and `tests/test_agent_cli.py` (the cgroup namespace among those entered,
+by an open file for root). Three wrong changes, each made alone, each failed a test.
+
+Step 10, first part, on both test targets with a test build of 2026-12-24, the same on both, for a
+unit from `nobby new` with the command `/bin/sleep 600` and the two lines `nobby adopt` writes
+for a daemon agent, `RuntimeDirectory=` and `XDG_RUNTIME_DIR`:
+
+- Before this part, `nobby show` and `nobby run AGENT -- /bin/true` each left the running agent
+  without `/run/nobby-agents/AGENT` ([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)). With it, the directory and the file the
+  agent had there were in place after `nobby show`, `nobby run AGENT -- /bin/true` and
+  `nobby exec`. The directory was removed when the agent stopped. `nobby run AGENT -- /bin/true`
+  for the stopped agent left an empty directory, which was removed when the agent next ran and
+  stopped.
+- `nobby exec` as root: the command read `0::/` from `/proc/self/cgroup`, as the agent's own
+  process does, and was in the cgroup, mount, PID, IPC and UTS namespaces of the agent's
+  processes. From the machine its cgroup was the agent unit's. `nobby show` printed that 11 facts
+  agree. The exit status of the command was passed on.
+- `nobby exec` as the agent's user: the command stays in the caller's cgroup, as before, which
+  is outside the namespace it enters, and it read that cgroup as a path that begins with `/../`.
+- For a unit whose sandbox has `--cgroup`, with `Delegate=yes`: the agent has the machine's
+  cgroup namespace, and the command read the unit's cgroup path.
+
+Not tested in the first part of step 10: a unit written by `nobby adopt` for a daemon agent;
+release 0.8.6.1 as installed; what Hermes Agent or OpenClaw does without its runtime directory.
 
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a

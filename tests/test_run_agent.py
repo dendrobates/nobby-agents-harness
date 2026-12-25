@@ -72,6 +72,8 @@ class Base(unittest.TestCase):
         cut = words.index('--')
         head, after = words[:cut], words[cut + 1:]
         props = [head[i + 1] for i, w in enumerate(head) if w == '-p']
+        # Issue 157: the last setting of every transient unit, so that its end does not remove the runtime directory of a running agent.
+        self.assertEqual(props[-1], 'RuntimeDirectoryPreserve=yes'); props = props[:-1]
         # another command than the unit's own: no run span is sent for it, and the shell sets NOBBY_RUN_SPAN to 0
         self.assertEqual(after[:4], ['/bin/sh', '-c', 'export NOBBY_RUN_SPAN="$0"; exec "$@"', '0'])
         return props, after[4:]
@@ -189,6 +191,16 @@ class DropIns(Base):
         props, _ = self.would_run(UNIT + '\n[Service]\nLoadCredential=\nLoadCredential=other:/etc/nobby-agents/private/other\nEnvironment=\n')
         self.assertEqual(props, ['User=nobby-agents', 'WorkingDirectory=/usr/share/nobby-agents/mail', 'MemoryMax=1G',
                                  'LoadCredential=other:/etc/nobby-agents/private/other'])
+
+    def test_the_runtime_directory_is_kept_when_the_transient_unit_ends_whatever_the_unit_says_and_for_the_units_own_command_too(self):
+        # Issue 157: the transient unit has the unit's RuntimeDirectory=, and its end removed that directory of a running agent.
+        self.run_agent('mail', '--', '/bin/true', unit=UNIT + '\n[Service]\nRuntimeDirectory=nobby-agents/mail\nRuntimeDirectoryPreserve=no\n')
+        with open(self.ran) as f: words = f.read().split('\n')[:-1]
+        props = [words[i + 1] for i, w in enumerate(words[:words.index('--')]) if w == '-p']
+        self.assertEqual(props[-3:], ['RuntimeDirectory=nobby-agents/mail', 'RuntimeDirectoryPreserve=no', 'RuntimeDirectoryPreserve=yes'], 'last, so that it is the one in effect')
+        self.run_agent('mail', unit=UNIT)
+        with open(self.ran) as f: words = f.read().split('\n')[:-1]
+        self.assertEqual(words[words.index('--') - 2:words.index('--')], ['-p', 'RuntimeDirectoryPreserve=yes'])
 
     def test_a_setting_given_twice_is_passed_twice_in_order_so_the_later_one_wins(self):
         props, _ = self.would_run(UNIT + '\n[Service]\nMemoryMax=2G\n')

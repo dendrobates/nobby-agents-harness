@@ -951,7 +951,12 @@ def agent_process(main, proc='/proc'):
         pid = below[0]
     return None
 
-SPACES = ('mount', 'pid', 'ipc', 'uts')         # the namespaces of the sandbox that are entered
+# The namespaces of the sandbox that are entered. cgroup: libexec/sandbox gives the agent a cgroup namespace of its own,
+# unless its unit has --cgroup, and then the namespace entered is the machine's, which changes nothing. The command's
+# process is written into the agent's cgroup before nsenter starts (inside()), so its cgroup is in the namespace it enters.
+# Not entered: the user namespace, for root (docs/design/agent-configuration.md, "Not implemented"), and the network
+# namespace, which the sandbox does not unshare.
+SPACES = ('mount', 'pid', 'ipc', 'uts', 'cgroup')
 
 def enter_argv(pid, spaces, uid, gid, caller):
     """The nsenter command that enters the sandbox of process pid, which runs as uid and gid, for

@@ -1741,24 +1741,25 @@ class Inside(unittest.TestCase):
         self.assertIsNone(agent_cli.agent_process(10, self.tmp.name))
         self.assertIsNone(agent_cli.agent_process(99, self.tmp.name))
 
-    SPACES = {'mount': 7, 'pid': 8, 'ipc': 9, 'uts': 10}       # open files of a sandbox's namespaces, by their numbers
+    SPACES = {'mount': 7, 'pid': 8, 'ipc': 9, 'uts': 10, 'cgroup': 11}       # open files of a sandbox's namespaces, by their numbers
 
     def test_root_enters_and_becomes_the_agents_user(self):
         argv = agent_cli.enter_argv(12, self.SPACES, 1000, 1001, 0)
         self.assertEqual(argv[0], '/usr/bin/nsenter')
         self.assertEqual(argv[-4:], ['--setuid', '1000', '--setgid', '1001'])
         self.assertFalse(any(w.startswith('--user') for w in argv))
-        for space, n in (('mount', 7), ('pid', 8), ('ipc', 9), ('uts', 10)): self.assertIn(f'--{space}=/proc/self/fd/{n}', argv)
+        for space, n in (('mount', 7), ('pid', 8), ('ipc', 9), ('uts', 10), ('cgroup', 11)): self.assertIn(f'--{space}=/proc/self/fd/{n}', argv)
+        self.assertEqual(agent_cli.SPACES, ('mount', 'pid', 'ipc', 'uts', 'cgroup'))
 
     def test_for_root_a_sandbox_is_named_by_open_files_of_its_namespaces_and_never_by_the_number_of_a_process(self):
         argv = agent_cli.enter_argv(12, self.SPACES, 1000, 1001, 0)
         self.assertNotIn('--target', argv); self.assertNotIn('12', argv)
-        self.assertFalse(any(w in ('-t', '--mount', '--pid', '--ipc', '--uts', '--user') for w in argv), argv)
+        self.assertFalse(any(w in ('-t', '--mount', '--pid', '--ipc', '--uts', '--cgroup', '--user') for w in argv), argv)
 
     def test_the_agents_user_enters_through_the_sandboxs_user_namespace_and_stays_that_user(self):
         argv = agent_cli.enter_argv(12, {}, 1000, 1001, 1000)
         self.assertEqual(argv[:5], ['/usr/bin/nsenter', '--target', '12', '--user', '--preserve-credentials']); self.assertNotIn('--setuid', argv)
-        for space in ('--mount', '--pid', '--ipc', '--uts'): self.assertIn(space, argv)
+        for space in ('--mount', '--pid', '--ipc', '--uts', '--cgroup'): self.assertIn(space, argv)
 
     def test_anyone_else_is_refused(self):
         with self.assertRaises(agent_cli.Refused): agent_cli.enter_argv(12, self.SPACES, 1000, 1001, 1002)
@@ -1881,7 +1882,7 @@ class Inside(unittest.TestCase):
         if os.geteuid() != 0: self.skipTest('the agent\'s user enters the process by its number; this is root\'s way')
         self.entered(['/bin/true'], capture=True)
         named = [w for w in self.words if w.startswith('--') and '=/proc/self/fd/' in w]
-        self.assertEqual(sorted(w.split('=')[0] for w in named), ['--ipc', '--mount', '--pid', '--uts']); self.assertNotIn('--target', self.words)
+        self.assertEqual(sorted(w.split('=')[0] for w in named), ['--cgroup', '--ipc', '--mount', '--pid', '--uts']); self.assertNotIn('--target', self.words)
 
     def test_nsenter_is_run_by_its_full_path_with_the_callers_environment_and_never_the_agents(self):
         _, had, own_ran = self.entered(['/bin/true'], capture=True)
