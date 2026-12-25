@@ -102,6 +102,22 @@ stopped.
 The list `nobby remove` prints before it asks names each affected service and states: a call
 of another agent that is in progress at that service is ended.
 
+Only a service that list names is restarted, amended 2026-12-25. The list, the detail of the
+`stop_serving` effect and so the plan hash hold the services that are `active` when the plan
+is made. A service that is `active` when the step runs and is not among them is not
+restarted. Its process may have started after `services.conf` was rewritten, and then it
+removes the agent's directory itself as it starts, so the path is awaited for 30 s. When the
+path is still there the step fails, the socket is left, and the sentence says the restart
+was not in what was confirmed. The repeat names it. For a service that is starting, stopping or
+reloading when the list is made, the list says so and says that the removal stops at that
+step if the service is active and still has the socket by then. The result (`services_restarted`, and the line
+"Restarted, so that ...") names the services that were restarted, not those of the plan.
+Through commit `959a5a2` a service that became active after the plan was restarted, and the
+result repeated the plan's list. A second outside review, of `ded3bbd`, found it; the wait
+for a state to settle, of `5906d90`, had widened it. Not taken: waiting for the states to
+settle before the plan is made, which makes a preview wait up to 30 s and does not hold the
+state until the step runs.
+
 ### Step 7: retiring the approval records
 
 The retired location is
@@ -302,6 +318,8 @@ commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4, of commit a5ec024
 | Step 9: `sudo nobby new AGENT` as a user of the machine: the directory and the program have mode 0750, that user as owner and the group of the agent's user; the agent runs; the owner appends to the program with no `sudo` and the agent runs the changed program; another agent, through `sudo nobby run OTHER -- /bin/cat` and `/bin/ls`, is refused the program and the directory with "Permission denied" and reads its own; `sudo nobby check` then has its ok line | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3) |
 | An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
 | The state of a shared service, before and after the restart: `active`, `inactive`, `failed`, each other state and no answer; a state that settles within the wait; nothing removed for a state that does not: `tests/test_removal.py` (class `StopServing`), and one test of `nobby remove` in `tests/test_agent_cli.py`. Ten wrong changes to the code each failed a test | Offline, with the state and the clock given by the test |
+| The plan's list of restarts and the step: an active unit the plan did not name, one that was starting at the plan and is active at the step, one the plan named that has stopped; `nobby remove` for a service that becomes active after the list was shown, a preview made while it was starting and applied with `--expect` once it is active, and the result naming the services restarted: `tests/test_removal.py`, `tests/test_agent_cli.py`. Nine wrong changes to the code each failed a test | Offline |
+| A shared service that takes 12 s to start (`ExecStartPre=/bin/sleep 12`), restarted, then: (a) `sudo nobby remove AGENT --yes` 2 s later: the list stated the service as `activating`, the service read `services.conf` after the name was out and dropped the socket, exit 0 after 10 s with no restart; (b) `sudo nobby remove AGENT`, the list shown while it was `activating` and `y` answered once it was active with the socket: exit 1 after 48 s with the sentence, the service not restarted, the socket and the unit left; (c) the command again: the list named the restart, the service was restarted, exit 0 | The same two virtual machines, as root, 2026-12-25, test build `0.8.7-0ppa1~test202612251448`. The wording of the line in the list was changed after this run |
 | A shared service held in `activating` by `ExecStartPre=/bin/sleep 70`: `sudo nobby remove AGENT --yes` exited 1 after 30 s with the sentence, the agent's socket and unit were left and its name was out of `services.conf`; once the service was active the same command exited 0. A shared service in `deactivating` that stopped within the wait: `nobby remove` exited 0 after 10 s and the socket was gone | The same two virtual machines, as root, 2026-12-25, test build `0.8.7-0ppa1~test202612251122` |
 
 Not tested on a machine: `nobby network open --stopped`, which needs OpenClaw; a step that fails; a shared service that is not active after its

@@ -523,6 +523,43 @@ class RemoveAuthority(Authority):
         status, doc = self.doc('--yes')
         self.assertEqual((status, self.has('index'), os.path.lexists(self.unit)), (0, False, False))
 
+    def test_a_service_that_became_active_after_the_removal_was_shown_is_not_restarted_and_the_step_fails(self):
+        # The second outside review: index was starting when the list was shown, which named the restart of calendar only.
+        self.units['nobby-service@index.service'] = 'activating'
+        was = self.restart
+        def then(name): was(name); self.units['nobby-service@index.service'] = 'active'       # index finishes starting while calendar is restarted
+        self.restart = then
+        status, out, _ = self.agent('remove', 'digest', '--yes')
+        self.assertIn('its socket at the shared service index    nobby-service@index.service is activating: if it is active and still has that socket when that step runs, the removal stops there, '
+                      'because a restart of it is not in this list', out)
+        self.assertEqual((status, self.restarted, self.has('index'), os.path.lexists(self.unit)), (1, ['nobby-service@calendar.service'], True, True))
+        self.assertIn(f'nobby-service@index.service is active now and was not when this removal was shown, so its restart, which ends a call of another agent in progress there, '
+                      f'was not in what was confirmed. It was not restarted, and the socket there was not removed: {os.path.join(self.run, "index", "digest")}. '
+                      f'The unit, the code and the state of the agent were not removed.', out)
+        self.restart = was                                                        # the repeat shows index in its list, and restarts it
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.restarted, self.has('index'), os.path.lexists(self.unit)), (0, ['nobby-service@calendar.service', 'nobby-service@index.service'], False, False))
+        self.assertEqual(doc['result']['services_restarted'], ['nobby-service@index.service'])
+
+    def test_a_preview_made_while_a_service_was_starting_is_refused_once_it_is_active(self):
+        self.units['nobby-service@index.service'] = 'activating'
+        _, doc = self.doc('--preview')
+        self.assertEqual(doc['authority']['restarts'], ['nobby-service@calendar.service'])
+        self.units['nobby-service@index.service'] = 'active'
+        status, refused = self.doc('--yes', '--expect', doc['deletes']['sha256'])
+        self.assertEqual((status, refused['error']['code'], self.restarted, os.path.lexists(self.unit)), (1, 'preview_changed', [], True))
+
+    def test_the_result_names_the_services_that_were_restarted_and_not_those_of_the_plan(self):
+        from nobby_harness import config
+        rewrite = config.rewrite; self.addCleanup(setattr, config, 'rewrite', rewrite)
+        def stops(*a, **k):                                                       # calendar stops after the plan, before the step
+            self.units['nobby-service@calendar.service'] = 'inactive'; return rewrite(*a, **k)
+        config.rewrite = stops
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.restarted, self.has('calendar'), self.has('index')), (0, ['nobby-service@index.service'], False, False))
+        self.assertEqual(doc['result']['services_restarted'], ['nobby-service@index.service'])
+        self.assertIn('Restarted, so that it stops serving the agent: nobby-service@index.service.', '\n'.join(doc['result']['output']))
+
     def test_a_service_that_is_not_active_after_its_restart_is_stated_its_socket_is_removed_and_the_exit_status_is_1(self):
         def stops(name): self.units[f'nobby-service@{name}.service'] = 'failed'
         self.restart = stops
@@ -616,6 +653,18 @@ class RemoveNameOnly(Authority):
         self.restart = works
         status, doc = self.named('--yes')                                               # found by its socket directory: no section names it now
         self.assertEqual((status, self.steps(doc), self.has('index', 'mail'), os.path.lexists(self.records)), (0, [(s, 'done') for s in self.ONLY], False, False))
+
+    def test_a_service_that_became_active_after_the_list_was_shown_is_not_restarted_for_a_name_either(self):
+        self.units['nobby-service@index.service'] = 'activating'
+        from nobby_harness import config
+        rewrite = config.rewrite; self.addCleanup(setattr, config, 'rewrite', rewrite)
+        def starts(*a, **k):                                                              # index finishes starting after the plan, before the step
+            self.units['nobby-service@index.service'] = 'active'; return rewrite(*a, **k)
+        config.rewrite = starts
+        status, doc = self.named('--yes')
+        self.assertEqual((status, self.restarted, self.has('index', 'mail')), (1, [], True))
+        message = [s['message'] for s in doc['result']['steps'] if s['status'] == 'failed'][0]
+        self.assertTrue(message.startswith('nobby-service@index.service is active now and was not when this removal was shown'), message)
 
     def test_purge_deletes_its_approval_records_and_a_name_that_nothing_names_is_refused_as_before(self):
         status, doc = self.named('--purge', '--yes')

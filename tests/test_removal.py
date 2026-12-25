@@ -75,64 +75,100 @@ class StopServing(unittest.TestCase):
         with open(os.path.join(self.path, service.SOCKET), 'w'): pass
         self.now, self.asked, self.states, self.on_restart = 0.0, [], [], lambda: None
 
-    def stop(self, *states, wait=2):
-        """states: what systemd answers, one for each question; the last is repeated."""
+    def stop(self, *states, wait=2, planned=None):
+        """states: what systemd answers, one for each question; the last is repeated. planned: the units whose restart
+        the plan named; the unit itself when not given."""
         self.states = list(states)
         def state(unit):
             self.asked.append(('state', unit))
             return self.states.pop(0) if len(self.states) > 1 else self.states[0]
         def systemctl(*argv): self.asked.append(argv); self.on_restart()
         def sleep(seconds): self.now += seconds
-        return removal.stop_serving('mail', ['index'], state, systemctl, wait=wait, sleep=sleep, clock=lambda: self.now)
+        return removal.stop_serving('mail', ['index'], state, systemctl, [self.unit] if planned is None else planned, wait=wait, sleep=sleep, clock=lambda: self.now)
 
     def served(self): return os.path.lexists(self.path)
     def restarts(self): return [a for a in self.asked if a[0] == 'try-restart']
 
     def test_active_is_restarted_and_the_path_awaited(self):
         self.on_restart = lambda: shutil.rmtree(self.path)
-        self.assertEqual(self.stop('active'), ([self.unit], [], [], []))
+        self.assertEqual(self.stop('active'), ([self.unit], [], [], [], []))
         self.assertEqual((self.restarts(), self.served()), ([('try-restart', self.unit)], False))
 
     def test_inactive_and_failed_have_no_process_so_the_socket_and_the_directory_are_removed_here(self):
         for now in ('inactive', 'failed'):
             os.makedirs(self.path, exist_ok=True)
-            self.assertEqual(self.stop(now), ([], [], [], []), now)
+            self.assertEqual(self.stop(now), ([], [], [], [], []), now)
             self.assertEqual((self.restarts(), self.served()), ([], False), now)
 
     def test_any_other_state_and_no_answer_remove_nothing_restart_nothing_and_are_returned(self):
         for now in ('activating', 'deactivating', 'reloading', 'maintenance', 'refreshing', '', None):
             self.now = 0.0
-            self.assertEqual(self.stop(now), ([], [], [], [(self.unit, now, self.path)]), now)
+            self.assertEqual(self.stop(now), ([], [], [], [(self.unit, now, self.path)], []), now)
             self.assertEqual((self.restarts(), self.served(), os.path.exists(os.path.join(self.path, service.SOCKET))), ([], True, True), now)
             self.assertGreaterEqual(self.now, 2, 'the state was awaited for the whole wait')
 
     def test_a_state_that_settles_within_the_wait_is_acted_on(self):
         self.on_restart = lambda: shutil.rmtree(self.path)
-        self.assertEqual(self.stop('activating', 'activating', 'active'), ([self.unit], [], [], []))      # it finished starting: restarted
+        self.assertEqual(self.stop('activating', 'activating', 'active'), ([self.unit], [], [], [], []))      # it finished starting: restarted
         self.assertFalse(self.served())
         os.makedirs(self.path); self.now = 0.0
-        self.assertEqual(self.stop('deactivating', None, 'inactive'), ([], [], [], []))                    # it finished stopping: removed here
+        self.assertEqual(self.stop('deactivating', None, 'inactive'), ([], [], [], [], []))                    # it finished stopping: removed here
         self.assertEqual((self.restarts()[1:], self.served()), ([], False))
 
     def test_after_the_restart_a_unit_that_is_inactive_or_failed_is_stated_and_its_socket_removed(self):
         for after in ('inactive', 'failed'):
             os.makedirs(self.path, exist_ok=True)
-            self.assertEqual(self.stop('active', after), ([self.unit], [self.unit], [], []), after)
+            self.assertEqual(self.stop('active', after), ([self.unit], [self.unit], [], [], []), after)
             self.assertFalse(self.served())
 
     def test_after_the_restart_a_unit_still_starting_is_not_taken_for_one_that_stopped(self):
         for after in ('activating', 'deactivating', None):
             self.now = 0.0
-            self.assertEqual(self.stop('active', after), ([self.unit], [], [], [(self.unit, after, self.path)]), after)
+            self.assertEqual(self.stop('active', after), ([self.unit], [], [], [(self.unit, after, self.path)], []), after)
             self.assertTrue(os.path.exists(os.path.join(self.path, service.SOCKET)), after)
 
     def test_after_the_restart_an_active_unit_that_still_has_the_path_is_left(self):
-        self.assertEqual(self.stop('active'), ([self.unit], [], [self.path], []))
+        self.assertEqual(self.stop('active'), ([self.unit], [], [self.path], [], []))
         self.assertTrue(self.served())
 
     def test_a_service_with_no_directory_of_the_agent_is_not_asked(self):
         shutil.rmtree(self.path)
-        self.assertEqual((self.stop('activating'), self.asked), (([], [], [], []), []))
+        self.assertEqual((self.stop('activating'), self.asked), (([], [], [], [], []), []))
+
+    def test_an_active_unit_whose_restart_the_plan_did_not_name_is_not_restarted_and_nothing_of_it_is_removed(self):
+        self.assertEqual(self.stop('active', planned=[]), ([], [], [], [], [(self.unit, self.path)]))
+        self.assertEqual((self.restarts(), os.path.exists(os.path.join(self.path, service.SOCKET))), ([], True))
+        self.assertEqual(self.stop('active', planned=['nobby-service@other.service'])[4], [(self.unit, self.path)])
+
+    def test_a_unit_that_was_starting_at_the_plan_and_is_active_when_the_step_runs_is_not_restarted(self):
+        # the second outside review: the wait for the state to settle must not lead to a restart nobody was shown
+        self.assertEqual(self.stop('activating', 'activating', 'active', planned=[]), ([], [], [], [], [(self.unit, self.path)]))
+        self.assertEqual((self.restarts(), self.served()), ([], True))
+
+    def test_a_unit_that_became_active_and_dropped_the_agents_socket_as_it_started_needs_no_restart(self):
+        # it read services.conf after the name was taken out: service.serve() removes the directory a moment after the unit is active
+        def state_then_gone():
+            asked = [0]
+            def sleep(seconds):
+                self.now += seconds; asked[0] += 1
+                if asked[0] == 3: shutil.rmtree(self.path)
+            return sleep
+        sleep = state_then_gone()
+        got = removal.stop_serving('mail', ['index'], lambda unit: 'active', lambda *a: self.asked.append(a), [], wait=2, sleep=sleep, clock=lambda: self.now)
+        self.assertEqual((got, self.asked, self.served()), (([], [], [], [], []), [], False))
+
+    def test_an_unplanned_active_unit_is_given_the_whole_wait_before_the_step_fails(self):
+        self.assertEqual(self.stop('active', planned=[])[4], [(self.unit, self.path)])
+        self.assertGreaterEqual(self.now, 2)
+
+    def test_a_unit_the_plan_named_that_has_stopped_by_then_is_not_in_the_list_of_restarted(self):
+        self.assertEqual(self.stop('inactive', planned=[self.unit]), ([], [], [], [], []))
+        self.assertEqual((self.restarts(), self.served()), ([], False))
+
+    def test_the_sentence_for_a_restart_that_was_not_planned(self):
+        self.assertEqual(removal.not_planned([('a.service', '/run/x')]),
+                         'a.service is active now and was not when this removal was shown, so its restart, which ends a call of another agent in progress there, '
+                         'was not in what was confirmed. It was not restarted, and the socket there was not removed: /run/x.')
 
     def test_the_sentence_names_the_unit_its_state_and_the_path(self):
         self.assertEqual(removal.not_settled([('a.service', 'activating', '/run/x'), ('b.service', None, '/run/y')]),

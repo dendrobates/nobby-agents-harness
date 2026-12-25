@@ -90,10 +90,18 @@ def settled(unit, state, end, sleep, clock):
         sleep(0.2)
 
 
-def stop_serving(agent, names, state, systemctl, wait=None, sleep=time.sleep, clock=time.monotonic):
+def stop_serving(agent, names, state, systemctl, planned, wait=None, sleep=time.sleep, clock=time.monotonic):
     """End the agent's socket at each of the shared services `names`
     -> (the units restarted, the units not active after their restart, the paths that still exist,
-        (unit, state, path) for each unit whose state did not settle).
+        (unit, state, path) for each unit whose state did not settle,
+        (unit, path) for each unit that is active and whose restart is not in `planned`).
+    planned: the units restarts() gave when the removal was shown to the owner, or hashed for --expect. A restart
+    ends a call of another agent that is in progress at that service, and the list shown says which services
+    that is. A unit that is active now and is not in the list is not restarted: it was not active then. Its
+    process may have started after services.conf was rewritten, and then it removes the agent's directory
+    itself: the path is awaited. When the path is still there, nothing of it is removed, and the unit is returned
+    in the fifth list. Through commit 959a5a2 it was restarted, and the
+    result reported the list of the plan.
     state(unit) is the unit's ActiveState and systemctl(*argv) asks systemd; both are the caller's.
     A service with no directory for the agent serves it nowhere: nothing is done. Else, by the unit's state:
 
@@ -108,12 +116,19 @@ def stop_serving(agent, names, state, systemctl, wait=None, sleep=time.sleep, cl
     The same holds after the restart. Each wait is `wait` seconds, WAIT when not given. What decides that a socket
     is gone is whether the path exists, never the exit status of systemctl. Through commit 224d714 every state
     other than active was taken as "no process listens there"."""
-    restarted, inactive, left, unknown = [], [], [], []
+    restarted, inactive, left, unknown, unplanned = [], [], [], [], []
     limit = WAIT if wait is None else wait
     for name in names:
         path, unit = paths.service('run', name, agent), service_cli.unit(name)
         if not os.path.lexists(path): continue
         now = settled(unit, state, clock() + limit, sleep, clock)
+        if now == 'active' and unit not in planned:
+            # It became active after the plan. A process that read services.conf after the name was taken out removes
+            # the agent's directory itself as it starts, a moment after systemd reports the unit active (Type=simple).
+            end = clock() + limit
+            while os.path.lexists(path) and clock() < end: sleep(0.2)
+            if os.path.lexists(path): unplanned.append((unit, path))
+            continue
         if now == 'active':
             systemctl('try-restart', unit)
             restarted.append(unit)
@@ -130,7 +145,13 @@ def stop_serving(agent, names, state, systemctl, wait=None, sleep=time.sleep, cl
             try: remove(what)
             except OSError: pass
         if os.path.lexists(path): left.append(path)
-    return restarted, inactive, left, unknown
+    return restarted, inactive, left, unknown, unplanned
+
+
+def not_planned(unplanned):
+    """The sentence for units that are active and whose restart was not in the plan (the fifth list of stop_serving())."""
+    return ' '.join(f'{unit} is active now and was not when this removal was shown, so its restart, which ends a call of another agent in progress there, '
+                    f'was not in what was confirmed. It was not restarted, and the socket there was not removed: {path}.' for unit, path in unplanned)
 
 
 def not_settled(unknown):

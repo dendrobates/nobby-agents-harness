@@ -1299,7 +1299,11 @@ def _remove(name, purge, sure, todo, stdin):
     if serves[3]: say(f'  its name in {", ".join(f"[{s}]" for s in serves[3])} of {serves[0]}    {"that shared service does" if len(serves[3]) == 1 else "those shared services do"} not serve an agent of this name again')
     for s in serving:
         if service_cli.unit(s) in restarted: say(f'  its socket at the shared service {s}    {service_cli.unit(s)} is restarted: a call of another agent that is in progress at that service is ended')
-        elif os.path.lexists(paths.service('run', s, name)): say(f'  its socket at the shared service {s}    {service_cli.unit(s)} is not running')
+        elif os.path.lexists(paths.service('run', s, name)):
+            now = _state(service_cli.unit(s))
+            if now in removal.SETTLED[1:]: say(f'  its socket at the shared service {s}    {service_cli.unit(s)} is not running')
+            else: say(f'  its socket at the shared service {s}    {service_cli.unit(s)} is {now or "in a state systemd did not report"}: if it is active and still has that socket when that step runs, '
+                      f'the removal stops there, because a restart of it is not in this list')
     if stands[3]: say(f'  its {len(stands[3])} line{"" if len(stands[3]) == 1 else "s"} in [standing] of {stands[0]}: {", ".join(stands[3])}    no rule decides an action of an agent of this name again')
     if not named: say('  its name in the owner\'s services.conf and approvals.conf, when they have it    they are not readable without root')
     if records and not purge:
@@ -1401,7 +1405,8 @@ def _remove(name, purge, sure, todo, stdin):
         todo.step(step)
     status = rewritten('revoke_services', serves)
     if status is not None: return status
-    _, down, left, unknown = removal.stop_serving(name, serving, _state, _systemctl)
+    restarted, down, left, unknown, unplanned = removal.stop_serving(name, serving, _state, _systemctl, restarted)       # from here `restarted` is what was restarted
+    if unplanned: return failed('stop_serving', f'{removal.not_planned(unplanned)} The unit, the code and the state of the agent were not removed.', again)
     if unknown: return failed('stop_serving', f'{removal.not_settled(unknown)} The unit, the code and the state of the agent were not removed.', again)
     if left: return failed('stop_serving', f'Its socket at a shared service is still there: {", ".join(left)}. The unit, the code and the state of the agent were not removed.', again)
     todo.step('stop_serving', 'done', f'Not active after the restart: {", ".join(down)}.' if down else None)
@@ -1472,7 +1477,8 @@ def _named_only(name, todo, say, tokens, serves, stands, serving, restarted, rec
     down = []
     for step, at in (('revoke_services', serves), ('stop_serving', None), ('revoke_standing', stands)):
         if at is None:
-            _, down, left, unknown = removal.stop_serving(name, serving, _state, _systemctl)
+            restarted, down, left, unknown, unplanned = removal.stop_serving(name, serving, _state, _systemctl, restarted)   # from here `restarted` is what was restarted
+            if unplanned: return failed(step, removal.not_planned(unplanned))
             if unknown: return failed(step, removal.not_settled(unknown))
             if left: return failed(step, f'The socket of that name at a shared service is still there: {", ".join(left)}.')
             todo.step(step, 'done', f'Not active after the restart: {", ".join(down)}.' if down else None)
