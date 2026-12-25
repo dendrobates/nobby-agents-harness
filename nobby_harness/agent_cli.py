@@ -1401,7 +1401,8 @@ def _remove(name, purge, sure, todo, stdin):
         todo.step(step)
     status = rewritten('revoke_services', serves)
     if status is not None: return status
-    _, down, left = removal.stop_serving(name, serving, _state, _systemctl)
+    _, down, left, unknown = removal.stop_serving(name, serving, _state, _systemctl)
+    if unknown: return failed('stop_serving', f'{removal.not_settled(unknown)} The unit, the code and the state of the agent were not removed.', again)
     if left: return failed('stop_serving', f'Its socket at a shared service is still there: {", ".join(left)}. The unit, the code and the state of the agent were not removed.', again)
     todo.step('stop_serving', 'done', f'Not active after the restart: {", ".join(down)}.' if down else None)
     status = rewritten('revoke_standing', stands)
@@ -1471,7 +1472,8 @@ def _named_only(name, todo, say, tokens, serves, stands, serving, restarted, rec
     down = []
     for step, at in (('revoke_services', serves), ('stop_serving', None), ('revoke_standing', stands)):
         if at is None:
-            _, down, left = removal.stop_serving(name, serving, _state, _systemctl)
+            _, down, left, unknown = removal.stop_serving(name, serving, _state, _systemctl)
+            if unknown: return failed(step, removal.not_settled(unknown))
             if left: return failed(step, f'The socket of that name at a shared service is still there: {", ".join(left)}.')
             todo.step(step, 'done', f'Not active after the restart: {", ".join(down)}.' if down else None)
             continue

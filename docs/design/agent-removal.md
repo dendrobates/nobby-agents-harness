@@ -86,11 +86,18 @@ that an earlier, interrupted removal took the name from and did not restart.
 |---|---|
 | Active, with the directory of `AGENT` | `systemctl try-restart`. At its start `service.serve()` unlinks the socket and removes the directory of every agent it no longer serves |
 | Active, with no directory of `AGENT`, amended 2026-12-23 | Nothing: the service has no socket of `AGENT`, and a restart would end a call of another agent |
-| Not active, before or after the restart | `nobby remove` unlinks the socket and removes the directory itself. No process listens there |
+| `inactive` or `failed`, before or after the restart | `nobby remove` unlinks the socket and removes the directory itself. No process listens there |
+| Any other state (`activating`, `deactivating`, `reloading`), or no answer from systemd, before or after the restart, amended 2026-12-25 | The state is awaited for 30 s. When it becomes `active`, `inactive` or `failed`, the row of that state applies. When it does not, the step fails and nothing is removed: a process of the unit that is starting, stopping or reloading may serve the agent |
 
 The step is done when the path does not exist, and failed when it exists 30 s after the
-restart. The exit status of `systemctl` does not decide it. A service that is not active
-after its restart is stated, the removal continues, and the exit status is 1.
+restart. The exit status of `systemctl` does not decide it. A service that is `inactive` or
+`failed` after its restart is stated, the removal continues, and the exit status is 1.
+
+Through commit `224d714` every state other than `active` was taken as "no process listens
+there": for a service that was `activating`, `nobby remove` removed the agent's socket and
+reported the step as done. An outside review of `280e67a` found it. The failed step names the
+unit, its state and the path, and the command can be repeated once the service has started or
+stopped.
 
 The list `nobby remove` prints before it asks names each affected service and states: a call
 of another agent that is in progress at that service is ended.
@@ -289,6 +296,8 @@ commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4, of commit a5ec024
 | Step 9: the code directory and the program `nobby new` creates have mode 0750 and the group of the agent's user, with and without `sudo`: `tests/test_agent_cli.py` | Offline, with `chown` a mock |
 | Step 9: `sudo nobby new AGENT` as a user of the machine: the directory and the program have mode 0750, that user as owner and the group of the agent's user; the agent runs; the owner appends to the program with no `sudo` and the agent runs the changed program; another agent, through `sudo nobby run OTHER -- /bin/cat` and `/bin/ls`, is refused the program and the directory with "Permission denied" and reads its own; `sudo nobby check` then has its ok line | One virtual machine each, Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3) |
 | An `approvals.conf` with `[standing]` twice: `nobby remove`, with and without `--preview`, is refused with the line number and changes nothing | The same two virtual machines |
+| The state of a shared service, before and after the restart: `active`, `inactive`, `failed`, each other state and no answer; a state that settles within the wait; nothing removed for a state that does not: `tests/test_removal.py` (class `StopServing`), and one test of `nobby remove` in `tests/test_agent_cli.py`. Ten wrong changes to the code each failed a test | Offline, with the state and the clock given by the test |
+| A shared service held in `activating` by `ExecStartPre=/bin/sleep 70`: `sudo nobby remove AGENT --yes` exited 1 after 30 s with the sentence, the agent's socket and unit were left and its name was out of `services.conf`; once the service was active the same command exited 0. A shared service in `deactivating` that stopped within the wait: `nobby remove` exited 0 after 10 s and the socket was gone | The same two virtual machines, as root, 2026-12-25, test build `0.8.7-0ppa1~test202612251122` |
 
 Not tested on a machine: `nobby network open --stopped`, which needs OpenClaw; a step that fails; a shared service that is not active after its
 restart; `--preview` and `--expect`; records that cannot be retired.

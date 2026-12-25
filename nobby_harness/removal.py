@@ -78,34 +78,66 @@ def restarts(agent, names, state):
     """Of those services, the units stop_serving() restarts: the unit is active and has the agent's directory."""
     return [service_cli.unit(n) for n in names if os.path.lexists(paths.service('run', n, agent)) and state(service_cli.unit(n)) == 'active']
 
+SETTLED = ('active', 'inactive', 'failed')      # the states in which it is known whether a process of the unit serves: one does, or none does
+
+
+def settled(unit, state, end, sleep, clock):
+    """The unit's ActiveState once it is one of SETTLED -> that state. When `end` passes first: the state it had
+    last, such as activating, deactivating or reloading, or None when systemd gave no answer."""
+    while True:
+        now = state(unit)
+        if now in SETTLED or clock() >= end: return now
+        sleep(0.2)
+
+
 def stop_serving(agent, names, state, systemctl, wait=None, sleep=time.sleep, clock=time.monotonic):
     """End the agent's socket at each of the shared services `names`
-    -> (the units restarted, the units not active after their restart, the paths that still exist).
+    -> (the units restarted, the units not active after their restart, the paths that still exist,
+        (unit, state, path) for each unit whose state did not settle).
     state(unit) is the unit's ActiveState and systemctl(*argv) asks systemd; both are the caller's.
-    A service with no directory for the agent serves it nowhere: nothing is done. An active unit is restarted
-    with try-restart: at its start service.serve() unlinks the socket and removes the directory of every agent
-    its section no longer names, so the name is taken out of services.conf before this is called. The path is
-    then awaited for `wait` seconds, WAIT when not given. For a unit that is not active, before or after the restart, no process
-    listens there, and the socket and the directory are removed here. What decides is whether the path
-    exists, never the exit status of systemctl."""
-    restarted, inactive, left = [], [], []
+    A service with no directory for the agent serves it nowhere: nothing is done. Else, by the unit's state:
+
+      active               restarted with try-restart: at its start service.serve() unlinks the socket and removes the
+                           directory of every agent its section no longer names, so the name is taken out of
+                           services.conf before this is called. The path is then awaited.
+      inactive, failed     no process listens there: the socket and the directory are removed here.
+      any other, or none   it is not known whether a process of the unit serves the agent: one that is starting,
+                           stopping or reloading may. The state is awaited; when it does not become one of the
+                           three, nothing is removed and the unit is returned in the fourth list.
+
+    The same holds after the restart. Each wait is `wait` seconds, WAIT when not given. What decides that a socket
+    is gone is whether the path exists, never the exit status of systemctl. Through commit 224d714 every state
+    other than active was taken as "no process listens there"."""
+    restarted, inactive, left, unknown = [], [], [], []
+    limit = WAIT if wait is None else wait
     for name in names:
         path, unit = paths.service('run', name, agent), service_cli.unit(name)
         if not os.path.lexists(path): continue
-        if state(unit) == 'active':
+        now = settled(unit, state, clock() + limit, sleep, clock)
+        if now == 'active':
             systemctl('try-restart', unit)
             restarted.append(unit)
-            end = clock() + (WAIT if wait is None else wait)
+            end = clock() + limit
             while os.path.lexists(path) and clock() < end: sleep(0.2)
-            if state(unit) == 'active':
+            now = settled(unit, state, clock() + limit, sleep, clock)
+            if now == 'active':
                 if os.path.lexists(path): left.append(path)
                 continue
-            inactive.append(unit)
+            if now in SETTLED: inactive.append(unit)
+        if now not in SETTLED:
+            unknown.append((unit, now, path)); continue
         for remove, what in ((os.unlink, os.path.join(path, service.SOCKET)), (os.rmdir, path)):
             try: remove(what)
             except OSError: pass
         if os.path.lexists(path): left.append(path)
-    return restarted, inactive, left
+    return restarted, inactive, left, unknown
+
+
+def not_settled(unknown):
+    """The sentence for units whose state did not settle (the fourth list of stop_serving())."""
+    return ' '.join(f'{unit} is {"in a state systemd did not report" if now is None else now}, so it is not known whether a process of it serves the agent. '
+                    f'Its socket there was not removed: {path}.' for unit, now, path in unknown)
+
 
 def records(agent):
     """The directory of the agent's approval requests and decisions; None when there is none."""

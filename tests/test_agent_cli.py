@@ -499,6 +499,19 @@ class RemoveAuthority(Authority):
         self.assertEqual((status, self.steps(doc), os.path.lexists(self.unit), self.has('index'), self.has('calendar')), (0, [(s, 'done') for s in self.STEPS], False, False, False))
         self.assertNotIn('digest.send', self.read(self.approvals))
 
+    def test_a_service_whose_state_is_neither_active_nor_stopped_fails_the_step_and_its_socket_is_not_removed(self):
+        self.units['nobby-service@index.service'] = 'activating'                  # it is starting: a process of it may serve the agent
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.restarted, self.has('index'), os.path.lexists(self.unit)), (1, ['nobby-service@calendar.service'], True, True))
+        self.assertEqual([s for s in self.steps(doc) if s[1] == 'failed'], [('stop_serving', 'failed')])
+        message = [s['message'] for s in doc['result']['steps'] if s['status'] == 'failed'][0]
+        self.assertEqual(message, f'nobby-service@index.service is activating, so it is not known whether a process of it serves the agent. Its socket there was not removed: '
+                                  f'{os.path.join(self.run, "index", "digest")}. The unit, the code and the state of the agent were not removed.')
+        self.assertIn('sudo nobby remove digest', '\n'.join(doc['result']['output']))
+        self.units['nobby-service@index.service'] = 'active'                      # it has started: a repeat finishes
+        status, doc = self.doc('--yes')
+        self.assertEqual((status, self.has('index'), os.path.lexists(self.unit)), (0, False, False))
+
     def test_a_service_that_is_not_active_after_its_restart_is_stated_its_socket_is_removed_and_the_exit_status_is_1(self):
         def stops(name): self.units[f'nobby-service@{name}.service'] = 'failed'
         self.restart = stops

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Tests of what nobby check reports about names that have no agent (nobby_harness/removal.py, check()).
 
-The owner's two files, the approvals directory and the code directories are in a temporary directory. The
+The owner's two files, the approvals directory and the code directories are in a temporary directory.
+StopServing tests stop_serving() with a state and a clock the test gives; no unit is asked or restarted. The
 other functions of the module are tested through nobby remove, nobby new and nobby adopt in
 tests/test_agent_cli.py. Nothing leaves the machine. Run: python3 tests/test_removal.py
 """
 import io, os, shutil, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from nobby_harness import paths, removal
+from nobby_harness import paths, removal, service, service_cli
 
 class Check(unittest.TestCase):
     def setUp(self):
@@ -63,6 +64,80 @@ class Check(unittest.TestCase):
         removal._text = closed
         lines = self.lines()
         self.assertEqual(len(lines), 2); self.assertTrue(all('is not readable by this user' in l and 'sudo nobby check' in l for l in lines), lines)
+
+class StopServing(unittest.TestCase):
+    """The agent's socket at a shared service, by the unit's ActiveState before the restart and after it."""
+    def setUp(self):
+        self.top = tempfile.mkdtemp(prefix='nobby-removal-test-'); self.addCleanup(shutil.rmtree, self.top)
+        os.environ['NOBBY_HARNESS_SERVICES_RUN'] = self.top; self.addCleanup(os.environ.pop, 'NOBBY_HARNESS_SERVICES_RUN', None)
+        self.unit, self.path = service_cli.unit('index'), paths.service('run', 'index', 'mail')
+        os.makedirs(self.path)
+        with open(os.path.join(self.path, service.SOCKET), 'w'): pass
+        self.now, self.asked, self.states, self.on_restart = 0.0, [], [], lambda: None
+
+    def stop(self, *states, wait=2):
+        """states: what systemd answers, one for each question; the last is repeated."""
+        self.states = list(states)
+        def state(unit):
+            self.asked.append(('state', unit))
+            return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        def systemctl(*argv): self.asked.append(argv); self.on_restart()
+        def sleep(seconds): self.now += seconds
+        return removal.stop_serving('mail', ['index'], state, systemctl, wait=wait, sleep=sleep, clock=lambda: self.now)
+
+    def served(self): return os.path.lexists(self.path)
+    def restarts(self): return [a for a in self.asked if a[0] == 'try-restart']
+
+    def test_active_is_restarted_and_the_path_awaited(self):
+        self.on_restart = lambda: shutil.rmtree(self.path)
+        self.assertEqual(self.stop('active'), ([self.unit], [], [], []))
+        self.assertEqual((self.restarts(), self.served()), ([('try-restart', self.unit)], False))
+
+    def test_inactive_and_failed_have_no_process_so_the_socket_and_the_directory_are_removed_here(self):
+        for now in ('inactive', 'failed'):
+            os.makedirs(self.path, exist_ok=True)
+            self.assertEqual(self.stop(now), ([], [], [], []), now)
+            self.assertEqual((self.restarts(), self.served()), ([], False), now)
+
+    def test_any_other_state_and_no_answer_remove_nothing_restart_nothing_and_are_returned(self):
+        for now in ('activating', 'deactivating', 'reloading', 'maintenance', 'refreshing', '', None):
+            self.now = 0.0
+            self.assertEqual(self.stop(now), ([], [], [], [(self.unit, now, self.path)]), now)
+            self.assertEqual((self.restarts(), self.served(), os.path.exists(os.path.join(self.path, service.SOCKET))), ([], True, True), now)
+            self.assertGreaterEqual(self.now, 2, 'the state was awaited for the whole wait')
+
+    def test_a_state_that_settles_within_the_wait_is_acted_on(self):
+        self.on_restart = lambda: shutil.rmtree(self.path)
+        self.assertEqual(self.stop('activating', 'activating', 'active'), ([self.unit], [], [], []))      # it finished starting: restarted
+        self.assertFalse(self.served())
+        os.makedirs(self.path); self.now = 0.0
+        self.assertEqual(self.stop('deactivating', None, 'inactive'), ([], [], [], []))                    # it finished stopping: removed here
+        self.assertEqual((self.restarts()[1:], self.served()), ([], False))
+
+    def test_after_the_restart_a_unit_that_is_inactive_or_failed_is_stated_and_its_socket_removed(self):
+        for after in ('inactive', 'failed'):
+            os.makedirs(self.path, exist_ok=True)
+            self.assertEqual(self.stop('active', after), ([self.unit], [self.unit], [], []), after)
+            self.assertFalse(self.served())
+
+    def test_after_the_restart_a_unit_still_starting_is_not_taken_for_one_that_stopped(self):
+        for after in ('activating', 'deactivating', None):
+            self.now = 0.0
+            self.assertEqual(self.stop('active', after), ([self.unit], [], [], [(self.unit, after, self.path)]), after)
+            self.assertTrue(os.path.exists(os.path.join(self.path, service.SOCKET)), after)
+
+    def test_after_the_restart_an_active_unit_that_still_has_the_path_is_left(self):
+        self.assertEqual(self.stop('active'), ([self.unit], [], [self.path], []))
+        self.assertTrue(self.served())
+
+    def test_a_service_with_no_directory_of_the_agent_is_not_asked(self):
+        shutil.rmtree(self.path)
+        self.assertEqual((self.stop('activating'), self.asked), (([], [], [], []), []))
+
+    def test_the_sentence_names_the_unit_its_state_and_the_path(self):
+        self.assertEqual(removal.not_settled([('a.service', 'activating', '/run/x'), ('b.service', None, '/run/y')]),
+                         'a.service is activating, so it is not known whether a process of it serves the agent. Its socket there was not removed: /run/x. '
+                         'b.service is in a state systemd did not report, so it is not known whether a process of it serves the agent. Its socket there was not removed: /run/y.')
 
 if __name__ == '__main__':
     unittest.main()
