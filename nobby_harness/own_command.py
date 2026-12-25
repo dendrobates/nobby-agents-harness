@@ -20,16 +20,23 @@ Not enforced: the command is the agent's program, at a path the agent can often 
 the agent's user. A compromised agent runs its code in it. It is given nothing the agent does
 not hold, and what it prints is not evidence of anything.
 
+The time is bounded by systemd, on the unit: libexec/run-agent --max-seconds MAX sets
+RuntimeMaxSec=MAX and TimeoutStopSec=10, so systemd stops the unit MAX seconds after its start
+and kills what is left 10 seconds later. Through commit a9e22d1 only this process stopped
+waiting, after 300 seconds, and the unit stayed with its command running (both test targets,
+2026-12-25). This process waits MAX + GRACE seconds, so that the result is the unit's.
+
 Not the same as a command inside the running agent (nobby exec): it has a /tmp of its own, sees
 no process of the agent, and is in a unit of its own with the agent's limits.
 
 Python standard library only.
 """
-import json, subprocess
+import json, subprocess, time
 
 RUN_AGENT = '/usr/libexec/nobby-agents-harness/run-agent'
 FROM_PIPE = '/usr/libexec/nobby-agents-harness/command-from-pipe'
-WAIT = 300                         # seconds for one command
+MAX = 300                          # seconds after which systemd stops the unit of one command
+GRACE = 30                         # more seconds this process waits: the 10 of TimeoutStopSec=, and the unit's start and end
 
 
 def framed(argv, text=None):
@@ -42,10 +49,15 @@ def framed(argv, text=None):
 def run(agent, argv, text=None):
     """Run a command for an agent -> (exit status, what it printed on standard output and standard
     error). text: its standard input. Never raises: (1, why) when the helper cannot be run or the
-    command does not end within WAIT seconds. The status is the command's; 125 and 127 are
+    unit does not end within MAX + GRACE seconds. A command that systemd stopped at MAX seconds has a status that
+    is not 0, and `said` ends with the sentence that it was stopped. The status is the command's; 125 and 127 are
     command-from-pipe's, and 1 or 2 with a line that begins "nobby run:" is libexec/run-agent's,
     when the unit could not be read or its mounts did not start."""
-    try: r = subprocess.run([RUN_AGENT, agent, '--', FROM_PIPE], input=framed(argv, text), capture_output=True, timeout=WAIT)
-    except subprocess.TimeoutExpired: return 1, f'the command did not end within {WAIT} seconds'
+    began = time.monotonic()
+    try: r = subprocess.run([RUN_AGENT, '--max-seconds', str(MAX), agent, '--', FROM_PIPE], input=framed(argv, text), capture_output=True, timeout=MAX + GRACE)
+    except subprocess.TimeoutExpired: return 1, f'the command did not end within {MAX + GRACE} seconds, and its transient unit may still be there: systemctl list-units "agent-{agent}.cmd-*"'
     except OSError as e: return 1, f'{RUN_AGENT} could not be run ({e.strerror})'
-    return r.returncode, (r.stdout + r.stderr).decode(errors='replace')
+    said = (r.stdout + r.stderr).decode(errors='replace')
+    if r.returncode and time.monotonic() - began >= MAX:
+        said += ('' if not said or said.endswith('\n') else '\n') + f'the command did not end within {MAX} seconds, and systemd stopped its unit (RuntimeMaxSec={MAX})'
+    return r.returncode, said

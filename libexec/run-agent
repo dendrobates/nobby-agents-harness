@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Rick Clark
 # nobby run AGENT [-- COMMAND [ARGS...]]
+# run-agent --max-seconds N AGENT -- COMMAND [ARGS...]
 #
 # Runs a command the way agent-AGENT.service runs: same user, working directory, systemd credentials
 # (LoadCredential lines), limits and sandbox, in a transient systemd unit. For manual test runs:
@@ -10,12 +11,21 @@
 #   nobby run mail                the unit's own command, now, with its output here
 # Run it as root for a system unit, and as the unit's owner for a user unit.
 # This file is the helper that `nobby run` and `nobby show` start; it is not run by hand.
+# --max-seconds N, 1 to 86400, with a command: systemd stops the transient unit N seconds after it started
+# (RuntimeMaxSec=N), and kills what is left of it 10 seconds later (TimeoutStopSec=10). For a command the harness
+# runs for its own purpose (nobby_harness/own_command.py): the harness stops waiting, and the unit must not stay.
+# `nobby run` does not pass it.
 # It reads the unit file together with its drop-ins, in the order systemd applies them: a
 # setting or a sandbox grant that exists only in a drop-in is applied to the manual run.
 set -euo pipefail
+usage() { sed -n '4,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+max=
+if [ "${1:-}" = "--max-seconds" ]; then
+  if [[ "${2:-}" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$2" -le 86400 ] && [ $# -ge 5 ] && [ "$4" = "--" ]; then max=$2; shift 2; else usage; fi
+fi
 if [ $# -eq 1 ] && [ -n "$1" ] && [ "$1" != "--" ]; then name="agent-$1.service"; shift 1; own=1
 elif [ $# -ge 3 ] && [ "$2" = "--" ]; then name="agent-$1.service"; shift 2; own=0
-else sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
+else usage; fi
 if [ "$(id -u)" = 0 ]; then
   scope=(--system); rt=/run; home=/root
 else
@@ -74,6 +84,9 @@ if [ "$own" = 1 ]; then
   set -- "${mine[@]}"
 fi
 props=(); for p in "${kept[@]}" "${mounts[@]}"; do props+=(-p "$p"); done
+# After the unit's own settings, so that these replace a RuntimeMaxSec= of the unit. No Timeout* of the unit is
+# copied, so without TimeoutStopSec= a command that ignores SIGTERM would have systemd's default, 90 seconds.
+if [ -n "$max" ]; then props+=(-p "RuntimeMaxSec=$max" -p TimeoutStopSec=10); fi
 # The transient unit has the agent unit's RuntimeDirectory=, which is the directory of the agent when it is running.
 # systemd removes a unit's runtime directory when the unit stops: without this line, the end of this run removed the
 # runtime directory of a running agent on the machine (issue #157). An agent in a sandbox has an empty tmpfs of its

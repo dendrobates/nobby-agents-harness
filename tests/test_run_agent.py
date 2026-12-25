@@ -78,6 +78,43 @@ class Base(unittest.TestCase):
         self.assertEqual(after[:4], ['/bin/sh', '-c', 'export NOBBY_RUN_SPAN="$0"; exec "$@"', '0'])
         return props, after[4:]
 
+class MaxSeconds(Base):
+    """run-agent --max-seconds N AGENT -- COMMAND: the bound systemd enforces on the transient unit of a command the
+    harness runs for its own purpose (nobby_harness/own_command.py)."""
+    def props(self, *argv, unit=UNIT):
+        r = self.run_agent(*argv, unit=unit)
+        self.assertEqual((r.returncode, r.stderr), (0, ''))
+        with open(self.ran) as f: words = f.read().split('\n')[:-1]
+        head = words[:words.index('--')]
+        return [head[i + 1] for i, w in enumerate(head) if w == '-p'], words[words.index('--') + 1:]
+
+    def test_the_two_settings_follow_the_units_own_and_the_command_is_as_without_the_option(self):
+        without, command = self.props('mail', '--', '/bin/echo', 'hi')
+        self.assertFalse([p for p in without if p.startswith(('RuntimeMaxSec=', 'TimeoutStopSec='))])
+        for n in ('1', '300', '86400'):
+            with_it, same = self.props('--max-seconds', n, 'mail', '--', '/bin/echo', 'hi')
+            self.assertEqual(with_it, without[:-1] + [f'RuntimeMaxSec={n}', 'TimeoutStopSec=10', 'RuntimeDirectoryPreserve=yes'])
+            self.assertEqual(same, command)
+
+    def test_it_replaces_a_runtime_limit_of_the_unit_because_it_comes_after(self):
+        got, _ = self.props('--max-seconds', '300', 'mail', '--', '/bin/true', unit=UNIT.replace('[Service]\n', '[Service]\nRuntimeMaxSec=7200\n', 1))
+        self.assertLess(got.index('RuntimeMaxSec=7200'), got.index('RuntimeMaxSec=300'))
+
+    def test_a_value_that_is_not_1_to_86400_or_a_call_with_no_command_runs_nothing_and_exits_2(self):
+        with open(self.cat, 'w') as f: f.write(UNIT)
+        for argv in (('--max-seconds', '0', 'mail', '--', '/bin/true'), ('--max-seconds', '86401', 'mail', '--', '/bin/true'), ('--max-seconds', '100000', 'mail', '--', '/bin/true'),
+                     ('--max-seconds', '5s', 'mail', '--', '/bin/true'), ('--max-seconds', '-5', 'mail', '--', '/bin/true'), ('--max-seconds', '', 'mail', '--', '/bin/true'),
+                     ('--max-seconds', '05', 'mail', '--', '/bin/true'), ('--max-seconds', '5', 'mail'), ('--max-seconds', '5', 'mail', '--'), ('--max-seconds', '5', 'mail', '/bin/true', 'x'),
+                     ('--max-seconds',), ('--max-seconds', '5'), ('mail', '--max-seconds', '5', '--', '/bin/true')):
+            r = self.run_agent(*argv)
+            self.assertEqual(r.returncode, 2, argv); self.assertIn('run-agent --max-seconds N AGENT -- COMMAND', r.stdout)
+            self.assertFalse(os.path.exists(self.ran), argv); self.assertFalse(os.path.exists(self.asked), argv)
+
+    def test_the_usage_is_the_whole_comment_and_nothing_after_it(self):
+        out = self.run_agent().stdout
+        self.assertTrue(out.startswith('nobby run AGENT [-- COMMAND [ARGS...]]\n')); self.assertTrue(out.endswith('applied to the manual run.\n'), out[-200:])
+
+
 class TheUnitAlone(Base):
     def test_it_is_executable(self):
         self.assertTrue(os.stat(RUN).st_mode & stat.S_IXUSR)

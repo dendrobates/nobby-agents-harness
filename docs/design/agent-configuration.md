@@ -3,7 +3,7 @@
 Status: proposal, 2026-12-23, amended twice on 2026-12-24 and once on 2026-12-25, for release
 0.8.7. Decisions 1 to 18 are final. Decision 18, of 2026-12-25, replaces the pairing of a start
 record by time that steps 4, 6 and 7 built: "The record of an invocation" states it.
-Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and steps 12 and 13
+Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and steps 12 to 14
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -469,6 +469,16 @@ since systemd read them gets the files' settings. `systemd-run --wait` reports s
 the start job failed ([#155](https://github.com/dendrobates/nobby-agents-harness/issues/155)); the check of
 [#116](https://github.com/dendrobates/nobby-agents-harness/issues/116) for mounts stays.
 
+The time of such a command is bounded by systemd, on the transient unit (step 14). Through step
+13 `own_command.run()` stopped waiting after 300 seconds and the unit stayed: on both test
+targets its command was still running after the harness had given up. `libexec/run-agent
+--max-seconds N AGENT -- COMMAND` sets `RuntimeMaxSec=N` and `TimeoutStopSec=10`, after the
+unit's own settings. `own_command.run()` passes 300 and waits 30 seconds longer, so that the
+result it returns is the unit's. A command that failed at or after 300 seconds is reported with
+the sentence that systemd stopped its unit. `nobby run AGENT -- COMMAND` passes no bound. Not
+taken: the harness stopping the unit when its own wait ends, which does nothing when the `nobby`
+process is killed first.
+
 ## The runtime directory of a running agent
 
 A transient unit the harness starts for an agent had the agent unit's `RuntimeDirectory=`,
@@ -576,6 +586,7 @@ Each stops for review. Steps 1 to 3 are built.
 11. Guides, man pages, `threat-model.md`, `direction.md`, changelog, release notes.
 12. Decision 18: the record holds the job ID, and the two readers pair by it.
 13. `nobby run AGENT` issues no start for a unit that is running.
+14. systemd bounds the time of a command the harness runs for its own purpose.
 
 ## Test coverage
 
@@ -997,3 +1008,26 @@ the same on both, for an agent from `nobby new` whose command was replaced:
 Not tested in step 13: Ctrl-C while joined; a journal entry of the end that is lost, on a
 machine; systemd not answering, on a machine. In the row of 20 runs it is not known in how
 many the invocation ended between the first question and the wait.
+
+Step 14, offline: `tests/test_run_agent.py` (the option, its two settings and their place, the
+values refused) and `tests/test_own_command.py` (the bound passed, the wait, the sentence).
+Fourteen changes to the two files each failed a test.
+
+Step 14, on both test targets with a test build (`0.8.7-0ppa1~test202612251102`), 2026-12-25,
+the same on both, for an agent from `nobby new`, with `own_command.run()` and a bound of 5
+seconds:
+
+| Command | Result |
+|---|---|
+| Ends at once | Status 0, its output |
+| Sleeps past the bound | Status 1 after 5.3 s, with the sentence. No transient unit and no process of it left |
+| Ignores SIGTERM and sleeps | The same, after 5.2 to 5.3 s: the sandbox's processes ended with the first signal, so the kill after `TimeoutStopSec=10` was not reached |
+| Starts a process in the background and exits | Status 0. No process left when the unit ended |
+
+With the bound the harness uses, the transient unit had `RuntimeMaxUSec=5min` and
+`TimeoutStopUSec=10s`. The transient unit of `nobby run AGENT -- COMMAND` had
+`RuntimeMaxUSec=infinity`.
+
+Not tested in step 14: a command that reaches 300 seconds; the kill after `TimeoutStopSec=10`;
+a unit that runs no sandbox; `nobby keys grant`, `nobby telemetry on` and `nobby network limit`
+with a real agent program that does not end.

@@ -60,8 +60,8 @@ class Run(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.argv = os.path.join(self.tmp.name, 'argv')
         self.helper = os.path.join(self.tmp.name, 'run-agent')
-        # In place of libexec/run-agent AGENT -- PROGRAM: its arguments are written down, and PROGRAM is run with the same input.
-        with open(self.helper, 'w') as f: f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{self.argv}"\nshift 2\nexec "$@"\n')
+        # In place of libexec/run-agent --max-seconds N AGENT -- PROGRAM: its arguments are written down, and PROGRAM is run with the same input.
+        with open(self.helper, 'w') as f: f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{self.argv}"\nshift 4\nexec "$@"\n')
         os.chmod(self.helper, 0o755)
         for name, value in (('RUN_AGENT', self.helper), ('FROM_PIPE', PIPE)):
             self.addCleanup(setattr, own_command, name, getattr(own_command, name)); setattr(own_command, name, value)
@@ -76,7 +76,7 @@ class Run(unittest.TestCase):
         status, said = own_command.run('mail', ['/bin/sh', '-c', 'echo "got $1"; cat; echo to-stderr >&2; exit 3', 'sh', 'sk-ant-SECRET-TOKEN'], 'input-SECRET\n')
         self.assertEqual((status, said), (3, 'got sk-ant-SECRET-TOKEN\ninput-SECRET\nto-stderr\n'))
         with open(self.argv) as f: argv = f.read()
-        self.assertEqual(argv, f'mail\n--\n{PIPE}\n', 'the transient unit is given the agent and command-from-pipe, and nothing else')
+        self.assertEqual(argv, f'--max-seconds\n300\nmail\n--\n{PIPE}\n', 'the helper is given the bound, the agent and command-from-pipe, and nothing else')
         self.assertNotIn('SECRET', argv)
 
     def test_the_form_of_what_the_pipe_carries(self):
@@ -88,8 +88,30 @@ class Run(unittest.TestCase):
         own_command.RUN_AGENT = os.path.join(self.tmp.name, 'absent')
         self.assertEqual(own_command.run('mail', ['/bin/true']), (1, f'{own_command.RUN_AGENT} could not be run (No such file or directory)'))
         own_command.RUN_AGENT = self.helper
-        self.addCleanup(setattr, own_command, 'WAIT', own_command.WAIT); own_command.WAIT = 1
-        self.assertEqual(own_command.run('mail', ['/bin/sleep', '30']), (1, 'the command did not end within 1 seconds'))
+        self.bound(1, 1)
+        self.assertEqual(own_command.run('mail', ['/bin/sleep', '30']),
+                         (1, 'the command did not end within 2 seconds, and its transient unit may still be there: systemctl list-units "agent-mail.cmd-*"'))
+
+    def bound(self, seconds, grace):
+        for name, value in (('MAX', seconds), ('GRACE', grace)):
+            self.addCleanup(setattr, own_command, name, getattr(own_command, name)); setattr(own_command, name, value)
+
+    def test_the_bound_is_300_seconds_and_this_process_waits_longer_than_systemd_takes_to_kill_the_unit(self):
+        self.assertEqual(own_command.MAX, 300); self.assertGreater(own_command.GRACE, 10)       # TimeoutStopSec=10 in libexec/run-agent
+        with open(os.path.join(REPO, 'libexec', 'run-agent')) as f: self.assertIn('props+=(-p "RuntimeMaxSec=$max" -p TimeoutStopSec=10)', f.read())
+
+    def test_a_command_that_failed_at_or_after_the_bound_is_said_to_have_been_stopped_by_systemd(self):
+        self.bound(1, 20)
+        said = 'the command did not end within 1 seconds, and systemd stopped its unit (RuntimeMaxSec=1)'
+        self.assertEqual(own_command.run('mail', ['/bin/sh', '-c', 'sleep 1.3; exit 143']), (143, said))
+        self.assertEqual(own_command.run('mail', ['/bin/sh', '-c', 'echo partly; sleep 1.3; exit 1']), (1, 'partly\n' + said))
+        self.assertEqual(own_command.run('mail', ['/bin/sh', '-c', 'printf no-newline; sleep 1.3; exit 1']), (1, 'no-newline\n' + said))
+        with open(self.argv) as f: self.assertEqual(f.read().split('\n')[:2], ['--max-seconds', '1'])
+
+    def test_a_command_that_failed_before_the_bound_or_succeeded_after_it_has_no_such_sentence(self):
+        self.bound(1, 20)
+        self.assertEqual(own_command.run('mail', ['/bin/sh', '-c', 'echo no; exit 4']), (4, 'no\n'))
+        self.assertEqual(own_command.run('mail', ['/bin/sh', '-c', 'sleep 1.3; echo done']), (0, 'done\n'))
 
     def test_output_that_is_not_utf_8_is_returned_and_the_status_of_the_helper_is_passed_on(self):
         status, said = own_command.run('mail', ['/bin/sh', '-c', 'printf "a\\377b"'])
