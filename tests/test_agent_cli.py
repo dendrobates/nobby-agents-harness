@@ -2007,8 +2007,8 @@ class Network(Adopt):
         from nobby_harness import keys_cli
         code = os.path.join(self.proj, 'dist'); os.makedirs(code); index = os.path.join(code, 'index.js'); open(index, 'w').close()
         ran = []
-        saved = (keys_cli._inside, keys_cli._sleep); self.addCleanup(lambda: (setattr(keys_cli, '_inside', saved[0]), setattr(keys_cli, '_sleep', saved[1])))
-        keys_cli._inside, keys_cli._sleep = (lambda agent, argv, text: (ran.append(argv), (0, ''))[1]), (lambda s: None)
+        saved = (keys_cli._own_command, keys_cli._sleep); self.addCleanup(lambda: (setattr(keys_cli, '_own_command', saved[0]), setattr(keys_cli, '_sleep', saved[1])))
+        keys_cli._own_command, keys_cli._sleep = (lambda agent, argv, text: (ran.append(argv), (0, ''))[1]), (lambda s: None)
         base = ['--in-place', '--no-model', '--daemon', '--kind', 'openclaw', '--code', self.proj, '--', '/usr/bin/python3', index, 'gateway']
         status, out, err = self.agent('adopt', 'bot', '--yes', '--no-run', *base)
         self.assertEqual((status, err, ran), (0, '', [])); self.assertIn('kind = openclaw\n', self.hosts())

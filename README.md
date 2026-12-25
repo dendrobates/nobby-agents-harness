@@ -287,7 +287,7 @@ discussion, an integration report, a bug or a proposal.
   - what those programs share: `peer.py`, the systemd unit of a connection's peer, and
     `otlp_protobuf.py`, the attribute keys of an OTLP/protobuf request
 - `libexec/` the executables that units start: `sandbox`, `sandbox-probe`, `run-agent`,
-  `run-span`, `record-start`, `run-service`, `notify.sh`, `approval-service`, `key-proxy`, `host-proxy`,
+  `run-span`, `record-start`, `command-from-pipe`, `run-service`, `notify.sh`, `approval-service`, `key-proxy`, `host-proxy`,
   `telemetry-proxy`
 - `units/` the harness's own systemd units: `nobby-approval-service.service`,
   `nobby-key-proxy.service`, `nobby-host-proxy.service`, `nobby-telemetry-proxy.service`, the

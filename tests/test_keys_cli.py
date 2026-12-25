@@ -14,7 +14,7 @@ sys.path.insert(0, REPO)
 from nobby_harness import config, key_proxy, keys_cli
 
 REAL = 'sk-ant-R-E-A-L-REALREALREALREAL'
-REAL_INSIDE = keys_cli._inside
+REAL_OWN_COMMAND = keys_cli._own_command
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -270,10 +270,10 @@ class Give(Base):
         def inside(agent, argv, text):
             self.ran.append((agent, argv, text))
             return self.failing.get(argv[len(self.cli)], 0), 'it said this\nand the last line with %s in it' % argv[-1]
-        saved = {n: getattr(keys_cli, n) for n in ('_inside', '_unit_command', '_sleep')}
+        saved = {n: getattr(keys_cli, n) for n in ('_own_command', '_unit_command', '_sleep')}
         self.addCleanup(lambda: [setattr(keys_cli, n, v) for n, v in saved.items()])
         self.cli = ['/usr/bin/node', '/code/openclaw.mjs']
-        keys_cli._inside, keys_cli._sleep = inside, (lambda s: None)
+        keys_cli._own_command, keys_cli._sleep = inside, (lambda s: None)
         keys_cli._unit_command = lambda agent: ['/usr/bin/node', '--max-old-space-size=9', '/code/dist/index.js', 'gateway']
 
     def test_the_kind_is_read_from_the_agents_unit_and_one_said_once_is_written_there(self):
@@ -363,15 +363,16 @@ class Give(Base):
         for _, _, text in self.ran:
             if text: self.assertNotIn(text.strip(), err)
 
-    def test_an_agent_that_is_not_running_is_reported_so_in_one_line_and_no_token_is_left_behind(self):
-        from nobby_harness import agent_cli
-        def refuses(*a, **k): raise agent_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
-        self.addCleanup(setattr, agent_cli, 'inside', agent_cli.inside)
-        agent_cli.inside, keys_cli._inside = refuses, REAL_INSIDE      # the real inside(), for an agent that does not exist
+    def test_when_the_transient_unit_cannot_be_started_that_is_reported_in_one_line_and_no_token_is_left_behind(self):
+        # The agent's own command runs in a transient unit (nobby_harness/own_command.py). Whether the agent is running is not asked.
+        from nobby_harness import own_command
+        self.addCleanup(setattr, own_command, 'RUN_AGENT', own_command.RUN_AGENT)
+        own_command.RUN_AGENT, keys_cli._own_command = os.path.join(TOP, 'no-such-helper'), REAL_OWN_COMMAND       # the real function, with a helper that is not there
         status, out, err = self.keys('grant', 'bot', 'anthropic', '--kind', 'openclaw')
         self.assertEqual((status, out), (1, ''))
-        self.assertEqual(err, 'nobby keys: the agent "bot" is not running: there is no sandbox to run a command in\n')
-        self.assertEqual(key_proxy.known(key_proxy.tokens_file()), {})
+        self.assertTrue(err.startswith('nobby keys: OpenClaw\'s own command failed with status 1: '), err)
+        self.assertIn(f'Its output: {os.path.join(TOP, "no-such-helper")} could not be run (No such file or directory)\n', err)
+        self.assertEqual((err.count('\n'), key_proxy.known(key_proxy.tokens_file())), (1, {}))
 
     def test_what_cannot_work_is_refused_before_a_token_is_created(self):
         for argv, word in ((['grant', 'bot', 'anthropic', '--kind', 'other'], 'does not support the agent kind "other"'), (['grant', 'bot', 'absent', '--kind', 'openclaw'], 'does not serve "absent"')):

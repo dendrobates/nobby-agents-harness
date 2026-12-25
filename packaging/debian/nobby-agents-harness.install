@@ -17,6 +17,7 @@ libexec/telemetry-proxy usr/libexec/nobby-agents-harness/
 units/nobby-telemetry-proxy.service usr/lib/systemd/system/
 libexec/run-span usr/libexec/nobby-agents-harness/
 libexec/record-start usr/libexec/nobby-agents-harness/
+libexec/command-from-pipe usr/libexec/nobby-agents-harness/
 units/nobby-start-record@.service usr/lib/systemd/system/
 units/agent-.service.d/05-nobby-start-record.conf usr/lib/systemd/system/agent-.service.d/
 units/agent-.service.d/10-nobby-run-span.conf usr/lib/systemd/system/agent-.service.d/

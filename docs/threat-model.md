@@ -160,6 +160,28 @@ turns the reader off for a model service (`key-proxy.md`). A key it held before 
 still in its files until its owner rotates that key with the provider. An agent granted the
 service with `--model` still holds the key.
 
+## A command the harness runs with an agent's own program
+
+`nobby keys grant`, `nobby telemetry on` and `off`, and `nobby network limit` and `open` run
+the agent's own program, to set a token, a plugin or a proxy in the agent's own settings
+(`design/agent-configuration.md`, decision 16). This changes no row.
+
+- The command is the agent's code. Its program is at a path the agent can often write, and
+  it runs as the agent's user, in the agent's sandbox. An agent that is compromised runs its
+  code in that command.
+- The command is given nothing the agent does not hold: a token passed to it is the agent's
+  own.
+- What the command prints or returns is not evidence of anything. The harness reads what it
+  did from outside: the token's record in the key proxy, the unit, the agent's settings file.
+- The harness reads nothing of a running agent's process for it. The command runs in a
+  transient unit with the environment systemd gives the unit, and its arguments and input
+  reach it through a pipe. They are not in the unit's properties or in the journal.
+- Not enforced: while the command runs, its arguments are in the machine's process list,
+  which every user of the machine reads, as for any process. Hermes Agent's own command
+  takes the token as an argument.
+- Not enforced: an `EnvironmentFile=` of the agent's unit that the agent can write is read
+  by systemd for that transient unit too.
+
 ## Not tested
 
 - Everything in the table is from reading the code and the units. Nothing has been run beyond

@@ -90,11 +90,11 @@ def _tokens_readable(path):
     mode 0700 and owned by the key proxy's user, so a user who is not root cannot."""
     return os.access(path, os.R_OK) if os.path.exists(path) else os.access(os.path.dirname(path), os.X_OK) or not os.path.exists(os.path.dirname(path))
 
-def _inside(agent, argv, text):
-    """Run one command inside a running agent -> (status, its output)."""
-    from . import agent_cli
-    try: return agent_cli.inside(agent, argv, input=text, capture=True)
-    except agent_cli.Refused as e: raise Refused(str(e)) from None       # it is not running, or this caller may not enter it
+def _own_command(agent, argv, text):
+    """Run one command of the agent's own program for the harness -> (status, its output). In a transient unit,
+    whether the agent is running or not, with nothing read of a running agent's process (nobby_harness/own_command.py)."""
+    from . import own_command
+    return own_command.run(agent, argv, text)
 def _unit_command(agent):
     """The command that starts an agent, from its unit: what follows " -- " in its ExecStart."""
     from . import agent_cli
@@ -208,7 +208,7 @@ def grant(agent, name, kind, program, provider, out, command=None):
     try:
         for words, text, may_fail in recipe.steps(address, provider):
             for attempt in range(RETRY[0]):
-                status, said = _inside(agent, cli + [w.replace('{token}', made) for w in words], text.replace('{token}', made) if text else None)
+                status, said = _own_command(agent, cli + [w.replace('{token}', made) for w in words], text.replace('{token}', made) if text else None)
                 if not status or may_fail: break
                 if attempt + 1 < RETRY[0]: _sleep(RETRY[1])
             if status and not may_fail:

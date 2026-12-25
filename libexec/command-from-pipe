@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rick Clark
+# command-from-pipe: reads a command from standard input and becomes it. The harness starts it inside an agent's
+# sandbox, in a transient unit, for a command it runs for its own purpose (nobby_harness/own_command.py,
+# docs/design/agent-configuration.md, decision 16).
+#
+# A transient unit's command line is its ExecStart= and its description: any user reads both with systemctl show,
+# and systemd writes the description to the journal. An argument of the agent's own command can be a secret, a
+# token among them. So the command line of the unit is this program alone, and the command comes through the pipe:
+#
+#     N\n            the number of bytes of the next part, in decimal digits
+#     N bytes        a JSON array of strings: the command and its arguments
+#     the rest       the command's own standard input
+#
+# Exactly those N bytes and the line before them are read, one read() at a time with no buffer of this program's, so
+# that the command finds its input at the start. It runs as the agent's user, with the unit's environment: it is
+# given nothing the agent does not hold.
+# Exit status: the command's; 125 when what was read is not that form; 127 when the command cannot be started.
+# -I: isolated mode. PYTHONPATH and the other PYTHON* variables are ignored.
+exec /usr/bin/python3 -I -c 'import json, os, sys
+def stop(status, why):
+    os.write(2, ("nobby: " + why + "\n").encode()); sys.exit(status)
+head = b""
+while not head.endswith(b"\n"):
+    c = os.read(0, 1)
+    if not c or len(head) > 8: stop(125, "the command to run was not given in the form command-from-pipe reads")
+    head += c
+if not head[:-1].isdigit(): stop(125, "the command to run was not given in the form command-from-pipe reads")
+left, body = int(head), b""
+while left:
+    part = os.read(0, left)
+    if not part: stop(125, "the command to run ended before its length")
+    body += part; left -= len(part)
+try: argv = json.loads(body)
+except ValueError: argv = None
+if not isinstance(argv, list) or not argv or not all(isinstance(w, str) and "\0" not in w for w in argv) or not argv[0]:
+    stop(125, "the command to run is not a list of words")
+try: os.execvp(argv[0], argv)
+except OSError as e: stop(127, argv[0] + ": " + e.strerror)'

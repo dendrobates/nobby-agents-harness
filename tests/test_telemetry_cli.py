@@ -22,7 +22,7 @@ class Base(unittest.TestCase):
         self.folder = os.path.join(self.home, 'plugins', 'nobby')
         self.config = os.path.join(self.home, 'config.yaml')
         self.write_config()
-        self.asked, self.ran, self.apart, self.running, self.fails = [], [], [], True, set()
+        self.asked, self.ran, self.running, self.fails = [], [], True, set()
         def systemctl(*argv):
             self.asked.append(argv)
             return (0 if self.running else 3) if argv[0] == 'is-active' else 0
@@ -35,13 +35,10 @@ class Base(unittest.TestCase):
                 text = text.replace('  enabled:\n    - nobby\n', '  enabled: []\n'); shutil.rmtree(self.folder, ignore_errors=True)
             with open(self.config, 'w') as f: f.write(text)
             return 0, 'done'
-        def apart(agent, argv):          # the same command for an agent that is stopped, in its own unit
-            self.apart.append(argv[1:]); status = inside(agent, argv); self.ran.pop()
-            return status
-        saved = [(feature, n, getattr(feature, n)) for n in ('_systemctl', '_inside', '_apart', '_owner', '_sleep', 'SOURCE')]
+        saved = [(feature, n, getattr(feature, n)) for n in ('_systemctl', '_own_command', '_owner', 'SOURCE')]
         saved += [(unit_file, 'UNITS', unit_file.UNITS), (agent_cli, 'UNITS', agent_cli.UNITS), (agents, 'UNITS', agents.UNITS), (os, 'geteuid', os.geteuid)]
         self.addCleanup(lambda: [setattr(o, n, v) for o, n, v in saved])
-        feature._systemctl, feature._inside, feature._apart, feature._sleep = systemctl, inside, apart, (lambda s: None)
+        feature._systemctl, feature._own_command = systemctl, inside          # the agent's own command: in a transient unit, running agent or not
         feature._owner, feature.SOURCE = (lambda agent, home=None: (os.getuid(), os.getgid())), os.path.join(REPO, 'plugins')
         unit_file.UNITS = agent_cli.UNITS = agents.UNITS = self.units
         os.geteuid = lambda: 0
@@ -68,6 +65,18 @@ class Base(unittest.TestCase):
 
     def did(self, word): return [a for a in self.asked if a[0] == word]
 
+class OwnCommand(unittest.TestCase):
+    def test_the_agents_own_command_is_run_in_a_transient_unit_for_that_agent_with_no_input(self):
+        # docs/design/agent-configuration.md, decision 16: the one way of nobby keys, nobby network and nobby telemetry.
+        from nobby_harness import own_command
+        asked = []
+        self.addCleanup(setattr, own_command, 'run', own_command.run)
+        own_command.run = lambda agent, argv, text=None: (asked.append((agent, argv, text)), (4, 'said'))[1]
+        self.assertEqual(feature._own_command('bot', ['/x/hermes', 'plugins', 'enable', 'nobby']), (4, 'said'))
+        self.assertEqual(asked, [('bot', ['/x/hermes', 'plugins', 'enable', 'nobby'], None)])
+        self.assertEqual(keys_cli._own_command('bot', ['/x/hermes', 'auth'], 'in'), (4, 'said'))
+        self.assertEqual(asked[1], ('bot', ['/x/hermes', 'auth'], 'in'))
+
 class On(Base):
     def test_on_installs_the_plugin_grants_its_directory_read_only_restarts_the_agent_and_enables_it(self):
         before = self.read(self.unit)
@@ -92,13 +101,13 @@ class On(Base):
     def test_for_an_agent_that_is_stopped_the_plugin_is_enabled_in_a_transient_unit_and_the_agent_is_not_started(self):
         self.running = False
         status, out, err = self.cli('on', 'bot')
-        self.assertEqual((status, err, self.ran, self.apart), (0, '', [], [['plugins', 'enable', 'nobby']]))
+        self.assertEqual((status, err, [argv[1:] for _, argv in self.ran]), (0, '', [['plugins', 'enable', 'nobby']]))
         self.assertEqual((self.did('restart'), self.did('start')), ([], []))
         self.assertTrue(os.path.isfile(os.path.join(self.folder, 'plugin.yaml'))); self.assertIn(('--ro', self.folder), unit_file.grants('bot'))
         self.assertIn('was not started', out); self.assertIn('when it is next started it loads the plugin', out)
         self.assertEqual(feature.status('bot'), 'on')
         status, out, err = self.cli('on', 'bot')
-        self.assertEqual((status, len(self.apart)), (0, 1)); self.assertIn('It was on already', out)
+        self.assertEqual((status, len(self.ran)), (0, 1)); self.assertIn('It was on already', out)
 
     def test_when_the_agents_own_command_fails_for_an_agent_that_is_stopped_it_says_so_and_exits_with_1(self):
         self.running = False; self.fails.add('enable')
@@ -167,7 +176,7 @@ class Off(Base):
         before, settings = self.read(self.unit), self.read(self.config)
         self.cli('on', 'bot'); self.running = False; self.ran.clear(); self.asked.clear()
         status, out, err = self.cli('off', 'bot')
-        self.assertEqual((status, self.ran, self.apart, self.did('restart')), (0, [], [['plugins', 'remove', 'nobby']], []))
+        self.assertEqual((status, [argv[1:] for _, argv in self.ran], self.did('restart')), (0, [['plugins', 'remove', 'nobby']], []))
         self.assertEqual((self.read(self.unit), self.read(self.config), os.path.exists(self.folder)), (before, settings, False))
         self.assertIn('removed the plugin from its own settings', out); self.assertEqual(feature.status('bot'), 'off')
 
@@ -175,9 +184,9 @@ class Off(Base):
         settings = self.read(self.config)
         self.cli('on', 'bot'); self.running = False; shutil.rmtree(self.folder)
         seen = []
-        apart = feature._apart
-        def looking(agent, argv): seen.append(sorted(os.listdir(self.folder))); return apart(agent, argv)
-        feature._apart = looking
+        own = feature._own_command
+        def looking(agent, argv): seen.append(sorted(os.listdir(self.folder))); return own(agent, argv)
+        feature._own_command = looking
         status, out, err = self.cli('off', 'bot')
         self.assertEqual((status, seen), (0, [['__init__.py', 'plugin.yaml']]))          # there when its own command ran
         self.assertEqual((self.read(self.config), os.path.exists(self.folder), feature.status('bot')), (settings, False, 'off'))
@@ -207,7 +216,7 @@ class Packaged(Base):
         self.made = f'{self.unit} is a copy of {self.packaged} with the change, and systemd uses it now (nobby show bot).\n'
 
     def nothing(self, before):
-        self.assertEqual((self.read(self.packaged), os.listdir(self.units), os.listdir(self.home), self.asked, self.ran, self.apart), (before, [], ['config.yaml'], [], [], []))
+        self.assertEqual((self.read(self.packaged), os.listdir(self.units), os.listdir(self.home), self.asked, self.ran), (before, [], ['config.yaml'], [], []))
 
     def test_on_asks_first_and_an_answer_that_is_not_yes_copies_no_plugin_and_changes_nothing(self):
         # Through release 0.8.6 only nobby_harness/cli.py refused a packaged agent, for the first word after the verb: with --kind hermes there, on()

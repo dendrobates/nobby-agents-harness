@@ -255,7 +255,7 @@ def _command(agent):
 
 def _own(agent, recipe, way, command=None):
     """Run the agent's own commands that configure its own components for the egress proxy (way None: that revert
-    that), inside the agent while it runs -> how many there were."""
+    that), each in a transient unit (nobby_harness/own_command.py) -> how many there were."""
     from . import keys_cli
     steps = recipe.network(way) if hasattr(recipe, 'network') else []
     if not steps: return 0
@@ -264,11 +264,9 @@ def _own(agent, recipe, way, command=None):
         if not cli: raise Refused(f'{recipe.SUMMARY}\'s own program cannot be determined from the command that starts it')
         for words, text, may_fail in steps:
             for attempt in range(RETRY[0]):
-                try: status, said = keys_cli._inside(agent, cli + words, text)
-                except keys_cli.Refused as e: status, said = -1, str(e)       # it is not up: it has no sandbox to run a command in yet
-                if not status or (may_fail and status > 0): break
+                status, said = keys_cli._own_command(agent, cli + words, text)
+                if not status or may_fail: break
                 if attempt + 1 < RETRY[0]: keys_cli._sleep(RETRY[1])
-            if status < 0: raise Refused(said)
             if status and not may_fail:
                 last = (said.strip().splitlines() or ['no output'])[-1][:200]
                 raise Refused(f'{recipe.SUMMARY}\'s own command failed with status {status}: {" ".join(words)}. Its output: {last}')

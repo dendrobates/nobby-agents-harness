@@ -413,9 +413,9 @@ class AKind(Base):
         def inside(agent, argv, text):
             self.inside.append((agent, argv))
             return (1, 'no such setting') if argv[3] in self.fails else (0, '')        # argv: its program's two words, then config set|unset ...
-        saved = (keys_cli._inside, keys_cli._sleep)
-        self.addCleanup(lambda: (setattr(keys_cli, '_inside', saved[0]), setattr(keys_cli, '_sleep', saved[1])))
-        keys_cli._inside, keys_cli._sleep = inside, (lambda s: None)
+        saved = (keys_cli._own_command, keys_cli._sleep)
+        self.addCleanup(lambda: (setattr(keys_cli, '_own_command', saved[0]), setattr(keys_cli, '_sleep', saved[1])))
+        keys_cli._own_command, keys_cli._sleep = inside, (lambda s: None)
         self.active.add('agent-bot.service')
 
     UNIT = '[Service]\nEnvironment=NOBBY_AGENT=bot\n%sExecStart=/x/sandbox \\\n    -- /usr/bin/node /opt/oc/dist/index.js gateway\n'
@@ -463,18 +463,19 @@ class AKind(Base):
         self.assertEqual(len(self.inside), hosts_cli.RETRY[0], 'tried as often as an agent that is restarting needs')
         self.assertTrue(os.path.exists(hosts_cli.dropin('bot')))
 
-    def test_an_agent_that_is_not_up_yet_after_its_start_is_waited_for(self):
-        real, tries = keys_cli._inside, []
+    def test_a_command_that_fails_at_first_is_tried_again_and_one_that_keeps_failing_is_reported_with_its_output(self):
+        # The command runs in a transient unit (nobby_harness/own_command.py): the agent need not be running for it.
+        real, tries = keys_cli._own_command, []
         def not_yet(agent, argv, text):
             tries.append(argv)
-            if len(tries) < 3: raise keys_cli.Refused('the agent "bot" is not running: there is no sandbox to run a command in')
+            if len(tries) < 3: return 1, 'its settings are in use'
             return real(agent, argv, text)
-        keys_cli._inside = not_yet
+        keys_cli._own_command = not_yet
         self.assertIn('own components were configured for the egress proxy', self.ok('limit', 'bot', '--kind', 'openclaw'))
         self.assertEqual((len(tries), len(self.inside)), (4, 2))
-        keys_cli._inside = lambda *a: (_ for _ in ()).throw(keys_cli.Refused('the agent "bot" is not running'))
+        keys_cli._own_command = lambda *a: (2, 'nobby run: no unit agent-bot.service')
         status, out, _ = self.hosts('limit', 'bot', '--kind', 'openclaw')
-        self.assertEqual(status, 1); self.assertIn('reach no other machine: the agent "bot" is not running', out)
+        self.assertEqual(status, 1); self.assertIn('reach no other machine', out); self.assertIn('failed with status 2', out); self.assertIn('Its output: nobby run: no unit agent-bot.service', out)
 
     def test_a_kind_with_nothing_of_its_own_to_tell_runs_nothing_inside(self):
         self.assertNotIn('own parts', self.ok('limit', 'bot', '--kind', 'hermes')); self.assertEqual(self.inside, [])

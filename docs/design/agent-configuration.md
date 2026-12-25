@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, step 9, and the first part of step 10
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and steps 9 and 10
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -369,6 +369,19 @@ is given nothing the agent does not hold, and what it prints is not evidence.
 Not enforced: an `EnvironmentFile=` of the unit that the agent can write is read by systemd
 for the transient unit too.
 
+Not enforced: while the command runs, its arguments are in the machine's process list, and
+in the output of `systemctl status` for the transient unit, which lists the unit's
+processes. Every user of the machine reads both. That holds for any process, and held for a
+command inside the running agent.
+
+Built: `nobby_harness/own_command.py` and `libexec/command-from-pipe`. The pipe carries the
+number of bytes of the command, the command as a JSON array, then the command's input.
+`keys_cli`, `hosts_cli` and `telemetry_cli` call `own_command.run()`. `nobby telemetry`
+retried its command after a restart until the agent was up; it no longer does. The retries of
+`nobby keys grant` and `nobby network limit` for a command that fails stay as they were.
+`agent_cli.inside()` keeps the parameters `input` and `capture`, which no code of the harness
+uses now.
+
 The transient unit is built by `libexec/run-agent` from the text of the unit's files, as
 `nobby run AGENT -- COMMAND` is. That is the declared kind, and a unit whose files changed
 since systemd read them gets the files' settings. `systemd-run --wait` reports success when
@@ -729,6 +742,35 @@ for a daemon agent, `RuntimeDirectory=` and `XDG_RUNTIME_DIR`:
   is outside the namespace it enters, and it read that cgroup as a path that begins with `/../`.
 - For a unit whose sandbox has `--cgroup`, with `Delegate=yes`: the agent has the machine's
   cgroup namespace, and the command read the unit's cgroup path.
+
+Step 10, second part, offline: `tests/test_own_command.py` runs `libexec/command-from-pipe` for
+real, with a script in place of `libexec/run-agent` that writes down its arguments: the command,
+its arguments and its input reach the program, input of 320,000 bytes arrives whole, the
+arguments of the helper are the agent and `command-from-pipe` alone, what is not the form is
+exit 125 and runs nothing, a program that cannot be started is exit 127. The tests of
+`nobby keys`, `nobby network` and `nobby telemetry` have one way to run the agent's own command.
+No transient unit is started offline.
+
+Step 10, second part, on both test targets with a test build of 2026-12-24, the same on both. The
+agent's own program was a mock: a script named `hermes` that writes down its arguments, its
+input and its environment, and as the agent adds `LD_PRELOAD` and one more variable to its own
+environment.
+
+- A command run the earlier way, as the transient unit's command line: the journal had one line
+  with its argument, the line systemd writes when it starts the unit.
+- `own_command.run()`: the command got its argument and its input. The journal had no line
+  with either. While the command ran, `systemctl show` of the unit, read by a user who is not
+  root, had no line with the argument; `systemctl status` and the process list had it.
+- `nobby telemetry on` and `off` for the running agent, and for the stopped agent: the mock
+  was called once each, as the agent's user, without the two variables the agent had added,
+  and the plugin's files and the agent's settings were as each command leaves them.
+- `nobby keys grant` for the running agent and for the stopped agent, with a model service
+  made for the test: the mock got the three calls, the last with a token of 64 characters
+  as an argument. The journal had no line with the token.
+
+Not tested in the second part of step 10: Hermes Agent's and OpenClaw's own programs;
+`nobby network limit` and `open`, which need a kind with settings of its own for the egress
+proxy; a unit with an `EnvironmentFile=`.
 
 Not tested in the first part of step 10: a unit written by `nobby adopt` for a daemon agent;
 release 0.8.6.1 as installed; what Hermes Agent or OpenClaw does without its runtime directory.

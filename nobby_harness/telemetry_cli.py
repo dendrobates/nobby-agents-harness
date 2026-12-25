@@ -21,16 +21,16 @@ installs it:
   1. the plugin's files are copied into the agent's own plugins directory;
   2. the agent's unit is given that directory read-only, after the grant that makes the agent's
      own directory writable, so the agent cannot change what the plugin does;
-  3. the plugin is enabled with the agent's own command, run inside it, and the agent is
+  3. the plugin is enabled with the agent's own command, and the agent is
      restarted: it then loads the plugin and sees the directory read-only.
 
 off reverses all three, with the agent's own command for removing a plugin.
 Neither changes anything for an agent whose unit a package installed (docs/design/unit-location.md).
 When the unit is not one the harness changes, on prints the line to add, off the line to take
 out, and neither restarts the agent.
-For an agent that is stopped, on and off do the same except for starting it: the agent's own
-command is run in a transient unit with the agent's sandbox, as nobby run AGENT -- COMMAND
-does, and the agent loads the plugin when it is next started.
+The agent's own command is run in a transient unit with the agent's sandbox, whether the agent
+is running or not (nobby_harness/own_command.py). For an agent that is stopped, on and off do
+the same except for starting it: the agent loads the plugin when it is next started.
 What a kind needs is in its file in nobby_harness/agents (PLUGIN and the plugin_ functions):
 this file names no agent. The kind is read from the agent's unit; --kind sets it once for an
 agent adopted before the kind was stored there.
@@ -44,13 +44,11 @@ created cannot redirect a write made by root.
 
 Exit status: 0 done, 1 not done, 2 the command line is wrong.
 """
-import os, pwd, shutil, subprocess, sys, time
+import os, pwd, shutil, subprocess, sys
 from . import agents, keys_cli, unit_file
 
 USAGE = __doc__.split('\n\n')[1]
 SOURCE = os.environ.get('NOBBY_HARNESS_PLUGINS') or '/usr/share/nobby-agents-harness/plugins'
-TRIES = (12, 5)                    # how many times the agent's own command is tried after a restart, and the seconds between tries
-_sleep = time.sleep
 
 
 class Refused(Exception):
@@ -61,15 +59,10 @@ def _systemctl(*argv):
     try: return subprocess.run(['systemctl', *argv], capture_output=True, text=True, timeout=150).returncode
     except (OSError, subprocess.SubprocessError): return None
 
-def _inside(agent, argv): return keys_cli._inside(agent, argv, None)
-
-def _apart(agent, argv):
-    """Run a command for an agent that is not running, in a transient unit with the agent's
-    sandbox, as nobby run AGENT -- COMMAND does -> (exit status, its output)."""
-    from . import agent_cli
-    try: r = subprocess.run([agent_cli.RUN_AGENT, agent, '--', *argv], capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.SubprocessError) as e: return 1, f'{agent_cli.RUN_AGENT} could not be run ({getattr(e, "strerror", None) or "it timed out"})'
-    return r.returncode, (r.stdout or '') + (r.stderr or '')
+def _own_command(agent, argv):
+    """Run one command of the agent's own program -> (exit status, its output): in a transient unit with the agent's
+    sandbox, whether the agent is running or not (nobby_harness/own_command.py)."""
+    return keys_cli._own_command(agent, argv, None)
 
 def _owner(agent, home=None):
     """Who the plugin's files are given to -> (uid, gid). With the agent's own directory given:
@@ -209,20 +202,15 @@ def directory(agent, units=None):
     except Exception: return None
 
 
-def _own(agent, recipe, steps, wait, running=True):
-    """Run the agent's own commands inside it -> None when all were done, else the output of the one
-    that failed. wait: the agent was just restarted, so a command is retried until the agent is up.
-    running: False for an agent that is stopped; the command is then run in a transient unit."""
+def _own(agent, recipe, steps):
+    """Run the agent's own commands, each in a transient unit -> None when all were done, else the output of the
+    one that failed. Through step 9 of release 0.8.7 a command for a running agent was run inside it, and was retried
+    after a restart until the agent was up; a transient unit does not depend on the agent's process."""
     try: cli = recipe.cli(keys_cli._unit_command(agent))
     except keys_cli.Refused as e: return str(e)
     if not cli: return f'{recipe.SUMMARY}\'s own program cannot be determined from the command that starts it'
     for words, may_fail in steps:
-        said = ''
-        for attempt in range(TRIES[0] if wait else 1):
-            try: code, said = (_inside if running else _apart)(agent, cli + words)
-            except keys_cli.Refused as e: code, said = 1, str(e)
-            if code == 0: break
-            if attempt + 1 < (TRIES[0] if wait else 1): _sleep(TRIES[1])
+        code, said = _own_command(agent, cli + words)
         if code != 0 and not may_fail: return (said or '').strip().splitlines()[-1] if (said or '').strip() else f'it exited with status {code}'
     return None
 
@@ -253,7 +241,7 @@ def on(agent, kind, out, sure=False, stdin=None):
     running = _systemctl('is-active', '--quiet', service) == 0
     # Enabled first, before the read-only grant is added: enabling writes the agent's settings, not the plugin's directory.
     enabled = bool(recipe.plugin_enabled(home))
-    failed = _own(agent, recipe, recipe.plugin_on(), wait=False, running=running) if not enabled else None
+    failed = _own(agent, recipe, recipe.plugin_on()) if not enabled else None
     granted = unit_file.add(agent, '--ro', folder)
     # The kind is stored in the unit nobby writes. For a packaged unit that is the copy, which exists from here on.
     if copy_of and granted == 'added': agents.remember(agent, kind, unit_file.UNITS)
@@ -323,10 +311,10 @@ def off(agent, out, sure=False, stdin=None):
         # Restarted first: its own command removes the plugin's directory, which was read-only to it.
         if taken == 'removed' and _systemctl('restart', service) != 0:
             say(f'It could not be restarted. See: systemctl status {service}')
-        told = _own(agent, recipe, recipe.plugin_off(), wait=taken == 'removed') is None
+        told = _own(agent, recipe, recipe.plugin_off()) is None
     elif named or there:
-        # It is stopped: its own command is run in a transient unit, with the agent's sandbox.
-        told = _own(agent, recipe, recipe.plugin_off(), wait=False, running=False) is None
+        # It is stopped: nothing is restarted.
+        told = _own(agent, recipe, recipe.plugin_off()) is None
     was = _take(home, parts)
     say(f'  plugin    {folder}/    ' + ('removed' if was or told else 'not present'))
     if told: say(f'  settings  {recipe.SUMMARY} removed the plugin from its own settings, with its own command')
