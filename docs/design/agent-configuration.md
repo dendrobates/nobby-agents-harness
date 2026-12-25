@@ -3,7 +3,7 @@
 Status: proposal, 2026-12-23, amended twice on 2026-12-24 and once on 2026-12-25, for release
 0.8.7. Decisions 1 to 18 are final. Decision 18, of 2026-12-25, replaces the pairing of a start
 record by time that steps 4, 6 and 7 built: "The record of an invocation" states it.
-Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and steps 12 to 15
+Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and steps 12 to 16
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -387,13 +387,27 @@ confirmed it. Now `nobby run` issues no command to systemd for a unit that is ru
 
 - It waits for PID 1's journal entry that the invocation ended, which the follower of the
   unit's journal gives it.
-- An entry can be lost. Every 3 seconds it asks systemd which invocation the unit holds, and
-  stops waiting when that is no longer the one it joined.
+- An entry can be lost. Every 3 seconds it asks systemd for the unit's `ActiveState`,
+  `SubState` and `InvocationID`, and stops waiting when the unit holds another invocation, or
+  is `inactive` or `failed`, amended 2026-12-25 (step 16).
+  Step 13 stopped only when the unit held another invocation ID. systemd keeps the ID of a
+  `failed` unit until it is reset, and of an `inactive` one for under 3 s (both test
+  targets), so for a joined run that failed and whose entry was lost that wait had no end. A
+  second outside review, of `ded3bbd`, found it.
 - The exit status is the joined invocation's, from PID 1's entries, as for a run it started.
 - The invocation ended and the journal has no entry of how: it says so, with status 1.
 - systemd gave no answer five times in a row: it says that whether the invocation has ended
   is not known, with status 1.
 - Nothing is started after the joined invocation ends.
+
+A run `nobby run` starts (step 16). The invocation it reports is the first one PID 1 writes
+"Starting UNIT" for after the journal cursor. Through step 15 it was the first invocation
+PID 1 named after the cursor, which is an earlier invocation when one ended between the cursor
+and the start: the earlier one's result was reported, and the output of the run started was
+not printed. The same review found it; it was not made to happen on a machine. A unit systemd
+reports as running with no invocation ID is neither started nor joined, and `nobby run` says so
+with status 1. A unit with `Restart=` is a daemon agent, which `nobby run` restarts and follows
+by another path, so a pending automatic restart does not reach this code.
 
 Not taken: `systemctl start --wait` with a comparison of invocation IDs afterwards, which finds
 the second run after it has happened; a wait by asking systemd alone, since systemd unloads a
@@ -602,6 +616,8 @@ Each stops for review. Steps 1 to 3 are built.
 14. systemd bounds the time of a command the harness runs for its own purpose.
 15. The reader asks the journal for entries of a start job only, and takes neither of two
     records with one job ID.
+16. `nobby run AGENT`: a joined wait ends when the unit is inactive or failed, and a run it
+    starts is the invocation PID 1 writes "Starting UNIT" for.
 
 ## Test coverage
 
@@ -1061,3 +1077,23 @@ the same on both. An invocation A with `MemoryMax=256M`, the limit changed to 12
 | Vacuumed while A ran: its only entries with a job ID are `stop` and `restart`, with B's job ID | None: "the journal has no entry of the start of this invocation, so its start record is not known" | `loaded_after_run`, 128M | B's record, 128M |
 
 The seven cases of step 12 were run again with this build, with the results of step 12.
+
+Step 16, offline: `tests/test_run_unit.py`, 24 tests. Added: a failed unit that keeps the
+invocation ID ends the wait; an inactive one does, with the ID kept or dropped; an answer of
+systemd that lacks a property counts as no answer; the run started is the one with the
+"Starting" entry when an earlier run's end follows the cursor; with no "Starting" entry no
+invocation is taken; a unit reported as running with no ID. Eleven changes to the module each
+failed a test.
+
+Step 16, on both test targets with a test build (`0.8.7-0ppa1~test202612251434`), 2026-12-25,
+the same on both:
+
+| Case | Result |
+|---|---|
+| The five cases of step 13 | The results of step 13 |
+| Joined, the `journalctl -f` process of `nobby run` killed, the unit exits 7 | Status 7 after 6.1 s. The unit was `failed` and still held the invocation ID |
+| Joined, that process killed, the unit ends with success | Status 0 after 6.1 s, with the line the unit wrote |
+| Joined, SIGINT to `nobby run` after 3 s | Status 130, "was left running". The unit kept its invocation |
+
+Not tested on a machine in step 16: an earlier run that ends between the cursor and the start;
+a unit reported as running with no invocation ID.

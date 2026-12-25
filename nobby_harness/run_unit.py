@@ -18,7 +18,7 @@ Programs, by absolute path:
     journalctl -f -o json --after-cursor C -u UNIT    the entries of the unit, as they are written
     systemctl start --wait UNIT                       starts the unit and waits until it has ended;
                                                       not run for a unit that is running already
-    systemctl show UNIT -p InvocationID               every POLL seconds while a joined invocation runs
+    systemctl show UNIT -p ActiveState -p SubState -p InvocationID     once before, and every POLL seconds while a joined invocation runs
     journalctl --sync                                 journald writes what it has received
     journalctl -o json --after-cursor C -u UNIT       the entries after the last one printed
 
@@ -27,8 +27,8 @@ the one the unit holds when it is running already: `nobby run` then joins that i
 says so. It issues no start for a unit that is running: `systemctl start --wait` for a unit
 whose invocation ended a moment before starts a second one (both test targets, 2026-12-25).
 It waits for PID 1's entry that the joined invocation ended, which the follower gives. An entry
-can be lost, so every POLL seconds it asks systemd whether the unit still holds that
-invocation, and stops when it does not. An entry of the unit that PID 1 did not write is printed when its
+can be lost, so every POLL seconds it asks systemd for the unit's state and invocation ID, and
+stops when the unit holds another invocation, or is inactive or failed (over()). An entry of the unit that PID 1 did not write is printed when its
 _SYSTEMD_INVOCATION_ID is that invocation's, and also when it has none and no later invocation
 of the unit has begun. journald looks up a unit's invocation ID when it writes an entry, and
 writes what a process printed some time after the unit ended: the lines of a process that
@@ -56,6 +56,8 @@ import json, subprocess, sys, threading
 
 SYSTEMCTL, JOURNALCTL = '/usr/bin/systemctl', '/usr/bin/journalctl'
 SUCCESS, FAILED = '7ad2d189f7e94e70a38c781354912448', 'd9b373ed55a64feb8242e02dbe79a49c'      # systemd's message IDs: a unit deactivated successfully, a unit failed
+STARTING = '7d4958e842da4a758f6c1cdc7b36dcc5'                                                   # "Starting UNIT": PID 1 writes it with the ID of the invocation that begins
+ENDED = ('inactive', 'failed')     # the states in which no invocation of the unit runs
 RUNNING = ('active', 'activating', 'reloading')
 FIELDS = 'MESSAGE,_PID,_SYSTEMD_INVOCATION_ID,INVOCATION_ID,EXIT_CODE,EXIT_STATUS,UNIT_RESULT,MESSAGE_ID'
 WAIT = 10                          # seconds, for a program that answers at once
@@ -77,10 +79,21 @@ def _text(message):
 
 
 def held(unit):
-    """The invocation ID the unit holds -> str, '' for a unit with none, or None when systemd did not answer."""
-    for line in _out([SYSTEMCTL, 'show', unit, '-p', 'InvocationID']).splitlines():
-        if line.startswith('InvocationID='): return line.split('=', 1)[1].strip()
-    return None
+    """What systemd says of the unit -> (ActiveState, SubState, InvocationID), or None when it did not answer."""
+    got = dict(l.split('=', 1) for l in _out([SYSTEMCTL, 'show', unit, '-p', 'ActiveState', '-p', 'SubState', '-p', 'InvocationID']).splitlines() if '=' in l)
+    if 'ActiveState' not in got or 'InvocationID' not in got: return None
+    return got['ActiveState'].strip(), got.get('SubState', '').strip(), got['InvocationID'].strip()
+
+
+def over(now, invocation):
+    """Whether what systemd says of the unit shows that `invocation` has ended. systemd keeps the invocation ID of a
+    unit that is failed until it is reset, and of one that is inactive for a moment (both test targets,
+    2026-12-25), so the ID alone does not say it: through commit d02c66c it was the only test, and a joined run
+    whose end the journal did not give waited without end for a unit that had failed. A unit with Restart= does
+    not come here: `nobby run` restarts a daemon agent and follows its log (agent_cli.py), so no automatic
+    restart is pending for a unit this module waits for."""
+    state, sub, holds = now
+    return holds != invocation or state in ENDED
 
 
 def await_end(unit, invocation, ended):
@@ -92,7 +105,7 @@ def await_end(unit, invocation, ended):
         if now is None:
             silent += 1
             if silent >= SILENT: return False
-        elif now != invocation: return True                 # the entry of the end was not read; the unit no longer holds the invocation
+        elif over(now, invocation): return True             # the entry of the end was not read; systemd says the invocation is over
         else: silent = 0
     return True
 
@@ -100,6 +113,9 @@ def await_end(unit, invocation, ended):
 class Invocation:
     """What the entries of one invocation state. feed() takes one line of `journalctl -o json`."""
     def __init__(self, out, known=None):
+        """known: the ID of the invocation joined. None for a run this command starts: its invocation is then the
+        first one PID 1 writes "Starting UNIT" for. An invocation that ended between the cursor and the start has
+        entries after the cursor too, and through commit d02c66c the first invocation PID 1 named was taken."""
         self.out, self.id, self.cursor = out, known, None
         self.lines, self.code, self.status, self.result, self.ended = 0, None, None, None, False
         self.later = False             # PID 1 has written about a later invocation of the unit
@@ -111,7 +127,7 @@ class Invocation:
         if isinstance(e.get('__CURSOR'), str): self.cursor = e['__CURSOR']
         if e.get('_PID') == '1':
             named = e.get('INVOCATION_ID')
-            if self.id is None and isinstance(named, str) and named: self.id = named
+            if self.id is None and isinstance(named, str) and named and e.get('MESSAGE_ID') == STARTING: self.id = named
             if self.id and isinstance(named, str) and named and named != self.id: self.later = True
             if not self.id or named != self.id: return
             if 'EXIT_STATUS' in e: self.code, self.status = e.get('EXIT_CODE'), e['EXIT_STATUS']
@@ -136,11 +152,14 @@ def run(agent, out=None, err=None):
     cursor = next((l.split(': ', 1)[1] for l in _out([JOURNALCTL, '-n', '0', '--show-cursor']).splitlines() if l.startswith('-- cursor: ')), None)
     if cursor is None:
         print(f'nobby run: the journal could not be read, so the output of {unit} would not be printed. Nothing was started.', file=err); return 1
-    shown = dict(l.split('=', 1) for l in _out([SYSTEMCTL, 'show', unit, '-p', 'ActiveState', '-p', 'InvocationID']).splitlines() if '=' in l)
-    joined = shown.get('ActiveState') in RUNNING and bool(shown.get('InvocationID'))
+    shown = held(unit) or ('', '', '')
+    runs = shown[0] in RUNNING
+    if runs and not shown[2]:
+        print(f'nobby run: systemd reports {unit} as {shown[0]} with no invocation ID, so which run to follow is not known. Nothing was started.', file=err); return 1
+    joined = runs
     if joined:
-        print(f'{unit} is running already (invocation {shown["InvocationID"]}). Nothing new was started: what it writes from now follows, until it ends.', file=out, flush=True)
-    seen = Invocation(out, shown['InvocationID'] if joined else None)
+        print(f'{unit} is running already (invocation {shown[2]}). Nothing new was started: what it writes from now follows, until it ends.', file=out, flush=True)
+    seen = Invocation(out, shown[2] if joined else None)
     entries = [JOURNALCTL, '-q', '-o', 'json', f'--output-fields={FIELDS}']
     try: follower = subprocess.Popen([*entries, '-f', '--after-cursor', cursor, '-u', unit], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors='replace')
     except OSError as e:
