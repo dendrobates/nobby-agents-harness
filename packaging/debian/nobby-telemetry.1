@@ -16,9 +16,11 @@ nobby-telemetry \- nobby telemetry: what agents sent, telemetry from inside an a
 .I AGENT
 .RB [ \-\-kind
 .IR KIND ]
+.RB [ \-\-yes ]
 .br
 .B nobby telemetry off
 .I AGENT
+.RB [ \-\-yes ]
 .br
 .B nobby telemetry export
 .RI [ BACKEND
@@ -66,13 +68,17 @@ wrote it. For an agent adopted before the kind was stored there,
 .BI \-\-kind " KIND"
 gives it once, and it is written into the unit.
 .IP
-For an agent whose unit a package installed,
+For an agent whose unit a package installed, under /usr/lib/systemd/system,
 .B on
 and
 .B off
-change nothing and exit with status 1, with
-.B \-\-kind
-before the name of the agent or after it.
+write the changed unit to /etc/systemd/system, as a copy of the package's file
+with the change, and change no file of the package. systemd then uses the
+copy, and an upgrade of the package no longer changes the agent's unit. Both
+paths are printed and a question is asked before the plugin is copied, enabled
+or removed;
+.B \-\-yes
+answers it. For any other unit nothing is asked.
 .TP
 .BI off " AGENT"
 Turns it off and removes what

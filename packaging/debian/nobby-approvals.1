@@ -17,9 +17,11 @@ nobby-approvals \- nobby approvals: see what agents are asking to do, and answer
 .br
 .B nobby approvals on
 .I AGENT
+.RB [ \-\-yes ]
 .br
 .B nobby approvals off
 .I AGENT
+.RB [ \-\-yes ]
 .SH DESCRIPTION
 An agent that is about to do something with an effect outside itself asks
 first. The owner's rules answer some requests; the rest wait for a person.
@@ -61,6 +63,17 @@ not write is left alone, and the two lines are printed for the owner to add.
 Run as root. Removes the two grants from the agent's unit. The agent's directories
 and what is in them stay: they are the record of what it asked and what was
 answered.
+.IP
+For an agent whose unit a package installed, under /usr/lib/systemd/system,
+.B on
+and
+.B off
+write the changed unit to /etc/systemd/system, as a copy of the package's file
+with the change, and change no file of the package. systemd then uses the
+copy, and an upgrade of the package no longer changes the agent's unit. Both
+paths are printed and a question is asked before anything is made;
+.B \-\-yes
+answers it. For any other unit nothing is asked.
 .PP
 A later answer replaces an earlier one while the request is open. A request
 that was used, withdrawn or has expired cannot be answered. A request nobody

@@ -21,7 +21,7 @@ sandbox, then lines that are each one option, then the line of the command. Anyt
 left alone, and the caller gets None: it then prints the line for the owner to add.
 Nothing here calls systemd; the caller runs daemon-reload.
 """
-import glob, os, subprocess
+import glob, os, subprocess, sys
 
 UNITS = '/etc/systemd/system'      # where nobby writes an agent's unit, and the first directory systemd reads one from
 # Where systemd reads a unit file, the first directory that has it deciding (systemd.unit(5)). nobby reads an
@@ -207,8 +207,9 @@ def _write(agent, units, lines):
 
 def add(agent, option, value, units=None):
     """Add one grant, last. -> 'added', 'there' when the unit already has it, None when the unit
-    is not one to change (see above) or the value is one refuses() names; then nothing is written."""
-    if packaged(agent, units): return None           # a package's unit: nothing is written (docs/design/unit-location.md)
+    is not one to change (see above) or the value is one refuses() names; then nothing is written.
+    For a packaged unit the unit with the grant is written in the directory nobby writes in (_write()): a caller
+    states that and has a yes first (copy_agreed())."""
     got = _read(agent, units)
     if got is None or not value or refuses(value): return None
     lines, first, command = got
@@ -388,10 +389,29 @@ def copy_said(agent, units=None):
             f'and {then} this agent\'s unit.']
 
 
+def copy_agreed(agent, sure, out, stdin=None, units=None):
+    """For a command that asks no other question (nobby approvals on and off, nobby telemetry on and off), before it
+    changes a packaged unit: print copy_said() and ask -> True to go on, False for an answer that is not yes, after
+    "Nothing was changed." is printed. sure: --yes was given, and nothing is asked. For a unit in the directory nobby
+    writes in nothing is printed or asked -> True. The caller asks only when its change writes the unit."""
+    said = copy_said(agent, units)
+    if not said: return True
+    for line in said: print(line, file=out)
+    if sure: return True
+    out.write('Change it? [y/N]: '); out.flush()
+    if (stdin or sys.stdin).readline().strip().lower().startswith('y'): return True
+    print(file=out); print('Nothing was changed.', file=out)
+    return False
+
+
+def copy_made(agent, copy_of, units=None):
+    """The line a command prints once it has written the copy of the packaged unit copy_of."""
+    return f'{path(agent, units)} is a copy of {copy_of} with the change, and systemd uses it now (nobby show {agent}).'
+
+
 def remove(agent, option, value, units=None):
     """Remove one grant. -> 'removed', 'absent' when the unit has none such, None when the
     unit is not one to change; then nothing is written."""
-    if packaged(agent, units): return None
     got = _read(agent, units)
     if got is None: return None
     lines, first, command = got

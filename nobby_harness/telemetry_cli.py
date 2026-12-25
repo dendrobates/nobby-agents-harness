@@ -7,8 +7,8 @@ telemetry_export.py). The last two are docs/design/telemetry-delivery.md.
 
     nobby telemetry list [--since WHEN]                      each agent: its traces, how many failed, tokens, the last one
     nobby telemetry show AGENT [--since WHEN] [--json]       one agent's runs, and the spans of each
-    nobby telemetry on AGENT [--kind KIND]                   turn on telemetry from inside the agent (root)
-    nobby telemetry off AGENT                                turn it off, and remove what on installed (root)
+    nobby telemetry on AGENT [--kind KIND] [--yes]           turn on telemetry from inside the agent (root)
+    nobby telemetry off AGENT [--yes]                        turn it off, and remove what on installed (root)
     nobby telemetry export                                   where telemetry is exported, and the available backends
     nobby telemetry export BACKEND [--address URL [--header HEADER]]
                                                              export it to a backend, or to one you define (root)
@@ -227,22 +227,25 @@ def _own(agent, recipe, steps, wait, running=True):
     return None
 
 
-def _not_packaged(agent):
-    """Refused for an agent whose unit a package installed (docs/design/unit-location.md): on and off change nothing
-    for it. on() and off() test this for the agent they are given: nobby_harness/cli.py tests the first word after
-    the verb only, which is --kind in nobby telemetry on --kind KIND AGENT."""
-    from . import agent_cli
-    file = unit_file.packaged(agent)
-    if file: raise Refused(agent_cli.PACKAGED.format(name=agent, unit=file))
+def _copies(agent, folder, has, sure, out, stdin):
+    """For a packaged unit that on or off is about to write (docs/design/unit-location.md, decisions 1 and 3): both
+    files are named and a yes is asked for, before the plugin is copied, enabled or removed -> (the packaged file or
+    None, whether to go on). has: whether the change is written when the unit has the grant (off) or lacks it (on).
+    Nothing is asked for a unit the command does not write: one in the directory nobby writes in, one that does not
+    have the form the harness writes, and one that has the grant already (on) or lacks it (off)."""
+    copy_of, grants = unit_file.packaged(agent), unit_file.grants(agent)
+    if not copy_of or grants is None or (('--ro', folder) in grants) != has: return None, True
+    return copy_of, unit_file.copy_agreed(agent, sure, out, stdin)
 
 
-def on(agent, kind, out):
+def on(agent, kind, out, sure=False, stdin=None):
     def say(text=''): print(text, file=out, flush=True)
-    _not_packaged(agent)
     if os.geteuid() != 0: raise Refused('on changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, kind)
     home, parts, folder = _where(agent, recipe)
     if unit_file.refuses(folder): raise Refused(f'{unit_file.refuses(folder)}: it is the directory of the plugin. Nothing was changed')
+    copy_of, go = _copies(agent, folder, False, sure, out, stdin)
+    if not go: return 1
     owner = _owner(agent, home)
     agents.remember(agent, kind, unit_file.UNITS)
     names = _place(kind, home, parts, owner)
@@ -252,18 +255,21 @@ def on(agent, kind, out):
     enabled = bool(recipe.plugin_enabled(home))
     failed = _own(agent, recipe, recipe.plugin_on(), wait=False, running=running) if not enabled else None
     granted = unit_file.add(agent, '--ro', folder)
+    # The kind is stored in the unit nobby writes. For a packaged unit that is the copy, which exists from here on.
+    if copy_of and granted == 'added': agents.remember(agent, kind, unit_file.UNITS)
     _systemctl('daemon-reload')
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}):')
     say(f'  plugin    {folder}/    {", ".join(names)}')
     if granted is None:
         # unit_file.add() wrote nothing: the unit is not one this command changes. The grant is not reported as present,
         # and the agent is not restarted: it would load the plugin from a directory it can write.
-        say(f'  unit      {unit_file.path(agent)}    not changed: it is not one this command changes')
+        say(f'  unit      {unit_file.source(agent)}    not changed: it is not one this command changes')
         say('The agent was not restarted. Until its unit has this line last among its sandbox grants, the agent can write the plugin\'s files:')
         say(f'    --ro {folder} \\')
         say(f'then: sudo systemctl daemon-reload, and sudo nobby telemetry on {agent}')
         return 1
-    say(f'  unit      {unit_file.path(agent)}    --ro {folder}' + ('' if granted == 'added' else '    already present'))
+    say(f'  unit      {unit_file.source(agent)}    --ro {folder}' + ('' if granted == 'added' else '    already present'))
+    if copy_of and granted == 'added': say(unit_file.copy_made(agent, copy_of))
     if failed:
         say(f'{recipe.SUMMARY} did not enable the plugin: {failed}')
         say(f'To try again:  sudo nobby telemetry on {agent}')
@@ -289,13 +295,14 @@ def on(agent, kind, out):
     return 0
 
 
-def off(agent, out):
+def off(agent, out, sure=False, stdin=None):
     def say(text=''): print(text, file=out, flush=True)
-    _not_packaged(agent)
     if os.geteuid() != 0: raise Refused('off changes the agent\'s unit, which root owns: run it with sudo')
     kind, recipe = _recipe(agent, None)
     home, parts, folder = _where(agent, recipe)
     service = f'agent-{agent}.service'
+    copy_of, go = _copies(agent, folder, True, sure, out, stdin)
+    if not go: return 1
     taken = unit_file.remove(agent, '--ro', folder)
     if taken is None:
         say(f'The unit of the agent "{agent}" is not one this command changes. Nothing was changed. Remove this line from its sandbox grants:')
@@ -305,7 +312,8 @@ def off(agent, out):
     _systemctl('daemon-reload')
     running = _systemctl('is-active', '--quiet', service) == 0
     say(f'Telemetry from inside the agent "{agent}" ({recipe.SUMMARY}) is turned off:')
-    say(f'  unit      {unit_file.path(agent)}    ' + (f'--ro {folder} is removed' if taken == 'removed' else 'it had no grant for the plugin'))
+    say(f'  unit      {unit_file.source(agent)}    ' + (f'--ro {folder} is removed' if taken == 'removed' else 'it had no grant for the plugin'))
+    if copy_of and taken == 'removed': say(unit_file.copy_made(agent, copy_of))
     told, named, there = None, bool(recipe.plugin_enabled(home)), os.path.isdir(folder) and not os.path.islink(folder)
     # The agent's own command removes a plugin only when its directory exists. When the settings name
     # a plugin whose directory is missing, the files are copied back first, so that the command can
@@ -326,7 +334,7 @@ def off(agent, out):
     return 0
 
 
-def main(argv, out=None, err=None):
+def main(argv, out=None, err=None, stdin=None):
     out, err = out or sys.stdout, err or sys.stderr
     def usage(): print(USAGE, file=err); return 2
     if not argv: return usage()
@@ -337,11 +345,13 @@ def main(argv, out=None, err=None):
         from . import telemetry_read
         return telemetry_read.main(argv, out, err)
     cmd, rest, kind = argv[0], list(argv[1:]), None
+    sure = cmd in ('on', 'off') and '--yes' in rest               # --yes: the question on and off ask for a packaged unit is not asked
+    if sure: rest = [w for w in rest if w != '--yes']
     if '--kind' in rest:
         i = rest.index('--kind')
         if i + 1 >= len(rest) or cmd != 'on': return usage()
         kind = rest[i + 1]; del rest[i:i + 2]
     if cmd not in ('on', 'off') or len(rest) != 1 or rest[0].startswith('-'): return usage()
-    try: return on(rest[0], kind, out) if cmd == 'on' else off(rest[0], out)
+    try: return on(rest[0], kind, out, sure, stdin) if cmd == 'on' else off(rest[0], out, sure, stdin)
     except Refused as e:
         print(f'nobby telemetry: {e}', file=err); return 1

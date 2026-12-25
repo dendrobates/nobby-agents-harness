@@ -145,10 +145,12 @@ UNIT_DIRS = None                                # for a test: the directories un
 def _dirs():
     """Where an agent's unit is read from: unit_file.UNIT_DIRS on an installed machine."""
     return UNIT_DIRS or UNITS
-# What a command that changes an agent's unit says of one whose unit file a package installed (docs/design/unit-location.md).
-PACKAGED = ('the unit of the agent "{name}" is {unit}, which a package installed, and nobby changes no file there. '
-            'Nothing was changed. To change this agent with nobby, copy its unit first: '
-            'sudo cp {unit} /etc/systemd/system/ && sudo systemctl daemon-reload')
+def packaged_said(name, unit):
+    """What nobby remove says of an agent whose unit file is in no directory nobby writes in (docs/design/unit-location.md).
+    "which a package installed" and the package query are said of a file under /usr/lib only."""
+    lib = unit.startswith('/usr/lib/')
+    return (f'the unit of the agent "{name}" is {unit}' + (', which a package installed' if lib else '') + f'. nobby deletes a unit in {UNITS} only. '
+            'Nothing was removed. Remove that unit with what installed it.' + (f' To find the package that owns it: dpkg-query -S {unit}' if lib else ''))
 def elsewhere(name, found, did='changed'):
     """What nobby remove says of an agent that has units of its name outside the directory nobby writes in
     (unit_file.others()). The paths are stated, and nothing about who wrote them."""
@@ -1207,7 +1209,7 @@ def _remove(name, purge, sure, todo, stdin):
     from . import change, json_document as jd
     out = todo.out
     def say(text=''): print(text, file=out, flush=True)
-    if unit_file.packaged(name, _dirs()): raise Refused(PACKAGED.format(name=name, unit=unit_file.packaged(name, _dirs())))
+    if unit_file.packaged(name, _dirs()): raise Refused(packaged_said(name, unit_file.packaged(name, _dirs())))
     # A unit of the same name in another directory would be the one systemd uses once this agent's is deleted, without
     # this agent's limits. Refused before anything is stopped, revoked or deleted, and in a preview too (issue 92).
     found = unit_file.others(name, _dirs())

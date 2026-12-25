@@ -41,11 +41,10 @@ WHOLE = ('    nobby check                                              check the
          '    nobby help [GROUP]                                       every command, or one group\'s\n'
          '    nobby --version                                          the version of the harness')
 HELP = ('-h', '--help')
-# The commands that change an agent's unit file or delete it. For an agent whose unit file a package installed they
-# change nothing and say why (docs/design/unit-location.md). The test in main() is of the first word after the verb,
-# which an option can be (nobby telemetry on --kind KIND AGENT): a command that takes one before the agent makes the
-# test itself (telemetry_cli, paths_cli, user_set, agent_cli._remove).
-CHANGES = (('remove',), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off'))
+# The command that deletes an agent's unit file. For an agent whose unit file is in no directory nobby writes in it
+# changes nothing and says why (docs/design/unit-location.md). The test in main() is of the first word after the verb;
+# agent_cli._remove() makes it too. The commands that change a unit file write a packaged one as a copy ("The copy").
+CHANGES = (('remove',),)
 
 
 def overview():
@@ -132,7 +131,7 @@ def main(argv, out=None, err=None, stdin=None):
     for words in CHANGES:
         named = rest[len(words) - 1:]
         if [cmd, *rest][:len(words)] == list(words) and named and agent_cli.NAME.match(named[0]) and unit_file.packaged(named[0], agent_cli._dirs()):
-            said = agent_cli.PACKAGED.format(name=named[0], unit=unit_file.packaged(named[0], agent_cli._dirs()))
+            said = agent_cli.packaged_said(named[0], unit_file.packaged(named[0], agent_cli._dirs()))
             if '--json' in rest:
                 from . import json_document
                 return json_document.write(out, json_document.error(' '.join(words), 'refused', f'nobby {" ".join(words)}: {said}'), err)
@@ -167,6 +166,6 @@ def main(argv, out=None, err=None, stdin=None):
             else: words = [*words, '--show']
         else:
             known = verbs[verb]
-        if module in (model_cli, paths_cli, user_cli): return module.main([known, *words], out, err, stdin)
+        if module in (model_cli, paths_cli, user_cli, approve_cli, telemetry_cli): return module.main([known, *words], out, err, stdin)
         return module.main([known, *words], out, err)
     return wrong(overview())

@@ -2,8 +2,7 @@
 
 Status: design for [#85](https://github.com/dendrobates/nobby-agents-harness/issues/85),
 2026-12-20. Implementation step 1 (reading) is built. Step 2 (a command that changes a
-packaged unit copies it first) is built for `nobby paths add`, `nobby paths remove` and
-`nobby user set`, and not for `nobby approvals` and `nobby telemetry`. Decision 1 is final. "A unit of the same name
+packaged unit copies it first) is built. Decisions 1 to 3 are final. "A unit of the same name
 elsewhere" is built ([#92](https://github.com/dendrobates/nobby-agents-harness/issues/92), decision 2).
 
 "Agent unit" is `agent-NAME.service`. "Packaged unit" is an agent unit whose file is in no
@@ -61,24 +60,23 @@ packaged agent.
 `off`, `nobby telemetry on` and `off`. `nobby new NAME` and `nobby adopt NAME` refuse a name
 that a packaged unit has.
 
-`nobby remove`, `nobby approvals on` and `off` and `nobby telemetry on` and `off`, for a
-packaged agent, change nothing, print one sentence with the path of the unit and the command
-that copies it, and exit with status 1. Through release 0.8.6.1 `nobby user set` and
-`nobby paths` did the same.
+`nobby remove`, for a packaged agent, changes nothing, prints one sentence and exits with
+status 1. `nobby_harness/cli.py` makes this refusal for the first word after the verb, and
+`agent_cli._remove()` makes it too.
 
     the unit of the agent "NAME" is /usr/lib/systemd/system/agent-NAME.service, which a package
-    installed, and nobby changes no file there. Nothing was changed. To change this agent with
-    nobby, copy its unit first: sudo cp /usr/lib/systemd/system/agent-NAME.service
-    /etc/systemd/system/ && sudo systemctl daemon-reload
+    installed. nobby deletes a unit in /etc/systemd/system only. Nothing was removed. Remove
+    that unit with what installed it. To find the package that owns it: dpkg-query -S
+    /usr/lib/systemd/system/agent-NAME.service
 
-`nobby_harness/cli.py` makes this refusal for the first word after the verb. In
-`nobby telemetry on --kind KIND NAME` that word is `--kind`, so `telemetry_cli.on()` and
-`telemetry_cli.off()` test `unit_file.packaged()` themselves for the agent they are given.
-In releases through 0.8.6 they did not, and `nobby telemetry on --kind KIND NAME` for a
-packaged agent copied the plugin, enabled it, printed the grant as present and restarted the
-agent with the plugin's directory writable to it. `paths_cli`, `user_set` and
-`agent_cli._remove()` make the refusal themselves as well. `approve_cli.on()` and `off()` do
-not: `nobby approvals on` and `off` take the agent as their only argument.
+"which a package installed" and the last sentence are printed for a file under `/usr/lib`
+only.
+
+Through release 0.8.6.1 the other commands refused a packaged agent too, with a sentence
+that named a `cp` command. In releases through 0.8.6 `nobby telemetry on --kind KIND NAME`
+was not refused, because `cli.py` tested the word `--kind`: it copied the plugin, enabled
+it, printed the grant as present and restarted the agent with the plugin's directory
+writable to it. The other commands now change a packaged unit as "The copy" states.
 
 When `unit_file.add()` or `unit_file.remove()` returns `None` in `nobby telemetry on` or
 `off`, the command prints the line to add or to take out, does not restart the agent, and
@@ -86,8 +84,8 @@ exits with status 1.
 
 ## The copy (implementation step 2)
 
-`nobby paths add`, `nobby paths remove` and `nobby user set` change a packaged unit as
-follows.
+`nobby paths add`, `nobby paths remove`, `nobby user set`, `nobby approvals on` and `off`
+and `nobby telemetry on` and `off` change a packaged unit as follows.
 
 - The unit is read from the file systemd uses, `unit_file.source()`, and written to
   `/etc/systemd/system/agent-NAME.service`, `unit_file.path()`. For a packaged unit those are
@@ -127,9 +125,25 @@ follows.
   compare the two files, delete the file in `/etc/systemd/system`, run
   `systemctl daemon-reload`. No command does that ("Not enforced, and not implemented").
 
-Not built: the copy for `nobby approvals on` and `off` and `nobby telemetry on` and `off`.
-Those four ask no question, and decision 1 has the command state the copy before it asks for
-a yes. Whether they ask one for a packaged unit is an unresolved design decision.
+`nobby approvals on` and `off` and `nobby telemetry on` and `off` ask no question for a unit
+in `/etc/systemd/system`. For a packaged unit that the command is about to write they print
+the sentences above and ask `Change it? [y/N]:` (decision 3).
+
+- The question comes before anything is made: before `nobby approvals on` creates a
+  directory or the rules file, and before `nobby telemetry on` copies or enables the plugin.
+  An answer that is not yes prints "Nothing was changed." and exits with status 1. With no
+  input to read, the answer is not yes.
+- `--yes` answers it. The option is accepted for any unit and has no effect for one in
+  `/etc/systemd/system`.
+- Nothing is asked when the command does not write the unit: `on` for a unit that has the
+  grants, `off` for one that has none, and either for a unit that does not have the form the
+  harness writes.
+- `nobby approvals on` adds two grants with two writes. The first write is the copy with one
+  grant, the second adds the other.
+- `nobby telemetry on --kind KIND` stores the kind in the copy after the grant is written,
+  so that `nobby telemetry off` finds it there. Before the copy exists there is no file of
+  the agent that `nobby` writes, and the kind is not stored.
+- After the write the command prints that the file is a copy and that systemd uses it.
 
 ## A unit of the same name elsewhere
 
@@ -215,11 +229,14 @@ the limits the first and its drop-ins set.
    a reinstall of its package and which the owner did not ask for; and removing as before
    with a truthful message.
 
-## Unresolved design decisions
+2026-12-24, by the maintainer:
 
-1. `nobby approvals on` and `off` and `nobby telemetry on` and `off` ask no question. For a
-   packaged unit, whether each asks one before it makes the copy, and takes `--yes`, or
-   prints the sentences and makes the copy.
+3. `nobby approvals on` and `off` and `nobby telemetry on` and `off` ask a question before
+   they write a packaged unit as a copy, and take `--yes`. For a unit in
+   `/etc/systemd/system` they ask nothing, as before. The copy has an effect the owner did
+   not name, that an upgrade of the package no longer changes the unit, so it is not made
+   without a yes. The alternative was to print the sentences and make the copy, which keeps
+   the four commands without a question for a script.
 
 ## Implementation steps
 
@@ -230,19 +247,17 @@ the limits the first and its drop-ins set.
    packaged agent. Built.
 2. The copy before a change, the sentence before the yes, and the lines in `nobby show` and
    `nobby check` for a unit in `/etc/systemd/system` that overrides one in
-   `/usr/lib/systemd/system`. Built for `nobby paths add`, `nobby paths remove` and
-   `nobby user set` (`unit_file._write()`, `user_text()`, `put_back()`, `replace()`,
-   `copy_said()`; `paths_cli.py`, `user_set.py`). Not built for `nobby approvals` and
-   `nobby telemetry`.
+   `/usr/lib/systemd/system`. Built: `unit_file._write()`, `user_text()`, `put_back()`,
+   `replace()`, `copy_said()`, `copy_agreed()`, `copy_made()`; `paths_cli.py`, `user_set.py`,
+   `approve_cli.py`, `telemetry_cli.py`.
 
 ## Test coverage
 
 Covered by offline tests (`tests/test_unit_location.py`): a unit in each of three
 directories and in two at once; the order; drop-ins of one name in two directories; the
 names of a machine; `nobby list --json` and `nobby show AGENT --json` for a packaged agent;
-the Unix user of a packaged agent and the agents that share it; `nobby remove`,
-`nobby approvals` and `nobby telemetry`, which write nothing in any directory and exit with
-status 1; `nobby new` and `nobby adopt` with the name of a packaged agent.
+the Unix user of a packaged agent and the agents that share it; `nobby remove`, which
+writes nothing in any directory and exits with status 1; `nobby new` and `nobby adopt` with the name of a packaged agent.
 
 The copy, covered by offline tests (`tests/test_unit_location.py`, and the class `Packaged` of
 `tests/test_paths_cli.py` and of `tests/test_user_set.py`; systemd is a mock, so that systemd
@@ -254,6 +269,17 @@ file that changed, and a unit written in the first directory, after the change w
 an agent in place, whose code directory and `HOME` are read from the package's file; the
 user unchanged, for which no copy is made; the lines of `nobby show` and `nobby check`. 27
 wrong changes to the code were made one at a time, and each failed a test.
+
+The question of `nobby approvals` and `nobby telemetry`, covered by offline tests (the class
+`Packaged` of `tests/test_approve_cli.py` and of `tests/test_telemetry_cli.py`): the
+sentences and the question before anything is made; no answer and the answer `n`, after
+which no file, directory or plugin exists and systemd was asked nothing; the answer `y` and
+`--yes`, with `--kind` before the name and after it; the copy's text and the package's file
+unchanged; the kind stored in the copy; no question for a unit the command does not write;
+the same through `nobby`, which passes the input to both commands. 25 wrong changes were
+made one at a time: 24 failed a test. The one that did not removes a test that a unit has
+the form the harness writes, which `nobby telemetry` cannot reach: it refuses such a unit
+before.
 
 Covered by offline tests (`tests/test_telemetry_cli.py`, with systemd and the agent's own
 commands mocked): `nobby telemetry on` for a packaged agent with `--kind KIND` before the
@@ -294,7 +320,7 @@ The copy, run on 2026-12-24 on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (
   with, and after a restart that 11 facts agree.
 - The next `nobby paths remove` changed the copy and printed no sentence about a copy.
   `nobby remove` was refused. `nobby approvals on` for the other packaged agent was refused
-  and wrote nothing.
+  and wrote nothing, as the build of that run did; "The question" below is a later run.
 - `nobby user set` with the same user printed that the copy is made only when a line
   changes, and made none. With the answer `n` it wrote nothing. With `--user nobody --yes`
   it wrote the copy, which differed in `User=` and `Group=` alone; systemd had `nobody`
@@ -303,7 +329,28 @@ The copy, run on 2026-12-24 on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (
   what systemd had loaded. After the copy was deleted by hand and systemd reloaded, systemd
   used the package's file, with version 2's `Description=` and the package's user.
 
-Not tested on a machine: a step that fails after the copy is written, which deletes it
+The question, run on 2026-12-24 on the same two targets with a later test build, the same on
+both, for one packaged agent made as above.
+
+- `nobby approvals on` with no input to read, and with the answer `n`, printed the sentences
+  and the question, exited 1, and made no copy and no approvals directory.
+- With the answer `y` it made the directories and wrote the copy, which differed from the
+  package's file in the two grants. The package's file had the same SHA-256, `dpkg --verify`
+  reported nothing, systemd used the copy and had both grants loaded, and `nobby run`
+  exited 0.
+- `on` again and `off` then asked nothing: the unit was the copy.
+- After the copy was deleted by hand: `off` for the packaged unit, which has no grant, asked
+  nothing and made no copy; `on --yes` asked nothing and made the copy.
+- `nobby remove` of the packaged agent printed the sentence of "Commands that change a unit
+  file" and exited 1.
+- In that run `off` for a packaged unit with no grant named the file in
+  `/etc/systemd/system`, which did not exist, as the unit that has neither grant. The lines
+  that report no change now name the file systemd uses; that correction is tested offline
+  only.
+
+Not tested on a machine: `nobby telemetry on` and `off` for a packaged unit, since neither
+test target has an agent of a kind with a plugin (the command refused before its question);
+a step that fails after the copy is written, which deletes it
 (offline only); an agent adopted in place whose unit a package installed; a unit under
 `/run/systemd/system`; a package from a distribution's archive; a drop-in an administrator
 wrote for a packaged agent.

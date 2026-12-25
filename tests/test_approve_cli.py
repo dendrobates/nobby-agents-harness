@@ -24,9 +24,89 @@ class Cli(Base):
     def tearDown(self):
         c = approve_cli; c.who, c._unit, c._service_uid, c._group, c._owner, c._user_of, c.users.every = self.old; super().tearDown()
 
-    def run_cli(self, *argv):
+    def run_cli(self, *argv, answer=''):
         self.out, self.err = io.StringIO(), io.StringIO()
-        return approve_cli.main(list(argv), out=self.out, err=self.err)
+        return approve_cli.main(list(argv), out=self.out, err=self.err, stdin=io.StringIO(answer))
+
+class Packaged(Cli):
+    """docs/design/unit-location.md, decisions 1 and 3: nobby approvals on and off change a packaged unit as a copy in the
+    directory nobby writes in, and ask first. The package's file is in a second directory here; systemd is not asked."""
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        from nobby_harness import agent_cli, unit_file
+        self.unit_file = unit_file
+        self.two = tempfile.TemporaryDirectory(); self.addCleanup(self.two.cleanup)          # the two directories of units; Base has self.tmp
+        self.etc, self.lib = os.path.join(self.two.name, 'etc'), os.path.join(self.two.name, 'lib')
+        os.makedirs(self.etc); os.makedirs(self.lib)
+        self.package, self.copy = os.path.join(self.lib, 'agent-pk.service'), os.path.join(self.etc, 'agent-pk.service')
+        with open(self.package, 'w') as f: f.write(agent_cli.unit_text('pk', '/usr/bin/true', None, grants=[('--ro', '/etc/nobby-agents/pk')], user='nobby-agents', group='nobby-agents'))
+        self.was = self.text(self.package)
+        self.reread = []
+        for o, n, v in ((unit_file, 'UNITS', (self.etc, self.lib)), (os, 'geteuid', lambda: 0), (os, 'chown', lambda *a: None), (approve_cli, '_reread', lambda agent, out: self.reread.append(agent))):
+            self.addCleanup(setattr, o, n, getattr(o, n)); setattr(o, n, v)
+        self.wanted = [f'    --rw {paths.approvals("pk", "requests")} \\', f'    --ro {paths.etc("approvals.conf")} \\']
+        self.said = (f"This agent's unit is {self.package}. nobby changes no file there.\nIt copies the unit to {self.copy} and changes the copy. systemd then uses the copy,\n"
+                     "and a change to that file no longer changes this agent's unit.\n")
+
+    def text(self, path):
+        with open(path) as f: return f.read()
+
+    def test_on_asks_first_and_an_answer_that_is_not_yes_makes_nothing(self):
+        for answer in ('', 'n\n'):
+            self.assertEqual(self.run_cli('on', 'pk', answer=answer), 1)
+            self.assertEqual(self.out.getvalue(), self.said + 'Change it? [y/N]: \nNothing was changed.\n')
+            self.assertEqual((os.listdir(self.etc), self.text(self.package), os.path.exists(paths.approvals('pk')), self.reread), ([], self.was, False, []))
+
+    def test_on_with_yes_writes_a_copy_with_the_two_grants_and_the_packages_file_is_as_it_was(self):
+        for how in ({'answer': 'y\n'}, {'yes': True}):
+            if os.path.exists(self.copy): os.remove(self.copy)
+            self.assertEqual(self.run_cli('on', 'pk', *(['--yes'] if how.get('yes') else []), answer=how.get('answer', '')), 0, self.err.getvalue())
+            self.assertEqual(self.text(self.package), self.was)
+            lines = self.text(self.copy).split('\n')
+            self.assertEqual([l for l in lines if l not in self.wanted], self.was.split('\n'))
+            for line in self.wanted: self.assertIn(line, lines)
+            out = self.out.getvalue()
+            self.assertTrue(out.startswith(self.said)); self.assertEqual('Change it? [y/N]: ' in out, 'answer' in how)
+            self.assertIn(f'added to its unit, {self.copy}:', out)
+            self.assertIn(f'{self.copy} is a copy of {self.package} with the change, and systemd uses it now (nobby show pk).', out)
+        self.assertEqual(sorted(os.listdir(self.etc)), ['agent-pk.service'])
+        # On again: the unit is the copy and has both grants. Nothing is asked and nothing is said of a copy.
+        self.assertEqual(self.run_cli('on', 'pk'), 0); self.assertNotIn('cop', self.out.getvalue())
+
+    def test_off_asks_first_for_a_packaged_unit_that_has_the_grants_and_writes_a_copy_without_them(self):
+        with open(self.package, 'w') as f: f.write(self.was.replace('    -- /usr/bin/true', '\n'.join(self.wanted) + '\n    -- /usr/bin/true'))
+        with_grants = self.text(self.package)
+        self.assertEqual(self.run_cli('off', 'pk'), 1)
+        self.assertEqual(self.out.getvalue(), self.said + 'Change it? [y/N]: \nNothing was changed.\n'); self.assertEqual(os.listdir(self.etc), [])
+        self.assertEqual(self.run_cli('off', 'pk', '--yes'), 0)
+        self.assertEqual((self.text(self.package), self.text(self.copy)), (with_grants, self.was))
+        self.assertIn(f'{self.copy} is a copy of {self.package} with the change, and systemd uses it now (nobby show pk).', self.out.getvalue())
+
+    def test_nothing_is_asked_when_the_command_does_not_write_the_unit(self):
+        # off for a packaged unit with neither grant, on for one with both, and on or off for one that does not have the form the harness writes.
+        self.assertEqual(self.run_cli('off', 'pk'), 0)
+        self.assertNotIn('Change it?', self.out.getvalue()); self.assertIn(f'its unit, {self.package}, has neither grant', self.out.getvalue())     # the file systemd uses
+        with open(self.package, 'w') as f: f.write(self.was.replace('    -- /usr/bin/true', '\n'.join(self.wanted) + '\n    -- /usr/bin/true'))
+        self.assertEqual(self.run_cli('on', 'pk'), 0)
+        self.assertNotIn('Change it?', self.out.getvalue()); self.assertIn(f'its unit, {self.package}, has the two grants already', self.out.getvalue())
+        self.assertEqual(os.listdir(self.etc), [])
+        with open(self.package, 'w') as f: f.write('[Service]\nUser=nobby-agents\nExecStart=/usr/bin/true\n')
+        for verb in ('on', 'off'):
+            self.assertEqual(self.run_cli(verb, 'pk'), 0); self.assertNotIn('Change it?', self.out.getvalue())
+        self.assertEqual(os.listdir(self.etc), [])
+
+    def test_through_nobby_the_question_reads_the_answer_given_and_yes_is_an_option(self):
+        from nobby_harness import agent_cli, cli
+        self.addCleanup(setattr, agent_cli, 'UNIT_DIRS', agent_cli.UNIT_DIRS); agent_cli.UNIT_DIRS = (self.etc, self.lib)
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main(['approvals', 'on', 'pk'], out, err, io.StringIO('n\n')), 1)
+        self.assertEqual((out.getvalue(), err.getvalue(), os.listdir(self.etc)), (self.said + 'Change it? [y/N]: \nNothing was changed.\n', '', []))
+        self.assertEqual(cli.main(['approvals', 'on', 'pk'], out, err, io.StringIO('y\n')), 0)
+        self.assertTrue(os.path.exists(self.copy)); os.remove(self.copy)
+        self.assertEqual(cli.main(['approvals', 'on', 'pk', '--yes'], out, err, io.StringIO('')), 0)
+        self.assertTrue(os.path.exists(self.copy))
+
 
 class Listing(Cli):
     def test_nothing_waiting(self):

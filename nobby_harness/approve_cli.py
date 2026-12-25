@@ -7,8 +7,8 @@ The rules for what counts are in approval.py; this file reads arguments and prin
     nobby approvals show ID                                  one request in full, and its state
     nobby approvals approve ID                               approve it
     nobby approvals deny ID [REASON...]                      deny it
-    nobby approvals on AGENT                                 enable approvals for the agent: its directories, and two grants in its unit (root)
-    nobby approvals off AGENT                                remove the two grants from its unit (root)
+    nobby approvals on AGENT [--yes]                         enable approvals for the agent: its directories, and two grants in its unit (root)
+    nobby approvals off AGENT [--yes]                        remove the two grants from its unit (root)
 
 ID is the id from list, or the start of it. Answering needs root or membership of the group
 nobby-approvers. Exit status: 0 done, 1 not done, 2 the command line is wrong.
@@ -127,12 +127,17 @@ def answer(req, decision, reason, out):
     if after.state != decision: print(f'note: its state is {after.state}, not {decision}', file=out)
     return after.state == decision
 
-def on(agent, out):
+def on(agent, out, sure=False, stdin=None):
     """Create <root>/<agent>/requests (the agent writes, approvers read) and decisions (approvers
     write, everyone reads). The directories above them stay owned by root, so neither can be replaced.
-    Create the rules file too when there is none."""
+    Create the rules file too when there is none.
+    For a packaged unit that lacks a grant, the unit with the grants is written as a copy in the directory nobby
+    writes in (docs/design/unit-location.md, decisions 1 and 3): both files are named and a yes is asked for before
+    anything is made -> False for an answer that is not yes. sure: --yes."""
     approval._names(agent, 'x', 'x')
     if os.geteuid() != 0: raise approval.NotAllowed('on creates directories owned by root: run it with sudo')
+    copy_of = unit_file.packaged(agent)
+    if copy_of and status(agent) in ('off', 'partly') and not unit_file.copy_agreed(agent, sure, out, stdin): return False
     # The requests directory is given to the user the agent runs as, and the reload below makes systemd read
     # the unit's files: with a reload pending, systemd is reloaded first, so that the user is the one it reports then.
     try: users.current(agent, reload=True)           # _user_of() below then reads what systemd reports after that reload
@@ -160,11 +165,12 @@ def on(agent, out):
         for option, path in wanted: print(f'    {option} {path} \\', file=out)
         return
     if 'added' in did:
-        print(f'added to its unit, {unit_file.path(agent)}:', file=out)
+        print(f'added to its unit, {unit_file.source(agent)}:', file=out)
         for (option, path), how in zip(wanted, did):
             if how == 'added': print(f'    {option} {path}', file=out)
+        if copy_of: print(unit_file.copy_made(agent, copy_of), file=out)
         _reread(agent, out)
-    else: print(f'its unit, {unit_file.path(agent)}, has the two grants already', file=out)
+    else: print(f'its unit, {unit_file.source(agent)}, has the two grants already', file=out)
 
 def _reread(agent, out):
     """Run systemctl daemon-reload, and restart the agent when it is running, so that the
@@ -190,11 +196,15 @@ def status(agent, units=None):
     except Exception: return 'not known'
     return 'on' if all(have) else 'off' if not any(have) else 'partly'
 
-def off(agent, out):
+def off(agent, out, sure=False, stdin=None):
     """Remove the two grants from the agent's unit. Its directories and what is in them stay: they are
-    the record of what it asked and what was answered."""
+    the record of what it asked and what was answered.
+    For a packaged unit that has a grant, as on(): the copy is stated and a yes asked for first -> False for an
+    answer that is not yes."""
     approval._names(agent, 'x', 'x')
     if os.geteuid() != 0: raise approval.NotAllowed('off changes the agent\'s unit, which root owns: run it with sudo')
+    copy_of = unit_file.packaged(agent)
+    if copy_of and status(agent) in ('on', 'partly') and not unit_file.copy_agreed(agent, sure, out, stdin): return False
     wanted = [('--rw', approval.directory(agent, 'requests')), ('--ro', paths.etc(RULES))]
     did = [unit_file.remove(agent, option, path) for option, path in wanted]
     if None in did:
@@ -202,11 +212,12 @@ def off(agent, out):
         for option, path in wanted: print(f'    {option} {path} \\', file=out)
         return
     if 'removed' in did:
-        print(f'removed from its unit, {unit_file.path(agent)}:', file=out)
+        print(f'removed from its unit, {unit_file.source(agent)}:', file=out)
         for (option, path), how in zip(wanted, did):
             if how == 'removed': print(f'    {option} {path}', file=out)
+        if copy_of: print(unit_file.copy_made(agent, copy_of), file=out)
         _reread(agent, out)
-    else: print(f'its unit, {unit_file.path(agent)}, has neither grant', file=out)
+    else: print(f'its unit, {unit_file.source(agent)}, has neither grant', file=out)
     print(f'Its requests and their answers are retained: {paths.approvals(agent)}', file=out)
 
 def _unit(agent):
@@ -285,18 +296,20 @@ def check(out):
     print('nothing wrong found' if not wrong else f'{len(wrong)} thing(s) wrong', file=out)
     return not wrong
 
-def main(argv, out=None, err=None):
+def main(argv, out=None, err=None, stdin=None):
     out, err = out or sys.stdout, err or sys.stderr
     def usage(): print(USAGE, file=err); return 2
     if not argv or argv[0] in ('-h', '--help'): return usage()
     cmd, rest = argv[0], argv[1:]
+    sure = cmd in ('on', 'off') and '--yes' in rest               # --yes: the question on and off ask for a packaged unit is not asked
+    if sure: rest = [w for w in rest if w != '--yes']
     try:
         if cmd == 'list' and rest in ([], ['--all']): list_(bool(rest), out); return 0
         if cmd == 'show' and len(rest) == 1: show(_find(rest[0]), out); return 0
         if cmd == 'approve' and len(rest) == 1: return 0 if answer(_find(rest[0]), 'approved', None, out) else 1
         if cmd == 'deny' and rest: return 0 if answer(_find(rest[0]), 'denied', ' '.join(rest[1:]), out) else 1
-        if cmd == 'on' and len(rest) == 1: on(rest[0], out); return 0
-        if cmd == 'off' and len(rest) == 1: off(rest[0], out); return 0
+        if cmd == 'on' and len(rest) == 1: return 1 if on(rest[0], out, sure, stdin) is False else 0
+        if cmd == 'off' and len(rest) == 1: return 1 if off(rest[0], out, sure, stdin) is False else 0
         if cmd == 'check' and not rest: return 0 if check(out) else 1
     except (approval.Refused, approval.NotAllowed, approval.NotSetUp, config.ConfigError) as e:
         print(f'nobby approvals: {e}', file=err); return 1

@@ -122,15 +122,25 @@ class Location(unittest.TestCase):
         self.assertEqual(unit_file.grants('gate', self.dirs), [('--ro', '/etc/nobby-agents/gate'), ('--rw', '/var/lib/nobby-agents/gate')])
         self.assertFalse(unit_file.state_directory('gate', self.dirs))
 
-    def test_adding_and_removing_one_grant_write_nothing_for_a_packaged_agent(self):
-        # nobby approvals and nobby telemetry change a unit with these two, and refuse a packaged agent (implementation step 2, not built for them).
-        self.put(self.lib, 'mail'); self.dropin(self.lib, 'mail', '10-a.conf', '[Service]\nMemoryMax=1G\n')
+    def test_adding_or_removing_one_grant_of_a_packaged_unit_writes_a_copy_and_what_writes_nothing_makes_none(self):
+        packaged = self.put(self.lib, 'mail'); self.dropin(self.lib, 'mail', '10-a.conf', '[Service]\nMemoryMax=1G\n')
+        with open(packaged) as f: was = f.read()
         before = self.everything()
-        self.assertIsNone(unit_file.add('mail', '--ro', '/srv/x', self.dirs))
-        self.assertIsNone(unit_file.remove('mail', '--ro', '/etc/nobby-agents/mail', self.dirs))
+        # The unit has no such grant, the unit has the grant already, a path that is not written, and the kind of an agent: no copy.
+        self.assertEqual(unit_file.remove('mail', '--ro', '/srv/x', self.dirs), 'absent')
+        self.assertEqual(unit_file.add('mail', '--ro', '/etc/nobby-agents/mail', self.dirs), 'there')
+        self.assertIsNone(unit_file.add('mail', '--ro', '/srv/a b', self.dirs))
         self.assertFalse(agents.remember('mail', 'hermes', self.dirs[0]))
         self.assertEqual(self.everything(), before)
         self.assertEqual(os.listdir(self.etc), [])                                        # not a temporary file either
+        copy = os.path.join(self.etc, 'agent-mail.service')
+        self.assertEqual(unit_file.add('mail', '--ro', '/srv/x', self.dirs), 'added')
+        with open(copy) as f: self.assertEqual(f.read(), was.replace('    -- ', '    --ro /srv/x \\\n    -- '))
+        os.remove(copy)
+        self.assertEqual(unit_file.remove('mail', '--ro', '/etc/nobby-agents/mail', self.dirs), 'removed')
+        with open(copy) as f: self.assertEqual(f.read(), was.replace('    --ro /etc/nobby-agents/mail \\\n', ''))
+        with open(packaged) as f: self.assertEqual(f.read(), was)
+        self.assertEqual(os.listdir(self.etc), ['agent-mail.service'])
 
     def test_a_change_of_the_user_or_the_paths_of_a_packaged_unit_is_written_as_a_copy_in_the_first_directory(self):
         packaged = self.put(self.lib, 'mail'); os.chmod(packaged, 0o604)
@@ -169,31 +179,33 @@ class Location(unittest.TestCase):
                                 "and a change to that file no longer changes this agent's unit."])
         self.assertEqual((unit_file.copy_said('own', self.dirs), unit_file.copy_said('none', self.dirs)), ([], []))
 
-    def test_each_command_that_changes_a_unit_file_refuses_a_packaged_agent_with_the_copy_command_and_writes_nothing(self):
+    def test_nobby_remove_refuses_a_packaged_agent_and_writes_nothing(self):
         packaged = self.put(self.lib, 'mail')
         self.as_installed()
         before = self.everything()
-        for words in (['remove', 'mail'], ['remove', 'mail', '--purge', '--yes'], ['approvals', 'on', 'mail'],
-                      ['approvals', 'off', 'mail'], ['telemetry', 'on', 'mail'], ['telemetry', 'off', 'mail']):
+        for words in (['remove', 'mail'], ['remove', 'mail', '--purge', '--yes']):
             out, err = io.StringIO(), io.StringIO()
             self.assertEqual(cli.main(words, out, err, io.StringIO('yes\n')), 1, words)
             self.assertEqual(out.getvalue(), '', words)
-            self.assertEqual(err.getvalue(), f'nobby: the unit of the agent "mail" is {packaged}, which a package installed, and nobby changes no file there. Nothing was changed. '
-                             f'To change this agent with nobby, copy its unit first: sudo cp {packaged} /etc/systemd/system/ && sudo systemctl daemon-reload\n', words)
+            self.assertEqual(err.getvalue(), f'nobby: the unit of the agent "mail" is {packaged}. nobby deletes a unit in {self.etc} only. Nothing was removed. '
+                             'Remove that unit with what installed it.\n', words)
         self.assertEqual(self.everything(), before)
+        self.assertEqual(agent_cli.packaged_said('a', '/usr/lib/systemd/system/agent-a.service'),
+                         f'the unit of the agent "a" is /usr/lib/systemd/system/agent-a.service, which a package installed. nobby deletes a unit in {self.etc} only. '
+                         'Nothing was removed. Remove that unit with what installed it. To find the package that owns it: dpkg-query -S /usr/lib/systemd/system/agent-a.service')
+        self.assertNotIn('copy', agent_cli.packaged_said('a', '/usr/lib/systemd/system/agent-a.service'))
         with self.assertRaises(agent_cli.Refused): agent_cli.remove('mail', True, True, io.StringIO(), io.StringIO())
         self.assertEqual(self.everything(), before)
 
     def test_nobby_user_set_and_nobby_paths_reach_their_own_code_for_a_packaged_agent(self):
-        # nobby_harness/cli.py refuses a packaged agent for the commands of CHANGES before their code runs. These two are not among them.
+        # nobby_harness/cli.py refuses a packaged agent for the commands of CHANGES before their code runs: nobby remove alone.
         packaged = self.put(self.lib, 'mail')
         self.as_installed()
         self.addCleanup(setattr, user_set, '_root', user_set._root); user_set._root = lambda: True
         out, err = io.StringIO(), io.StringIO()
         cli.main(['user', 'set', 'mail', '--user', 'root'], out, err, io.StringIO('n\n'))
         self.assertNotIn('copy its unit first', err.getvalue())
-        self.assertNotIn(('user', 'set'), cli.CHANGES); self.assertNotIn(('paths', 'add'), cli.CHANGES); self.assertNotIn(('paths', 'remove'), cli.CHANGES)
-        self.assertEqual({('remove',), ('approvals', 'on'), ('approvals', 'off'), ('telemetry', 'on'), ('telemetry', 'off')}, set(cli.CHANGES))
+        self.assertEqual(cli.CHANGES, (('remove',),))
         self.assertEqual(os.listdir(self.etc), [])
 
     # Issue 92: a unit of the same name outside the directory nobby writes in.

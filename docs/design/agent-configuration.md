@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and of step 9 all but the copy for `nobby approvals` and `nobby telemetry`
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and step 9
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -282,10 +282,9 @@ the text of a unit file for it.
 For a packaged unit the command writes the changed unit to `/etc/systemd/system`, which is a
 copy of the package's file with the change (`unit-location.md`, decision 1, "The copy"). The
 preview states the copy as an effect. No command writes under `/usr/lib` or `/run/systemd`.
-Built for `nobby paths add`, `nobby paths remove` and `nobby user set`. `nobby approvals` and
-`nobby telemetry` refuse a packaged unit as before: they ask no question, and whether they
-ask one for a packaged unit is unresolved (`unit-location.md`, "Unresolved design
-decisions").
+`nobby approvals on` and `off` and `nobby telemetry on` and `off`, which ask no question
+otherwise, ask one before they write a packaged unit, and take `--yes` (`unit-location.md`,
+decision 3). `nobby remove` refuses a packaged unit.
 
 ## `nobby run`
 
@@ -642,7 +641,7 @@ given characters. That file alone failed 14 times in 3000 runs. The test was cor
 in 64 runs is more than the rate of that test alone predicts (1 in 214), so a second, less
 frequent failure by chance is not excluded.
 
-Step 9, second part (`nobby paths` and `nobby user set` for a packaged unit): the tests and the
+Step 9, second part (`nobby paths`, `nobby user set`, `nobby approvals` and `nobby telemetry` for a packaged unit): the tests and the
 run on both test targets are in `unit-location.md`, "Test coverage". That run also covers what
 steps 4, 6 and 7 had not tested: the start record, the four kinds of evidence and the run span of
 an agent whose unit a package installed.

@@ -21,7 +21,7 @@ class Base(unittest.TestCase):
         os.makedirs(self.units); os.makedirs(self.home)
         self.folder = os.path.join(self.home, 'plugins', 'nobby')
         self.config = os.path.join(self.home, 'config.yaml')
-        with open(self.config, 'w') as f: f.write('plugins:\n  clone_timeout_seconds: 300\n  enabled: []\n  disabled:\n    - another\nmodel:\n  default: m\n')
+        self.write_config()
         self.asked, self.ran, self.apart, self.running, self.fails = [], [], [], True, set()
         def systemctl(*argv):
             self.asked.append(argv)
@@ -48,6 +48,9 @@ class Base(unittest.TestCase):
         self.unit = unit_file.path('bot')
         self.write_unit()
 
+    def write_config(self):
+        with open(self.config, 'w') as f: f.write('plugins:\n  clone_timeout_seconds: 300\n  enabled: []\n  disabled:\n    - another\nmodel:\n  default: m\n')
+
     def write_unit(self, kind='hermes', grants=None):
         text = agent_cli.unit_text('bot', f'{self.home}/hermes-agent/.hermes/bin/hermes gateway run', None,
                                    grants or [('--ro', '/etc/nobby-agents/bot'), ('--rw', self.home)], stays=True, memory='1G', kind=kind)
@@ -59,9 +62,9 @@ class Base(unittest.TestCase):
     def read(self, path):
         with open(path) as f: return f.read()
 
-    def cli(self, *argv):
+    def cli(self, *argv, answer=''):
         out, err = io.StringIO(), io.StringIO()
-        return feature.main(list(argv), out, err), out.getvalue(), err.getvalue()
+        return feature.main(list(argv), out, err, io.StringIO(answer)), out.getvalue(), err.getvalue()
 
     def did(self, word): return [a for a in self.asked if a[0] == word]
 
@@ -199,36 +202,92 @@ class Packaged(Base):
         self.packaged = os.path.join(self.lib, 'agent-bot.service'); os.rename(self.unit, self.packaged)
         self.addCleanup(setattr, agent_cli, 'UNIT_DIRS', agent_cli.UNIT_DIRS)
         unit_file.UNITS = agents.UNITS = agent_cli.UNIT_DIRS = (self.units, self.lib)
-        self.said = (f'the unit of the agent "bot" is {self.packaged}, which a package installed, and nobby changes no file there. Nothing was changed. '
-                     f'To change this agent with nobby, copy its unit first: sudo cp {self.packaged} /etc/systemd/system/ && sudo systemctl daemon-reload\n')
+        self.said = (f"This agent's unit is {self.packaged}. nobby changes no file there.\nIt copies the unit to {self.unit} and changes the copy. systemd then uses the copy,\n"
+                     "and a change to that file no longer changes this agent's unit.\n")
+        self.made = f'{self.unit} is a copy of {self.packaged} with the change, and systemd uses it now (nobby show bot).\n'
 
     def nothing(self, before):
         self.assertEqual((self.read(self.packaged), os.listdir(self.units), os.listdir(self.home), self.asked, self.ran, self.apart), (before, [], ['config.yaml'], [], [], []))
 
-    def test_on_refuses_a_packaged_agent_with_kind_before_the_name_and_after_it_and_without_it(self):
-        # Through release 0.8.6 only nobby_harness/cli.py refused, for the first word after the verb: with --kind hermes there, on()
+    def test_on_asks_first_and_an_answer_that_is_not_yes_copies_no_plugin_and_changes_nothing(self):
+        # Through release 0.8.6 only nobby_harness/cli.py refused a packaged agent, for the first word after the verb: with --kind hermes there, on()
         # copied the plugin, enabled it, printed that the grant was present and restarted the agent with the plugin directory writable to it.
         before = self.read(self.packaged)
         for words in (('on', '--kind', 'hermes', 'bot'), ('on', 'bot', '--kind', 'hermes'), ('on', 'bot')):
-            status, out, err = self.cli(*words)
-            self.assertEqual((status, out, err), (1, '', 'nobby telemetry: ' + self.said), words); self.nothing(before)
+            for answer in ('', 'n\n'):
+                status, out, err = self.cli(*words, answer=answer)
+                self.assertEqual((status, out, err), (1, self.said + 'Change it? [y/N]: \nNothing was changed.\n', ''), words); self.nothing(before)
 
-    def test_nobby_telemetry_on_with_kind_before_the_name_refuses_a_packaged_agent(self):
+    def test_on_with_yes_writes_a_copy_with_the_grant_last_and_the_packages_file_is_as_it_was(self):
+        before = self.read(self.packaged)
+        for words, answer in ((('on', 'bot'), 'y\n'), (('on', '--kind', 'hermes', 'bot', '--yes'), ''), (('on', 'bot', '--yes', '--kind', 'hermes'), '')):
+            if os.path.exists(self.unit): os.remove(self.unit)
+            shutil.rmtree(self.folder, ignore_errors=True); self.write_config()
+            status, out, err = self.cli(*words, answer=answer)
+            self.assertEqual((status, err), (0, ''), words)
+            self.assertEqual(self.read(self.packaged), before)
+            self.assertEqual(self.read(self.unit), before.replace('    -- ', f'    --ro {self.folder} \\\n    -- '))
+            self.assertTrue(out.startswith(self.said)); self.assertEqual('Change it? [y/N]: ' in out, bool(answer))
+            self.assertIn(f'  unit      {self.unit}    --ro {self.folder}\n' + self.made, out)
+            self.assertTrue(os.path.isfile(os.path.join(self.folder, 'plugin.yaml')))
+        self.assertEqual(sorted(os.listdir(self.units)), ['agent-bot.service'])
+
+    def test_the_kind_given_is_stored_in_the_copy(self):
+        self.write_unit(kind=None); os.rename(self.unit, self.packaged); before = self.read(self.packaged)
+        self.assertNotIn('NOBBY_AGENT_KIND', before)
+        status, out, err = self.cli('on', 'bot', '--kind', 'hermes', '--yes')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(self.read(self.packaged), before)
+        self.assertIn('Environment=NOBBY_AGENT_KIND=hermes\n', self.read(self.unit))
+        self.assertEqual(self.cli('off', 'bot', '--yes')[0], 0, 'off finds the kind in the copy')
+
+    def test_nobby_telemetry_on_asks_through_nobby_too(self):
         from nobby_harness import cli
         before = self.read(self.packaged)
-        for words, prefix in ((('on', '--kind', 'hermes', 'bot'), 'nobby telemetry: '), (('on', 'bot', '--kind', 'hermes'), 'nobby: ')):
+        for words in (('on', '--kind', 'hermes', 'bot'), ('on', 'bot', '--kind', 'hermes')):
             out, err = io.StringIO(), io.StringIO()
-            self.assertEqual((cli.main(['telemetry', *words], out, err), out.getvalue(), err.getvalue()), (1, '', prefix + self.said), words); self.nothing(before)
+            self.assertEqual((cli.main(['telemetry', *words], out, err, io.StringIO('n\n')), out.getvalue(), err.getvalue()),
+                             (1, self.said + 'Change it? [y/N]: \nNothing was changed.\n', ''), words); self.nothing(before)
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main(['telemetry', 'on', 'bot'], out, err, io.StringIO('y\n')), 0); self.assertTrue(os.path.exists(self.unit))
 
-    def test_off_refuses_a_packaged_agent(self):
+    def test_on_for_a_packaged_unit_that_has_the_grant_asks_nothing_and_makes_no_copy(self):
+        self.write_unit(grants=[('--ro', '/etc/nobby-agents/bot'), ('--rw', self.home), ('--ro', self.folder)]); os.rename(self.unit, self.packaged)
+        before = self.read(self.packaged)
+        status, out, err = self.cli('on', 'bot')
+        self.assertEqual((status, err), (0, '')); self.assertNotIn('Change it?', out); self.assertIn(f'  unit      {self.packaged}    --ro {self.folder}    already present', out)
+        self.assertEqual((self.read(self.packaged), os.listdir(self.units)), (before, []))
+
+    def test_off_asks_first_for_a_packaged_unit_that_has_the_grant_and_writes_a_copy_without_it(self):
+        self.write_unit(grants=[('--ro', '/etc/nobby-agents/bot'), ('--rw', self.home), ('--ro', self.folder)]); os.rename(self.unit, self.packaged)
         before = self.read(self.packaged)
         status, out, err = self.cli('off', 'bot')
-        self.assertEqual((status, out, err), (1, '', 'nobby telemetry: ' + self.said)); self.nothing(before)
+        self.assertEqual((status, out, err), (1, self.said + 'Change it? [y/N]: \nNothing was changed.\n', '')); self.nothing(before)
+        status, out, err = self.cli('off', 'bot', answer='yes\n')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(self.read(self.packaged), before)
+        self.assertEqual(self.read(self.unit), before.replace(f'    --ro {self.folder} \\\n', ''))
+        self.assertIn(f'--ro {self.folder} is removed\n' + self.made, out)
+
+    def test_off_for_a_packaged_unit_without_the_grant_asks_nothing_and_makes_no_copy(self):
+        before = self.read(self.packaged)
+        status, out, err = self.cli('off', 'bot')
+        self.assertEqual((status, err), (0, '')); self.assertNotIn('Change it?', out); self.assertIn(f'  unit      {self.packaged}    it had no grant for the plugin', out)
+        self.assertEqual((self.read(self.packaged), os.listdir(self.units)), (before, []))
+
+    def test_a_packaged_unit_that_does_not_have_the_form_the_harness_writes_is_not_asked_about_and_not_copied(self):
+        with open(self.packaged, 'a') as f: f.write('ExecStart=/bin/true\n')                 # a second ExecStart=: unit_file changes no such unit
+        before = self.read(self.packaged)
+        self.assertIsNone(unit_file.grants('bot'))
+        for verb in ('on', 'off'):
+            status, out, err = self.cli(verb, 'bot')
+            self.assertEqual((status, out), (1, ''), verb); self.assertIn('nobby telemetry: the unit of "bot" is not', err)    # refused before the question is reached
+        self.assertEqual((self.read(self.packaged), os.listdir(self.units)), (before, []))
 
     def test_a_copy_of_the_packaged_unit_in_the_first_directory_is_changed(self):
         shutil.copy(self.packaged, self.unit)
         status, out, err = self.cli('on', '--kind', 'hermes', 'bot')
-        self.assertEqual((status, err), (0, '')); self.assertIn(f'    --ro {self.folder} \\\n', self.read(self.unit))
+        self.assertEqual((status, err), (0, '')); self.assertIn(f'    --ro {self.folder} \\\n', self.read(self.unit)); self.assertNotIn('Change it?', out)
 
 class NotChanged(Base):
     """unit_file.add() and unit_file.remove() return None for a unit they do not change."""
