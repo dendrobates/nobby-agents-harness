@@ -588,7 +588,7 @@ class TheStartRecord(Programs):
         self.assertEqual(self.run_it(), (0, ''))
         self.assertEqual(self.settings(), {'SPAN_NOBBY_SETTINGS_KIND': 'started', 'SPAN_NOBBY_AGENT_MODE': 'scheduled', 'SPAN_NOBBY_MODEL_SERVICE': 'early', 'SPAN_NOBBY_NETWORK_LIMITED': 'true',
                                            'SPAN_NOBBY_MEMORY_MAX': '1073741824', 'SPAN_PROCESS_OWNER': 'at-start', 'SPAN_NOBBY_AGENT_KIND': 'hermes'})
-        self.assertEqual([l for l in self.ran() if l.startswith('journalctl')], [f'journalctl -q -b --no-pager -o json --output-fields=JOB_ID _PID=1 INVOCATION_ID={RUN}'])
+        self.assertEqual([l for l in self.ran() if l.startswith('journalctl')], [f'journalctl -q -b --no-pager -o json --output-fields=JOB_ID _PID=1 JOB_TYPE=start INVOCATION_ID={RUN}'])
 
     def test_with_no_start_record_they_are_read_after_the_run_and_the_span_says_so(self):
         self.now(); self.journal_has(job=self.JOB)

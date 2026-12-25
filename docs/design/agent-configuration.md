@@ -3,7 +3,7 @@
 Status: proposal, 2026-12-23, amended twice on 2026-12-24 and once on 2026-12-25, for release
 0.8.7. Decisions 1 to 18 are final. Decision 18, of 2026-12-25, replaces the pairing of a start
 record by time that steps 4, 6 and 7 built: "The record of an invocation" states it.
-Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and steps 12 to 14
+Built: steps 1 to 3 of the first version of this note, steps 4 to 8, steps 9 to 11 and steps 12 to 15
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -131,13 +131,26 @@ Decision 18, 2026-12-25. Built in step 12.
 
 systemd assigns the invocation ID when the unit starts, after the record is written, so the
 record cannot hold it. What the record program can read is the ID of the unit's queued start
-job, in the unit's property `Job`. PID 1 writes that ID as `JOB_ID` in the journal entries
-"Starting UNIT" and "Started UNIT" or "Finished UNIT", which carry `INVOCATION_ID`.
+job, in the unit's property `Job`. PID 1 writes that ID as `JOB_ID`, with `JOB_TYPE=start`, in
+the journal entries "Starting UNIT" and "Started UNIT", "Finished UNIT" or "Failed to start
+UNIT", which carry `INVOCATION_ID`.
 
 - The record program stores the job ID in the record.
 - The reader has the invocation ID. It asks the journal of this boot for PID 1's entries with
-  that `INVOCATION_ID`, takes the `JOB_ID` of the first that has one, and takes the record of
-  the unit with that job ID.
+  that `INVOCATION_ID` and `JOB_TYPE=start`, takes the `JOB_ID` of the first that has one, and
+  takes the record of the unit with that job ID.
+- Only entries of a start job are asked for, amended 2026-12-25 (step 15). PID 1 also writes
+  "Stopping UNIT" and "Stopped UNIT" with the invocation that ends and the ID of the stop
+  job. `systemctl restart` is one job, so that ID is also the job that starts the next
+  invocation, and the next invocation's record holds it. Step 12 took the first entry with any
+  job ID. A second outside review, of `ded3bbd`, found that an invocation whose start the
+  journal no longer has then gets the record of the invocation after it. Run on both test
+  targets: the journal vacuumed while an invocation with `MemoryMax=256M` ran, the limit
+  changed to 128M, `systemctl restart`. The run span of the first invocation had `started`
+  with 128M.
+- Two records of the unit with that job ID: neither is taken, and the reader reports that
+  which is the record is not known, amended 2026-12-25 (step 15). It needs systemd's 32-bit
+  job counter to wrap within one boot. Step 12 took the first written.
 - No time is compared. The times stay in the record, to be shown.
 - No record with that job ID: the reader reports that no start record was written for this
   invocation. No journal entry with a job ID: it reports that the journal no longer has the
@@ -587,6 +600,8 @@ Each stops for review. Steps 1 to 3 are built.
 12. Decision 18: the record holds the job ID, and the two readers pair by it.
 13. `nobby run AGENT` issues no start for a unit that is running.
 14. systemd bounds the time of a command the harness runs for its own purpose.
+15. The reader asks the journal for entries of a start job only, and takes neither of two
+    records with one job ID.
 
 ## Test coverage
 
@@ -1031,3 +1046,18 @@ With the bound the harness uses, the transient unit had `RuntimeMaxUSec=5min` an
 Not tested in step 14: a command that reaches 300 seconds; the kill after `TimeoutStopSec=10`;
 a unit that runs no sandbox; `nobby keys grant`, `nobby telemetry on` and `nobby network limit`
 with a real agent program that does not end.
+
+Step 15, offline: `tests/test_start_record.py`: a journal that holds only the stop, the restart
+or the reload of an invocation gives "not known"; with the start present the start's job is
+taken; two records with one job ID give neither. Six changes to the module each failed a test.
+
+Step 15, on both test targets with a test build (`0.8.7-0ppa1~test202612251357`), 2026-12-25,
+the same on both. An invocation A with `MemoryMax=256M`, the limit changed to 128M,
+`systemctl restart`, invocation B:
+
+| Journal | The reader for A | The run span of A | The reader for B |
+|---|---|---|---|
+| Has the start of A | A's record, 256M | `started`, 256M | B's record, 128M |
+| Vacuumed while A ran: its only entries with a job ID are `stop` and `restart`, with B's job ID | None: "the journal has no entry of the start of this invocation, so its start record is not known" | `loaded_after_run`, 128M | B's record, 128M |
+
+The seven cases of step 12 were run again with this build, with the results of step 12.

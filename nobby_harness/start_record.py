@@ -238,6 +238,7 @@ def write(runs, unit, rec):
 
 ROOT_READS = 'only root reads the start record'
 NO_RECORD = 'no start record was written for this invocation'
+TWO_RECORDS = 'two start records of this unit have the job ID of this invocation, so which is its record is not known'
 NO_JOURNAL = 'the journal has no entry of the start of this invocation, so its start record is not known'
 RECORD = re.compile(r'\d{20}\.json\Z')
 JOURNALCTL = '/usr/bin/journalctl'
@@ -249,12 +250,17 @@ def _journal(arguments):
 
 def job_of(invocation, journal=_journal):
     """The ID of the job that started an invocation -> int, or None when the journal has no entry of it.
-    PID 1 writes JOB_ID in "Starting UNIT" and "Started UNIT" or "Finished UNIT", with INVOCATION_ID. _PID=1 is a
-    field journald sets, so an entry another process wrote does not match. The first entry with a job ID is taken.
+    PID 1 writes JOB_ID and JOB_TYPE=start in "Starting UNIT" and in "Started UNIT", "Finished UNIT" or "Failed to
+    start UNIT", with INVOCATION_ID. _PID=1 is a field journald sets, so an entry another process wrote does not
+    match. Only entries of a start job are asked for: PID 1 also writes "Stopping UNIT" and "Stopped UNIT" with the
+    invocation that ends and the ID of the stop job, and systemctl restart is one job, so that ID is also the job
+    that starts the next invocation. Through commit ded3bbd the first entry with any job ID was taken, and an
+    invocation whose start the journal no longer had got the record of the invocation after it (both test targets,
+    2026-12-25). The first entry with a job ID is taken.
     When none is found the journal is asked to write what it holds, and is read once more: an entry of a start
     a moment ago may not be written yet."""
     if not re.fullmatch(r'[0-9a-f]{32}', invocation or ''): return None
-    ask = ['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', f'INVOCATION_ID={invocation}']
+    ask = ['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', 'JOB_TYPE=start', f'INVOCATION_ID={invocation}']
     for again in (False, True):
         if again: journal(['--sync'])
         for line in (journal(ask) or '').splitlines():
@@ -267,12 +273,14 @@ def job_of(invocation, journal=_journal):
 def find(unit, job, runs=RUNS):
     """The start record of a unit that has the job ID `job` -> (record, path), or (None, why). No time is compared:
     a record is of the invocation its job started, or of none (docs/design/agent-configuration.md, decision 18).
-    Of two records with one job ID the first written is taken. A record of version 1 has no job ID and is of none."""
+    Two records with one job ID: neither is taken, since nothing says which is of the invocation. systemd's job
+    IDs are a 32-bit counter of the manager, and the records are in /run, so that needs the counter to wrap within
+    one boot. A record of version 1 has no job ID and is of none."""
     directory = os.path.join(runs, unit)
     try: names = sorted(n for n in os.listdir(directory) if RECORD.match(n))
     except PermissionError: return None, ROOT_READS
     except OSError: return None, 'no start record was written for this unit'
-    unread = False
+    unread, found = False, []
     for name in names:
         path = os.path.join(directory, name)
         try:
@@ -280,7 +288,9 @@ def find(unit, job, runs=RUNS):
         except PermissionError: return None, ROOT_READS
         except (OSError, ValueError): unread = True; continue
         if not isinstance(rec, dict) or rec.get('unit') != unit: unread = True; continue
-        if job and rec.get('job') == job: return rec, path
+        if job and rec.get('job') == job: found.append((rec, path))
+    if len(found) == 1: return found[0]
+    if found: return None, TWO_RECORDS
     return None, 'a start record of this unit could not be read' if unread else NO_RECORD
 
 

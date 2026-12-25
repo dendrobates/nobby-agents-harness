@@ -218,7 +218,9 @@ def journal(*entries, later=(), asked=None):
         if asked is not None: asked.append(list(arguments))
         if arguments == ['--sync']: state['synced'] = True; return ''
         now = tuple(entries) + (tuple(later) if state['synced'] else ())
-        return ''.join((e if isinstance(e, str) else json.dumps(e)) + '\n' for e in now)
+        # journalctl gives only entries that match JOB_TYPE=start when asked: an entry of the mock is of a start job unless it says otherwise
+        if 'JOB_TYPE=start' in arguments: now = tuple(e for e in now if isinstance(e, str) or e.get('JOB_TYPE', 'start') == 'start')
+        return ''.join((e if isinstance(e, str) else json.dumps({k: v for k, v in e.items() if k != 'JOB_TYPE'})) + '\n' for e in now)
     return run
 
 
@@ -236,7 +238,7 @@ class Found(Base):
     def test_the_journal_is_asked_for_what_pid_1_wrote_for_that_invocation_in_this_boot(self):
         self.put(100, 7); asked = []
         self.of({'JOB_ID': '7'}, asked=asked)
-        self.assertEqual(asked, [['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', f'INVOCATION_ID={RUN}']])
+        self.assertEqual(asked, [['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', 'JOB_TYPE=start', f'INVOCATION_ID={RUN}']])
 
     def test_no_time_is_compared_so_a_record_of_another_job_is_never_taken(self):
         # the unit of the record program was masked for this start: the newest record is of the invocation before
@@ -279,9 +281,20 @@ class Found(Base):
         for job in (7, 0, None):
             self.assertEqual(sr.find(UNIT, job, self.runs), (None, 'no start record was written for this invocation'), job)
 
-    def test_of_two_records_with_one_job_id_the_first_written_is_taken(self):
-        self.put(100, 7, n=1); self.put(200, 7, n=2)
-        self.assertEqual(self.of({'JOB_ID': '7'})[0]['n'], 1)
+    def test_of_two_records_with_one_job_id_neither_is_taken(self):
+        self.put(100, 7, n=1); self.put(200, 7, n=2); self.put(300, 8)
+        self.assertEqual(self.of({'JOB_ID': '7'}), (None, 'two start records of this unit have the job ID of this invocation, so which is its record is not known'))
+        self.assertEqual(self.of({'JOB_ID': '8'})[0]['job'], 8)
+
+    def test_the_job_that_stopped_an_invocation_is_not_the_job_that_started_it(self):
+        # systemctl restart is one job: PID 1 writes "Stopping" and "Stopped" with the invocation that ends and the job's ID,
+        # and the record of the next invocation holds that ID. A stop job and a reload job are not start jobs either.
+        self.put(100, 100, user='this invocation'); self.put(200, 222, user='the invocation after the restart')
+        stop = ({'JOB_ID': '222', 'JOB_TYPE': 'stop'}, {'JOB_ID': '222', 'JOB_TYPE': 'restart'})
+        self.assertEqual(self.of({'JOB_ID': '100'}, {'JOB_ID': '150', 'JOB_TYPE': 'reload'}, *stop)[0]['user'], 'this invocation')
+        # the journal no longer has the start of this invocation: its stop does not say what it started with
+        for kept in (stop, ({'JOB_ID': '150', 'JOB_TYPE': 'reload'},) + stop, ({'JOB_ID': '222', 'JOB_TYPE': 'stop'},)):
+            self.assertEqual(self.of(*kept), (None, 'the journal has no entry of the start of this invocation, so its start record is not known'), kept)
 
     def test_a_unit_with_no_record_and_a_record_that_is_not_one(self):
         asked = []

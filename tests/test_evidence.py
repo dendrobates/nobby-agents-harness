@@ -358,7 +358,7 @@ class Missing(Base):
         for at, job, user in ((BEGAN - 9000, 7, 'first'), (BEGAN - 6000, 8, 'second'), (BEGAN + 4000, 9, 'third')): self.started(at=at, job=job, User=('s', user))
         for job, user in ((7, 'first'), (8, 'second'), (9, 'third')):
             self.assertEqual(self.fact('user', job=job)['started']['value']['user'], user)
-        self.assertEqual(self.asked_journal[0], ['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', 'INVOCATION_ID=' + 'ab' * 16])
+        self.assertEqual(self.asked_journal[0], ['-q', '-b', '--no-pager', '-o', 'json', '--output-fields=JOB_ID', '_PID=1', 'JOB_TYPE=start', 'INVOCATION_ID=' + 'ab' * 16])
 
     def test_an_invocation_whose_record_was_not_written_has_none_and_not_the_record_of_the_one_before(self):
         self.started(job=7, MemoryMax=('t', 1))                  # of the invocation before; this one's was not written
