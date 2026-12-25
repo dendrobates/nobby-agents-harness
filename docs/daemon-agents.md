@@ -63,7 +63,9 @@ systemd does not restart it repeatedly, and prints the commands that show the ca
 
 `nobby exec` is for the agent's own commands: status, settings, plugin installation. Run
 from the owner's shell, those commands are outside the agent's namespaces and do not find
-the agent. root and the agent's Unix user can run `nobby exec`.
+the agent. root and the agent's Unix user can run `nobby exec`. The command is in the
+mount, PID, IPC, UTS and cgroup namespaces of the agent's process, with that process's
+environment.
 
 Run with `sudo`, the command is a process of the agent's unit: the unit's `MemoryMax=` and
 egress allowlist apply to it, it stops when the unit stops, and harness services identify

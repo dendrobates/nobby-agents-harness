@@ -196,10 +196,10 @@ Its features, in the order they are built:
   its unit runs no sandbox
   ([#119](https://github.com/dendrobates/nobby-agents-harness/issues/119)), `nobby run AGENT`
   starting the agent's own unit
-  ([#7](https://github.com/dendrobates/nobby-agents-harness/issues/7)), and the namespaces and the
-  environment of `nobby exec`
-  ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)). Steps 1 to 3 of 11 are
-  built.
+  ([#7](https://github.com/dendrobates/nobby-agents-harness/issues/7)), the cgroup namespace in
+  `nobby exec`, and a command the harness runs for its own purpose, which runs in a transient
+  unit and reads nothing of the agent's process
+  ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)). Built, steps 1 to 11.
 
 Its corrections, all built:
 
@@ -212,6 +212,13 @@ Its corrections, all built:
   ([#109](https://github.com/dendrobates/nobby-agents-harness/issues/109)).
 - `nobby-host-proxy.service`: bytes after a plain request are not relayed
   ([#108](https://github.com/dendrobates/nobby-agents-harness/issues/108)).
+- `nobby show AGENT` and `nobby run AGENT -- COMMAND` no longer delete the runtime directory of
+  an agent that is running
+  ([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)).
+
+Open before the release: whether `nobby network open` reverts an agent's own settings for a
+stopped agent, in place of `--stopped`
+([#158](https://github.com/dendrobates/nobby-agents-harness/issues/158)).
 
 Release 0.8.8, listed by the maintainer, 2026-12-24. Its main feature is network segregation: an
 agent with an egress allowlist reaches on localhost only what its unit grants. A prototype on

@@ -131,8 +131,11 @@ The file is owned by the invoking user. The agent can read it and cannot write i
 
     sudo nobby run my-agent
 
-Runs the agent with the sandbox and settings of its unit. Prints its output, exit status and
-duration.
+Starts the agent's own unit, `agent-my-agent.service`, as its timer does, and prints its
+output and exit status. The run has the unit's settings as systemd has them loaded. When the
+agent is running, the command prints the lines of that run and its exit status. `sudo nobby
+run my-agent -- COMMAND` runs another command in a transient unit with the unit's user,
+sandbox and settings.
 
 ## Grants
 
@@ -163,6 +166,24 @@ to. `--all` prints every local listener and socket instead of a count.
 
 A path the sandbox hides is absent inside it, so a hidden path and a nonexistent path give
 the same error to the agent. `show` distinguishes them.
+
+For a running agent `show` also compares three kinds of evidence, fact by fact: what systemd
+has loaded for the unit, what the agent started with, and what the kernel has in force for
+its processes (`design/agent-configuration.md`). The facts are the command, how it runs, the
+user, no-new-privileges, the memory limit, the network, the paths, the namespaces, the names
+of its variables and secrets, and its other settings.
+
+    evidence   11 facts: loaded, started with and in force agree
+
+A fact that differs is printed with both values and what it means: after `nobby paths add`
+without a restart, the paths loaded differ from those the agent started with, and the last
+line names the restart that applies them. `nobby list` prints one line for an agent with a
+difference, and `nobby check` reports it. A user who is not root can compare fewer facts,
+and the line says how many were not compared. Reading the network filter that is in force
+needs `bpftool`, which the package recommends.
+
+What is not evidence: the command line and the environment of the agent's own process, which
+the agent can change.
 
 ## Enable the timer
 

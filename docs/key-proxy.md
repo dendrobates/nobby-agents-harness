@@ -35,9 +35,17 @@ Design decisions: `design/key-proxy.md`. Test record: `trials/key-proxy.md`.
 
 ## Issue a token: `nobby keys grant`
 
+The agent's own commands are run in a transient unit with the agent's user, sandbox and
+environment (`design/agent-configuration.md`, decision 16). The token reaches the command
+through a pipe: it is not in that unit's properties or in the journal. Hermes Agent's own
+command takes the token as an argument, so while that command runs the token is in the
+machine's process list, which every user of the machine reads. The command is the agent's
+program: the token it is given is the agent's own, and what it prints is not evidence
+(`threat-model.md`).
+
 | Form | For | Effect |
 |---|---|---|
-| `sudo nobby keys grant AGENT SERVICE` | A running OpenClaw or Hermes Agent | Creates the token. Writes the key proxy's address and the token into the agent's settings with the agent's own commands. Restarts the agent. Does not print the token. Revokes the agent's earlier tokens for SERVICE |
+| `sudo nobby keys grant AGENT SERVICE` | An OpenClaw or Hermes Agent, running or not | Creates the token. Writes the key proxy's address and the token into the agent's settings with the agent's own commands. Restarts the agent. Does not print the token. Revokes the agent's earlier tokens for SERVICE |
 | `sudo nobby keys grant AGENT SERVICE --show` | Any other agent | Prints the token once, and the address for the agent's client. The owner writes both into the agent's settings. Earlier tokens stay valid until revoked |
 
 - The agent's kind is read from its unit, where `nobby adopt --kind KIND` writes it. For an

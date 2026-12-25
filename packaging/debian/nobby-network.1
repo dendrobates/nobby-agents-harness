@@ -65,7 +65,8 @@ wrote it. For one adopted before the kind was stored there,
 .BI \-\-kind " KIND"
 gives it once, and it is written into the unit. A component of such an agent that ignores the
 proxy variables, such as OpenClaw's browser, is configured for the egress proxy with the agent's own
-commands, run inside it while it runs; the agent is then restarted.
+commands, each run in a transient unit with the agent's user, sandbox and environment; the agent
+is then restarted.
 .IP
 It reports the agent as limited only when systemd confirms it. Before it writes anything it tests
 whether this machine enforces systemd IP address filtering, with a short transient unit that has

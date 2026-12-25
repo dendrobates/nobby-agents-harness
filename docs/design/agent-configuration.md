@@ -1,7 +1,7 @@
 # What is known of an agent: four kinds of evidence and one reader
 
 Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and steps 9 and 10
+are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and steps 9 to 11
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -348,8 +348,12 @@ agent. The harness reads nothing of the agent's process for it.
   not in the transient unit's `ExecStart=` or its description, which any user reads with
   `systemctl show` and which systemd writes to the journal: `nobby keys grant` passes a
   token as an argument of Hermes Agent's own command.
-- `nobby keys grant` and `nobby network limit` and `open` no longer require the agent to be
-  running.
+- `nobby keys grant` no longer refuses an agent that is not running. It restarts the agent
+  after its commands, as before, which starts it. `nobby network limit` and `open` keep
+  their own test of whether the agent is active: `open` for an agent of a kind with settings
+  of its own that is inactive or failed still requires `--stopped`, and leaves those
+  settings. With a transient unit `open` could revert them itself; that is not built
+  ([#158](https://github.com/dendrobates/nobby-agents-harness/issues/158)).
 
 What differs from a command inside the running agent, measured:
 

@@ -78,9 +78,12 @@ started from a shell is in no agent's unit and is refused, also with a valid tok
 Creates a token for an agent of a kind the harness knows
 .RB ( openclaw ,
 .BR hermes )
-and sets the address and the token in the agent. The agent's own commands are run
-inside the agent while it runs, and it is then restarted. The token is never shown. Only
-the token's SHA-256 is stored. The kind is read from the agent's unit, where
+and sets the address and the token in the agent. The agent's own commands are run in
+a transient unit with the agent's user, sandbox and environment, whether the agent is
+running or not, and the agent is then restarted. The token is never shown, and is not
+in the journal or in the properties of that unit. Where the agent's own command takes
+the token as an argument, as Hermes Agent's does, it is in the machine's process list
+while that command runs. Only the token's SHA-256 is stored. The kind is read from the agent's unit, where
 .B nobby adopt \-\-kind
 wrote it; for an agent adopted before the kind was stored there,
 .BI \-\-kind " KIND"

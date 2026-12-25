@@ -517,6 +517,14 @@ Not implemented
 
 - `nobby adopt --kind hermes` runs `on` for a daemon agent. `--no-telemetry` skips it.
   `nobby remove` removes the plugin.
+- Hermes Agent's own command is run in a transient unit with the agent's user, sandbox and
+  environment, whether the agent is running or not (`design/agent-configuration.md`,
+  decision 16).
+- For an agent whose unit a package installed, `on` and `off` write the changed unit to
+  `/etc/systemd/system` as a copy and change no file of the package. systemd then uses the
+  copy, and an upgrade of the package no longer changes the agent's unit. Both paths are
+  printed and the command asks before the plugin is copied, enabled or removed; `--yes`
+  answers.
 - `nobby list` and `nobby show AGENT` print the state: `on`, `off`, `partly`, or `-` for an
   agent kind with no plugin.
 

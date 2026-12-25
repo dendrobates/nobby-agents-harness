@@ -48,8 +48,57 @@ nobby-agents-harness (0.8.7-0ppa1) UNRELEASED; urgency=medium
     package removed its file in /etc/sysusers.d: nobby user list gave
     "the owner" for it, and nobby new and nobby adopt refused its
     agent's name (#106).
+  * What is known of an agent is reported in four kinds of evidence
+    (docs/design/agent-configuration.md): what the unit's files declare,
+    what systemd has loaded, what the invocation started with, and what
+    the kernel has in force for its processes. nobby show AGENT compares
+    the last three fact by fact for a running agent, prints each fact
+    that differs with both values, and one line with how many agree.
+    nobby list has a line for an agent with a difference, nobby check
+    reports it, and the --json documents have each value with its kind,
+    its source and its time. The command line and the environment of the
+    agent's own process are not read as evidence.
+  * nobby-start-record@.service, a unit of the harness, writes what
+    systemd has loaded for an agent unit before each start, to
+    /run/nobby-agents-harness/runs, readable by root. It holds the names
+    of the unit's variables and credentials and no value of either. The
+    run span has the settings the invocation started with; it had those
+    loaded when the run ended.
+  * What is in force is read from the kernel, from outside the agent:
+    the unit's cgroup, its processes' identities, namespaces and mounts,
+    and the network filter, which needs bpftool. Recommends: bpftool.
+  * nobby run AGENT starts the agent's own unit, as its timer does; it
+    started a transient unit built from the unit's files (#7). nobby run
+    AGENT -- COMMAND is unchanged.
+  * How an agent runs is read from what systemd has loaded: a unit that
+    keeps running by Restart= is a daemon whatever its file says (#119).
+    For a unit that runs no sandbox, nobby paths add, nobby paths remove
+    and nobby exec change and run nothing and say why.
+  * An agent whose unit a package installed, under
+    /usr/lib/systemd/system: nobby paths add and remove, nobby user set,
+    nobby approvals on and off and nobby telemetry on and off write the
+    changed unit to /etc/systemd/system as a copy, and change no file of
+    the package (#85). They refused. Both paths are printed before the
+    question. nobby approvals and nobby telemetry, which ask no question
+    otherwise, ask one for such a unit, and take --yes. nobby remove
+    still refuses.
+  * nobby exec enters the cgroup namespace of the agent as well (#114).
+  * nobby keys grant, nobby telemetry on and off and nobby network limit
+    and open run the agent's own program in a transient unit, with the
+    environment systemd gives the unit, whether the agent is running or
+    not (#114). For a running agent the program had the environment of
+    the agent's process, which the agent chooses. The command and its
+    input reach the unit through a pipe, read by
+    libexec/command-from-pipe: they are not in the unit's properties or
+    in the journal. nobby keys grant no longer refuses an agent that is
+    not running.
+  * nobby show AGENT and nobby run AGENT -- COMMAND deleted the runtime
+    directory of a running agent whose unit has RuntimeDirectory=, a
+    daemon agent's: the transient unit they start had that directory,
+    and systemd removed it when the unit stopped. Every such unit sets
+    RuntimeDirectoryPreserve=yes (#157).
 
- -- Rick Clark <dendrocloud@gmail.com>  Wed, 23 Dec 2026 22:30:00 -0500
+ -- Rick Clark <dendrocloud@gmail.com>  Thu, 24 Dec 2026 23:00:00 -0500
 
 nobby-agents-harness (0.8.6.1-0ppa1) resolute; urgency=medium
 

@@ -261,7 +261,8 @@ is a transient unit and is not the last invocation of the agent's own unit.
 .TP
 .BI exec " AGENT " \-\- " COMMAND"
 Runs a command inside the sandbox of an agent that is running, as the agent's
-user, with the agent's environment and in its working directory. An agent's own commands,
+user, with the agent's environment and in its working directory. It is in the
+mount, PID, IPC, UTS and cgroup namespaces of the agent's process. An agent's own commands,
 such as the one that shows its status or installs an addition, then see the
 agent they manage, which they do not from outside its sandbox. Root may run
 it, and so may the user the agent runs as. The command sees what the agent
