@@ -212,8 +212,8 @@ Its corrections, all built:
   ([#109](https://github.com/dendrobates/nobby-agents-harness/issues/109)).
 - `nobby-host-proxy.service`: bytes after a plain request are not relayed
   ([#108](https://github.com/dendrobates/nobby-agents-harness/issues/108)).
-- `nobby show AGENT` and `nobby run AGENT -- COMMAND` no longer delete the runtime directory of
-  an agent that is running
+- `nobby show AGENT` and `nobby run AGENT -- COMMAND` no longer remove the runtime directory of
+  a running agent on the machine. An agent in a sandbox was not affected
   ([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)).
 
 Open before the release: whether `nobby network open` reverts an agent's own settings for a

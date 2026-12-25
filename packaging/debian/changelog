@@ -92,11 +92,13 @@ nobby-agents-harness (0.8.7-0ppa1) UNRELEASED; urgency=medium
     libexec/command-from-pipe: they are not in the unit's properties or
     in the journal. nobby keys grant no longer refuses an agent that is
     not running.
-  * nobby show AGENT and nobby run AGENT -- COMMAND deleted the runtime
-    directory of a running agent whose unit has RuntimeDirectory=, a
-    daemon agent's: the transient unit they start had that directory,
-    and systemd removed it when the unit stopped. Every such unit sets
-    RuntimeDirectoryPreserve=yes (#157).
+  * nobby show AGENT and nobby run AGENT -- COMMAND removed
+    /run/nobby-agents/AGENT of a running agent: the transient unit they
+    start had the agent unit's RuntimeDirectory=, and systemd removed
+    the directory when that unit stopped. An agent in a sandbox was not
+    affected: its runtime directory there is an empty read-only tmpfs of
+    its own. A unit that runs no sandbox lost the directory. Every such
+    transient unit sets RuntimeDirectoryPreserve=yes (#157).
 
  -- Rick Clark <dendrocloud@gmail.com>  Thu, 24 Dec 2026 23:00:00 -0500
 

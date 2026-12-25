@@ -394,13 +394,28 @@ the start job failed ([#155](https://github.com/dendrobates/nobby-agents-harness
 
 ## The runtime directory of a running agent
 
-A transient unit the harness starts for an agent had the agent unit's `RuntimeDirectory=`.
-When it stopped, systemd removed that directory, which is the running agent's:
-`nobby show AGENT` and `nobby run AGENT -- COMMAND` deleted `/run/nobby-agents/AGENT` of a
-running daemon agent ([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)). Every transient
-unit the harness starts for an agent sets `RuntimeDirectoryPreserve=yes`. The agent's own
-unit removes the directory when the agent stops. A transient unit started while the agent
-is stopped leaves an empty directory until the agent next stops, or the machine restarts.
+A transient unit the harness starts for an agent had the agent unit's `RuntimeDirectory=`,
+which every unit `nobby new` and `nobby adopt` write has. When the transient unit stopped,
+systemd removed that directory: `nobby show AGENT` and `nobby run AGENT -- COMMAND` removed
+`/run/nobby-agents/AGENT` on the machine while the agent ran
+([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)).
+
+The effect:
+
+- For an agent in a sandbox, none. `libexec/sandbox` puts an empty read-only tmpfs at
+  `$XDG_RUNTIME_DIR` inside the sandbox. The agent cannot write there, and that tmpfs stays as
+  it is when the directory on the machine is removed.
+- For a unit that runs no sandbox and has a `RuntimeDirectory=`, its processes use the
+  directory on the machine, and lost it.
+
+The first version of this section, of the issue and of the changelog entry said that what the
+agent had written there was deleted, and that it was a daemon agent's directory. Both were
+wrong: the file in the test was written by root from outside the agent.
+
+Every transient unit the harness starts for an agent sets `RuntimeDirectoryPreserve=yes`.
+The agent's own unit removes the directory when the agent stops. A transient unit started
+while the agent is stopped leaves an empty directory until the agent next stops, or the
+machine restarts.
 
 ## The run span
 
@@ -729,15 +744,21 @@ unit's own command too) and `tests/test_agent_cli.py` (the cgroup namespace amon
 by an open file for root). Three wrong changes, each made alone, each failed a test.
 
 Step 10, first part, on both test targets with a test build of 2026-12-24, the same on both, for a
-unit from `nobby new` with the command `/bin/sleep 600` and the two lines `nobby adopt` writes
-for a daemon agent, `RuntimeDirectory=` and `XDG_RUNTIME_DIR`:
+unit from `nobby new` with the command `/bin/sleep 600`. The unit had `RuntimeDirectory=` and
+`XDG_RUNTIME_DIR` as `nobby new` writes them; the test added the same two lines again. One file
+was written into the directory on the machine by root, from outside the agent:
 
-- Before this part, `nobby show` and `nobby run AGENT -- /bin/true` each left the running agent
-  without `/run/nobby-agents/AGENT` ([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)). With it, the directory and the file the
-  agent had there were in place after `nobby show`, `nobby run AGENT -- /bin/true` and
+- Before this part, `nobby show` and `nobby run AGENT -- /bin/true` each left the machine
+  without `/run/nobby-agents/AGENT` while the agent ran ([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)). With it, the directory and that
+  file were in place after `nobby show`, `nobby run AGENT -- /bin/true` and
   `nobby exec`. The directory was removed when the agent stopped. `nobby run AGENT -- /bin/true`
   for the stopped agent left an empty directory, which was removed when the agent next ran and
   stopped.
+- With a build of the tag `v0.8.6.1`, the same on both targets: `nobby show` and
+  `nobby run AGENT -- /bin/true` removed the directory on the machine, and `nobby exec` did not.
+  Inside the sandbox of the running agent, `$XDG_RUNTIME_DIR` was an empty read-only tmpfs
+  before `nobby show` and after it: the file the agent's command tried to write there at its
+  start did not exist.
 - `nobby exec` as root: the command read `0::/` from `/proc/self/cgroup`, as the agent's own
   process does, and was in the cgroup, mount, PID, IPC and UTS namespaces of the agent's
   processes. From the machine its cgroup was the agent unit's. `nobby show` printed that 11 facts
@@ -776,8 +797,9 @@ Not tested in the second part of step 10: Hermes Agent's and OpenClaw's own prog
 `nobby network limit` and `open`, which need a kind with settings of its own for the egress
 proxy; a unit with an `EnvironmentFile=`.
 
-Not tested in the first part of step 10: a unit written by `nobby adopt` for a daemon agent;
-release 0.8.6.1 as installed; what Hermes Agent or OpenClaw does without its runtime directory.
+Not tested in the first part of step 10: a unit that runs no sandbox and has a
+`RuntimeDirectory=`, which is the case the correction is for; the packages of release 0.8.6.1 as
+published, where a build of its tag was used.
 
 Not tested on a machine: `busctl` from inside `nobby-key-proxy.service`,
 `nobby-host-proxy.service` and `nobby-telemetry-proxy.service` (no agent in the run sent a
