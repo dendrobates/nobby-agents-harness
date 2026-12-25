@@ -324,10 +324,66 @@ transient unit's command as it does in the unit's own (tested).
 The probe of `nobby show` runs in such a transient unit. Its lines are labelled as what a new
 run is given, not as what the running agent has.
 
-## `nobby exec`
+## `nobby exec`, and a command the harness runs for its own purpose
 
-It enters the cgroup namespace as well. A command the harness runs for its own purpose gets
-no `LD_*` variable and a fixed `PATH` ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)).
+Two things are separate ([#114](https://github.com/dendrobates/nobby-agents-harness/issues/114)).
+
+**`nobby exec AGENT -- COMMAND`** is the owner's command inside the running agent. It gets
+the environment of the agent's process, as before: the owner asked for a command where the
+agent is. It enters the cgroup namespace of the agent's process as well as the mount, PID, IPC
+and UTS namespaces. The process is written into the agent's cgroup before the namespaces are
+entered, as before, so its own cgroup is inside the namespace it enters.
+
+**A command the harness runs for its own purpose** is the agent's own program, run by
+`nobby keys grant`, `nobby telemetry on` and `off`, and `nobby network limit` and `open`.
+Through step 9 it ran through `nobby exec` when the agent was running, with the environment
+read from `/proc/PID/environ`, which the agent's process chooses. It now runs in a transient
+unit, whether the agent is running or not, as `nobby telemetry` already ran it for a stopped
+agent. The harness reads nothing of the agent's process for it.
+
+- The environment is what systemd gives a unit with the agent unit's `[Service]` lines. A
+  variable the agent's process added to itself is not in it.
+- The command's arguments and its input are passed to the unit through a pipe, and a
+  program of the harness inside the sandbox reads them and becomes the command. They are
+  not in the transient unit's `ExecStart=` or its description, which any user reads with
+  `systemctl show` and which systemd writes to the journal: `nobby keys grant` passes a
+  token as an argument of Hermes Agent's own command.
+- `nobby keys grant` and `nobby network limit` and `open` no longer require the agent to be
+  running.
+
+What differs from a command inside the running agent, measured:
+
+| | Inside the running agent | In a transient unit |
+|---|---|---|
+| The agent's state directory and the paths its unit grants | The same files | The same files |
+| `/tmp` | The agent's | Its own |
+| Processes it sees | The agent's | Its own |
+| cgroup and `MemoryMax=` | The agent's | Its own unit, with the same limit |
+| Time for `/bin/true` | 80 ms | 85 ms |
+
+Not enforced, in either form: the command is the agent's program, at a path the agent can
+often write, run as the agent's user. A compromised agent runs its code in it. The command
+is given nothing the agent does not hold, and what it prints is not evidence.
+`docs/threat-model.md` states this.
+
+Not enforced: an `EnvironmentFile=` of the unit that the agent can write is read by systemd
+for the transient unit too.
+
+The transient unit is built by `libexec/run-agent` from the text of the unit's files, as
+`nobby run AGENT -- COMMAND` is. That is the declared kind, and a unit whose files changed
+since systemd read them gets the files' settings. `systemd-run --wait` reports success when
+the start job failed ([#155](https://github.com/dendrobates/nobby-agents-harness/issues/155)); the check of
+[#116](https://github.com/dendrobates/nobby-agents-harness/issues/116) for mounts stays.
+
+## The runtime directory of a running agent
+
+A transient unit the harness starts for an agent had the agent unit's `RuntimeDirectory=`.
+When it stopped, systemd removed that directory, which is the running agent's:
+`nobby show AGENT` and `nobby run AGENT -- COMMAND` deleted `/run/nobby-agents/AGENT` of a
+running daemon agent ([#157](https://github.com/dendrobates/nobby-agents-harness/issues/157)). Every transient
+unit the harness starts for an agent sets `RuntimeDirectoryPreserve=yes`. The agent's own
+unit removes the directory when the agent stops. A transient unit started while the agent
+is stopped leaves an empty directory until the agent next stops, or the machine restarts.
 
 ## The run span
 
@@ -383,6 +439,8 @@ COMMAND` keeps the check of [#116](https://github.com/dendrobates/nobby-agents-h
 | 13 | Declared is the unit's files and whether systemd has read them, with no value for each fact. `systemd-analyze security --offline` was tested as a source of declared values and is not one | 2026-12-24 |
 | 14 | Two digests: one over the properties of the service that systemd marks constant, and one over the resource control settings by a list in the harness. Not one over every property | 2026-12-24 |
 | 15 | When a fact agrees between two kinds is a rule for each fact, stated under "The reader's output". The paths and namespaces of the sandbox are judged by what the unit grants; other writable mounts are listed and not judged. `nobby show` and `nobby check` read every kind; `nobby list` reads loaded and started | 2026-12-24 |
+| 16 | A command the harness runs for its own purpose runs in a transient unit with the environment systemd gives the unit, running agent or not. `nobby exec` keeps the environment of the agent's process, for the owner's command. In place of removing `LD_*` and setting `PATH` | 2026-12-24 |
+| 17 | Every transient unit the harness starts for an agent sets `RuntimeDirectoryPreserve=yes` | 2026-12-24 |
 
 ## Unresolved design decisions
 
@@ -403,7 +461,9 @@ Each stops for review. Steps 1 to 3 are built.
 7. The run span takes the unit's settings from the start record.
 8. `nobby run AGENT` starts the unit.
 9. Commands that change a unit: the copy, and the sentence for a unit with no sandbox.
-10. `nobby exec`.
+10. `nobby exec` enters the cgroup namespace, and `RuntimeDirectoryPreserve=yes` (first part).
+    A command the harness runs for its own purpose runs in a transient unit, with its
+    arguments and input through a pipe (second part).
 11. Guides, man pages, `threat-model.md`, `direction.md`, changelog, release notes.
 
 ## Test coverage
