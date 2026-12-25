@@ -1,7 +1,9 @@
 # What is known of an agent: four kinds of evidence and one reader
 
-Status: proposal, 2026-12-23, amended twice on 2026-12-24, for release 0.8.7. Decisions 1 to 15
-are final; none is unresolved. Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and steps 9 to 11
+Status: proposal, 2026-12-23, amended twice on 2026-12-24 and once on 2026-12-25, for release
+0.8.7. Decisions 1 to 17 are final. Decision 18, of 2026-12-25, is proposed and not built: "The
+record of an invocation" states it, and what is built pairs a record by time, which is wrong.
+Built: steps 1 to 3 of the first version of this note, steps 4 to 8, and steps 9 to 11
 ("Test coverage" states where each was run); step 6 replaces part of what steps 1 to 3 built.
 Issues:
 [#119](https://github.com/dendrobates/nobby-agents-harness/issues/119),
@@ -123,10 +125,53 @@ the unit's files, when other units were loaded. Of all properties `systemctl sho
 unit, 43 of 295 changed across a restart, a reload and a stop with no change to the files, so a
 digest over all of them states nothing.
 
-The record of an invocation is the newest record of its unit written before the invocation began
-(`InactiveExitTimestampMonotonic`, or for an invocation that has ended and whose unit systemd no
-longer holds, the first journal entry of the invocation). systemd assigns the invocation ID when
-the unit starts, after the record is written, so the record does not hold it.
+### The record of an invocation
+
+Proposed, 2026-12-25, decision 18. Not built.
+
+systemd assigns the invocation ID when the unit starts, after the record is written, so the
+record cannot hold it. What the record program can read is the ID of the unit's queued start
+job, in the unit's property `Job`. PID 1 writes that ID as `JOB_ID` in the journal entries
+"Starting UNIT" and "Started UNIT" or "Finished UNIT", which carry `INVOCATION_ID`.
+
+- The record program stores the job ID in the record.
+- The reader has the invocation ID. It asks the journal of this boot for PID 1's entries with
+  that `INVOCATION_ID`, takes the `JOB_ID` of the first that has one, and takes the record of
+  the unit with that job ID.
+- No time is compared. The times stay in the record, to be shown.
+- No record with that job ID: the reader reports that no start record was written for this
+  invocation. No journal entry with a job ID: it reports that the journal no longer has the
+  start of this invocation, so its record is not known. It takes no other record. The run
+  span then has the settings loaded when the run ended, with `loaded_after_run`, as with no
+  record.
+- When the unit is active as the record program runs, the start starts nothing: the program
+  writes no record.
+
+Job IDs count from the boot, and so do the records, which are under `/run`.
+
+What is built through step 11 pairs by time: the newest record written before
+`InactiveExitTimestampMonotonic`. An outside review of `280e67a` found that this gives one
+invocation the record of another, and the runs below confirmed it and found a second case. Each
+was run on both test targets with a build of `main`, the same on both:
+
+| Case | What the rule of step 4 returned |
+|---|---|
+| Invocation A recorded; the record unit masked; a memory limit changed; invocation B started | A's record for B. `nobby show` printed "10 of 11 facts agree, 1 does not" for B, a difference that does not exist |
+| An automatic restart by `Restart=`, with `RestartSec=1` | The record of the invocation before. systemd sets `InactiveExitTimestampMonotonic` when it schedules the restart: 22.88 s, with the record of the new start written at 24.17 s and its process started at 24.18 s |
+| A start that systemd skips, `ConditionPathExists=` of a path that is not there | A record is written and the unit gets no invocation ID. The next invocation whose record is not written gets it |
+| `systemctl start` for a unit that is active | The record unit runs again and writes a record. Eight of them delete the record of the running invocation, since the 8 newest are kept |
+
+The second case needs no failure. The test of step 7 checked that the run span of each of six
+restarts had the kind `started`, and not which record it was read from: with settings that do
+not change, the record of the invocation before has the same values.
+
+A lower bound from systemd does not repair the rule: after a stop systemd unloads the unit, and
+`InactiveEnterTimestampMonotonic` was 0 for the next invocation.
+
+Not covered by decision 18: an invocation whose start the journal no longer has. A daemon that
+runs longer than the journal keeps its entries has no start record known for it from then on.
+
+Cost: one journal query for a pairing. Not measured.
 
 What started the invocation is not in the record. systemd publishes it on the unit once it has
 started, in the property `ActivationDetails`: the timer or path unit, and for a timer the time.
@@ -473,6 +518,7 @@ COMMAND` keeps the check of [#116](https://github.com/dendrobates/nobby-agents-h
 | 15 | When a fact agrees between two kinds is a rule for each fact, stated under "The reader's output". The paths and namespaces of the sandbox are judged by what the unit grants; other writable mounts are listed and not judged. `nobby show` and `nobby check` read every kind; `nobby list` reads loaded and started | 2026-12-24 |
 | 16 | A command the harness runs for its own purpose runs in a transient unit with the environment systemd gives the unit, running agent or not. `nobby exec` keeps the environment of the agent's process, for the owner's command. In place of removing `LD_*` and setting `PATH` | 2026-12-24 |
 | 17 | Every transient unit the harness starts for an agent sets `RuntimeDirectoryPreserve=yes` | 2026-12-24 |
+| 18 | A start record is paired with its invocation by the ID of the start job, which the record holds and PID 1 writes to the journal with the invocation ID. No time is compared, and when there is no pair no other record is taken. In place of "the newest record written before the invocation began" | Proposed 2026-12-25 |
 
 ## Unresolved design decisions
 
@@ -807,6 +853,25 @@ request through one); Nobby Desktop's window.
 
 Through step 3, `nobby remove`, `nobby run`, `nobby paths` and `nobby user set` read whether an
 agent is a daemon from the unit file's text (`_stays()`). The first part of step 9 removed that.
+
+Prototypes for decision 18, on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10 (systemd 261.3),
+2026-12-25, in virtual machines, the same on both. A test unit ordered before the agent's unit, as
+`nobby-start-record@.service` is, wrote the ID of the unit's property `Job`. No code of the
+harness was changed.
+
+| Start | The job ID read before the start | `JOB_ID` in PID 1's entries of the invocation |
+|---|---|---|
+| `systemctl start`, `Type=exec` | 1705 | 1705, in "Starting" and "Started" |
+| An automatic restart by `Restart=` | 2588, with the unit `activating`, `auto-restart-queued` | 2588 |
+| A timer, `Type=oneshot` | 1849 | 1849, in "Starting" and "Finished"; "Deactivated successfully" has none |
+| A path unit, `Type=oneshot` | 2286 | 2286 |
+| `Type=notify` | 4045 | 4045 |
+| At boot, enabled in `multi-user.target` | 375 | 375 |
+| `systemctl start` for a unit that is active | 4341, with the unit `active`, `running`; the invocation's job was 4193 | No entry is written; the invocation's entries have 4193 |
+
+Not tested for decision 18: a start as a dependency of another unit; `systemctl restart`, where
+the test unit was stopped by its own start limit; a journal that has rotated past the start of
+a running invocation; the time one query takes.
 
 Prototypes for this amendment, on Ubuntu 26.04.1 (systemd 259.9) and Ubuntu 26.10
 (systemd 261.3), 2026-12-24, in virtual machines, with the same output on both. None uses
