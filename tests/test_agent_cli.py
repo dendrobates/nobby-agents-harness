@@ -461,6 +461,17 @@ class RemoveAuthority(Authority):
         self.assertEqual((status, doc['error']['code'], self.lines(self.asked), os.path.lexists(self.unit)), (1, 'preview_changed', [], True))
         self.assertIn('[archive]\nagents = digest\n', self.read(self.services))
 
+    def test_the_hash_is_over_what_would_be_written_so_a_changed_value_of_a_removed_line_is_accepted_and_a_changed_kept_line_is_not(self):
+        # docs/design/agent-removal.md, "--preview, --expect and --json": the hash is not over the text approvals.conf has before the change.
+        _, doc = self.doc('--preview'); sha = doc['deletes']['sha256']
+        with open(self.approvals, 'w') as f: f.write(APPROVALS_CONF.replace('mail.send = approve', 'mail.send = deny'))      # a line that stays: another file would be written
+        status, refused = self.doc('--yes', '--expect', sha)
+        self.assertEqual((status, refused['error']['code'], os.path.lexists(self.unit)), (1, 'preview_changed', True))
+        with open(self.approvals, 'w') as f: f.write(APPROVALS_CONF.replace('digest.send = approve', 'digest.send = deny'))  # a line that is taken out: the same file is written
+        status, done = self.doc('--yes', '--expect', sha)
+        self.assertEqual((status, os.path.lexists(self.unit)), (0, False))
+        self.assertEqual(self.read(self.approvals), APPROVALS_CONF.replace('digest.send = approve\ndigest.delete = deny\n', ''))
+
     def test_a_file_that_does_not_parse_is_refused_before_anything_is_stopped_or_revoked(self):
         for path in (self.services, self.approvals):
             was = self.read(path)

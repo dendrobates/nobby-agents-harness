@@ -131,7 +131,7 @@ space between tokens (`change.plan()` in `nobby_harness/change.py`). The documen
 | Key | Value | Commands |
 |---|---|---|
 | `command` | `adopt`, `paths add`, `paths remove` or `remove` | All |
-| `files` | Array of `{path, text}`: the agent unit, then the timer. For `adopt`, `paths add` and `paths remove` the text the command would write; for `remove` the text the files have, since an agent whose unit changed is another agent than the one previewed | All |
+| `files` | Array of `{path, text}`. For `adopt`, `paths add` and `paths remove`: the agent unit, then the timer, with the text the command would write. For `remove`: the agent unit and the timer with the text they have, since an agent whose unit changed is another agent than the one previewed; then `services.conf` and `approvals.conf`, each only when the command takes the agent out of it, with the text the command would write (`design/agent-removal.md`) | All |
 | `deletes` | The paths the command would delete, sorted | `remove` |
 | `mounts` | Array of `{path, owner, group}`, and `new` for `paths add` and `paths remove`: the section `mounts` of the preview without the two `foreign_` keys | `adopt`, `paths add`, `paths remove` |
 | `network` | `{policy, hosts, private_address}`: the section `network` of the preview | `adopt` |

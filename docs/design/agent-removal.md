@@ -133,9 +133,14 @@ the command for what release 0.8.6 or earlier left on a host.
 
 ### `--preview`, `--expect` and `--json`
 
-`design/desktop-operations.md` applies. The new text of each rewritten file is a file of the
-plan, so the hash covers it, and a file changed between the preview and the apply gives
-`preview_changed`. Steps 4 to 7 are effects of the plan. The detail of `stop_serving` is the
+`design/desktop-operations.md` applies. The hash is over what `nobby remove` would do: the
+text the agent unit and the timer have, the text it would write to `services.conf` and to
+`approvals.conf`, the paths deleted, and the effects in order. It is not over the text those
+two settings files have before the change. A change to one of them between the preview and
+the apply gives `preview_changed` when the text the command would write, or an effect, is
+another than the one previewed. It is accepted when both are the same: a line of the agent
+in `[standing]` changed from `approve` to `deny` is taken out in either case, the file
+written is the one previewed, and `--expect` matches. Steps 4 to 7 are effects of the plan. The detail of `stop_serving` is the
 units restarted. A file that the user running a preview cannot read is reported as
 `unavailable` with `permission_denied`, as the token count is.
 
