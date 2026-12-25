@@ -124,7 +124,11 @@ The interface is the socket and the declaration. A service in any language:
   `systemctl try-restart`, so that it stops listening on that agent's socket. A service that
   is not written with `nobby_harness.service` has to remove, when it starts, the socket and
   the directory of every agent its section no longer names: `nobby remove` waits 30 seconds
-  for the directory to be gone and reports the step as failed when it is still there.
+  for the directory to be gone and reports the step as failed when it is still there. It
+  also has to read the section a second time once it has created its sockets, and remove
+  the socket and the directory of an agent the second read does not name: `nobby remove`
+  restarts a service only when it finds the agent's directory, and a name taken out between
+  the read and the creation of the directory would otherwise be served.
 - For each agent, creates `/run/nobby-agents-harness/services/<name>/<agent>` with mode 0755
   and listens on a Unix domain socket named `socket` in it, mode 0666.
 - For each accepted connection, reads the peer's PID (`SO_PEERPIDFD`, or `SO_PEERCRED`) and

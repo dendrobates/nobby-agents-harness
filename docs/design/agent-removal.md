@@ -124,6 +124,18 @@ for a state to settle, of `5906d90`, had widened it. Not taken: waiting for the 
 settle before the plan is made, which makes a preview wait up to 30 s and does not hold the
 state until the step runs.
 
+A service that reads `services.conf` once as it starts leaves an interval, amended
+2026-12-25. The service reads the file with the agent's name in it; `nobby remove` rewrites
+the file and finds no directory of the agent, so it restarts nothing; the service then
+creates the directory and listens there. The agent's unit is deleted and the socket of its
+name stays until the service is restarted, and an agent made later with that name would be
+answered on it. `service.serve()` now reads the file a second time, once every socket
+exists, and closes and removes the socket and the directory of each agent that read no
+longer lists. A name taken out before the second read is dropped by the service. A name
+taken out after it has its directory by then, which `nobby remove` finds, and it restarts
+the service. The second outside review found the interval by reading the code. It has not
+been made to happen on a machine.
+
 ### Step 7: retiring the approval records
 
 The retired location is
@@ -326,6 +338,7 @@ commit e5be456 for steps 1 to 3, of commit f1ca5f0 for step 4, of commit a5ec024
 | The state of a shared service, before and after the restart: `active`, `inactive`, `failed`, each other state and no answer; a state that settles within the wait; nothing removed for a state that does not: `tests/test_removal.py` (class `StopServing`), and one test of `nobby remove` in `tests/test_agent_cli.py`. Ten wrong changes to the code each failed a test | Offline, with the state and the clock given by the test |
 | `nobby remove` when `nobby telemetry off` returns status 1: the step `telemetry_off` is failed with the sentence, in the text and in `--json`, and the later steps run: `tests/test_agent_cli.py`. Four wrong changes to the code each failed a test | Offline, with `telemetry_cli.off` a mock |
 | The plan's list of restarts and the step: an active unit the plan did not name, one that was starting at the plan and is active at the step, one the plan named that has stopped; `nobby remove` for a service that becomes active after the list was shown, a preview made while it was starting and applied with `--expect` once it is active, and the result naming the services restarted: `tests/test_removal.py`, `tests/test_agent_cli.py`. Nine wrong changes to the code each failed a test | Offline |
+| A shared service whose section loses an agent between its read of `services.conf` and its second read: the agent has no directory and is answered `unavailable`, the other agent is answered, and the service ends with no error; with the file unchanged both agents are answered: `tests/test_service.py`. Three wrong changes to the code each failed a test; two more, which leave a closed socket in the service's own lists, changed nothing a test can observe | Offline, with the real `service.serve()` in a thread and the file rewritten by the test |
 | A shared service that takes 12 s to start (`ExecStartPre=/bin/sleep 12`), restarted, then: (a) `sudo nobby remove AGENT --yes` 2 s later: the list stated the service as `activating`, the service read `services.conf` after the name was out and dropped the socket, exit 0 after 10 s with no restart; (b) `sudo nobby remove AGENT`, the list shown while it was `activating` and `y` answered once it was active with the socket: exit 1 after 48 s with the sentence, the service not restarted, the socket and the unit left; (c) the command again: the list named the restart, the service was restarted, exit 0 | The same two virtual machines, as root, 2026-12-25, test build `0.8.7-0ppa1~test202612251448`. The wording of the line in the list was changed after this run |
 | A shared service held in `activating` by `ExecStartPre=/bin/sleep 70`: `sudo nobby remove AGENT --yes` exited 1 after 30 s with the sentence, the agent's socket and unit were left and its name was out of `services.conf`; once the service was active the same command exited 0. A shared service in `deactivating` that stopped within the wait: `nobby remove` exited 0 after 10 s and the socket was gone | The same two virtual machines, as root, 2026-12-25, test build `0.8.7-0ppa1~test202612251122` |
 

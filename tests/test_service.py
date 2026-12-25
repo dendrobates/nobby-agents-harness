@@ -267,6 +267,27 @@ class Calls(Running):
         self.assertFalse(os.path.exists(self.sock('gmail')))
         self.assertEqual(service.call('echo', 'echo', agent='gmail').error, 'unavailable')
 
+    def test_an_agent_taken_out_of_the_owners_file_while_the_service_starts_is_not_served(self):
+        # nobby remove takes the name out after the service read the file and before it made the agent's directory:
+        # the service reads the file once more when every socket exists.
+        read, was = [], service.served
+        def served(name):
+            read.append(name)
+            if len(read) == 2: self.owner('[echo]\nagents = scheduler\n')      # between the two reads, gmail is taken out
+            return was(name)
+        self.addCleanup(setattr, service, 'served', was); service.served = served
+        self.start(ECHO, agents='scheduler gmail')
+        self.assertEqual((read, sorted(os.listdir(os.path.join(self.tmp.name, 'run', 'echo')))), (['echo', 'echo'], ['scheduler']))
+        self.assertEqual(service.call('echo', 'echo', {'x': 1}, agent='scheduler').result, {'agent': 'scheduler', 'args': {'x': 1}})
+        self.assertEqual(service.call('echo', 'echo', agent='gmail').error, 'unavailable')
+        self.stop.set(); self.thread.join(5)                                   # at its end it removes the socket of the agent it serves, and no error is raised
+        self.assertEqual(self.crashed, [])
+
+    def test_the_second_read_of_the_owners_file_drops_nobody_it_still_lists(self):
+        self.start(ECHO, agents='scheduler gmail')
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp.name, 'run', 'echo'))), ['gmail', 'scheduler'])
+        for agent in ('scheduler', 'gmail'): self.assertTrue(service.call('echo', 'echo', agent=agent).ok)
+
     def test_with_no_owners_file_nobody_is_served(self):
         self.start(ECHO, agents=None)
         self.assertEqual(os.listdir(os.path.join(self.tmp.name, 'run', 'echo')), [])

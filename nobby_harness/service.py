@@ -292,6 +292,18 @@ def serve(functions, name=None, settings=None, limit=60, stop=None, ready=None):
             s, path = _listen(root, agent)
             listening.append((s, path))
             sel.register(s, selectors.EVENT_READ, agent)
+        # The owner's file is read once more now that every socket exists, and an agent it no longer lists loses the
+        # socket made above. `nobby remove` takes the agent's name out of the file and then looks for the agent's
+        # directory here (removal.stop_serving()): with one read only, a name taken out between that read and the
+        # mkdir was served, and nobby remove, finding no directory yet, did not restart this service. With this read,
+        # a name taken out before it is dropped here, and one taken out after it has its directory, which nobby
+        # remove finds. Found by an outside review of ded3bbd; not made to happen on a machine.
+        still = served(name)
+        for s, path in [(s, path) for s, path in listening if os.path.basename(os.path.dirname(path)) not in still]:
+            sel.unregister(s); s.close(); listening.remove((s, path))
+            for remove, what in ((os.unlink, path), (os.rmdir, os.path.dirname(path))):
+                try: remove(what)
+                except OSError: pass
         if ready: ready.set()
         while not (stop and stop.is_set()):
             for key, _ in sel.select(0.2):
